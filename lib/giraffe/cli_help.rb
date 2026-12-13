@@ -9,6 +9,7 @@ module Giraffe
              giraffe answer RUN.jsonl QUESTION_ID ANSWER
              giraffe approve RUN.jsonl APPROVAL_ID
              giraffe observe [RUN_ID] --runs-dir DIR [--after SEQ]
+             giraffe artifact RUN_ID ARTIFACT_ID --runs-dir DIR
              giraffe control --config FILE < request.json
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR

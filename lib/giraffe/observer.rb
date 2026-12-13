@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 require_relative "observer/catalog"
+require_relative "observer/artifact"
 require_relative "graph_view"
 require_relative "call_ledger"
 require_relative "harness"
 
 module Giraffe
-  # One local read for the panel. Artifact bodies, settings, prompt inputs,
-  # answers and raw event envelopes never cross this boundary.
+  # Polling returns metadata only. An explicit request to Observer::Artifact
+  # reads a selected record without loading its backend.
   class Observer
     EVENT_FIELDS = %w[seq ts e node phase iteration kind pass n from to pr candidate_sha attempt_id].freeze
     PAGE = 100

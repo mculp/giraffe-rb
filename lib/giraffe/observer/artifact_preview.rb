@@ -1,0 +1,114 @@
+# frozen_string_literal: true
+
+module Giraffe
+  class Observer
+    # Shapes enumerate fields the panel may display. A leaf accepts only its
+    # declared scalar type, so an unexpected nested object cannot bypass filtering.
+    class ArtifactPreview
+      CHECK = {exit_code: :integer}.freeze
+      EVIDENCE = {ref: :text, note: :text}.freeze
+      RULING = {clause_id: :text, criterion: :text, source: :text, verdict: :text, reason: :text, evidence: [EVIDENCE]}.freeze
+      INVESTIGATION = {summary: :text, findings: [{ref: :text, claim: :text}]}.freeze
+      REGRESSION_RESULT = {sha: :sha, result: :text, exit_code: :integer}.freeze
+      SHAPES = {
+        "triage_brief" => {
+          summary: :text, ui: :boolean, bug: :boolean, ticket: {id: :text, title: :text},
+          outcome_register: {why: :text, actors: [{id: :text, situation: :text}],
+                             positive_postconditions: [{id: :text, statement: :text}],
+                             negative_face: [{id: :text, statement: :text}], declared_gaps: [{id: :text, reason: :text}]}
+        },
+        "investigation_report" => {reports: {ticket: INVESTIGATION, prior_art: INVESTIGATION, codebase: INVESTIGATION}},
+        "implementation_plan" => {steps: [{id: :text, classification: :text, intent: :text, outcome_ids: [:text],
+                                          evidence: [{role: :text, kind: :text, ref: :text, claim: :text, reason: :text, searched: [:text]}]}]},
+        "test_plan" => {coverage: [{outcome_id: :text, status: :text, planned_node: :text, strategy: :text, reason: :text}]},
+        "worktree_manifest" => {branch: :text, base_sha: :sha},
+        "repro_report" => {status: :text, reason: :text, base_sha: :sha, expected: :text, observed: :text,
+                           code_path: [:text], clause_ids: [:text], rerun: :text},
+        "build_manifest" => {candidate_sha: :sha, base_sha: :sha, steps: [:text], checks: [CHECK]},
+        "verification" => {
+          candidate_sha: :sha, failures: :integer, reason: :check_reason, checks: [CHECK],
+          ac_audit: {candidate_sha: :sha, clauses: [RULING], missed: [RULING]},
+          screens: [{name: :text, verdict: :text, note: :text}],
+          screenshots: [{name: :text, sha256: :sha, bytes: :integer}],
+          spec_audit: {candidate_sha: :sha, base_sha: :sha,
+                       specs: [{ref: :text, behavior: :text, classes: [:text], mutation: {result: :text}}]},
+          mutation_proofs: [CHECK], regression: {spec: :text, base: REGRESSION_RESULT, candidate: REGRESSION_RESULT}
+        },
+        "self_review" => {candidate_sha: :sha, reviews: [{summary: :text,
+                                                         findings: [{id: :text, severity: :text, file: :text, reason: :text}]}]},
+        "publish_manifest" => {action: :text, observed_at: :text, repository: {name_with_owner: :text},
+                               pull_request: {number: :integer, state: :text, is_draft: :boolean, base_ref: :text,
+                                              head_ref: :text, head_sha: :sha, updated_at: :text}}
+      }.freeze
+
+      MAX_PREVIEW_BYTES = 60 * 1024
+      PREVIEW_LIMITS = [[2048, 24], [1024, 12], [512, 6], [256, 3], [128, 1]].freeze
+      ABSOLUTE_PATH = %r{(?:\A|[^\p{Alnum}_./+<-])(?:file:|(?:[A-Z]:|~)?[/\\])[^\s`'")\]>]}i
+      SCREEN_FAILURE = "A screen check failed"
+
+      def self.supports?(family) = SHAPES.key?(family)
+
+      def initialize(family, source)
+        @shape, @source = SHAPES.fetch(family), source
+      end
+
+      def content
+        PREVIEW_LIMITS.each do |text_bytes, items|
+          preview = project_with_limits(text_bytes, items)
+          return preview if JSON.pretty_generate(preview).bytesize <= MAX_PREVIEW_BYTES
+        end
+        nil
+      end
+
+      def limited?(content) = content != @source
+
+      private
+
+      def project_with_limits(text_bytes, items)
+        @text_bytes, @items = text_bytes, items
+        object(@shape, @source)
+      end
+
+      def object(shape, value)
+        return unless value.is_a?(Hash)
+        shape.to_h { |key, field| [key.to_s, project(field, value[key.to_s])] }.compact
+      end
+
+      def project(shape, value)
+        return omit_empty(object(shape, value)) if shape.is_a?(Hash)
+        return list(shape.first, value) if shape.is_a?(Array)
+        scalar(shape, value)
+      end
+
+      def list(item, value)
+        return unless value.is_a?(Array)
+        items = value.first(@items).map { |entry| project(item, entry) }.compact
+        items unless items.empty? && !value.empty?
+      end
+
+      def omit_empty(value)
+        value if value && !value.empty?
+      end
+
+      def scalar(kind, value)
+        return value if kind == :integer && value.is_a?(Integer) && value.bit_length <= 53
+        return value if kind == :boolean && (value == true || value == false)
+        return value if kind == :sha && value.is_a?(String) && PrGraph::EventLog::GIT_SHA.match?(value)
+        return text(value) if kind == :text
+        check_reason(value) if kind == :check_reason
+      end
+
+      def check_reason(value)
+        return SCREEN_FAILURE if value.is_a?(String) && value.start_with?("#{SCREEN_FAILURE}:")
+        text(value)
+      end
+
+      def text(value)
+        return unless value.is_a?(String) && !value.strip.empty? && !ABSOLUTE_PATH.match?(value)
+        return value if value.bytesize <= @text_bytes
+        value.byteslice(0, @text_bytes - 3).scrub("") + "…"
+      end
+    end
+    private_constant :ArtifactPreview
+  end
+end
