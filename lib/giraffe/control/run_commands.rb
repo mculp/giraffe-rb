@@ -5,7 +5,7 @@ module Giraffe
     # The same rules drive buttons and admission. The controller rechecks
     # revisions under the real writer lock. A UI snapshot is never a lease.
     class RunCommands
-      COMMANDS = %w[answer resume cancel sync].freeze
+      COMMANDS = %w[answer approve resume cancel sync].freeze
 
       def initialize(config)
         @config = config
@@ -16,7 +16,7 @@ module Giraffe
         busy = writing?(run)
         actions = busy || @config["store"] == "local" ? [] : ["sync"]
         return actions if done?(run, snapshot) || run.cancel_requested?
-        actions + ["cancel"] + (busy ? [] : [run.state["questions"].empty? ? "resume" : "answer"])
+        actions + ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
       end
 
       def change(input)
@@ -29,16 +29,22 @@ module Giraffe
 
       private
 
+      def interaction(questions)
+        return "resume" if questions.empty?
+        questions.first["kind"] == "approval" ? "approve" : "answer"
+      end
+
       def validate(input)
         raise Refusal, "invalid" unless COMMANDS.include?(input["action"])
         raise Refusal, "invalid" unless %w[id request_id].all? { |key| PrGraph::EventLog::UUID.match?(input[key].to_s) }
         raise Refusal, "invalid" unless input["revision"].is_a?(Integer) && input["revision"].positive?
-        validate_answer(input) if input["action"] == "answer"
+        validate_answer(input) if %w[answer approve].include?(input["action"])
       end
 
       def validate_answer(input)
         answer = input["answer"]
         raise Refusal, "invalid" unless input["question_id"].is_a?(String)
+        return if input["action"] == "approve"
         raise Refusal, "invalid" unless answer.is_a?(String) && answer.bytesize <= 16_384 && !answer.strip.empty?
         raise Refusal, "sensitive" if PrGraph::ContentScan.violation(answer, answer)
       end
@@ -55,12 +61,13 @@ module Giraffe
 
       def compatible?(run)
         saved = run.state.fetch("config")
-        return false if @config["dry_run"] || saved.except("base") != @config.data.except("base")
+        ignored = %w[base workflow_snapshot workflow]
+        return false if @config["dry_run"] || saved.except(*ignored) != @config.data.except(*ignored)
         saved["base"] == @config["base"] || PrGraph::EventLog::GIT_SHA.match?(saved["base"].to_s)
       end
 
       def done?(run, snapshot)
-        snapshot["terminal"] || %w[draft_pr cancelled].include?(run.state["status"]) ||
+        snapshot["terminal"] || %w[planned verified draft_pr cancelled].include?(run.state["status"]) ||
           snapshot.fetch("nodes").any? { |n| n["id"] == "PUBLISH" && n["status"] == "completed" }
       end
 
@@ -71,7 +78,7 @@ module Giraffe
       end
 
       def dispatch(controller, run, command, input)
-        args = command == "answer" ? input.values_at("question_id", "answer") : []
+        args = %w[approve answer].include?(command) ? input.values_at("question_id", "answer").compact : []
         controller.change(run, command, args) { admit(run, command, input) }
         {"status" => "accepted", "run_id" => run.id, "request_id" => input["request_id"]}
       end

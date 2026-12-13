@@ -26,6 +26,7 @@ module Giraffe
 
     def call(input)
       raise Refusal, "invalid" unless input.is_a?(Hash)
+      return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
       return observe(input) if input["action"] == "observe"
       return Review.new(@config, input).call if %w[review start].include?(input["action"])
       RunCommands.new(@config).change(input)
@@ -33,12 +34,19 @@ module Giraffe
 
     private
 
+    def workflows(input)
+      library = Workflows::Library.new(@config)
+      return library.index if input["action"] == "workflows"
+      return library.validate(input["template"]) if input["action"] == "validate_workflow"
+      library.save(input["template"], input["revision"])
+    end
+
     def observe(input)
       observer = Observer.new(@config["runs_dir"])
       result = observer.read(input["id"], after: input["after"]) do |run, snapshot|
         snapshot["actions"] = RunCommands.new(@config).available(run, snapshot)
       end
-      result.merge("project" => Review.project(@config))
+      result.merge("project" => Review.project(@config).merge("workflows" => Workflows::Library.new(@config).choices))
     end
   end
 end

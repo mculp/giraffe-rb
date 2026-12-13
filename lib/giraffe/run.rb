@@ -16,7 +16,7 @@ module Giraffe
     attr_reader :path, :store, :state
 
     def self.start(config, ticket, id: SecureRandom.uuid, deferred: false)
-      RunCreation.new(config, ticket, id, deferred).create do |path, state|
+      RunCreation.new(config.pinned, ticket, id, deferred).create do |path, state|
         store = deferred ? LocalStore.new(path: path, run_id: id) : store_for(path, state)
         new(path, store, state)
       end
@@ -77,6 +77,7 @@ module Giraffe
 
     # The graph this run follows, from its event log's contract. Callers ask the run, so none of them needs to know where it is kept.
     def graph = store.event_log.contract.fetch("graph")
+    def workflow = state.dig("config", "workflow_snapshot")
 
     def save!(proposed = state)
       next_state = proposed.merge("revision" => state.fetch("revision") + 1)
@@ -131,9 +132,14 @@ module Giraffe
     def request_cancel(revision)
       LocalStore.read_states(path) do |rows|
         reload!(rows).expect!(revision)
-        raise Error, "a published run cannot be cancelled" if state["status"] == "draft_pr"
+        check_cancellable!
         File.write(cancel_path, "cancel\n", mode: "wx", perm: 0o600) unless cancel_requested?
       end
+    end
+
+    def check_cancellable!
+      raise Error, "a published run cannot be cancelled" if state["status"] == "draft_pr"
+      raise Error, "a finished workflow cannot be cancelled" if %w[planned verified].include?(state["status"])
     end
 
     def cancel_path = File.join(directory, "cancel.request")

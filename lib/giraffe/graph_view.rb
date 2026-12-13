@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require_relative "run"
 require_relative "node_view"
+require_relative "workflows/projection"
 
 module Giraffe
   # Public read model for a future HTTP/SSE frontend. The graph definition is separate from run
@@ -15,7 +16,8 @@ module Giraffe
 
     def snapshot(view = @run.coordinator.read_view)
       definition = definition_of(@run.graph, @run.coordinator.policy)
-      position(view, definition).merge(projected(view, definition)).merge(controls)
+      result = position(view, definition).merge(projected(view, definition)).merge(controls)
+      Workflows::Projection.new(@run, view).apply(result)
     end
 
     def events(after: 0)
