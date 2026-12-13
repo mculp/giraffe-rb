@@ -156,6 +156,8 @@ class ControllerTest < Minitest::Test
   end
 
   def test_cancel_during_the_sync_after_a_question_is_settled_when_the_writer_exits
+    database = File.join(@dir, "runs.sqlite3")
+    File.write(@config, JSON.generate(@settings.merge(store: "mirrored", backend: "sqlite", database: database)))
     run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)))
     run.define_singleton_method(:sync) do
       Giraffe::Run.load(path).cancel(expected_revision: state["revision"]) if state["status"] == "waiting_for_answers"
@@ -164,7 +166,20 @@ class ControllerTest < Minitest::Test
     Giraffe::Harness.new(run).run
     assert run.cancel_requested?
     assert_equal "cancelled", Giraffe::Run.load(run.path).state["status"]
+    restored = cli("restore", run.id, "--database", database, "--ticket", "DEMO-17", "--destination", File.join(@dir, "cancelled"))
+    assert_equal "cancelled", cli("status", restored["path"])["status"]
+    assert_match(/cancelled/, rejected("answer", restored["path"], run.state["questions"].first["id"], "Hello"))
+    assert_equal run.state["revision"], run.store.sync_status["revision"]
     assert_equal "cancelled", cli("resume", run.path)["status"]
+  end
+
+  def test_cancelling_an_idle_mirrored_run_updates_the_checkpoint
+    database = File.join(@dir, "runs.sqlite3")
+    File.write(@config, JSON.generate(@settings.merge(store: "mirrored", backend: "sqlite", database: database)))
+    run = settled(cli(*start_args)["path"])
+    assert_equal "cancelled", cli("cancel", run.path)["status"]
+    restored = cli("restore", run.id, "--database", database, "--ticket", "DEMO-17", "--destination", File.join(@dir, "restored"))
+    assert_equal "cancelled", cli("status", restored["path"])["status"]
   end
 
   def test_unclaimed_job_is_paused_and_an_interrupted_request_cannot_create_another

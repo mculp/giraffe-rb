@@ -92,7 +92,7 @@ export function controllerOptions(action, signal) {
   if (reading(action)) return { signal, timeout: 12000 }
   // Each backend upload has its own deadline. Catching up many journal
   // entries can take longer than the panel waits for the controller.
-  if (['sync', 'answer', 'approve'].includes(action)) return { timeout: 0 }
+  if (['sync', 'answer', 'approve', 'cancel'].includes(action)) return { timeout: 0 }
   return { timeout: 60000 }
 }
 

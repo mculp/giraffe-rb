@@ -26,7 +26,7 @@ test('a preview resolves newer parents before their children and refuses a broke
 
 test('a panel timeout cannot kill a mirror catch-up after a local write', () => {
   const signal = new AbortController().signal
-  for (const action of ['sync', 'approve', 'answer']) {
+  for (const action of ['sync', 'approve', 'answer', 'cancel']) {
     assert.deepEqual(controllerOptions(action, signal), { timeout: 0 })
   }
   assert.deepEqual(controllerOptions('start', signal), { timeout: 60000 })

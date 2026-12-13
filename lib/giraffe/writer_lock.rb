@@ -65,6 +65,9 @@ module Giraffe
     def record_cancellation
       return if %w[cancelled planned verified].include?(@run.state["status"]) || published?
       @run.update(status: "cancelled", error: "Cancellation requested by the operator")
+      # Restore uses the last complete checkpoint. A live status or local
+      # cancellation marker alone cannot stop the restored writer.
+      @run.sync
     end
 
     def check_cancellable!
