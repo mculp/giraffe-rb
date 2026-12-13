@@ -2682,6 +2682,69 @@ class HarnessTest < Minitest::Test
     assert_equal ["author", candidate, candidate, clauses], build_record(run, "build_manifest").values_at("perspective", "candidate_sha", "input_sha", "covered_outcomes")
   end
 
+  def test_build_review_and_repair_keep_early_failure_evidence_past_the_excerpt_limit
+    check_script = <<~'RUBY'
+      exit 0 if File.read("app.rb").include?("fixed")
+      gh_secret = "ghp_" + ("a" * 36)
+      lin_secret = "lin_api_" + ("b" * 32)
+      puts "== tests/harness_test.sh"
+      puts "  1) Failure:"
+      puts "HarnessTest#test_commit_subject_numbers_review_fix [tests/harness_test.rb:2625]:"
+      puts "Expected: \"Fix review 1 (token #{gh_secret})\""
+      puts "  Actual: \"Fix review 0\""
+      puts ""
+      puts "120 runs, 400 assertions, 1 failures, 0 errors, 0 skips"
+      puts "== tests/failure_queue_test.sh"
+      puts "ok 1 - fails closed"
+      puts "12 runs, 18 assertions, 0 failures, 0 errors, 0 skips"
+      300.times { |i| puts "ok #{i + 1} - passing café line #{i + 1} " + ("." * 45) }
+      puts "late secret #{lin_secret}"
+      warn "FAILED: tests/harness_test.sh"
+      exit 2
+    RUBY
+
+    check_path = File.join(@tmp, "check.rb")
+    File.write(check_path, check_script)
+
+    data = script
+    data["build"][0]["writes"] = {"app.rb" => "puts 'wrong'\n"}
+    data["build"] << edit("Make greeting say fixed", "puts 'fixed'\n")
+    data["review"] = [{"questions" => [], "summary" => "Check failed", "findings" => []},
+                      {"questions" => [], "summary" => "Checks pass", "findings" => []}]
+
+    run = start(checks: [[RbConfig.ruby, check_path]])
+    execute(run, data)
+    assert_equal "draft_pr", run.state["status"]
+
+    review_call = calls_to("review").first
+    repair_call = calls_to("build")[1]
+    refute review_call[:writable]
+    assert repair_call[:writable]
+    refute repair_call.key?(:profile)
+
+    [build_inputs(review_call).fetch("checks").first, build_inputs(repair_call).fetch("failed_checks").first].each do |check|
+      excerpt = check.fetch("excerpt")
+      assert_equal 2, check["exit_code"]
+      assert_operator excerpt.bytesize, :<=, Giraffe::Checks::EXCERPT_LIMIT
+      assert excerpt.valid_encoding?
+      assert JSON.generate(check)
+      assert_includes excerpt, "HarnessTest#test_commit_subject_numbers_review_fix"
+      assert_includes excerpt, "tests/harness_test.rb:2625"
+      assert_includes excerpt, "Expected:"
+      assert_includes excerpt, "Actual:"
+      assert_includes excerpt, "Fix review 0"
+      assert_includes excerpt, "FAILED: tests/harness_test.sh"
+      assert_includes excerpt, "[REDACTED]"
+      refute_includes excerpt, "ghp_"
+      refute_includes excerpt, "lin_api_"
+      refute_includes excerpt, "a" * 36
+      refute_includes excerpt, "b" * 32
+    end
+
+    refute_includes File.read(build_content_path(run, "build_manifest")), "ghp_"
+    refute_includes File.read(build_content_path(run, "build_manifest")), "lin_api_"
+  end
+
   def test_build_gives_up_when_its_fixes_run_out_of_rounds_and_a_fix_that_changed_nothing_is_not_reviewed
     data = script
     blocking = {"id" => "greeting", "severity" => "blocking", "file" => "app.rb", "reason" => "Adjust the greeting"}
