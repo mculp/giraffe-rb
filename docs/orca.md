@@ -188,9 +188,13 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
 - Giraffe computes the available actions and checks the run revision on every
   change. If a form is stale, copy any text you need, refresh and review the
   latest state. Runs with incompatible settings remain available for inspection.
-- **Workflow** shows dependencies, attempts and blockers. The unmodified
-  default graph also lists later gates under **Outside the harness**.
-  A draft PR still has follow-up gates.
+- **Workflow** shows dependencies, attempts and blockers. The default
+  graph expands **After Publish** when a draft PR is recorded. **Eligible**
+  means prerequisites have been met. The Ruby runner currently stops at
+  the draft and leaves these steps unstarted. **Done** requires fresh CI,
+  bot feedback and PR description evidence. Validation and review app checks
+  depend on the work. Build includes self review. Older runs with a separate
+  self review retain its history.
 - **Evidence** shows hashes, origins and which candidate each record covers.
   Select [View artifact](#read-an-artifact) to read a filtered preview.
   Live refresh pauses during the read and resumes when you go back.

@@ -59,8 +59,13 @@ check = <<~'HTML'
       await tick()
       assert($('h1').textContent.includes('<img') && !$('img'), 'ticket must remain text')
       assert($('.question') && $('.edges path'), 'question and graph')
+      assert($('.later').textContent.includes('After Publish') && !$('[data-id="DONE"]'), 'collapse later gates before publication')
+      click('.later')
+      assert($('[data-id="DONE"] .blocked') && $('.later-note').textContent.includes('draft PR'), 'explain the runner boundary')
+      click('.later')
       click('[data-value="BUILD"]')
       assert($('.detail').textContent.includes('Attempt 1'), 'attempt details')
+      assert($('.detail').textContent.includes('Self review runs inside Build'), 'explain the retired review row')
       click('.proof-row')
       assert($('.facts').textContent.includes('SHA-256'), 'evidence details')
       assert(!calls.includes('runs.artifact'), 'expanding metadata must not load content')
@@ -148,6 +153,13 @@ check = <<~'HTML'
       click('[data-value="preview-41"]')
       assert($('.summary').textContent.includes('Sample run') && !$('.publication'), 'label the simulated draft')
       assert($('[data-id="PUBLISH"] .stage-status').textContent === 'Simulated', 'sample publish is not a pass')
+      assert($('.later[aria-expanded=true]') && $('.later .count').textContent === '6', 'expand the six post-PR nodes')
+      assert(document.querySelectorAll('.graph').length === 1 && !$('.graph [data-id="SELF-REVIEW"]'), 'one connected graph')
+      assert($('[data-id="CI-WATCH"] .stage-status').textContent === 'Eligible', 'graph readiness does not imply execution')
+      click('[data-value="CI-WATCH"]')
+      assert($('.detail').textContent.includes('No attempts recorded'), 'preserve attempts for later gates')
+      click('.later')
+      assert(!$('[data-id="CI-WATCH"]'), 'let the operator collapse after publication')
       click('[data-value="BUILD"]')
       click('.proof-row')
       assert(!$('.view-artifact') && $('.facts').textContent.includes('Sample metadata only'), 'never fetch sample content')
@@ -347,7 +359,8 @@ check = <<~'HTML'
       await tick()
       assert(!$('.publication') && $('.summary').textContent.includes('Verified locally'), 'local completion is explicit')
       const publication = { repository: 'example/app', number: 37, head_sha: live.candidate_sha, github_com: true, url: 'https://example.invalid' }
-      const published = samples[1].nodes
+      const published = samples[1].nodes.map(n => n.id === 'SELF-REVIEW' ?
+        { ...n, status: 'completed', attempts: [{ attempt_id: 'historic-review', iteration: 1, state: 'closed' }] } : n)
       const event = { seq: 1, ts: '2026-12-01T09:10:11Z', e: 'publish', pr: 37, candidate_sha: live.candidate_sha }
       live = { ...live, status: 'draft_pr', revision: 33, nodes: published, steps: samples[1].steps, workflow: null,
         after: 0, events: [event], publication }
@@ -355,6 +368,8 @@ check = <<~'HTML'
       await tick()
       click('[data-value="Workflow"]')
       assert($('.publication').textContent.includes('example/app#37') && $('.summary .draft_pr'), 'identify the recorded draft')
+      click('[data-value="SELF-REVIEW"]')
+      assert($('.detail').textContent.includes('historic-review'), 'preserve separate review history on older runs')
       click('[data-value="VERIFY"]')
       click('.proof-row')
       click('.view-artifact')

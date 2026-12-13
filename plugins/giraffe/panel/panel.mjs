@@ -67,7 +67,7 @@ function reset() {
 }
 
 function select(run) {
-  Object.assign(state, { run, form: null, requested: null, browse: false, node: null, proof: null, later: false, tab: 'Workflow', error: null })
+  Object.assign(state, { run, form: null, requested: null, browse: false, node: null, proof: null, later: null, tab: 'Workflow', error: null })
   window.scrollTo(0, 0)
 }
 
@@ -339,7 +339,7 @@ $('content').onclick = event => {
   if (action === 'tab') { state.tab = value; state.proof = null; window.scrollTo(0, 0) }
   if (action === 'step') { state.node = state.node === value ? null : value; state.proof = null }
   if (action === 'proof') state.proof = state.proof === value ? null : value
-  if (action === 'later') state.later = !state.later
+  if (action === 'later') state.later = button.getAttribute('aria-expanded') !== 'true'
   draw()
 }
 

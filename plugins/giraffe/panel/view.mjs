@@ -201,6 +201,9 @@ function detail(node, state) {
   const name = id => state.run.nodes.find(n => n.id === id)?.name || title(id)
   if (node.kind) box.append(label('Type', kinds[node.kind]?.[0] || title(node.kind)))
   if (node.dependencies.length) box.append(label('Requires', node.dependencies.map(name).join(', ')))
+  if (node.id === 'BUILD' && state.run.nodes.some(n => n.id === 'SELF-REVIEW' && n.status === 'retired')) {
+    box.append(el('p', 'muted', 'Self review runs inside Build.'))
+  }
   if (node.candidate_sha) box.append(label('Candidate', node.candidate_sha))
   if (node.approved_at) box.append(label('Approved', when(node.approved_at)))
   if (node.status === 'blocked' || node.status === 'failed') {
@@ -225,11 +228,12 @@ function step(node, state) {
     node = { ...node, status: state.preview ? 'simulated' : 'unconfirmed' }
   }
   const open = state.node === node.id
+  const eligible = node.status === 'runnable' && !state.run.steps.includes(node.id)
   const mark = {completed: 'check', failed: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
   const dot = el('span', 'dot ' + node.status, mark ? icon(mark) : null)
   const heading = disclosure(button('step', 'step', node.id, dot, el('span', 'step-name', node.name || title(node.id)),
     node.attempts.length > 1 ? el('span', 'count', '×' + node.attempts.length) : null,
-    el('span', 'stage-status ' + node.status, names[node.status] || title(node.status)),
+    el('span', 'stage-status ' + node.status, eligible ? 'Eligible' : names[node.status] || title(node.status)),
     icon(open ? 'down' : 'arrow')), open)
   const row = el('div', 'step-wrap' + (open ? ' selected' : ''), heading, open ? detail(node, state) : null)
   row.dataset.id = node.id
@@ -261,10 +265,29 @@ export function connect(root, run) {
   }
 }
 
-function workflow(state) {
+function workflowGraph(state) {
   const [steps, later] = groups(state.run)
+  // Old runs can still have a separate review attempt between Verify and Publish.
+  const review = later.find(n => n.id === 'SELF-REVIEW')
+  if (review && (review.status !== 'retired' || review.attempts.length || review.artifacts.length)) {
+    const index = steps.findIndex(n => n.id === 'PUBLISH')
+    steps.splice(index < 0 ? steps.length : index, 0, review)
+  }
+  const graph = el('div', 'graph', ...steps.map(node => step(node, state)))
+  const after = later.filter(node => node !== review)
+  if (!after.length) return graph
+  const open = state.later ?? (state.run.status === 'draft_pr' || state.run.terminal)
+  graph.append(disclosure(button('later', 'later', '', icon(open ? 'down' : 'arrow'),
+    'After Publish', el('span', 'count', after.length)), open))
+  if (open) {
+    graph.append(el('p', 'later-note muted', 'The runner stops at a draft PR. It won’t start these steps automatically.'),
+      ...after.map(node => step(node, state)))
+  }
+  return graph
+}
+
+function workflow(state) {
   const root = el('div', 'workflow')
-  const graph = nodes => el('div', 'graph', ...nodes.map(node => step(node, state)))
   // Cancelled runs retain unanswered questions in the journal for audit.
   const questions = state.run.cancel_requested || state.run.status === 'cancelled' ? [] : state.run.questions
   for (const q of questions) {
@@ -277,11 +300,7 @@ function workflow(state) {
       !state.preview && !state.error && state.run.actions?.includes(action) ?
         button('compact answer', action, q.id, approval ? 'Review approval' : 'Answer', icon('next')) : null))
   }
-  root.append(graph(steps))
-  if (later.length) {
-    root.append(disclosure(button('later', 'later', '', icon(state.later ? 'down' : 'arrow'), 'Outside the harness', el('span', 'muted', later.length)), state.later))
-    if (state.later) root.append(graph(later))
-  }
+  root.append(workflowGraph(state))
   return root
 }
 
