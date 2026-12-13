@@ -47,6 +47,7 @@ module Giraffe
 
     def initialize(channel)
       @channel = channel
+      @channel.sync = true
     end
 
     def execute(path, expected)
@@ -62,7 +63,7 @@ module Giraffe
     def notify(message)
       @channel.puts(message)
     rescue Errno::EPIPE
-      # Losing the launching client does not cancel an accepted run.
+      raise Error, "background launcher disconnected before handoff" if message == "ready"
     ensure
       @channel.close
     end

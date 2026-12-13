@@ -144,6 +144,17 @@ class ControllerTest < Minitest::Test
     assert_equal ["run_start"], late.events.map { |event| event["e"] }
   end
 
+  def test_the_writer_must_deliver_its_acknowledgement_before_starting
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)), deferred: true)
+    IO.pipe do |reader, writer|
+      reader.close
+      Process.stub(:setsid, 1) do
+        assert_raises(Giraffe::Error) { Giraffe::Background.new(writer).execute(run.path, run.state["revision"]) }
+      end
+    end
+    assert_equal ["run_start"], run.events.map { |event| event["e"] }
+  end
+
   def test_cancel_during_the_sync_after_a_question_is_settled_when_the_writer_exits
     run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)))
     run.define_singleton_method(:sync) do
