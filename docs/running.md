@@ -194,6 +194,11 @@ a real ticket performs that push and draft creation; tests use temporary bare re
 
 ## Background execution
 
+In [Orca](orca.md), choose **New run**, paste a Linear identifier or link and
+select **Review run**. Confirm the repository, commit, budget and draft PR
+destination before choosing **Start run**. The sidebar uses the same background
+controller as the CLI. It pins the commit shown at review.
+
 Start and resume still run in the foreground by default. On macOS and Linux, add
 `--background` to let the CLI return as soon as a separate Ruby process owns the
 run's writer lock. The launcher validates the config and fetches the ticket first.
@@ -297,6 +302,6 @@ bin/giraffe events /absolute/path/to/run.jsonl --after 12
 ```
 
 See [graph-api.md](graph-api.md) for the versioned public read model and the intended editing contract.
-Use the local observer to inspect a runs directory. A trusted
+The [Orca sidebar](orca.md) uses the local observer for a runs directory. A trusted
 configuration also enables [local commands](graph-api.md#local-commands). The
 coordinator still enforces transitions. The CLI exposes no web server or graph editing.

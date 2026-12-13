@@ -1,0 +1,221 @@
+# frozen_string_literal: true
+
+require "fileutils"
+require "open3"
+require "socket"
+require_relative "fixtures/screens/fit_check"
+
+# Load the shipped ES modules without installing anything in Orca. The fake
+# bridge gives the panel a live answer, a failed read, then a metadata-only edit.
+unless ScreenFit.chrome
+  puts "skip: Chrome not installed"
+  exit
+end
+
+check = <<~'HTML'
+  <script type="module">
+    import { samples } from './sample.mjs'
+    const [run] = samples
+    const calls = []
+    let offline = false
+    let delayed
+    let postpone = false
+    let phase = 'waiting_for_answers'
+    const rows = Array.from({length: 6}, (_, i) => ({ ...run, run_id: 'row-' + i, ticket: { ...run.ticket, id: 'CASE-' + i } }))
+    const $ = selector => document.querySelector(selector)
+    const assert = (value, message) => { if (!value) throw new Error(message) }
+    const click = selector => {
+      assert($(selector), 'missing ' + selector)
+      $(selector).click()
+    }
+    const tick = () => new Promise(resolve => setTimeout(resolve, 20))
+    const fits = () => assert(document.body.scrollWidth <= document.documentElement.clientWidth, 'horizontal overflow')
+
+    window.orca = { plugin: { request: async (name, input) => {
+      calls.push(name)
+      if (Object.values(input).includes(undefined)) throw new Error('invalid JSON request')
+      if (postpone) await new Promise(resolve => { delayed = resolve })
+      if (offline) return { error: 'Interrupted' }
+      const reply = { runs: rows, skipped: 0 }
+      if (input.id) reply.run = { ...run, run_id: input.id, status: phase, ticket: { id: input.id, title: '<img src=x onerror=alert(1)>' },
+        revision: phase === 'paused' ? 77 : 76, questions: phase === 'paused' ? [] : run.questions }
+      return reply
+    } } }
+    try {
+      await import('./panel.mjs')
+      await tick()
+      assert($('h1').textContent.includes('<img') && !$('img'), 'ticket must remain text')
+      assert($('.question') && $('.edges path'), 'question and graph')
+      click('[data-value="BUILD"]')
+      assert($('.detail').textContent.includes('Attempt 1'), 'attempt details')
+      click('.proof-row')
+      assert($('.facts').textContent.includes('SHA-256'), 'evidence details')
+      fits()
+      click('[data-value="Evidence"]')
+      assert(document.querySelectorAll('.proof-row').length === 8, 'all evidence')
+      click('[data-value="Activity"]')
+      assert($('.event').textContent.includes('Verify started'), 'newest first')
+      fits()
+      offline = true
+      click('#refresh')
+      await tick()
+      assert($('#notice').textContent.includes('Interrupted') && $('.event'), 'keep the last snapshot')
+      offline = false
+      phase = 'paused'
+      click('#refresh')
+      await tick()
+      click('[data-value="Workflow"]')
+      assert(!$('.question') && $('.summary .paused'), 'same cursor, newer metadata')
+      phase = 'cancelled'
+      click('#refresh')
+      await tick()
+      assert(!$('.question') && $('.summary .cancelled'), 'a cancelled run cannot ask for an answer')
+      click('#browse')
+      await tick()
+      $('.search').value = 'case-4'
+      $('.search').dispatchEvent(new Event('input', { bubbles: true }))
+      assert(document.querySelectorAll('.run-row:not([hidden])').length === 1, 'search')
+      offline = true
+      click('.run-row:not([hidden])')
+      await tick()
+      assert($('#notice').textContent.includes('Interrupted'), 'failed selection')
+      offline = false
+      click('#refresh')
+      await tick()
+      assert($('.ticket').textContent === 'row-4', 'selected run')
+      postpone = true
+      click('#refresh')
+      postpone = false
+      click('#browse')
+      await tick()
+      click('[data-value="row-3"]')
+      await tick()
+      delayed()
+      await tick()
+      assert($('.ticket').textContent === 'row-3', 'a late reply cannot replace a newer selection')
+      assert(calls.every(name => name === 'runs.observe'), 'read-only bridge')
+      click('#browse')
+      await tick()
+      click('[data-action="switch"]')
+      click('#browse')
+      click('[data-value="preview-41"]')
+      assert($('.summary .draft_pr') && !$('.summary .done'), 'draft is not done')
+      fits()
+      const before = calls.length
+      click('#new')
+      click('[type=submit]')
+      await tick()
+      assert($('.controls').textContent.includes('Open sample run'), 'preview launch is simulated')
+      click('[type=submit]')
+      await tick()
+      assert(calls.length === before, 'samples never reach the bridge')
+
+      const project = { github_repo: 'example/app', base: 'origin/main', pr_base: 'main', model: 'sonnet', runner: 'claude',
+        run_budget_usd: 25, store: 'local', checks: 2 }
+      const launched = '7f772641-d049-4893-b01f-9c09fcf1a0f9'
+      const ticket = { id: 'DEMO-99', title: 'Check the launch screen' }
+      const writes = []
+      let changed = true
+      let live = { ...run, ticket, run_id: launched, actions: ['answer', 'cancel'], revision: 10 }
+      window.orca.plugin.request = async (name, payload) => {
+        if (name === 'runs.observe') return { runs: [rows[0], live], project, run: payload.id === launched ? live : null }
+        if (name === 'runs.review') return { ticket, project, fingerprint: 'abc', request_id: 'request-1', base_sha: 'a1234567' }
+        writes.push({ name, payload })
+        if (name === 'runs.start' && writes.length === 1) throw new Error('lost reply')
+        if (name === 'runs.answer') {
+          if (changed) {
+            changed = false
+            live = { ...live, revision: 11 }
+            return { code: 'stale', error: 'The run changed.' }
+          }
+          live = { ...live, revision: 12, actions: ['cancel', 'resume'], status: 'paused', questions: [] }
+        }
+        if (name === 'runs.resume') live = { ...live, revision: 13, actions: ['cancel'], status: 'running' }
+        if (name === 'runs.cancel') live = { ...live, actions: [], status: 'cancelled' }
+        return { run_id: launched, status: 'accepted' }
+      }
+      const enter = text => {
+        $('#entry').value = text
+        $('#entry').dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      click('#browse')
+      click('[data-action="switch"]')
+      await tick()
+      click('#new')
+      assert($('[type=submit]').disabled, 'empty issue')
+      $('#entry').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}))
+      assert($('.entry') && !$('.entry').disabled, 'keyboard shortcut must respect an empty issue')
+      enter('DEMO-99')
+      click('[type=submit]')
+      await tick()
+      assert(writes.length === 0 && $('.controls').textContent.includes('a1234567'), 'review without a write')
+      assert($('.controls').textContent.includes('$25.00'), 'budget before launch')
+      fits()
+      click('[type=submit]')
+      assert($('[type=submit]').disabled, 'double-click guard')
+      await tick()
+      assert($('.controls').textContent.includes('Retry request'), 'lost response')
+      click('[type=submit]')
+      await tick()
+      assert(JSON.stringify(writes[0]) === JSON.stringify(writes[1]), 'retry changed the payload')
+      assert($('.ticket').textContent === ticket.id, 'opened accepted run by id')
+      click('.answer')
+      enter('ü'.repeat(10000))
+      click('[type=submit]')
+      assert(writes.at(-1).name === 'runs.start' && $('.notice').textContent.includes('16 KB'), 'answer byte limit')
+      enter('An answer')
+      click('[type=submit]')
+      await tick()
+      assert($('#entry').value === 'An answer' && $('.notice').textContent.includes('changed'), 'stale answer preserved')
+      assert($('#entry').readOnly && !$('[type=submit]'), 'stale text can only be copied')
+      click('[data-action="back"]')
+      await tick()
+      click('.answer')
+      enter('A fresh answer')
+      click('[type=submit]')
+      await tick()
+      assert(writes.at(-1).payload.revision === 11 && $('.resume'), 'answer uses refreshed revision')
+      click('.resume')
+      click('[type=submit]')
+      await tick()
+      assert(!$('.resume') && $('.running'), 'active run has no resume control')
+      click('.cancel')
+      assert(writes.at(-1).name === 'runs.resume', 'cancellation needs confirmation')
+      click('[type=submit]')
+      await tick()
+      assert(!$('.cancel') && $('.cancelled'), 'cancelled run has no controls')
+      fits()
+      document.body.dataset.result = 'pass'
+    } catch (error) { document.body.dataset.result = error.message }
+  </script>
+HTML
+
+Dir.mktmpdir("giraffe-panel") do |dir|
+  # Chrome needs an exclusive profile socket. A candidate check on macOS
+  # denies even local sockets. Leave that sandbox intact and run this test
+  # in the normal checkout, where browser failures must still fail the suite.
+  begin
+    UNIXServer.open(File.join(dir, "profile.sock")) {}
+  rescue Errno::EPERM
+    puts "skip: local profile sockets denied by sandbox, run tests/orca_panel_test.sh outside it"
+    next
+  end
+  FileUtils.cp_r("plugins/giraffe/panel", dir)
+  page = File.join(dir, "panel/index.html")
+  File.write(page, File.read(page).sub(%r{<script type="module".*?</script>}) { check })
+  wrapper = File.join(dir, "test.html")
+  File.write(wrapper, <<~HTML)
+    <!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>
+    <script>
+      setTimeout(() => document.body.dataset.result =
+        document.querySelector('iframe').contentDocument.body.dataset.result || 'no response', 1500)
+    </script>
+  HTML
+  flags = %W[--headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
+             --allow-file-access-from-files --virtual-time-budget=2000 --dump-dom]
+  dom, errors, status = Open3.capture3(ScreenFit.chrome, *flags, "file://#{wrapper}")
+  abort("Chrome failed: #{errors}") unless status.success?
+  result = dom[/<body data-result="(.*?)">/, 1]
+  abort("Orca panel check failed: #{result || dom}") unless result == "pass"
+  puts "ok: 270px Orca sidebar supports inspection, preview, launch, retry, stale answers, resume and cancellation"
+end

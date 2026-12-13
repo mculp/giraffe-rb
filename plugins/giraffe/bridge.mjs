@@ -1,0 +1,97 @@
+import { execFile } from 'node:child_process'
+import { homedir } from 'node:os'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
+
+const messages = {
+  configuration: 'Set absolute paths to Giraffe and a valid configuration in Settings → Plugins → Giraffe.',
+  executable: 'Check the executable paths, permissions and Ruby version in Giraffe settings.',
+  linear: 'Could not read that issue. Check the identifier and your Linear connection in Orca.',
+  ticket: 'The ticket is incomplete or too large. Check the issue in Linear.',
+  sensitive: 'Giraffe detected possible credentials. Remove them before continuing.',
+  base: 'The base ref is missing. Fetch the target repository or check the configured base.',
+  origin: 'The Git push destination does not match the configured GitHub repository.',
+  dirty: 'The target checkout has local changes. Commit or set them aside before starting.',
+  dry_run: 'This configuration only permits a dry run.',
+  changed: 'The ticket, configuration or base commit changed. Review the updated run before starting.',
+  stale: 'This run changed. Refresh the run before trying again.',
+  unavailable: 'This action is no longer available. Refresh to see the latest state.',
+  project: 'This run was created with different settings. Open it with the original configuration.',
+  invalid: 'The request is incomplete. Check your input and try again.',
+  interrupted: 'Giraffe recorded the request but did not confirm it. Check local runs before starting again.',
+  conflict: 'This request was already used with different inputs. Refresh before continuing.',
+  unknown: 'No confirmation arrived. Retry this request or check local runs before creating another run.',
+  version: 'Unexpected response. Check your Giraffe version.',
+  large: 'This run is too large for the panel. Use giraffe graph in a terminal.',
+  read: 'Cannot read this run. Refresh or choose another run.',
+  timeout: 'Giraffe took too long to respond. Refresh to retry.'
+}
+
+export const failure = code => ({ code, error: messages[code] })
+
+// Use an explicit environment for each process. Orca resolves Linear itself.
+// Neither the controller nor the harness needs the Orca pairing or Linear token.
+function environment(ruby, keys) {
+  const allow = ['HOME', 'USER', 'TMPDIR', 'LANG', 'LC_ALL', ...keys]
+  const env = Object.fromEntries(allow.filter(k => process.env[k]).map(k => [k, process.env[k]]))
+  const paths = [ruby && dirname(ruby), ...(process.env.PATH || '/usr/bin:/bin').split(delimiter),
+    '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin'), '/Applications/Orca.app/Contents/Resources/bin']
+  env.PATH = [...new Set(paths.filter(p => p && isAbsolute(p)))].join(delimiter)
+  return env
+}
+
+// No shell. Ticket text and operator answers are data, never arguments.
+// Ignore EPIPE on stdin when a child has already exited. Its callback reports the failure.
+function invoke(file, args, env, { signal, timeout, body }) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(file, args, { cwd: homedir(), env, signal, timeout, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) return reject(Object.assign(error, { stderr }))
+        try { resolve(JSON.parse(stdout)) } catch { reject(new Error('invalid response')) }
+      })
+    child.stdin?.on('error', error => { if (error.code !== 'EPIPE') reject(error) })
+    child.stdin?.end(body && JSON.stringify(body))
+  })
+}
+
+export async function issueFromOrca(reference, signal) {
+  const args = ['linear', 'issue', reference, '--environment', 'local', '--json']
+  const env = environment(null, ['ORCA_USER_DATA_PATH'])
+  const reply = await invoke('orca', args, env, { signal, timeout: 30000 })
+  const { issue, meta } = reply.result ?? {}
+  if (!reply.ok || !issue?.identifier || !issue.title || meta?.partial) throw new Error('linear')
+  return { id: issue.identifier, title: issue.title, description: issue.description ?? '', url: issue.url }
+}
+
+// Never forward stdout diagnostics, the command line, host paths or stderr.
+function refusal(error, fallback) {
+  if (error.code === 'ENOENT' || error.code === 'EACCES') return failure('executable')
+  if (error.killed) return failure(fallback === 'unknown' ? 'unknown' : 'timeout')
+  let details
+  try { details = JSON.parse(error.stderr) } catch { return failure(fallback) }
+  if (Object.hasOwn(messages, details?.code)) return failure(details.code)
+  const message = details?.error || ''
+  if (/^stale revision/.test(message)) return failure('stale')
+  if (/^request interrupted/.test(message)) return failure('interrupted')
+  if (/^request ID already used/.test(message)) return failure('conflict')
+  if (/^(this run already|no open question|run cancelled|a published run)/.test(message)) return failure('unavailable')
+  return failure(fallback)
+}
+
+export async function execute(paths, query, args, signal) {
+  const { giraffePath: cli, rubyPath: ruby, configPath: config, runsDir: root } = paths
+  const read = query.action === 'observe'
+  const checking = read || query.action === 'review'
+  const argv = config ? ['control', '--config', config] : ['observe', ...args, '--runs-dir', root]
+  if (ruby) argv.unshift(cli)
+  const credentials = ['SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN']
+  const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...(checking ? [] : credentials)])
+  try {
+    const result = await invoke(ruby || cli, argv, env, {
+      signal: checking ? signal : undefined, timeout: checking ? 12000 : 60000, body: config ? query : undefined
+    })
+    if (Buffer.byteLength(JSON.stringify(result)) > 950000) return failure('large')
+    return result
+  } catch (error) {
+    return refusal(error, !checking ? 'unknown' : read && query.id ? 'read' : 'configuration')
+  }
+}
