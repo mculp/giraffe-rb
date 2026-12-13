@@ -1,4 +1,4 @@
-import { describe, evidenceState, groups, names, title } from './model.mjs'
+import { describe, evidenceState, groups, names, timeline, title } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 
 const paths = {
@@ -253,13 +253,33 @@ function evidence(state) {
   return root
 }
 
+function gateRow(entry) {
+  const name = el('strong', '', entry.node)
+  const label = el('span', 'muted', entry.attempt)
+  const head = el('div', 'between attempt', name, label)
+  const start = entry.moment === 'Started' && !entry.lone
+  const status = start || entry.moment === entry.outcome ? '' : ' · ' + entry.outcome
+  const prior = entry.superseded && entry.outcome !== 'Superseded' ? ' · Earlier candidate' : ''
+  const tags = el('div', 'meta', entry.kind === 'approval' ? icon('approval') : null, entry.kindLabel + status + prior)
+  if (!start && !entry.superseded && ['Approved', 'Failed'].includes(entry.outcome)) tags.classList.add(entry.outcome.toLowerCase())
+  const row = el('div', 'event gate', head, tags)
+  if (entry.at != null) {
+    const time = stamp(entry.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
+    row.append(el('code', 'muted', entry.moment + ' ' + time))
+    row.title = time
+  }
+  return row
+}
+
 function activity(run) {
   const root = el('section', 'activity')
-  if (!run.events.length) root.append(el('p', 'hint', 'No events recorded yet.'))
-  for (const event of [...run.events].reverse()) {
-    const time = stamp(event.ts, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
-    const row = el('div', 'event', el('code', 'muted', '#' + event.seq), describe(event), el('code', 'muted', time))
-    row.title = when(event.ts)
+  const entries = timeline(run)
+  if (!entries.length) root.append(el('p', 'hint', 'No events recorded yet.'))
+  for (const entry of entries) {
+    if (entry.gate) { root.append(gateRow(entry)); continue }
+    const time = stamp(entry.ts, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+    const row = el('div', 'event', el('code', 'muted', '#' + entry.seq), describe(entry), el('code', 'muted', time))
+    row.title = when(entry.ts)
     root.append(row)
   }
   if (run.events.length < run.cursor) root.append(el('p', 'muted', 'Showing the latest ' + run.events.length + ' events'))
