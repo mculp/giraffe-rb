@@ -1,0 +1,110 @@
+// The browser builds a diagram to edit. Only Giraffe can validate a real
+// template or resolve the snapshot used to run it.
+export const endings = { PLAN: 'Plan only', VERIFY: 'Local verification', PUBLISH: 'Draft PR' }
+export const scopes = ['repository', 'project', 'personal']
+export const kinds = {
+  approval: ['Human approval', 'Require an explicit decision before continuing.', 'Approve this step before Giraffe continues.'],
+  check: ['Repository check', 'Run a trusted check against the worktree. Pause on failure.'],
+  review: ['Independent review', 'Ask a read-only reviewer to check the change. Blocking findings pause the run.', 'Review the change for correctness and regressions.'],
+  question: ['Ask a question', 'Wait for input and pass the answer to later model calls.', 'What should Giraffe know before continuing?']
+}
+
+export const builtins = {
+  TRIAGE: ['issue', 'Read the issue and record the outcomes this change must deliver.'],
+  WORKTREE: ['branch', 'Create a branch in an isolated checkout at the reviewed commit.'],
+  INVESTIGATE: ['search', 'Investigate the ticket, prior art and codebase from three perspectives.'],
+  REPRODUCE: ['repro', 'Reproduce reported defects. Record why reproduction is unnecessary for a feature.'],
+  PLAN: ['list', 'Plan the implementation and map each outcome to a test.'],
+  BUILD: ['code', 'Write changes, run checks, review the candidate and address findings. Only Build may edit code.'],
+  VERIFY: ['shield', 'Run the configured checks and audits. Failures return to Build.'],
+  PUBLISH: ['pull', 'Push the verified commit and open a draft pull request.']
+}
+
+export function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  const hex = [...bytes].map(x => x.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
+
+export const copy = value => JSON.parse(JSON.stringify(value))
+export const entry = (library, id) => library.entries.find(item => item.template.id === id)
+export const stages = (catalog, finish) => catalog.stages.slice(0, catalog.stages.indexOf(finish) + 1)
+export const choices = library => library.entries.map(({ plan }) => ({
+  id: plan.id, name: plan.name, version: plan.version, finish: plan.finish, scope: plan.scope, digest: plan.digest
+}))
+
+export function duplicate(template, extend = false) {
+  const base = template.id === 'default'
+  const fork = base || extend
+  return { ...copy(template), id: uuid(), parent: fork ? template.id : template.parent, version: 0,
+    name: base ? 'My workflow' : (template.name.slice(0, 54) + (extend ? ' · Custom' : ' · Copy')),
+    nodes: fork ? [] : copy(template.nodes), settings: fork ? {} : copy(template.settings),
+    scope: fork ? 'personal' : template.scope }
+}
+
+export function layout(library, draft) {
+  const { catalog } = library
+  const parent = draft.id === 'default' ? null : entry(library, draft.parent)?.plan
+  const active = stages(catalog, draft.finish)
+  const locked = (parent?.nodes || []).filter(node => active.includes(node.before))
+  const nodes = [...locked, ...draft.nodes]
+  const dependencies = {}
+  const steps = []
+  const settings = {}
+  for (const id of active) {
+    const inherited = parent?.settings[id]
+    const own = draft.settings[id]
+    if (!inherited && !own) continue
+    settings[id] = { ...inherited, ...own }
+    if (inherited?.prompt && own?.prompt) settings[id].prompt = inherited.prompt + '\n' + own.prompt
+  }
+  for (const stage of active) {
+    const inputs = catalog.dependencies[stage]
+    const group = nodes.filter(node => node.before === stage)
+    const remaining = group.slice()
+    while (remaining.length) {
+      const index = remaining.findIndex(node => node.after.every(id => group.some(row => row.id === id) && steps.includes(id)))
+      if (index < 0) throw new Error('A connection is missing or forms a cycle.')
+      const [node] = remaining.splice(index, 1)
+      dependencies[node.id] = node.after.length ? node.after : inputs
+      steps.push(node.id)
+    }
+    dependencies[stage] = group.length ? group.filter(n => !group.some(m => m.after.includes(n.id))).map(n => n.id) : inputs
+    steps.push(stage)
+  }
+  if (nodes.some(n => !steps.includes(n.id))) throw new Error('Move or remove later nodes before changing this stopping point.')
+  if (nodes.length > catalog.max_nodes) throw new Error('This workflow has reached its node limit.')
+  const lineage = parent ? [...parent.lineage, { name: parent.name, version: parent.version }] : []
+  return { ...draft, steps, nodes, dependencies, settings, lineage }
+}
+
+// Sample workflows are confined to this panel. No worker or local storage.
+export function sampleLibrary() {
+  const all = Object.keys(builtins)
+  const catalog = {
+    stages: all, goals: Object.keys(endings), checks: ['Test suite', 'Sandi'], max_nodes: 24,
+    models: ['sonnet', 'opus', 'haiku'], model_stages: all.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
+    before: { approval: all, question: all, check: all.slice(3), review: all.slice(-2) },
+    dependencies: { TRIAGE: [], WORKTREE: ['TRIAGE'], INVESTIGATE: ['TRIAGE'], REPRODUCE: ['INVESTIGATE', 'WORKTREE'],
+      PLAN: ['INVESTIGATE', 'REPRODUCE'], BUILD: ['PLAN', 'WORKTREE'], VERIFY: ['BUILD'], PUBLISH: ['VERIFY'] }
+  }
+  const library = { catalog, entries: [] }
+  const first = { id: 'default', name: 'Giraffe', scope: 'repository', parent: 'default', version: 1,
+    finish: 'PUBLISH', settings: {}, nodes: [] }
+  const gated = { ...first, id: 'example', name: 'Storefront release', scope: 'project', version: 3,
+    nodes: [{ id: 'w-ux', name: 'Review on mobile', kind: 'approval', prompt: 'Is the cart total visible on mobile?', before: 'PUBLISH', after: [] }] }
+  for (const template of [first, gated]) library.entries.push({ template, plan: layout(library, template) })
+  return library
+}
+
+export function saveSample(library, draft) {
+  const saved = { ...copy(draft), version: draft.version + 1 }
+  const forms = library.entries.map(e => e.template.id === saved.id ? saved : e.template)
+  if (!draft.version) forms.push(saved)
+  const result = { catalog: library.catalog, entries: [] }
+  for (const template of forms) result.entries.push({ template, plan: layout(result, template) })
+  return result
+}
