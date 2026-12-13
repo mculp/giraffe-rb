@@ -2671,11 +2671,12 @@ class HarnessTest < Minitest::Test
     assert_equal subjects.uniq, subjects
     assert subjects.none? { |subject| subject == ticket["title"] }, subjects.inspect
     assert subjects.all? { |subject| subject.length <= 72 }, subjects.inspect
-    tree, attempt = build_worktree(run), build_attempt(run)
+    tree = build_worktree(run)
+    first, second = run.coordinator.snapshot["attempts"].select { |_id, row| row["node"] == "BUILD" }.keys
     bodies = @git.call(tree, "log", "--reverse", "--format=%B%x00", "#{run.state.dig('runtime', 'base_sha')}..HEAD").split("\0").map(&:strip)
-    units = %w[greeting fix-1 verification-fix]
-    bodies.zip(summaries, units).each do |body, summary, unit|
-      assert_equal "#{summary}\n\nTicket: #{ticket['id']} - #{ticket['title']}\n\nGiraffe-Unit: build:#{attempt}:#{unit}", body
+    keys = ["build:#{first}:greeting", "build:#{first}:fix-1", "build:#{second}:verification-fix"]
+    bodies.zip(summaries, keys).each do |body, summary, key|
+      assert_equal "#{summary}\n\nTicket: #{ticket['id']} - #{ticket['title']}\n\nGiraffe-Unit: #{key}", body
     end
   end
 
