@@ -8,15 +8,21 @@ module Giraffe
     # Pushes the verified candidate and opens its draft pull request. This can stop after GitHub has the pull request
     # and before the attempt ends, so a retry looks for the one it recorded before it makes another.
     class Publish
-      def call(context)
+      def call(context, replay: false)
         @context = context
         candidate = verified_candidate
-        saved = context.attempted_artifact("publish_manifest")
-        number = saved ? Recovery.new(github: context.github, repo: repo).confirm!(saved, candidate) : publish(candidate)
+        number = draft_number(candidate, replay)
         context.finish(pr: number, candidate_sha: candidate)
       end
 
       private
+
+      def draft_number(candidate, replay)
+        saved = @context.attempted_artifact("publish_manifest")
+        return Recovery.new(github: @context.github, repo: repo).confirm!(saved, candidate) if saved
+        raise Error, "missing draft record during Publish replay" if replay
+        publish(candidate)
+      end
 
       def verified_candidate
         git.clean!(worktree)

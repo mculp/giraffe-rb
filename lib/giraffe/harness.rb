@@ -130,8 +130,16 @@ module Giraffe
 
     def replay(result)
       arguments = result.fetch("retry")
+      return replay_publish(result) if result["node"] == "PUBLISH" && arguments["command"] == "complete"
       options = arguments.except("command").transform_keys(&:to_sym)
       @run.coordinator.public_send(arguments.fetch("command"), result.fetch("node"), result.fetch("attempt_id"), **options)
+    end
+
+    # A saved result can outlive the draft. Repeat the read-only checks before
+    # the missing events are committed, without pushing or creating another PR.
+    def replay_publish(result)
+      context = StepContext.new(@run, @services, result.fetch("node"), result.fetch("attempt_id"))
+      Steps::Publish.new.call(context, replay: true)
     end
   end
 end

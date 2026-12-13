@@ -1586,7 +1586,7 @@ module PrGraph
           "number" => published["pr"],
           "id" => live.dig("pull_request", "id"),
           "repository_id" => live.dig("repository", "id"),
-          "identity_matches" => pr_identity_errors(expected, live).empty?,
+          "identity_matches" => PrCiContract.identity_errors(expected, live).empty?,
           "is_draft" => live.dig("pull_request", "is_draft"),
           "head_sha" => live.dig("pull_request", "head_sha"),
           "lifecycle" => live.dig("pull_request", "state")
@@ -1620,7 +1620,7 @@ module PrGraph
       published = state.fetch("published")
       error!("DONE requires a published PR") unless published
       expected, live = reconcile_pr_identity!(state)
-      errors = pr_identity_errors(expected, live)
+      errors = PrCiContract.identity_errors(expected, live)
       error!("live PR identity changed: #{errors.join(', ')}") if errors.any?
       pr_state = live.fetch("pull_request")
       error!("DONE requires the PR to remain open") unless pr_state["state"] == "open"
@@ -1642,20 +1642,6 @@ module PrGraph
         pr_number: expected.dig("pull_request", "number")
       )
       [expected, live]
-    end
-
-    def pr_identity_errors(expected, live)
-      comparisons = {
-        "repository id" => [expected.dig("repository", "id"), live.dig("repository", "id")],
-        "repository name" => [expected.dig("repository", "name_with_owner"), live.dig("repository", "name_with_owner")],
-        "pull request id" => [expected.dig("pull_request", "id"), live.dig("pull_request", "id")],
-        "pull request number" => [expected.dig("pull_request", "number"), live.dig("pull_request", "number")],
-        "base ref" => [expected.dig("pull_request", "base_ref"), live.dig("pull_request", "base_ref")],
-        "head ref" => [expected.dig("pull_request", "head_ref"), live.dig("pull_request", "head_ref")]
-      }
-      comparisons.each_with_object([]) do |(label, values), errors|
-        errors << label unless values[0] == values[1]
-      end
     end
 
     def verify_live_ci!(state, candidate)
