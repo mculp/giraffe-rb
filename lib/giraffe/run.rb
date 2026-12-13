@@ -10,6 +10,7 @@ require_relative "local_store"
 require_relative "config"
 require_relative "run_creation"
 require_relative "run_state"
+require_relative "writer_lock"
 
 module Giraffe
   class Run
@@ -90,13 +91,9 @@ module Giraffe
     def checkpoint(key, value) = update(runtime: state.fetch("runtime").merge(key => value))
     def checkpoint_entry(section, key, value) = checkpoint(section, state.fetch("runtime").fetch(section, {}).merge(key => value))
 
-    def lock(expected_revision: nil)
-      File.open(File.join(directory, "harness.lock"), File::RDWR | File::CREAT | File::NOFOLLOW, 0o600) do |lock|
-        raise RunLocked, "this run already has an active harness" unless lock.flock(File::LOCK_EX | File::LOCK_NB)
-        reload!.expect!(expected_revision)
-        yield
-      end
-    end
+    def lock(expected_revision: nil, &block) = WriterLock.new(self).synchronize(expected_revision, &block)
+    def cancel(expected_revision: nil) = WriterLock.new(self).cancel(expected_revision)
+    def cancel_requested? = WriterLock.new(self).requested?
 
     def expect!(revision)
       return if revision.nil? || state["revision"] == revision
@@ -111,37 +108,8 @@ module Giraffe
       end
     end
 
-    def cancel_requested? = File.exist?(cancel_path)
-
     def check_cancelled!
       raise Cancelled, "run cancelled" if state["status"] == "cancelled" || cancel_requested?
     end
-
-    # An active harness sees the request and stops itself; an idle run is marked here.
-    def cancel(expected_revision: nil)
-      request_cancel(expected_revision)
-      lock { update(status: "cancelled", error: "Cancellation requested by the operator") }
-    rescue RunLocked
-      nil
-    end
-
-    private
-
-    # A running writer owns harness.lock. Hold the journal's shared lock across the
-    # revision check and the cancellation request so an append cannot slip between.
-    def request_cancel(revision)
-      LocalStore.read_states(path) do |rows|
-        reload!(rows).expect!(revision)
-        check_cancellable!
-        File.write(cancel_path, "cancel\n", mode: "wx", perm: 0o600) unless cancel_requested?
-      end
-    end
-
-    def check_cancellable!
-      raise Error, "a published run cannot be cancelled" if state["status"] == "draft_pr"
-      raise Error, "a finished workflow cannot be cancelled" if %w[planned verified].include?(state["status"])
-    end
-
-    def cancel_path = File.join(directory, "cancel.request")
   end
 end

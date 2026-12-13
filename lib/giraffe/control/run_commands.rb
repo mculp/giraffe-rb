@@ -15,8 +15,7 @@ module Giraffe
         return [] unless compatible?(run)
         busy = writing?(run)
         actions = busy || @config["store"] == "local" ? [] : ["sync"]
-        return actions if done?(run, snapshot) || run.cancel_requested?
-        actions + ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
+        actions + writer_actions(run, snapshot, busy)
       end
 
       def change(input)
@@ -66,9 +65,13 @@ module Giraffe
         saved["base"] == @config["base"] || PrGraph::EventLog::GIT_SHA.match?(saved["base"].to_s)
       end
 
-      def done?(run, snapshot)
-        snapshot["terminal"] || %w[planned verified draft_pr cancelled].include?(run.state["status"]) ||
-          snapshot.fetch("nodes").any? { |n| n["id"] == "PUBLISH" && n["status"] == "completed" }
+      def writer_actions(run, snapshot, busy)
+        return [] if snapshot["terminal"] || %w[planned verified draft_pr cancelled].include?(run.state["status"]) || run.cancel_requested?
+        # A crash after the event but before the final status needs only Resume.
+        if snapshot.fetch("nodes").any? { |n| n["id"] == "PUBLISH" && n["status"] == "completed" }
+          return snapshot["publication"] && !busy ? ["resume"] : []
+        end
+        ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
       end
 
       def writing?(run)
@@ -85,7 +88,8 @@ module Giraffe
 
       def admit(run, command, input)
         run.reload!.expect!(input["revision"])
-        graph = GraphView.new(run).snapshot(run.coordinator.recorded_view)
+        view = run.coordinator.recorded_view
+        graph = GraphView.new(run).snapshot(view).merge("publication" => view["publication"])
         raise Refusal, "unavailable" unless available(run, graph).include?(command)
       end
     end

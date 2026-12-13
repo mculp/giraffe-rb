@@ -9,7 +9,8 @@ module Giraffe
   # Use a clean Ruby process so no caller's sockets, threads or locks are inherited.
   class Background
     def self.launch(run, revision, initial:)
-      handoff(run, revision)
+      # The pause after a failed handoff invalidates a late writer's claim too.
+      handoff(run, revision || run.state.fetch("revision"))
     rescue StandardError => error
       pause_unclaimed(run, error) if initial
       raise

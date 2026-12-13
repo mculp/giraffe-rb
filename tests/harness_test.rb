@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "timeout"
 require "tmpdir"
 require "fileutils"
 require "rbconfig"
@@ -2258,6 +2259,32 @@ class HarnessTest < Minitest::Test
     execute(run)
     assert_equal "draft_pr", run.state["status"]
     refute File.exist?(ran)
+  end
+
+  def test_orca_can_finalize_a_recorded_publish_after_the_writer_stops
+    require_relative "../lib/giraffe/control"
+    run = start
+    run.define_singleton_method(:checkpoint) do |key, value|
+      raise Crash if key == "last_step" && value == "PUBLISH"
+      super(key, value)
+    end
+    assert_raises(Crash) { execute(run) }
+    control = Giraffe::Control.new(run.config)
+    observe = -> { control.call("action" => "observe", "id" => run.id).fetch("run") }
+    snapshot = observe.call
+    assert_equal 12, snapshot.dig("publication", "number")
+    assert_equal ["resume"], snapshot["actions"]
+    assert_raises(Giraffe::Error) { run.cancel }
+    run.lock { assert_empty observe.call["actions"] }
+    history = run.events
+    request = {"action" => "resume", "revision" => snapshot["revision"], "request_id" => SecureRandom.uuid, "id" => run.id}
+    assert_equal "accepted", control.call(request)["status"]
+    Timeout.timeout(20) do
+      sleep 0.02 until Giraffe::Run.load(run.path).state["status"] == "draft_pr"
+    end
+    assert_equal history, run.events
+    assert_empty observe.call["actions"]
+    assert_equal 1, @github.calls.length
   end
 
   def test_publishing_hands_github_what_the_run_names_and_the_model_wrote

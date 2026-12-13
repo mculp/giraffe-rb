@@ -127,6 +127,35 @@ class ControllerTest < Minitest::Test
     assert_equal run.state, Giraffe::Run.load(run.path).state
   end
 
+  def test_a_delayed_writer_cannot_start_after_its_launch_was_paused
+    controller = Giraffe::Controller.new(background: true, request_id: "late")
+    expected = nil
+    timeout = lambda do |_run, revision|
+      expected = revision
+      raise Giraffe::Error, "background startup timed out"
+    end
+    Giraffe::Background.stub(:handoff, timeout) do
+      assert_raises(Giraffe::Error) { controller.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket))) }
+    end
+    late = Giraffe::Run.load(controller.run.path)
+    assert_equal "paused", late.state["status"]
+    error = assert_raises(Giraffe::Error) { Giraffe::Harness.new(late).run(expected_revision: expected) }
+    assert_match(/stale revision/, error.message)
+    assert_equal ["run_start"], late.events.map { |event| event["e"] }
+  end
+
+  def test_cancel_during_the_sync_after_a_question_is_settled_when_the_writer_exits
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)))
+    run.define_singleton_method(:sync) do
+      Giraffe::Run.load(path).cancel(expected_revision: state["revision"]) if state["status"] == "waiting_for_answers"
+      super()
+    end
+    Giraffe::Harness.new(run).run
+    assert run.cancel_requested?
+    assert_equal "cancelled", Giraffe::Run.load(run.path).state["status"]
+    assert_equal "cancelled", cli("resume", run.path)["status"]
+  end
+
   def test_unclaimed_job_is_paused_and_an_interrupted_request_cannot_create_another
     controller = Giraffe::Controller.new(background: true, request_id: "lost")
     config = Giraffe::Config.load(@config)
