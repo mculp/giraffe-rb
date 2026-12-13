@@ -1,7 +1,7 @@
 GIT
   remote: https://github.com/mculp/sandi
-  revision: c6f3250896a93db1517de9cda6a00ba5efabfd8d
-  ref: c6f3250896a93db1517de9cda6a00ba5efabfd8d
+  revision: fc8d8150496f7e0d1514bc94d8b3c06d839e91d1
+  ref: fc8d8150496f7e0d1514bc94d8b3c06d839e91d1
   specs:
     sandi (0.1.0)
       rubocop (~> 1.87)
