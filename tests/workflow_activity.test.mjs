@@ -80,8 +80,14 @@ test('ties: core first (reverse seq), newer attempt first, finish before start; 
   assert.deepEqual(timeline(r).map(e => e.gate ? e.attempt + e.moment : e.seq),
     [2, 1, 'Attempt 2Started', 'Attempt 1Finished', 'Attempt 1Started'])
   const micro = timeline(run([gate('g', 'check', [{ iteration: 1, started_at: '2026-01-01T10:00:00.000100Z' }])],
-    [ev(1, '2026-01-01T10:00:00.000200Z'), ev(2, '2026-01-01T10:00:00.000050Z')]))
-  assert.deepEqual(micro.map(e => e.gate ? 'g' : e.seq), [1, 'g', 2])
+    [ev(1, '2026-01-01T10:00:00.000050Z'), ev(2, '2026-01-01T10:00:00.000200Z')]))
+  assert.deepEqual(micro.map(e => e.gate ? 'g' : e.seq), [2, 'g', 1])
+})
+
+test('core events keep reverse run.events order even with odd or missing timestamps', () => {
+  const r = run([gate('g', 'check', [{ iteration: 1, finished_at: '2026-01-01T10:00:00Z' }])],
+    [ev(1, '2026-01-01T12:00:00Z'), ev(2, 'bad'), ev(3, '2026-01-01T09:00:00Z'), { seq: 4, e: 'done' }])
+  assert.deepEqual(timeline(r).map(e => e.gate ? 'g' : e.seq), [4, 'g', 3, 2, 1])
 })
 
 test('private fields and free-text results never appear', () => {
@@ -92,16 +98,15 @@ test('private fields and free-text results never appear', () => {
   assert.equal(JSON.stringify(timeline(run([n]))).includes(S), false)
 })
 
-test('names pass through exactly; unkinded and outside nodes are skipped', () => {
+test('names pass through exactly; unkinded nodes skipped; nodes outside steps follow listed ones', () => {
   const name = '<img src=x onerror="a()"> & "q"'
   const r = run([
-    gate('m', 'review', [{ iteration: 1, state: 'running' }], { name }),
+    gate('out', 'check', [{ iteration: 1, state: 'running' }]),
     { id: 'core', attempts: [{ iteration: 1, state: 'running' }] },
-    gate('out', 'check', [{ iteration: 1, state: 'running' }])
+    gate('m', 'review', [{ iteration: 1, state: 'running' }], { name })
   ], [], ['m', 'core'])
   const out = timeline(r)
-  assert.equal(out.length, 1)
-  assert.equal(out[0].node, name)
+  assert.deepEqual(out.map(e => e.node), [name, 'out gate'])
 })
 
 test('empty run is empty and input is not mutated', () => {

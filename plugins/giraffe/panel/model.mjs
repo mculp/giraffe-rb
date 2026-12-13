@@ -65,12 +65,10 @@ export function timeline(run) {
   const steps = run.steps || []
   const dated = []
   const undated = []
-  events.forEach(event => {
-    dated.push({ core: true, event, at: instant(event.ts) || { ms: -Infinity, sub: 0 } })
-  })
-  steps.forEach((id, order) => {
-    const node = (run.nodes || []).find(n => n.id === id)
+  ;(run.nodes || []).forEach((node, position) => {
     if (!node || !Object.hasOwn(gateKinds, node.kind)) return
+    const listed = steps.indexOf(node.id)
+    const order = listed >= 0 ? listed : steps.length + position
     const name = node.name || title(node.id)
     const attempts = node.attempts || []
     attempts.forEach((attempt, index) => {
@@ -94,18 +92,21 @@ export function timeline(run) {
       }
     })
   })
-  dated.sort((a, b) => {
-    const byTime = compareInstants(b.at, a.at)
-    if (byTime) return byTime
-    if (a.core || b.core) return a.core && b.core ? b.event.seq - a.event.seq : a.core ? -1 : 1
-    return b.rank.number - a.rank.number || b.rank.index - a.rank.index ||
-      b.rank.finish - a.rank.finish || a.rank.order - b.rank.order
-  })
+  dated.sort((a, b) => compareInstants(b.at, a.at) ||
+    b.rank.number - a.rank.number || b.rank.index - a.rank.index ||
+    b.rank.finish - a.rank.finish || a.rank.order - b.rank.order)
   undated.sort((a, b) => a.order - b.order || b.number - a.number || b.index - a.index)
-  return [
-    ...dated.map(item => item.core ? item.event : item.entry),
-    ...undated.map(({ number, index, order, ...entry }) => entry)
-  ]
+  // Core events keep their existing order (reverse of run.events). Gate entries
+  // are merged in by time; a core event with no valid time never moves them.
+  const out = []
+  let next = 0
+  for (const event of [...events].reverse()) {
+    const at = instant(event.ts)
+    while (at && next < dated.length && compareInstants(dated[next].at, at) > 0) out.push(dated[next++].entry)
+    out.push(event)
+  }
+  while (next < dated.length) out.push(dated[next++].entry)
+  return [...out, ...undated.map(({ number, index, order, ...entry }) => entry)]
 }
 
 function instantText(attempt, moment) {
