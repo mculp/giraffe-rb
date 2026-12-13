@@ -18,7 +18,7 @@ module Giraffe
       # A shorter workflow ends only when the normal coordinator admits
       # the next stage. A failed VERIFY must still return to BUILD.
       def finished?(projection)
-        return @run.coordinator.snapshot["published"] if @stages.last == "PUBLISH"
+        return published?(projection) if @stages.last == "PUBLISH"
         successor = Contract::STAGES[@stages.size]
         projection["runnable"].include?(successor) && projection["open_attempts"].empty?
       end
@@ -30,6 +30,14 @@ module Giraffe
       end
 
       private
+
+      # The event alone is insufficient after an interruption. Finalization
+      # requires the same closed attempt and candidate that a reader sees.
+      def published?(projection)
+        return false if projection.dig("external", "pr", "state") == "not_published"
+        return true if @run.coordinator.recorded_view["publication"]
+        raise Invalid, "Publish has no matching draft record for this commit"
+      end
 
       def start_next(projection)
         node = @stages.find { |name| projection["runnable"].include?(name) }

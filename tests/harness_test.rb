@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "timeout"
 require "tmpdir"
 require "fileutils"
 require "rbconfig"
@@ -160,11 +161,14 @@ class HarnessTest < Minitest::Test
     assert_equal "completed", attempt["result"]
     assert_equal attempt["attempt_id"], publish["artifacts"].last.fetch("attempt_id")
     assert_equal 12, observed["events"].find { |event| event["e"] == "publish" }.fetch("pr")
-    expected = {"repository" => "example/app", "number" => 12, "head_sha" => candidate}
+    expected = {"repository" => "example/app", "number" => 12, "head_sha" => candidate, "github_com" => true}
     assert_equal expected, observed["publication"]
     latest = cli("observe", run.id, "--runs-dir", run.config["runs_dir"], "--after", graph["cursor"].to_s).fetch("run")
     assert_empty latest["events"]
     assert_equal expected, latest["publication"], "a refresh must retain the draft independently of the event page"
+    require_relative "../lib/giraffe/control"
+    live = Giraffe::Control.new(run.config).call("action" => "observe", "id" => run.id).fetch("run")
+    assert_equal ["sync"], live["actions"], "a confirmed mirrored draft can still sync but cannot be cancelled"
     assert_empty view.events(after: graph["cursor"])["events"]
     assert_raises(Giraffe::Error) { view.events(after: graph["cursor"] + 1) }
   end
@@ -280,15 +284,44 @@ class HarnessTest < Minitest::Test
     refute_includes JSON.generate(row), proof
   end
 
-  def test_workflow_repair_requires_a_new_decision_on_the_new_candidate
-    require_relative "../lib/giraffe/controller"
+  def repair_runner(edit: true)
     data = script
     first = copy(data["audit"].first)
     first["clauses"][0] = {"clause_id" => clauses[0], "verdict" => "unmet", "reason" => "Adjust greeting"}
     data["audit"].unshift(first)
-    data["build"] << {"output" => {"questions" => [], "summary" => "Changed greeting"}, "writes" => {"app.rb" => "puts 'fixed again'\n"}}
+    data["build"] << {"output" => {"questions" => [], "summary" => edit ? "Changed greeting" : "No edit"},
+                      "writes" => edit ? {"app.rb" => "puts 'fixed again'\n"} : {}}
     data["review"] *= 2
-    runner = Giraffe::Runners::Scripted.new(data)
+    Giraffe::Runners::Scripted.new(data)
+  end
+
+  def test_workflow_repair_reopens_the_gate_before_the_next_build
+    require_relative "../lib/giraffe/controller"
+    runner = repair_runner
+    gate = workflow_node("approval", "BUILD", prompt: "Permit this build?")
+    run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
+    controller = Giraffe::Controller.new({})
+    execute(run, runner)
+    first = run.state["questions"].fetch(0)["id"]
+    controller.change(run, "approve", [first])
+    execute(run, runner)
+    assert_equal "waiting_for_answers", run.state["status"]
+    assert_equal 1, runner.calls.count { |call| call[:step] == "build" }
+    second = run.state["questions"].fetch(0)["id"]
+    refute_equal first, second
+    assert_raises(Giraffe::Error) { controller.change(run, "approve", [first]) }
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("BUILD", worktree: File.join(run.directory, "worktree")) }
+    controller.change(run, "approve", [second])
+    execute(run, runner)
+    assert_equal "verified", run.state["status"]
+    assert_equal 2, runner.calls.count { |call| call[:step] == "build" }
+    node = Giraffe::GraphView.new(run).snapshot["nodes"].find { |row| row["id"] == "w-approval" }
+    assert_equal %w[superseded completed], node["attempts"].map { |attempt| attempt["state"] }
+  end
+
+  def test_workflow_repair_requires_a_new_decision_on_the_new_candidate
+    require_relative "../lib/giraffe/controller"
+    runner = repair_runner
     gate = workflow_node("approval", "VERIFY", prompt: "May this candidate go to Verify?")
     run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
     execute(run, runner)
@@ -310,13 +343,50 @@ class HarnessTest < Minitest::Test
     assert_empty @github.calls
   end
 
+  def answer_reopened_gate(reply)
+    gate = workflow_node("question", "BUILD", prompt: "Which greeting?")
+    run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
+    runner = repair_runner(edit: false)
+    ["Hello", reply].each do |answer|
+      execute(run, runner)
+      question = run.state["questions"].fetch(0)
+      assert_equal "w-question", question["node_id"]
+      run.answer(question["id"], answer)
+    end
+    execute(run, runner)
+    run
+  end
+
+  def test_workflow_repeated_reply_is_not_new_evidence_for_an_unchanged_failed_candidate
+    run = answer_reopened_gate("Hello")
+    assert_equal "waiting_for_answers", run.state["status"]
+    question = run.state["questions"].fetch(0)
+    assert_match(/VERIFY stays red/, question.fetch("text"))
+    assert_equal 1, calls_to("audit").size
+    assert_equal 1, calls_to("review").size
+    assert_empty @github.calls
+    run.answer(question["id"], "Verified the requested greeting locally.")
+    execute(run, @runner)
+    assert_equal "verified", run.state["status"]
+  end
+
+  def test_workflow_changed_reply_can_inform_a_repair_without_an_edit
+    run = answer_reopened_gate("The existing greeting matches the updated wording.")
+    assert_equal "verified", run.state["status"]
+    assert_equal 2, calls_to("audit").size
+  end
+
   def test_workflow_independent_review_holds_publish_for_a_blocking_finding
     data = script
     finding = {"id" => "greeting", "severity" => "blocking", "file" => "app.rb", "reason" => "Check the name"}
     data["review"] << {"questions" => [], "summary" => "Possible regression", "findings" => [finding]}
     run = start(workflow: {"nodes" => [workflow_node("review", "PUBLISH", prompt: "Check name handling")]})
     error = assert_raises(Giraffe::Error) { execute(run, data) }
-    assert_includes error.message, "1 blocking"
+    assert_includes error.message, "1 blocking finding in app.rb"
+    refute_includes error.message, finding["reason"]
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_includes observed["error"], "app.rb"
+    refute_includes JSON.generate(observed), finding["reason"]
     assert_equal "paused", run.state["status"]
     assert_equal "failed", run.state.dig("runtime", "workflow_progress", "w-review", "status")
     assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("PUBLISH", worktree: File.join(run.directory, "worktree")) }
@@ -2260,6 +2330,32 @@ class HarnessTest < Minitest::Test
     refute File.exist?(ran)
   end
 
+  def test_orca_can_finalize_a_recorded_publish_after_the_writer_stops
+    require_relative "../lib/giraffe/control"
+    run = start
+    run.define_singleton_method(:checkpoint) do |key, value|
+      raise Crash if key == "last_step" && value == "PUBLISH"
+      super(key, value)
+    end
+    assert_raises(Crash) { execute(run) }
+    control = Giraffe::Control.new(run.config)
+    observe = -> { control.call("action" => "observe", "id" => run.id).fetch("run") }
+    snapshot = observe.call
+    assert_equal 12, snapshot.dig("publication", "number")
+    assert_equal ["resume"], snapshot["actions"]
+    assert_raises(Giraffe::Error) { run.cancel }
+    run.lock { assert_empty observe.call["actions"] }
+    history = run.events
+    request = {"action" => "resume", "revision" => snapshot["revision"], "request_id" => SecureRandom.uuid, "id" => run.id}
+    assert_equal "accepted", control.call(request)["status"]
+    Timeout.timeout(20) do
+      sleep 0.02 until Giraffe::Run.load(run.path).state["status"] == "draft_pr"
+    end
+    assert_equal history, run.events
+    assert_empty observe.call["actions"]
+    assert_equal 1, @github.calls.length
+  end
+
   def test_publishing_hands_github_what_the_run_names_and_the_model_wrote
     run = start(pr_base: "develop")
     execute(run)
@@ -2290,6 +2386,60 @@ class HarnessTest < Minitest::Test
   # A GitHub whose publication comes back changed by the block.
   def github_answering(&change)
     FakeGitHub.new.tap { |github| github.define_singleton_method(:publish) { |**args| super(**args).tap(&change) } }
+  end
+
+  def test_observation_cannot_turn_an_enterprise_pr_into_a_github_com_link
+    @github = github_answering { |manifest| manifest["pull_request"]["url"] = "https://code.example.org/example/app/pull/12" }
+    run = start
+    execute(run)
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_equal "draft_pr", observed["status"]
+    assert_equal 12, observed.dig("publication", "number")
+    assert_equal false, observed.dig("publication", "github_com")
+    refute_includes JSON.generate(observed), "code.example.org"
+  end
+
+  def test_publish_status_requires_the_current_candidates_event_and_closed_attempt
+    require_relative "../lib/giraffe/control"
+    run = start
+    execute(run)
+    original = File.read(run.path)
+    events = run.events
+    events.find { |e| e["e"] == "publish" }["candidate_sha"] = "a" * 40
+    File.write(run.path, events.map { |e| JSON.generate(e) + "\n" }.join)
+    observed = assert_unconfirmed_publication(run)
+    node = observed["nodes"].find { |n| n["id"] == "PUBLISH" }
+    assert_equal "unconfirmed", node["status"]
+    assert_equal "closed", node["attempts"].last["state"], "the recorded attempt remains available for diagnosis"
+    assert_equal "a" * 40, observed["events"].find { |e| e["e"] == "publish" }["candidate_sha"]
+    run.update(status: "paused")
+    assert_raises(Giraffe::Error) { execute(run, {}) }
+    assert_equal "paused", run.state["status"]
+    assert_empty @runner.calls
+    run.update(status: "draft_pr")
+    File.write(run.path, original.lines[0...-1].join)
+    assert_unconfirmed_publication(run)
+    File.write(run.path, original)
+    assert_equal "draft_pr", cli("status", run.path)["status"]
+    assert_equal 1, @github.calls.size
+  end
+
+  def assert_unconfirmed_publication(run)
+    before = File.binread(run.path)
+    data = Giraffe::Control.new(run.config).call("action" => "observe", "id" => run.id)
+    detail = data.fetch("run")
+    assert_nil detail["publication"]
+    assert_equal "unconfirmed", detail["status"]
+    assert_empty detail["actions"]
+    assert_equal "unconfirmed", data["runs"].find { |row| row["run_id"] == run.id }["status"]
+    status = cli("status", run.path)
+    assert_equal "unconfirmed", status["status"]
+    [status.fetch("graph"), detail].each do |graph|
+      assert_equal "unconfirmed", graph["status"]
+      refute_equal "completed", graph["nodes"].find { |n| n["id"] == "PUBLISH" }["status"]
+    end
+    assert_equal before, File.binread(run.path)
+    detail
   end
 
   def test_a_publication_that_is_not_a_draft_of_this_repository_is_not_recorded_or_finished

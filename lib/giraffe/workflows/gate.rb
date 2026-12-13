@@ -82,9 +82,22 @@ module Giraffe
       def review
         @services.model.begin_attempt(@record["attempt_id"], @node)
         result = @context.ask("review", review_inputs, unit: @node["id"])
-        findings = note(result)["findings"].count { |item| item["severity"] == "blocking" }
-        fail_gate("#{findings} blocking findings") if findings.positive?
+        blockers = note(result)["findings"].select { |item| item["severity"] == "blocking" }
+        fail_gate(review_failure(blockers)) unless blockers.empty?
         "No blocking findings"
+      end
+
+      # The operator sees where to start, without publishing review prose,
+      # absolute paths or names that are absent from this candidate's diff.
+      def review_failure(blockers)
+        summary = blockers.one? ? "1 blocking finding" : "#{blockers.size} blocking findings"
+        files = blockers.map { |item| item.fetch("file") } & changed_paths
+        files.empty? ? summary : "#{summary} in #{files.first(3).join(', ')}"
+      end
+
+      def changed_paths
+        names = @context.git.call(@context.worktree, "diff", "--name-only", "-z", "#{@context.base_sha}...HEAD", "--")
+        names.split("\0").select { |name| name.match?(/\A[\p{L}\p{N}._\/ -]{1,100}\z/) && !PrGraph::ContentScan.violation(name, name) }
       end
 
       def review_inputs

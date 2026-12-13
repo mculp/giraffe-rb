@@ -19,15 +19,16 @@ module Giraffe
     def read(id = nil, after: nil, &decorate)
       catalog = Catalog.new(@directory)
       result = {"schema_version" => 1, "runs" => catalog.rows, "skipped" => catalog.skipped}
-      return result unless id
-      @run = catalog.open(id)
-      result.merge("run" => details_for(after, &decorate))
+      result["run"] = details_for(catalog, id, after, &decorate) if id
+      result
     end
 
     private
 
-    def details_for(after)
+    def details_for(catalog, id, after)
+      @run = catalog.open(id)
       data = snapshot(after)
+      catalog.rows.find { |row| row["run_id"] == id }.merge!(data.slice("status", "revision"))
       yield(@run, data) if block_given?
       data
     end

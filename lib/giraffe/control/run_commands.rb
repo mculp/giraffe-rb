@@ -12,11 +12,11 @@ module Giraffe
       end
 
       def available(run, snapshot)
+        return [] if snapshot["status"] == "unconfirmed"
         return [] unless compatible?(run)
         busy = writing?(run)
         actions = busy || @config["store"] == "local" ? [] : ["sync"]
-        return actions if done?(run, snapshot) || run.cancel_requested?
-        actions + ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
+        actions + writer_actions(run, snapshot, busy)
       end
 
       def change(input)
@@ -61,14 +61,26 @@ module Giraffe
 
       def compatible?(run)
         saved = run.state.fetch("config")
-        ignored = %w[base workflow_snapshot workflow]
+        ignored = %w[base workflow_snapshot] + Workflows::Settings::KEYS
         return false if @config["dry_run"] || saved.except(*ignored) != @config.data.except(*ignored)
+        return false unless catalog_preserved?(saved)
         saved["base"] == @config["base"] || PrGraph::EventLog::GIT_SHA.match?(saved["base"].to_s)
       end
 
-      def done?(run, snapshot)
-        snapshot["terminal"] || %w[planned verified draft_pr cancelled].include?(run.state["status"]) ||
-          snapshot.fetch("nodes").any? { |n| n["id"] == "PUBLISH" && n["status"] == "completed" }
+      # A run executes its pinned copy. New choices are harmless, but
+      # removing or replacing an old capability must still revoke control.
+      def catalog_preserved?(saved)
+        saved.fetch("workflow_checks", {}) <= (@config["workflow_checks"] || {}) &&
+          (saved.fetch("workflow_models", []) - Array(@config["workflow_models"])).empty?
+      end
+
+      def writer_actions(run, snapshot, busy)
+        return [] if snapshot["terminal"] || %w[planned verified draft_pr cancelled].include?(run.state["status"]) || run.cancel_requested?
+        # A crash after the event but before the final status needs only Resume.
+        if snapshot.fetch("nodes").any? { |n| n["id"] == "PUBLISH" && n["status"] == "completed" }
+          return snapshot["publication"] && !busy ? ["resume"] : []
+        end
+        ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
       end
 
       def writing?(run)
@@ -85,7 +97,8 @@ module Giraffe
 
       def admit(run, command, input)
         run.reload!.expect!(input["revision"])
-        graph = GraphView.new(run).snapshot(run.coordinator.recorded_view)
+        view = run.coordinator.recorded_view
+        graph = GraphView.new(run).snapshot(view).merge("publication" => view["publication"])
         raise Refusal, "unavailable" unless available(run, graph).include?(command)
       end
     end

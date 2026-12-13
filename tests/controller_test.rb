@@ -127,6 +127,61 @@ class ControllerTest < Minitest::Test
     assert_equal run.state, Giraffe::Run.load(run.path).state
   end
 
+  def test_a_delayed_writer_cannot_start_after_its_launch_was_paused
+    controller = Giraffe::Controller.new(background: true, request_id: "late")
+    expected = nil
+    timeout = lambda do |_run, revision|
+      expected = revision
+      raise Giraffe::Error, "background startup timed out"
+    end
+    Giraffe::Background.stub(:handoff, timeout) do
+      assert_raises(Giraffe::Error) { controller.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket))) }
+    end
+    late = Giraffe::Run.load(controller.run.path)
+    assert_equal "paused", late.state["status"]
+    error = assert_raises(Giraffe::Error) { Giraffe::Harness.new(late).run(expected_revision: expected) }
+    assert_match(/stale revision/, error.message)
+    assert_equal ["run_start"], late.events.map { |event| event["e"] }
+  end
+
+  def test_the_writer_must_deliver_its_acknowledgement_before_starting
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)), deferred: true)
+    IO.pipe do |reader, writer|
+      reader.close
+      Process.stub(:setsid, 1) do
+        assert_raises(Giraffe::Error) { Giraffe::Background.new(writer).execute(run.path, run.state["revision"]) }
+      end
+    end
+    assert_equal ["run_start"], run.events.map { |event| event["e"] }
+  end
+
+  def test_cancel_during_the_sync_after_a_question_is_settled_when_the_writer_exits
+    database = File.join(@dir, "runs.sqlite3")
+    File.write(@config, JSON.generate(@settings.merge(store: "mirrored", backend: "sqlite", database: database)))
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)))
+    run.define_singleton_method(:sync) do
+      Giraffe::Run.load(path).cancel(expected_revision: state["revision"]) if state["status"] == "waiting_for_answers"
+      super()
+    end
+    Giraffe::Harness.new(run).run
+    assert run.cancel_requested?
+    assert_equal "cancelled", Giraffe::Run.load(run.path).state["status"]
+    restored = cli("restore", run.id, "--database", database, "--ticket", "DEMO-17", "--destination", File.join(@dir, "cancelled"))
+    assert_equal "cancelled", cli("status", restored["path"])["status"]
+    assert_match(/cancelled/, rejected("answer", restored["path"], run.state["questions"].first["id"], "Hello"))
+    assert_equal run.state["revision"], run.store.sync_status["revision"]
+    assert_equal "cancelled", cli("resume", run.path)["status"]
+  end
+
+  def test_cancelling_an_idle_mirrored_run_updates_the_checkpoint
+    database = File.join(@dir, "runs.sqlite3")
+    File.write(@config, JSON.generate(@settings.merge(store: "mirrored", backend: "sqlite", database: database)))
+    run = settled(cli(*start_args)["path"])
+    assert_equal "cancelled", cli("cancel", run.path)["status"]
+    restored = cli("restore", run.id, "--database", database, "--ticket", "DEMO-17", "--destination", File.join(@dir, "restored"))
+    assert_equal "cancelled", cli("status", restored["path"])["status"]
+  end
+
   def test_unclaimed_job_is_paused_and_an_interrupted_request_cannot_create_another
     controller = Giraffe::Controller.new(background: true, request_id: "lost")
     config = Giraffe::Config.load(@config)

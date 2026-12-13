@@ -454,7 +454,7 @@ module PrGraph
            "runnable" => [], "blocked" => policy.fetch("nodes").keys.to_h { |node| [node, [error.message]] },
            "validation_error" => error.message}
         end
-        {"state" => state, "projection" => projection}
+        view_with_publication(state, projection)
       end
     end
 
@@ -568,6 +568,10 @@ module PrGraph
       runnable, blocked = runnable_nodes(state)
       projection = {"current_candidate" => current_candidate(state), "terminal" => state.fetch("terminal"),
                     "runnable" => runnable, "blocked" => blocked}
+      view_with_publication(state, projection)
+    end
+
+    def view_with_publication(state, projection)
       {"state" => state, "projection" => projection, "publication" => recorded_publication(state, projection["current_candidate"])}
     end
 
@@ -586,7 +590,12 @@ module PrGraph
       @pr_ci_contract.validate_publish!(manifest, artifact: artifact, pr: event["pr"], candidate_sha: event["candidate_sha"])
       pr = manifest.fetch("pull_request")
       return unless pr["is_draft"]
-      pr.slice("number", "head_sha").merge("repository" => manifest.dig("repository", "name_with_owner"))
+      publication_reference(manifest.dig("repository", "name_with_owner"), pr)
+    end
+
+    def publication_reference(repo, pr)
+      public_url = "https://github.com/#{repo}/pull/#{pr['number']}"
+      pr.slice("number", "head_sha").merge("repository" => repo, "github_com" => pr["url"].casecmp?(public_url))
     end
 
     def load_state

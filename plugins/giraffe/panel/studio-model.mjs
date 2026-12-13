@@ -105,6 +105,12 @@ export function saveSample(library, draft) {
   const forms = library.entries.map(e => e.template.id === saved.id ? saved : e.template)
   if (!draft.version) forms.push(saved)
   const result = { catalog: library.catalog, entries: [] }
-  for (const template of forms) result.entries.push({ template, plan: layout(result, template) })
+  // An older workflow may inherit from a template created later.
+  while (forms.length) {
+    const index = forms.findIndex(form => form.id === 'default' || entry(result, form.parent))
+    if (index < 0) throw new Error('A parent workflow is missing or forms a cycle.')
+    const [template] = forms.splice(index, 1)
+    result.entries.push({ template, plan: layout(result, template) })
+  }
   return result
 }

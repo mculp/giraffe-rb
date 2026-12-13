@@ -86,17 +86,27 @@ function refusal(error, fallback) {
   return failure(fallback)
 }
 
+const reading = action => ['observe', 'review', 'workflows', 'validate_workflow'].includes(action)
+
+export function controllerOptions(action, signal) {
+  if (reading(action)) return { signal, timeout: 12000 }
+  // Each backend upload has its own deadline. Catching up many journal
+  // entries can take longer than the panel waits for the controller.
+  if (['sync', 'answer', 'approve', 'cancel'].includes(action)) return { timeout: 0 }
+  return { timeout: 60000 }
+}
+
 export async function execute(paths, query, args, signal) {
   const { giraffePath: cli, rubyPath: ruby, configPath: config, runsDir: root } = paths
   const read = query.action === 'observe'
-  const checking = read || ['review', 'workflows', 'validate_workflow'].includes(query.action)
+  const checking = reading(query.action)
   const argv = config ? ['control', '--config', config] : ['observe', ...args, '--runs-dir', root]
   if (ruby) argv.unshift(cli)
   const credentials = ['SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN']
   const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...(checking || query.action === 'save_workflow' ? [] : credentials)])
   try {
     const result = await invoke(ruby || cli, argv, env, {
-      signal: checking ? signal : undefined, timeout: checking ? 12000 : 60000, body: config ? query : undefined
+      ...controllerOptions(query.action, signal), body: config ? query : undefined
     })
     if (Buffer.byteLength(JSON.stringify(result)) > 950000) return failure('large')
     return result

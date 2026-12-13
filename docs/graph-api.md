@@ -6,7 +6,7 @@ service can wrap these read methods without teaching a browser how private journ
 `graph` returns `schema_version`, `run_id`, metadata `revision`, execution-event `cursor`,
 `graph_version` (SHA-256 of the definition), `definition`, node states, attempt identities, artifact
 identities and hashes, open questions, candidate SHA, errors, and terminal status. Node states are
-`blocked`, `runnable`, `active`, `waiting_for_answers`, `completed`, `failed`, `paused`, `cancelled`, and `retired`. Completion
+`blocked`, `runnable`, `active`, `waiting_for_answers`, `completed`, `failed`, `paused`, `cancelled`, `unconfirmed` and `retired`. Completion
 of PUBLISH is separate from terminal DONE. Evidence retains its `current`, `invalidated`, or
 `superseded` status; the UI must not paint an old candidate's proof green for a new candidate.
 
@@ -45,7 +45,9 @@ coordinator can accept the evidence for a core stage.
 `giraffe observe --runs-dir DIR` returns schema version 1, a newest-first `runs`
 array and the number of unreadable summaries skipped. Each entry identifies the
 run, ticket ID and title, created time, revision and status. The observer reads
-only the last state record for each summary.
+only the last state record for each summary. Treat a listed `draft_pr` as
+reported metadata until opening the run. A selected run's entry uses its
+validated status and revision.
 
 `giraffe observe UUID --runs-dir DIR [--after N]` includes the selected `run`.
 The ID selects an indexed child directory. An unknown or ambiguous ID is refused.
@@ -66,9 +68,18 @@ events only for the same run ID. A sequence outside the current history is refus
 
 The selected run also includes `publication`. It is null until the current
 candidate has a closed Publish attempt, a publish event and a matching draft
-manifest. The object contains only `repository`, `number` and `head_sha`. It
-remains available on an empty event page. It describes the draft at publication
+manifest. The object contains `repository`, `number`, `head_sha` and `github_com`.
+The flag is true only for the canonical GitHub.com URL of that repository and
+PR number. The recorded URL stays private. The object remains available on
+an empty event page. It describes the draft at publication
 time. An observer never contacts GitHub to refresh a PR's current state.
+
+If a run claims a draft or a closed Publish claims success without that
+evidence, `graph`, `status` and the selected run in `observe` report
+`unconfirmed`. A closed Publish with no matching record also displays
+`unconfirmed`. Attempt results and execution events retain their original
+values for diagnosis. No control actions are offered for this state.
+Corrupt or missing artifact bytes can still cause the read to fail.
 
 ## Local commands
 

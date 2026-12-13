@@ -9,7 +9,8 @@ module Giraffe
   # Use a clean Ruby process so no caller's sockets, threads or locks are inherited.
   class Background
     def self.launch(run, revision, initial:)
-      handoff(run, revision)
+      # The pause after a failed handoff invalidates a late writer's claim too.
+      handoff(run, revision || run.state.fetch("revision"))
     rescue StandardError => error
       pause_unclaimed(run, error) if initial
       raise
@@ -46,6 +47,7 @@ module Giraffe
 
     def initialize(channel)
       @channel = channel
+      @channel.sync = true
     end
 
     def execute(path, expected)
@@ -61,7 +63,7 @@ module Giraffe
     def notify(message)
       @channel.puts(message)
     rescue Errno::EPIPE
-      # Losing the launching client does not cancel an accepted run.
+      raise Error, "background launcher disconnected before handoff" if message == "ready"
     ensure
       @channel.close
     end

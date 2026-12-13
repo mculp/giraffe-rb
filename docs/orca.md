@@ -12,11 +12,21 @@ Only the harness can choose the next step, execute checks or publish a draft PR.
 repository and PR number recorded at Publish for the displayed commit.
 Select that reference to open GitHub and check the current head and draft
 state. Orca may ask for confirmation before opening the browser. If the host
-cannot open the link, the panel shows a selectable address instead.
+cannot open the link, the panel shows a selectable address. For a different
+or unknown GitHub host, the panel shows the recorded name and number without
+constructing a GitHub.com link.
 
-**Unconfirmed** means the panel has no matching publication record for this
-candidate. Check the journal before retrying. **Simulated** appears on a
-sample Publish in Preview. Samples never create a branch or a pull request.
+The run list shows **Draft reported** until you open a run to check its
+publication record. **Unconfirmed** means the record does not establish a
+draft for this commit. Check the journal and GitHub before retrying.
+**Simulated** appears on a sample Publish in Preview. Samples never create
+a branch or a pull request.
+
+If a mirror falls behind, a sync, cancellation or saved decision can keep
+uploading after the panel stops waiting. Refresh to check the recorded state
+before retrying. Confirm the cancellation has synced before restoring elsewhere.
+If the writer stopped after recording Publish, Resume can finish
+the status update without pushing again.
 
 ![The sample review shows the target, commit, budget and runner before launch](orca-launch.png)
 

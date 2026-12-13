@@ -34,6 +34,14 @@ module Giraffe
       {answers: answers, questions: state["questions"] - [question], status: "paused"}
     end
 
+    # A reopened workflow gate gets a fresh attempt ID. Preserve its history,
+    # but the same answer to the same prompt adds no evidence for a repair.
+    def self.repair_input_count(state)
+      state.fetch("answers").uniq do |id, reply|
+        id.start_with?("workflow-") ? [reply["question"], reply["answer"].strip] : id
+      end.size
+    end
+
     def self.latest_revision(rows)
       revisions = rows.group_by { |row| row.fetch("revision") }
       raise Error, "conflicting harness state revisions" unless revisions.each_value.all? { |group| group.uniq.one? }

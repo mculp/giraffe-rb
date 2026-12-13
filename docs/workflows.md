@@ -55,12 +55,18 @@ budget. These options apply to model calls within that step. The total run
 budget, built-in prompts, output schemas, required evidence and tool permissions
 still apply. Only Build writes the candidate. Only Publish can publish.
 
+If Verify requests a repair, every gate before Build runs again for that
+repair. A previous approval stays in the history as superseded. A successful
+Verify leaves the decision that permitted the build intact. If the repair
+leaves the failed commit unchanged, repeating the same answer at a reopened
+gate still leaves Build waiting for new evidence.
+
 | Added node | Where it can go | What it does |
 | --- | --- | --- |
 | Human approval | Before any included stage | Waits for an explicit decision tied to its prerequisites and, after Build, the candidate commit. |
 | Ask a question | Before any included stage | Waits for text. Later model calls receive the answer. |
 | Repository check | Before Reproduce, Plan, Build, Verify or Publish | Runs one trusted command under the project's check policy. A nonzero exit pauses the run. |
-| Independent review | Before Verify or Publish | Performs a read-only review of the candidate. Blocking findings pause the run. |
+| Independent review | Before Verify or Publish | Performs a read-only review of the candidate. Blocking findings pause the run. The inspector shows the count and up to three matching files from the diff. Review prose stays private. |
 
 Use **Wait for** to connect added nodes at the same insertion point. Nodes
 without a connection share the core step's prerequisites. Every branch must
@@ -96,6 +102,10 @@ Concurrent edits return a conflict. Reload and keep the draft as a copy to
 avoid overwriting another editor's work. Each repository can store 32 templates.
 Each effective definition permits 24 additional nodes, up to 48 KiB total.
 The panel also limits the size of the expanded library.
+
+Adding a check or model to the trusted catalog leaves the controls for
+earlier runs available. Removing a previously configured option or changing
+its command disables those controls. An existing run keeps its pinned copy.
 
 ## Configure a local Giraffe run
 

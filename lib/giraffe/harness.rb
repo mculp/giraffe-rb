@@ -32,6 +32,7 @@ module Giraffe
         ready&.call
         execute
       end
+      @run.state
     end
 
     private

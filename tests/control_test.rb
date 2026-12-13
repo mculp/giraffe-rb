@@ -93,6 +93,16 @@ class ControlTest < Minitest::Test
     refute File.exist?(@root)
   end
 
+  def test_review_checks_the_exact_github_ssh_over_443_destination
+    File.write(@path, JSON.generate(@config.merge("runner" => "claude")))
+    git("remote", "set-url", "origin", "ssh://git@ssh.github.com:443/example/app.git")
+    assert_equal "claude", review.dig("project", "runner")
+    %w[ssh.github.com:443/other/app.git ssh.github.com:44/example/app.git ssh.github.com.invalid:443/example/app.git].each do |target|
+      git("remote", "set-url", "origin", "ssh://git@#{target}")
+      rejected(/origin/, action: "review", ticket: @ticket)
+    end
+  end
+
   def test_no_run_without_review_or_with_dry_run_or_sensitive_data
     rejected(/invalid/, **launch.merge(request_id: nil))
     rejected(/changed/, **launch.merge(fingerprint: nil))
@@ -157,6 +167,23 @@ class ControlTest < Minitest::Test
     refute File.exist?(File.join(@root, run["run_id"], "cancel.request"))
   end
 
+  def test_controls_survive_additions_to_the_catalog_but_never_a_replacement_or_removal
+    catalog = {"workflow_checks" => {"Pinned" => ["true"]}, "workflow_models" => ["sonnet"]}
+    File.write(@path, JSON.generate(@config.merge(catalog)))
+    row = settled(control(**launch)["run_id"])
+    changed = {"workflow_checks" => {"Pinned" => ["true"], "New" => ["false"]}, "workflow_models" => %w[haiku sonnet]}
+    actions = lambda do |options|
+      File.write(@path, JSON.generate(@config.merge(options)))
+      control(action: "observe", id: row["run_id"])["run"]["actions"]
+    end
+    assert_includes actions.call(changed), "answer"
+    assert_empty actions.call(changed.merge("workflow_checks" => {"Pinned" => ["false"]}))
+    assert_empty actions.call(changed.merge("workflow_models" => ["haiku"]))
+    assert_empty actions.call(changed.merge("checks" => [["false"]]))
+    assert_includes actions.call(changed), "cancel"
+    assert_equal "accepted", control(**change(row, "cancel"))["status"]
+  end
+
   def test_an_active_writer_only_accepts_a_cancellation_request
     row = settled(control(**launch)["run_id"])
     id = row.fetch("run_id")
@@ -191,7 +218,7 @@ class ControlTest < Minitest::Test
     rejected(/unsafe run file/, action: "observe", id: row["run_id"])
   end
 
-  def test_mirrored_runs_can_sync_and_a_published_run_cannot_be_cancelled
+  def test_mirrored_runs_can_sync_but_an_unsubstantiated_draft_cannot_be_propagated
     File.write(@path, JSON.generate(@config.merge("store" => "mirrored", "backend" => "sqlite")))
     id = control(**launch)["run_id"]
     row = settled(id)
@@ -200,7 +227,9 @@ class ControlTest < Minitest::Test
     run = Giraffe::Run.load(File.join(@root, id, "run.jsonl"))
     run.update(status: "draft_pr", questions: [])
     draft = control(action: "observe", id: id)["run"]
-    assert_equal ["sync"], draft["actions"]
+    assert_equal "unconfirmed", draft["status"]
+    assert_empty draft["actions"]
+    rejected(/unavailable/, **change(draft, "sync"))
     rejected(/unavailable/, **change(draft, "cancel"))
   end
 end
