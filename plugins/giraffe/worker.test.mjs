@@ -4,8 +4,18 @@ import * as worker from './worker.mjs'
 import { evidenceState, groups, mergeRun } from './panel/model.mjs'
 import { layout } from './panel/studio-model.mjs'
 import { samples } from './panel/sample.mjs'
+import { controllerOptions } from './bridge.mjs'
 
 const id = 'f79b4e0f-f181-4d78-8a05-a57c819f91a4'
+
+test('a panel timeout cannot kill a mirror catch-up after a local write', () => {
+  const signal = new AbortController().signal
+  for (const action of ['sync', 'approve', 'answer']) {
+    assert.deepEqual(controllerOptions(action, signal), { timeout: 0 })
+  }
+  assert.deepEqual(controllerOptions('start', signal), { timeout: 60000 })
+  assert.deepEqual(controllerOptions('observe', signal), { timeout: 12000, signal })
+})
 
 test('the frame can request only an index, an ID, and a safe cursor', () => {
   assert.deepEqual(worker.argumentsFor({}), [])

@@ -18,6 +18,11 @@ cannot open the link, the panel shows a selectable address instead.
 candidate. Check the journal before retrying. **Simulated** appears on a
 sample Publish in Preview. Samples never create a branch or a pull request.
 
+If a mirror falls behind, Sync or a saved decision can keep uploading after
+the panel stops waiting. Refresh the run to check the recorded state before
+retrying. If the writer stopped after recording Publish, Resume can finish
+the status update without pushing again.
+
 ![The sample review shows the target, commit, budget and runner before launch](orca-launch.png)
 
 ## Try it offline
