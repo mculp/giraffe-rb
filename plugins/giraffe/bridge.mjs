@@ -3,6 +3,8 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
 const messages = {
+  workflow: 'Check the workflow definition and try again.',
+  workflow_conflict: 'The workflow library changed. Reload the latest version before saving.',
   configuration: 'Set absolute paths to Giraffe and a valid configuration in Settings → Plugins → Giraffe.',
   executable: 'Check the executable paths, permissions and Ruby version in Giraffe settings.',
   linear: 'Could not read that issue. Check the identifier and your Linear connection in Orca.',
@@ -33,6 +35,11 @@ export const failure = code => ({ code, error: messages[code] })
 function environment(ruby, keys) {
   const allow = ['HOME', 'USER', 'TMPDIR', 'LANG', 'LC_ALL', ...keys]
   const env = Object.fromEntries(allow.filter(k => process.env[k]).map(k => [k, process.env[k]]))
+  // GUI launches can inherit no locale, leaving Ruby's journal reader in US-ASCII.
+  // The detached writer must inherit the same UTF-8 locale as the controller.
+  if (!/utf-?8$/i.test(env.LC_ALL || env.LANG || '')) {
+    env.LC_ALL = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8'
+  }
   const paths = [ruby && dirname(ruby), ...(process.env.PATH || '/usr/bin:/bin').split(delimiter),
     '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin'), '/Applications/Orca.app/Contents/Resources/bin']
   env.PATH = [...new Set(paths.filter(p => p && isAbsolute(p)))].join(delimiter)
@@ -68,6 +75,8 @@ function refusal(error, fallback) {
   if (error.killed) return failure(fallback === 'unknown' ? 'unknown' : 'timeout')
   let details
   try { details = JSON.parse(error.stderr) } catch { return failure(fallback) }
+  if (details?.code === 'workflow' && typeof details.error === 'string' && details.error.length <= 150 &&
+      !/[\\/\r\n]/.test(details.error)) return { code: 'workflow', error: details.error }
   if (Object.hasOwn(messages, details?.code)) return failure(details.code)
   const message = details?.error || ''
   if (/^stale revision/.test(message)) return failure('stale')
@@ -80,11 +89,11 @@ function refusal(error, fallback) {
 export async function execute(paths, query, args, signal) {
   const { giraffePath: cli, rubyPath: ruby, configPath: config, runsDir: root } = paths
   const read = query.action === 'observe'
-  const checking = read || query.action === 'review'
+  const checking = read || ['review', 'workflows', 'validate_workflow'].includes(query.action)
   const argv = config ? ['control', '--config', config] : ['observe', ...args, '--runs-dir', root]
   if (ruby) argv.unshift(cli)
   const credentials = ['SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN']
-  const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...(checking ? [] : credentials)])
+  const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...(checking || query.action === 'save_workflow' ? [] : credentials)])
   try {
     const result = await invoke(ruby || cli, argv, env, {
       signal: checking ? signal : undefined, timeout: checking ? 12000 : 60000, body: config ? query : undefined

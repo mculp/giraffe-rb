@@ -1,8 +1,9 @@
 # Giraffe in Orca
 
-Open **Giraffe → New run**, paste a Linear identifier or issue link, and choose
-**Review run**. Check the issue, target repository, commit, draft PR base and
-budget. **Start run** launches a separate Giraffe process and opens its workflow.
+Open **Giraffe → New run**, paste a Linear identifier or issue link, select a
+workflow and choose **Review run**. Expand the workflow to check its steps.
+Check the target, commit, budget and where the run stops.
+**Start run** launches a separate Giraffe process and opens its workflow.
 Only the harness can choose the next step, execute checks or publish a draft PR.
 
 ![The sample review shows the target, commit, budget and runner before launch](orca-launch.png)
@@ -17,7 +18,10 @@ mkdir -p .giraffe
 node scripts/orca_preview.mjs > .giraffe/Giraffe-preview.html
 ```
 
-In **Preview**, try **New run → Review run → Open sample run** with `DEMO-42`.
+In **Preview**, try **New run → Workflow Studio**. Open the workflow list, pick
+**Storefront release** and inspect the human approval before Publish.
+Choose **Use for new run → Review run → Open sample run** with `DEMO-42`.
+Changes made to preview workflows last only until the panel reloads.
 You can also inspect `DEMO-41` and `DEMO-39` from the list icon. Samples never
 call Linear, start a process or spend budget. Use **View local runs** from the
 list to leave Preview in Orca.
@@ -75,20 +79,38 @@ target and GitHub CLI authentication for publication. Configure project checks
 and a spec command that work in a fresh worktree. See [the runner and sandbox
 requirements](running.md#configuration).
 
+## Customize the workflow
+
+Use **Workflow Studio** to build and save a template. Select the settings
+icon to name a copy, choose its parent and set **Stop after**. For local
+development choose **Local verification**. Choose **Plan only** for a plan
+without implementation. **Draft PR** enables publication after verification.
+The plus beside a step inserts a node immediately before it. Select an existing
+step to inspect its dependencies or change its model, instructions and budget
+where supported.
+
+![Workflow Studio with a Sandi check and human approval before Publish](orca-studio.png)
+
+**Save workflow** validates the graph in Giraffe. **Use for new run** returns
+to the issue you were entering. **Use by default for this repository** remembers
+your choice in this panel, using local browser storage when available. Clear
+the checkbox to return to the repository default. See [Workflow Studio](workflows.md)
+for inheritance, portable templates, trusted checks and the local Giraffe preset.
+
 ## Start a run
 
 1. With an empty configured directory the panel opens **New run** automatically.
    Otherwise choose **New run** in the header. Enter `ENG-123` or paste a
    `https://linear.app/…/issue/ENG-123/…` link. **The configured repository
    stays selected regardless of the issue prefix.**
-2. **Review run** reads the ticket, resolves the local Git ref and checks the
+2. Select the workflow. **Review run** reads the ticket, resolves the local Git ref and checks the
    checkout. For Claude, the GitHub push destination must match `github_repo`.
    Review creates no run. Fetch the target repository first if your local
    `origin/main` is out of date. Hover over the short commit to see the full SHA.
-3. **Start run** reads the issue and target again. A changed ticket, configuration
-   or commit requires a fresh review. A dry-run configuration prevents launch.
-   A confirmed run uses the reviewed commit and can spend model budget, push a
-   branch and open a draft PR. Giraffe reads the ticket without editing it.
+3. **Start run** reads the issue and target again. Changes to the ticket, workflow,
+   configuration or commit require a fresh review. A dry-run configuration prevents
+   launch. Any real model call can spend budget. Only the **Draft PR** workflow
+   ending permits publication. Giraffe reads the ticket without editing it.
 4. The panel opens the accepted run by ID. It keeps running if you close the
    sidebar. The execution host must stay on. If confirmation is lost, choose
    **Retry request** to reuse the same request ID or **Check local runs** to
@@ -102,6 +124,10 @@ requirements](running.md#configuration).
 - **Answer** saves one response. Leave out credentials. Answer every open
   question, then select **Resume** and confirm to continue. Saving an answer
   alone cannot spend model budget. The form holds your draft while open.
+- **Review approval** shows the request, pinned workflow version and candidate
+  commit when applicable. **Approve step** records your decision. **Resume**
+  is a separate action. To decline, leave the run waiting or cancel it.
+  Editing a template only affects future runs.
 - **Cancel run** asks for confirmation and stops an active writer at its next
   safe point. Cancellation keeps the journal and worktree. A cancelled run
   cannot resume. Publication cannot be undone from the panel.
@@ -110,8 +136,9 @@ requirements](running.md#configuration).
 - Giraffe computes the available actions and checks the run revision on every
   change. If a form is stale, copy any text you need, refresh and review the
   latest state. Runs with incompatible settings remain available for inspection.
-- **Workflow** shows dependencies, attempts and blockers. **Outside the harness**
-  lists later gates. A draft PR still has follow-up gates. **Evidence** shows
+- **Workflow** shows dependencies, attempts and blockers. The unmodified
+  default graph also lists later gates under **Outside the harness**.
+  A draft PR still has follow-up gates. **Evidence** shows
   hashes, origins and which candidate each record covers. The panel omits
   artifact bodies, saved answers, prompt inputs and screenshots.
 - **Activity** keeps the latest 100 execution events. The budget includes
@@ -135,6 +162,7 @@ copy of each run ID under the root. For oversized runs use `giraffe graph` or
 tests/controller_test.sh
 tests/observer_test.sh
 tests/control_test.sh
+tests/workflows_test.sh
 tests/orca_test.sh
 tests/orca_panel_test.sh
 bundle exec sandi

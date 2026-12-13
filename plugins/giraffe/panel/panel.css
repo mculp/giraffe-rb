@@ -179,3 +179,127 @@ textarea.entry { display: block; min-height: 115px; resize: vertical }
   .controls { padding-top: 15px }
   .target { padding: 12px }
 }
+
+/* Workflow picker, review and pinned run details */
+.wf-chooser, .wf-overview { margin-top: 18px }
+.wf-chooser .between { margin-bottom: 6px }
+.wf-chooser .caption { margin: 0 }
+.wf-prefer { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 11.5px; color: var(--dim); cursor: pointer }
+.wf-prefer input { margin: 0; accent-color: var(--gold) }
+.wf-overview .wf-help { margin-top: 8px; font-size: 11px }
+select.entry { min-width: 0; text-overflow: ellipsis; cursor: pointer }
+.studio-link { display: flex; align-items: center; gap: 5px; color: var(--gold); font-size: 12px; font-weight: 550; padding: 2px 0 }
+.studio-link:hover { text-decoration: underline }
+.wf-overview { border-block: 1px solid var(--line); padding: 10px 0; font-size: 12px }
+.wf-overview summary { display: flex; gap: 7px; align-items: center; cursor: pointer }
+.wf-overview summary .muted { margin-left: auto; flex-shrink: 0; font-size: 11px }
+.wf-overview summary svg:first-child { color: var(--gold) }
+.wf-overview[open] summary svg:last-child { transform: rotate(180deg) }
+.wf-overview ol { padding-left: 24px; margin: 10px 0 }
+.wf-overview li { padding: 2px }
+.wf-overview li::marker { color: var(--dim); font-size: 11px }
+.wf-overview .added { color: var(--gold); font-weight: 550 }
+.wf-overview li div { font-size: 11px; font-weight: 400; white-space: pre-wrap }
+.wf-version { margin-top: 5px }
+.notice.success { border-color: color-mix(in srgb, var(--green) 22%, var(--bg)); background: color-mix(in srgb, var(--green) 5%, var(--bg)) }
+.verified, .planned { color: var(--green) }
+
+/* Studio stays usable at the narrowest sidebar widths. */
+.studio { min-height: calc(100vh - 45px); display: flex; flex-direction: column }
+.wf-top, .wf-heading, .wf-selected, .wf-tools, .wf-choice, .wf-node, .wf-select, .wf-status, .wf-description, .wf-buttons, .wf-spec {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.wf-top { margin: 9px var(--pad) 5px; justify-content: space-between }
+.wf-top .back { margin: 0; flex-shrink: 0 }
+.wf-top .muted { font-size: 11px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.wf-heading { padding: 2px var(--pad) 12px; flex-wrap: wrap }
+.wf-heading > strong { font-size: 16px; letter-spacing: -.45px }
+.wf-tools { gap: 1px; margin-left: auto }
+.tool { width: 27px; height: 27px; border-radius: 6px; display: grid; place-content: center; color: var(--dim); flex-shrink: 0 }
+.tool .icon { width: 16px; height: 16px }
+.tool:not(:disabled):hover { color: var(--ink); background: var(--hover) }
+.tool:disabled { opacity: .32 }
+.wf-add { color: var(--gold); padding: 4px 7px; gap: 3px; margin-left: 5px; background: color-mix(in srgb, var(--gold) 8%, var(--bg)); border-color: color-mix(in srgb, var(--gold) 20%, var(--bg)) }
+.wf-add:hover { color: var(--gold); border-color: currentColor }
+.wf-selected { margin: 0 var(--pad); border: 1px solid var(--line); padding: 6px; gap: 2px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 3%, var(--bg)) }
+.wf-select { flex: 1; min-width: 0; padding: 3px 4px 3px 2px; border-radius: 5px }
+.wf-select > .icon, .wf-node > .icon, .wf-choice > .icon { color: var(--dim); width: 13px; height: 13px }
+.wf-select:hover, .wf-node:hover, .wf-choice:not(:disabled):hover { background: var(--hover) }
+.wf-choice-text { flex: 1; min-width: 0; display: grid; gap: 2px }
+.wf-choice-text > .muted { font-size: 11px; line-height: 1.35 }
+.wf-symbol { flex: none; display: grid; place-items: center; width: 26px; height: 26px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--dim) }
+.wf-symbol.main, .wf-symbol.approval { color: var(--gold) }
+.wf-symbol.review { color: light-dark(#7543ba, #c5a5ff) }
+.wf-symbol.check { color: var(--green) }
+.wf-symbol.question { margin: 0; padding: 0; color: var(--blue) }
+.wf-symbol:not(.core) { background: color-mix(in srgb, currentColor 9%, var(--bg)); border-color: color-mix(in srgb, currentColor 29%, var(--bg)) }
+.wf-graph { margin: 12px calc(var(--pad) - 10px) 8px; padding-block: 4px; display: grid; gap: 10px }
+.wf-graph .traversed { stroke: color-mix(in srgb, var(--ink) 28%, var(--bg)) }
+.wf-wrap { position: relative }
+.wf-node { width: 100%; border-radius: 7px; padding: 5px 39px 5px 13px; min-height: 38px; text-align: left; gap: 10px }
+.wf-node strong { flex: 1; font-weight: 500 }
+.wf-node .wf-symbol { box-shadow: 0 0 0 2px var(--bg) }
+.wf-wrap.extension .wf-node { padding-right: 12px }
+.wf-tag { font-size: 10px; color: var(--dim); text-align: right; max-width: 40%; line-height: 1.35 }
+.wf-wrap:last-child .wf-symbol { color: var(--green); border-color: color-mix(in srgb, var(--green) 35%, var(--bg)) }
+.wf-wrap:last-child .wf-tag { color: var(--green) }
+.wf-insert { position: absolute; right: 9px; top: calc(50% - 12px); height: 24px; width: 24px; border: 1px dashed var(--line); border-radius: 50% }
+.wf-insert .icon { width: 13px; height: 13px }
+.wf-insert:not(:disabled):hover { border-color: var(--gold); color: var(--gold) }
+.wf-bottom { margin-top: auto; position: sticky; bottom: 0; padding: 11px var(--pad) 14px; border-top: 1px solid var(--line); background: var(--bg); z-index: 2 }
+.wf-status { font-size: 11.5px; gap: 5px; color: var(--dim) }
+.wf-status .muted { margin-left: auto }
+.wf-status svg { color: var(--gold); width: 14px; height: 14px }
+.wf-bottom .primary { margin-top: 10px }
+.wf-bottom .back { margin: 7px auto 0; text-align: center }
+.studio .notice { margin: 0 0 12px }
+.studio > .notice, .studio > .compact { margin: 10px var(--pad) }
+.wf-fields, .wf-palette { display: grid; gap: 14px }
+.studio > .wf-fields, .wf-editor { padding: 0 var(--pad) 18px }
+.studio h1 { font-size: 18px; margin: 4px 0 0 }
+.wf-editor h1 { margin-bottom: 16px }
+.wf-palette { gap: 9px }
+.wf-choice { width: 100%; gap: 10px; border: 1px solid var(--line); padding: 12px 10px; border-radius: 9px }
+.wf-choice.picked { border-color: var(--gold) }
+.wf-choice .wf-symbol, .wf-description .wf-symbol { height: 32px; width: 32px }
+.wf-choice .wf-symbol .icon { width: 18px; height: 18px }
+.wf-choice .wf-choice-text { gap: 4px }
+.wf-choice .wf-choice-text .muted, .wf-help, .wf-note, .wf-description, .wf-spec { font-size: 12px; line-height: 1.5 }
+.wf-help, .wf-description { color: var(--dim) }
+.wf-field .wf-help, .wf-links .wf-help { margin-top: 6px; font-size: 11px }
+.wf-note { padding: 9px 12px; border-left: 2px solid var(--gold); background: color-mix(in srgb, var(--gold) 6%, var(--bg)) }
+.wf-spec { justify-content: space-between; text-align: right }
+.wf-spec + .wf-spec { margin-top: -9px }
+.wf-model { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px }
+.wf-field { min-width: 0 }
+.wf-links { margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; min-width: 0 }
+.wf-links legend { padding: 0 5px; margin: 0 }
+.wf-links label { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; padding: 3px 0 }
+.wf-links input { margin: 0; accent-color: var(--gold) }
+.wf-buttons { margin: 20px 0 10px; justify-content: end }
+.wf-buttons .tool { margin-right: auto }
+.wf-buttons [data-action=remove]:hover { color: var(--red) }
+.wf-buttons .primary { width: auto; margin: 0; font-size: 12px; min-height: 34px }
+.wf-buttons .compact { background: none; min-height: 34px }
+.wf-editor .notice { margin: 12px 0 }
+.wf-before { margin: 18px 0 0 }
+@media (max-width: 325px) {
+  .wf-heading { gap: 4px }
+  .wf-heading > strong { font-size: 14px }
+  .wf-tools .tool { width: 24px }
+  .wf-add { padding: 4px 5px; margin-left: 2px; font-size: 11px }
+  .wf-selected .wf-symbol { display: none }
+  .wf-overview summary { flex-wrap: wrap }
+  header { gap: 2px }
+  #source { font-size: 10px; margin-left: 3px }
+  #new { font-size: 11px; padding: 0 5px }
+}
+@media (max-width: 285px) {
+  header #source:not(.sample) { font-size: 0 }
+  header #source.sample { font-size: 9px; padding: 1px 3px }
+  header strong { font-size: 13px }
+  header button { width: 23px }
+  .wf-node { gap: 6px }
+  .wf-heading > strong { font-size: 13px }
+  .wf-add .icon { display: none }
+}

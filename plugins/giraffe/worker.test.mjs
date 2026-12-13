@@ -2,6 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomUUID } from 'node:crypto'
 import * as worker from './worker.mjs'
 import { evidenceState, groups, mergeRun } from './panel/model.mjs'
+import { layout } from './panel/studio-model.mjs'
 import { samples } from './panel/sample.mjs'
 
 const id = 'f79b4e0f-f181-4d78-8a05-a57c819f91a4'
@@ -100,7 +101,7 @@ test('the frame cannot supply a command, file, ticket body or invalid revision',
 if (process.env.GIRAFFE_TEST_CONFIG) {
   test('review, start, answer, resume and cancel through the worker and detached controller', async () => {
     const settings = { configPath: process.env.GIRAFFE_TEST_CONFIG, giraffePath: process.env.GIRAFFE_TEST_BIN, rubyPath: process.env.GIRAFFE_TEST_RUBY }
-    let title = 'Run a scripted workflow'
+    let title = 'Inspect Orca’s workflow — 日本語'
     const refs = []
     const lookup = async ref => {
       refs.push(ref)
@@ -137,7 +138,8 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     assert.deepEqual(await send('start', launch), accepted)
     assert.equal((await send('observe', {})).runs.length, before.runs.length + 1)
     const first = await parked(accepted.run_id)
-    const answer = { ...change(first), question_id: first.questions[0].id, answer: 'Hello there' }
+    assert.equal(first.ticket.title, title)
+    const answer = { ...change(first), question_id: first.questions[0].id, answer: 'こんにちは 👋' }
     const replied = await send('answer', answer)
     assert.equal(replied.status, 'accepted')
     assert.deepEqual(await send('answer', answer), replied)
@@ -153,6 +155,94 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     assert.equal(stopped.status, 'cancelled')
     assert.deepEqual(stopped.actions, [])
     assert.deepEqual(instance.refusals, [])
+    await instance.deactivate()
+  })
+}
+
+test('workflow authoring never accepts executable content or client paths', async () => {
+  const host = mockHost()
+  const instance = await mountWorker(worker, { host })
+  const send = (action, data) => instance.request('runs.' + action, data)
+  const template = { id: 'preset', settings: {}, nodes: [] }
+  await assert.rejects(send('workflows', { path: '/other' }))
+  await assert.rejects(send('validate_workflow', { template: { ...template, nodes: [{ command: ['echo'] }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...template, settings: { TRIAGE: { tools: ['Bash'] } } } }))
+  await assert.rejects(send('save_workflow', { template }))
+  await assert.rejects(send('review', { workflow_id: '../other', issue: 'GIR-1' }))
+  await assert.rejects(send('approve', { id, request_id: randomUUID(), revision: 1, question_id: 'text' }))
+  assert.equal((await send('workflows', {})).code, 'configuration')
+  await instance.deactivate()
+})
+
+if (process.env.GIRAFFE_TEST_CONFIG) {
+  test('Studio and the harness agree on an inherited fork, join and earlier stopping point', async () => {
+    const settings = { configPath: process.env.GIRAFFE_TEST_CONFIG, giraffePath: process.env.GIRAFFE_TEST_BIN, rubyPath: process.env.GIRAFFE_TEST_RUBY }
+    const instance = await mountWorker(worker, { host: mockHost({ settings }) })
+    const send = (action, data) => instance.request('runs.' + action, data)
+    const { revision } = await send('workflows', {})
+    const lint = { id: 'w-lint', name: 'Lint', before: 'VERIFY', kind: 'check', check: 'Check 1', after: [] }
+    const parent = { id: 'team', name: 'Team', scope: 'project', version: 0, parent: 'default', finish: 'PUBLISH',
+      nodes: [lint], settings: { PLAN: { prompt: 'Check accessibility.' } } }
+    const library = await send('save_workflow', { template: parent, revision })
+    const review = { id: 'w-review', name: 'Review', before: 'VERIFY', kind: 'review', prompt: 'Check layout.', after: [] }
+    const approval = { id: 'w-ok', name: 'Approve', before: 'VERIFY', kind: 'approval', prompt: 'Ready?', after: [lint.id, review.id] }
+    const template = { id: 'mine', name: 'My changes', scope: 'personal', version: 0, parent: parent.id, finish: 'VERIFY',
+      nodes: [approval, review], settings: { PLAN: { prompt: 'Include phones.' } } }
+    const preview = layout(library, template)
+    const pinned = await send('validate_workflow', { template })
+    assert.deepEqual(pinned.steps.slice(-4), [lint.id, review.id, approval.id, 'VERIFY'])
+    assert.deepEqual(pinned.dependencies.VERIFY, [approval.id])
+    for (const key of ['steps', 'dependencies', 'settings', 'nodes', 'finish']) assert.deepEqual(preview[key], pinned[key])
+    await instance.deactivate()
+  })
+
+  test('save, select, pin, inspect and approve a workflow with the real detached writer', async () => {
+    const settings = { configPath: process.env.GIRAFFE_TEST_CONFIG, giraffePath: process.env.GIRAFFE_TEST_BIN, rubyPath: process.env.GIRAFFE_TEST_RUBY }
+    const lookup = async () => ({ id: 'DEMO-11', title: 'Test workflow', description: 'Private' })
+    const instance = await mountWorker({ default: orca => worker.register(orca, lookup) }, { host: mockHost({ settings }) })
+    const send = (action, data) => instance.request('runs.' + action, data)
+    const index = await send('workflows', {})
+    assert.equal(index.entries[0].template.id, 'default')
+    const node = { id: 'w-stop', kind: 'approval', name: 'Prêt', prompt: 'Vérifier la portée', after: [], before: 'TRIAGE' }
+    const template = { id: 'preset', name: 'Guided', parent: 'default', scope: 'personal', version: 0, finish: 'PLAN', nodes: [node], settings: {} }
+    assert.equal((await send('validate_workflow', { template })).steps[0], 'w-stop')
+    assert.equal((await send('validate_workflow', { template: { ...template, nodes: [{ ...node, after: ['w-stop'] }] } })).code, 'workflow')
+    const saved = await send('save_workflow', { template, revision: index.revision })
+    assert.equal(saved.entries.at(-1).template.version, 1)
+    assert.equal((await send('save_workflow', { template, revision: index.revision })).code, 'workflow_conflict')
+    const selection = { issue: 'DEMO-11', workflow_id: 'preset' }
+    const confirm = review => send('start', { ...selection, request_id: review.request_id, fingerprint: review.fingerprint })
+    const first = await send('review', selection)
+    assert.equal(first.workflow.name, 'Guided')
+    const updated = { ...template, name: 'Révision de l’équipe', version: 1 }
+    const second = await send('save_workflow', { template: updated, revision: saved.revision })
+    assert.equal((await confirm(first)).code, 'changed')
+    const plan = await send('review', selection)
+    const { run_id } = await confirm(plan)
+    await send('save_workflow', { template: { ...updated, version: 2, nodes: [] }, revision: second.revision })
+    const read = async () => (await send('observe', { id: run_id })).run
+    let run = await read()
+    for (let i = 0; i < 20 && !run.actions.includes('approve'); i++) run = await read()
+    assert.equal(run.workflow.digest, plan.workflow.digest)
+    assert.equal(run.workflow.name, updated.name)
+    assert.equal(run.questions[0].text, node.prompt)
+    assert.equal(run.workflow.version, 2)
+    assert.equal(run.nodes[0].status, 'waiting_for_answers')
+    assert.equal(run.nodes[1].status, 'blocked')
+    assert.ok(!run.steps.includes('PUBLISH'))
+    const change = () => ({ id: run_id, revision: run.revision, request_id: randomUUID() })
+    const question_id = run.questions[0].id
+    assert.equal((await send('resume', change())).code, 'unavailable')
+    assert.equal((await send('answer', { ...change(), question_id, answer: 'yes' })).code, 'unavailable')
+    const request = { ...change(), question_id }
+    const accepted = await send('approve', request)
+    assert.equal(accepted.status, 'accepted')
+    assert.deepEqual(await send('approve', request), accepted)
+    run = await read()
+    assert.equal(run.nodes[0].status, 'completed')
+    assert.equal(run.status, 'paused')
+    assert.ok(run.actions.includes('resume'))
+    assert.equal((await send('cancel', change())).status, 'accepted')
     await instance.deactivate()
   })
 }

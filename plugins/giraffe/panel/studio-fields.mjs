@@ -1,0 +1,160 @@
+import { button, el, icon, money } from './view.mjs'
+import { title } from './model.mjs'
+import { builtins, endings, entry, kinds, scopes, stages } from './studio-model.mjs'
+
+export function tool(action, label, glyph, value = '') {
+  const b = button('tool', action, value, icon(glyph))
+  b.title = label
+  b.setAttribute('aria-label', label)
+  return b
+}
+
+function field(caption, input, hint) {
+  const label = el('label', 'caption', caption)
+  label.htmlFor = 'wf-' + input.name
+  input.id = label.htmlFor
+  return el('div', 'wf-field', label, input, hint && el('p', 'wf-help', hint))
+}
+
+export function select(name, value, options) {
+  const input = el('select', 'entry')
+  input.name = name
+  for (const item of options) {
+    const [id, text] = Array.isArray(item) ? item : [item, title(item)]
+    const option = el('option', '', text)
+    option.value = id
+    input.append(option)
+  }
+  input.value = value
+  return input
+}
+
+function textField(name, value, prompt = false) {
+  const input = el(prompt ? 'textarea' : 'input', 'entry')
+  input.name = name
+  input.autocomplete = 'off'
+  input.maxLength = prompt ? 2000 : 64
+  input.value = value || ''
+  input.required = true
+  return input
+}
+
+function modelFields(catalog, options, inherited = {}) {
+  const budget = textField('budget', options.budget)
+  budget.type = 'number'
+  budget.step = 'any'
+  budget.min = '0.01'
+  budget.required = false
+  budget.max = String(inherited.budget || catalog.call_budget_usd)
+  budget.placeholder = money(Number(budget.max))
+  const models = inherited.model ? [] : catalog.models.map(model => [model, title(model)])
+  const label = inherited.model ? title(inherited.model) + ' · Required' : 'Default'
+  return el('div', 'wf-model',
+    field('Model', select('model', options.model || '', [['', label], ...models])),
+    field('Per call · USD', budget))
+}
+
+export function metadata(studio) {
+  const { draft, library } = studio
+  const base = draft.id === 'default'
+  const form = studio.editing
+  const parent = entry(library, form.parent)
+  const finish = stages(library.catalog, parent.plan.finish)
+  const possible = library.entries.filter(({ template: t }) => t.id !== form.id &&
+    (t.id === 'default' || scopes.indexOf(t.scope) < scopes.indexOf(form.scope)))
+  const block = el('div', 'wf-fields',
+    field('Workflow name', textField('name', form.name)),
+    field('Scope', select('scope', form.scope, scopes), 'Saved locally for this repository.'),
+    field('Builds on', select('parent', form.parent, possible.map(({ template: t }) => [t.id, t.name])),
+      'Parent requirements carry over to this workflow.'),
+    field('Stop after', select('finish', form.finish, library.catalog.goals.filter(id => finish.includes(id)).map(id => [id, endings[id]])),
+      form.finish === 'PUBLISH' ? 'Can push a branch and open a draft PR.' :
+        form.finish === 'PLAN' ? 'Stop before Build. No code changes or publication.' : 'Build and verify locally. No push or draft PR.'))
+  if (base) block.prepend(el('p', 'wf-note', 'You are creating a copy. Giraffe’s built-in workflow stays available.'))
+  return block
+}
+
+export function picker(studio) {
+  const { library, plan, target } = studio
+  const area = el('div', 'wf-palette')
+  for (const [kind, [name, description]] of Object.entries(kinds)) {
+    const allowed = library.catalog.before[kind].filter(id => plan.steps.includes(id))
+    const disabled = target ? !allowed.includes(target) : !allowed.length
+    const hint = disabled ? (kind === 'review' ? 'Requires a built candidate.' : 'Requires an isolated worktree.') : description
+    const row = button('wf-choice', 'choose-kind', kind, symbol(kind),
+      el('span', 'wf-choice-text', el('strong', '', name), el('span', 'muted', hint)), icon('arrow'))
+    row.disabled = disabled
+    area.append(row)
+  }
+  return area
+}
+
+export function symbol(kind, glyph = kind) {
+  return el('span', 'wf-symbol ' + kind, icon(glyph === 'check' ? 'terminal' : glyph))
+}
+
+export function coreFields(studio) {
+  const { library, selected, plan, draft } = studio
+  const [glyph, description] = builtins[selected]
+  const inherited = entry(library, draft.parent)?.plan.settings[selected]
+  const options = draft.id === 'default' ? {} : draft.settings[selected] || {}
+  const deps = plan.dependencies[selected].map(id => plan.nodes.find(n => n.id === id)?.name || title(id))
+  const area = el('div', 'wf-fields', el('div', 'wf-description', symbol('core', glyph), el('span', '', description)),
+    el('div', 'wf-spec', el('span', 'muted', 'Requires'), deps.join(' + ') || 'A reviewed issue'),
+    el('div', 'wf-spec', el('span', 'muted', 'Authority'), selected === 'BUILD' ? 'Write candidate' :
+      selected === 'PUBLISH' ? 'Publish draft' : selected === 'WORKTREE' ? 'Create worktree' : 'Read only'))
+  if (!library.catalog.model_stages.includes(selected)) return area
+  if (draft.id === 'default') area.append(el('p', 'wf-help', 'Applying changes creates a personal copy.'))
+  if (inherited?.prompt) area.append(el('p', 'wf-note', 'Inherited instructions · ' + inherited.prompt))
+  const prompt = textField('prompt', options.prompt, true)
+  prompt.required = false
+  prompt.placeholder = 'Optional guidance for this step…'
+  area.append(field('Additional instructions', prompt, 'Giraffe still enforces the step’s required outputs.'),
+    modelFields(library.catalog, options, inherited || {}))
+  return area
+}
+
+export function nodeFields(studio) {
+  const { editing: node, library, plan } = studio
+  const { catalog } = library
+  const [label, hint] = kinds[node.kind]
+  const targets = catalog.before[node.kind].filter(id => plan.steps.includes(id))
+  const area = el('div', 'wf-fields', el('div', 'wf-description', symbol(node.kind), el('span', '', hint)),
+    field('Node name', textField('name', node.name)),
+    field('Insert before', select('before', node.before, targets)))
+  const siblings = plan.nodes.filter(n => n.before === node.before && n.id !== node.id)
+  if (siblings.length) {
+    const links = el('fieldset', 'wf-links', el('legend', 'caption', 'Wait for'))
+    for (const sibling of siblings) {
+      const box = el('input', '')
+      box.name = 'after'
+      box.type = 'checkbox'
+      box.value = sibling.id
+      box.checked = node.after.includes(sibling.id)
+      links.append(el('label', '', box, sibling.name))
+    }
+    links.append(el('p', 'wf-help', 'Unchecked nodes can run independently at this step.'))
+    area.append(links)
+  }
+  if (node.kind === 'check') {
+    area.append(field('Trusted check', select('check', node.check, catalog.checks.map(label => [label, label])),
+      'Choose from checks defined in the repository configuration.'))
+  } else {
+    const name = { approval: 'What should the reviewer approve?', review: 'Review instructions', question: 'Question' }[node.kind]
+    area.append(field(name || label, textField('prompt', node.prompt, true)))
+  }
+  if (node.kind === 'review') area.append(modelFields(catalog, node))
+  if (studio.locked) {
+    for (const field of area.querySelectorAll('input,select,textarea')) field.disabled = true
+    area.append(el('p', 'wf-note', 'This node is required by the parent workflow.'))
+  }
+  return area
+}
+
+export function optionsFrom(data) {
+  const options = {}
+  if (data.get('prompt')?.trim()) options.prompt = data.get('prompt').trim()
+  if (data.get('budget')) options.budget = Number(data.get('budget'))
+  if (data.get('model')) options.model = data.get('model')
+  return options
+}

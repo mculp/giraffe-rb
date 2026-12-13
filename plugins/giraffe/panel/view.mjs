@@ -1,6 +1,25 @@
 import { describe, evidenceState, groups, names, title } from './model.mjs'
+import { kinds } from './studio-model.mjs'
 
 const paths = {
+  studio: 'M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v6a3 3 0 0 0 3 3H14M14 6h7m-3.5-3.5v7',
+  flow: 'M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v6a3 3 0 0 0 3 3H14M10 6h4a3 3 0 0 1 3 3v6',
+  approval: 'M12 2 22 12 12 22 2 12Z M8 12l3 3 5-6',
+  question: 'M4 4h16v13h-7l-5 4v-4H4zM10 9a2 2 0 1 1 3 1.7L12 12m0 2h.1',
+  review: 'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  search: 'M16 10a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0M14.5 15l6 6',
+  repro: 'M5 9a8 8 0 1 1 0 7m0-13v6h6M12 8v5l3 1',
+  list: 'M9 6h12M9 12h12M9 18h12M2 6l1.5 1.5L6 4.5M2 12l1.5 1.5 2.5-3M2 18l1.5 1.5 2.5-3',
+  code: 'M7 6l-5 6 5 6M17 6l5 6-5 6M14 4l-4 16',
+  shield: 'M12 2 20 5v6q0 7-8 11-8-4-8-11V5ZM8 12l3 3 5-6',
+  pull: 'M6 9a3 3 0 1 1 0-6 3 3 0 1 1 0 6M6 9v9M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 15V9q0-3-3-3h-2m3-3-3 3 3 3M21 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  lock: 'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3M12 14v3',
+  copy: 'M9 9h11v12H9zM5 16H3V3h12v2',
+  settings: 'M3 7h8m4 0h6M3 17h3m4 0h11M15 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  undo: 'M9 4 3 10l6 6M3 10h10q7 0 7 8',
+  redo: 'M15 4l6 6-6 6M21 10H11q-7 0-7 8',
+  trash: 'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3M10 10v7m4-7v7',
+  terminal: 'M3 4h18v16H3zM7 9l3 3-3 3m6 0h4',
   plus: 'M12 5v14M5 12h14',
   back: 'M19 12H5l6-6m-6 6 6 6',
   next: 'M5 12h14l-6-6m6 6-6 6',
@@ -91,7 +110,7 @@ export function browser(state) {
 }
 
 function summary(run, disabled) {
-  const status = run.terminal ? 'done' : run.status
+  const status = run.terminal && !['verified', 'planned'].includes(run.status) ? 'done' : run.status
   const header = el('section', 'summary',
     el('div', 'between', button('ticket', 'browse', '', run.ticket.id, icon('down')), badge(status)),
     el('h1', '', run.ticket.title))
@@ -102,6 +121,13 @@ function summary(run, disabled) {
     meta.append(icon('commit'), sha)
   }
   header.append(meta)
+  if (run.workflow) {
+    const workflow = el('div', 'meta wf-version', icon('flow'), run.workflow.name + ' · v' + run.workflow.version)
+    if (run.workflow.digest) workflow.title = run.workflow.digest
+    header.append(workflow)
+  }
+  if (status === 'planned') header.append(el('div', 'notice success', 'Plan ready. This workflow stops before Build.'))
+  if (status === 'verified') header.append(el('div', 'notice success', 'Verified locally. No branch pushed or draft PR opened.'))
   if (run.error) header.append(el('div', status === 'cancelled' ? 'notice' : 'notice failed', run.error))
   if (run.cancel_requested && status !== 'cancelled') header.append(el('div', 'notice', 'Cancellation requested'))
   if (status === 'draft_pr') header.append(el('div', 'notice', 'Draft published. Follow-up checks remain outside this harness.'))
@@ -133,15 +159,23 @@ function proof(artifact, run, state) {
 
 function detail(node, state) {
   const box = el('section', 'detail')
-  if (node.dependencies.length) box.append(label('Requires', node.dependencies.map(title).join(', ')))
+  const name = id => state.run.nodes.find(n => n.id === id)?.name || title(id)
+  if (node.kind) box.append(label('Type', kinds[node.kind]?.[0] || title(node.kind)))
+  if (node.dependencies.length) box.append(label('Requires', node.dependencies.map(name).join(', ')))
+  if (node.candidate_sha) box.append(label('Candidate', node.candidate_sha))
+  if (node.approved_at) box.append(label('Approved', when(node.approved_at)))
   if (node.status === 'blocked' || node.status === 'failed') {
     for (const reason of node.blocked_reasons) box.append(el('p', 'reason', reason))
   }
   if (!node.attempts.length) box.append(el('p', 'muted', 'No attempts recorded'))
   for (const attempt of [...node.attempts].reverse()) {
-    const seq = '#' + attempt.start_seq + (attempt.done_seq ? ' – #' + attempt.done_seq : '')
-    box.append(el('div', 'between attempt', 'Attempt ' + attempt.iteration + ' · ' + title(attempt.result || attempt.state), el('code', 'muted', seq)),
+    const seq = attempt.start_seq ? '#' + attempt.start_seq + (attempt.done_seq ? ' – #' + attempt.done_seq : '') : ''
+    const prior = attempt.state === 'superseded' ? 'Earlier candidate · ' : ''
+    box.append(el('div', 'between attempt', 'Attempt ' + attempt.iteration + ' · ' + prior + title(attempt.result || attempt.state), el('code', 'muted', seq)),
       el('code', 'identifier', attempt.attempt_id))
+    if (prior && attempt.candidate_sha) box.append(label('Candidate', short(attempt.candidate_sha)))
+    if (attempt.finished_at && !attempt.approved_at) box.append(label('Finished', when(attempt.finished_at)))
+    if (attempt.evidence_sha256) box.append(label('SHA-256', el('code', 'identifier', attempt.evidence_sha256)))
   }
   for (const item of node.artifacts) box.append(proof(item, state.run, state))
   return box
@@ -151,7 +185,7 @@ function step(node, state) {
   const open = state.node === node.id
   const mark = {completed: 'check', failed: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
   const dot = el('span', 'dot ' + node.status, mark ? icon(mark) : null)
-  const heading = disclosure(button('step', 'step', node.id, dot, el('span', 'step-name', title(node.id)),
+  const heading = disclosure(button('step', 'step', node.id, dot, el('span', 'step-name', node.name || title(node.id)),
     node.attempts.length > 1 ? el('span', 'count', '×' + node.attempts.length) : null,
     el('span', 'stage-status ' + node.status, names[node.status] || title(node.status)),
     icon(open ? 'down' : 'arrow')), open)
@@ -192,9 +226,14 @@ function workflow(state) {
   // Cancelled runs retain unanswered questions in the journal for audit.
   const questions = state.run.cancel_requested || state.run.status === 'cancelled' ? [] : state.run.questions
   for (const q of questions) {
-    root.append(el('section', 'question', el('strong', '', title(q.role) + ' needs an answer'), el('p', '', q.text),
+    const approval = q.kind === 'approval'
+    const action = approval ? 'approve' : 'answer'
+    const titleText = approval ? 'Approval required · ' + q.role : title(q.role) + ' needs an answer'
+    root.append(el('section', 'question', el('strong', '', titleText), el('p', '', q.text),
+      q.candidate_sha ? el('p', '', 'Candidate ', el('code', '', short(q.candidate_sha))) : null,
       el('code', 'identifier', q.id),
-      !state.preview && !state.error && state.run.actions?.includes('answer') ? button('compact answer', 'answer', q.id, 'Answer', icon('next')) : null))
+      !state.preview && !state.error && state.run.actions?.includes(action) ?
+        button('compact answer', action, q.id, approval ? 'Review approval' : 'Answer', icon('next')) : null))
   }
   root.append(graph(steps))
   if (later.length) {
@@ -208,7 +247,7 @@ function evidence(state) {
   const root = el('section', 'proofs')
   for (const node of groups(state.run).flat()) {
     if (!node.artifacts.length) continue
-    root.append(el('h3', '', title(node.id)), ...node.artifacts.map(item => proof(item, state.run, state)))
+    root.append(el('h3', '', node.name || title(node.id)), ...node.artifacts.map(item => proof(item, state.run, state)))
   }
   if (!root.children.length) root.append(el('p', 'hint', 'No evidence recorded yet.'))
   return root

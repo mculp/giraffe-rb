@@ -59,3 +59,25 @@ export const samples = [
   example(41, 'Restore the last selected delivery address', 'draft_pr'),
   example(39, 'Preserve filter choices when changing pages', 'paused')
 ]
+
+// Illustrate a custom plan without borrowing events or evidence from a
+// different workflow. Keep the original, inspectable samples intact.
+export function sampleRun(row, plan) {
+  if (plan.id === 'default') return row
+  const nodes = []
+  const questions = []
+  let stopped = false
+  for (const id of plan.steps) {
+    const node = plan.nodes.find(n => n.id === id)
+    const status = stopped ? 'blocked' : ['question', 'approval'].includes(node?.kind) ? 'waiting_for_answers' : 'completed'
+    if (status === 'waiting_for_answers') {
+      questions.push({ id: 'sample-input', kind: node.kind, role: node.name, text: node.prompt })
+      stopped = true
+    }
+    nodes.push({ id, kind: node?.kind, name: node?.name, status, dependencies: plan.dependencies[id],
+      attempts: [], blocked_reasons: [], artifacts: [] })
+  }
+  const status = stopped ? 'waiting_for_answers' : { PLAN: 'planned', VERIFY: 'verified', PUBLISH: 'draft_pr' }[plan.finish]
+  return { ...row, status, steps: plan.steps, nodes, questions, workflow: plan, error: null, candidate_sha: null,
+    events: [], cursor: 0, next_cursor: 0, charged_usd: 0 }
+}

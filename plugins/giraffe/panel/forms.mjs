@@ -1,5 +1,7 @@
 import { button, el, icon, money, short } from './view.mjs'
 import { title } from './model.mjs'
+import { choices, endings, uuid } from './studio-model.mjs'
+import { select } from './studio-fields.mjs'
 
 const demo = { github_repo: 'example/storefront', base: 'origin/main', pr_base: 'main',
   runner: 'claude', model: 'sonnet', run_budget_usd: 25, store: 'local', checks: 2 }
@@ -8,20 +10,48 @@ const actions = {
   review: ['New run', 'Review run', 'Checking issue…'],
   start: ['Review run', 'Start run', 'Starting…'],
   answer: ['Answer question', 'Save answer', 'Saving…'],
+  approve: ['Review approval', 'Approve step', 'Approving…'],
   cancel: ['Cancel this run?', 'Cancel run', 'Cancelling…'],
   sync: ['Sync this run?', 'Sync now', 'Syncing…'],
   resume: ['Resume this run?', 'Resume run', 'Resuming…']
 }
 
-export function newRun(state, text) {
-  return { action: 'review', text: text ?? (state.preview ? 'DEMO-42' : ''), project: state.preview ? demo : state.project }
+const preferences = new Map()
+
+function preferenceFor(project, preview) {
+  if (!project?.workflows) return {}
+  const key = (preview ? 'example:' : 'workflow:') + project.github_repo
+  if (!preview && !preferences.has(key)) {
+    try { preferences.set(key, localStorage.getItem(key)) } catch { /* Use the panel session. */ }
+  }
+  return { key, preferred: preferences.get(key) }
+}
+
+export function prefer(form, checked, preview) {
+  form.preferred = checked ? form.workflow.id : null
+  preferences.set(form.key, form.preferred)
+  if (!preview) {
+    try {
+      if (checked) localStorage.setItem(form.key, form.preferred)
+      else localStorage.removeItem(form.key)
+    } catch { /* Some Orca frames only support a session preference. */ }
+  }
+}
+
+export function newRun(state, text, selected) {
+  const project = state.preview ? { ...demo, workflows: choices(state.samples) } : state.project
+  const preference = preferenceFor(project, state.preview)
+  const choicesHere = project?.workflows || []
+  const workflow = choicesHere.find(w => w.id === (selected || preference.preferred)) || choicesHere[0]
+  return { action: 'review', text: text ?? (state.preview ? 'DEMO-42' : ''), project, workflow, ...preference }
 }
 
 export function runAction(state, action, value) {
   const { run } = state
   if (state.preview || !run?.actions?.includes(action) || state.error) return
-  const question = action === 'answer' ? run.questions.find(q => q.id === value) : null
-  if (action === 'answer' && !question) return
+  const decision = ['answer', 'approve'].includes(action)
+  const question = decision ? run.questions.find(q => q.id === value) : null
+  if (decision && !question) return
   return { action, question, text: '', id: run.run_id, revision: run.revision, ticket: run.ticket }
 }
 
@@ -40,7 +70,7 @@ function input(form, answer) {
   return el('div', 'input-group', caption, el('div', answer ? '' : 'with-icon', answer ? null : icon('issue'), field))
 }
 
-function target(project, sha) {
+function target(project, sha, workflow) {
   const account = project.runner === 'claude' ? 'Claude · ' + title(project.model) : 'Scripted'
   const line = (label, content) => el('div', 'between', el('span', 'muted', label), content)
   const commit = el('code', '', short(sha))
@@ -48,9 +78,42 @@ function target(project, sha) {
   return el('section', 'target',
     el('div', 'repository', icon('repo'), el('strong', '', project.github_repo)),
     el('div', 'ref', icon('branch'), el('code', '', project.base), sha ? commit : null),
-    el('div', 'details', line('Draft into', el('code', '', project.pr_base)),
+    el('div', 'details', (!workflow || workflow.finish === 'PUBLISH') ? line('Draft into', el('code', '', project.pr_base)) : line('Stop after', title(workflow.finish)),
       line('Runner', account), line('Run budget', el('code', '', money(project.run_budget_usd))),
-      line('Checks', String(project.checks)), line('Storage', title(project.store))))
+      workflow?.finish === 'PLAN' ? null : line('Checks', String(project.checks)), line('Storage', title(project.store))))
+}
+
+function chooser(form) {
+  const items = form.project.workflows
+  const picker = select('workflow', form.workflow?.id, items.map(w => [w.id, w.name + ' · ' + endings[w.finish]]))
+  picker.id = 'workflow'
+  picker.disabled = !!form.busy || !items.length
+  const label = el('label', 'caption', 'Workflow')
+  label.htmlFor = picker.id
+  const open = button('studio-link', 'studio', '', icon('studio'), 'Workflow Studio')
+  open.disabled = !!form.busy
+  const star = el('input', '')
+  star.type = 'checkbox'
+  star.id = 'preferred'
+  star.disabled = !!form.busy
+  star.checked = form.workflow?.id === form.preferred
+  return el('div', 'wf-chooser', el('div', 'between', label, open), picker,
+    items.length > 1 ? el('label', 'wf-prefer', star, 'Use by default for this repository') : null,
+    items.length ? null : el('p', 'notice failed', 'Could not load the workflow library.'))
+}
+
+function overview(workflow) {
+  const summary = el('summary', '', icon('flow'), el('strong', '', workflow.name),
+    el('span', 'muted', 'v' + workflow.version + ' · ' + workflow.steps.length + ' steps'), icon('down'))
+  const rows = workflow.steps.map(id => {
+    const node = workflow.nodes.find(n => n.id === id)
+    const settings = node || workflow.settings[id]
+    const note = [settings?.prompt, settings?.check, settings?.model, settings?.budget && money(settings.budget)].filter(Boolean).join(' · ')
+    return el('li', node ? 'added' : '', node?.name || title(id), note ? el('div', 'muted', note) : null)
+  })
+  const parents = workflow.lineage?.map(t => t.name + ' v' + t.version).join(' → ')
+  return el('details', 'wf-overview', summary, parents ? el('p', 'wf-help', 'Based on ' + parents) : null, el('ol', '', ...rows),
+    workflow.digest ? el('code', 'muted', 'Workflow ' + workflow.digest.slice(0, 12)) : null)
 }
 
 function launch(form, state) {
@@ -65,9 +128,14 @@ function launch(form, state) {
     section.append(el('div', 'issue-preview', el('div', 'key', icon('issue'), review.ticket.id),
       el('strong', '', review.ticket.title)))
   } else section.append(input(form, false))
-  section.append(target(project, review?.base_sha))
+  if (!review && project.workflows) section.append(chooser(form))
+  if (review?.workflow) section.append(overview(review.workflow))
+  const selected = review?.workflow || form.workflow
+  section.append(target(project, review?.base_sha, selected))
   if (state.preview) section.append(el('p', 'explain', 'Sample data only. Nothing will be launched.'))
   else if (project.dry_run) section.append(el('p', 'explain', 'Dry run only. You can review the issue, but this configuration prevents a launch.'))
+  else if (selected?.finish === 'VERIFY') section.append(el('p', 'explain', 'Build and verify locally. This can spend model budget. No push or draft PR.'))
+  else if (selected?.finish === 'PLAN') section.append(el('p', 'explain', 'Stop after planning. This can spend model budget. No implementation or publication.'))
   else if (review) section.append(el('p', 'explain', 'Giraffe will run in the background. It can spend model budget, push a branch and open a draft PR.'))
   else section.append(el('p', 'explain', 'Review the issue and commit before starting.'))
   return section
@@ -75,14 +143,22 @@ function launch(form, state) {
 
 function change(form, run) {
   const notes = {
+    approve: 'Approval applies to this step and its current inputs. You will still need to resume the run.',
     answer: 'Giraffe will use this answer on resume. Leave out passwords and API keys.',
     cancel: 'Giraffe will stop at the next safe point. The history and worktree will remain. A cancelled run cannot resume.',
-    resume: 'Continue from the last checkpoint. Giraffe can use the remaining budget, push a branch and open a draft PR.',
+    resume: run.workflow && run.workflow.finish !== 'PUBLISH' ? 'Continue to ' + title(run.workflow.finish) + ' with the remaining budget. No push or draft PR.' :
+      'Continue from the last checkpoint. Giraffe can use the remaining budget, push a branch and open a draft PR.',
     sync: 'Copy the local journal and evidence to the configured mirror. This leaves the workflow at its current step.'
   }
   const box = el('section', 'change', el('div', 'issue-preview', el('div', 'key', form.ticket.id, ' · ', short(form.id)),
     el('strong', '', form.ticket.title)))
-  if (form.question) box.append(el('p', 'prompt', form.question.text), input(form, true))
+  if (form.question) box.append(el('p', 'prompt', form.question.text))
+  if (form.action === 'answer') box.append(input(form, true))
+  if (form.action === 'approve') {
+    box.append(el('strong', '', form.question.role))
+    if (form.question.candidate_sha) box.append(el('p', 'explain', 'Candidate'), el('code', 'identifier', form.question.candidate_sha))
+    if (run.workflow) box.append(el('p', 'explain', run.workflow.name + ' · v' + run.workflow.version))
+  }
   if (form.action === 'resume') box.append(el('p', 'prompt', money(run.charged_usd) + ' of ' + money(run.budget_usd) + ' used or reserved'))
   box.append(el('p', 'explain', notes[form.action]))
   return box
@@ -103,7 +179,7 @@ export function formView(state) {
     alert.setAttribute('role', 'alert')
     root.append(alert)
   }
-  if (form.blocked || (creating && !form.project)) {
+  if (form.blocked || (creating && (!form.project || form.project.workflows?.length === 0))) {
     root.append(button('secondary', form.action === 'start' ? 'back' : 'return', '',
       form.action === 'start' ? 'Review again' : 'Refresh runs'))
     return root
@@ -124,21 +200,13 @@ export function formView(state) {
 
 // Generate once per action. A transport failure retains the exact payload,
 // including the revision the operator saw. A fresh review gets a new ID.
-function requestId() {
-  if (crypto.randomUUID) return crypto.randomUUID()
-  // Some isolated frames don't expose secure-context methods.
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6] & 15) | 64
-  bytes[8] = (bytes[8] & 63) | 128
-  const hex = [...bytes].map(x => x.toString(16).padStart(2, '0')).join('')
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
-}
-
 export function intent(form) {
   if (form.pending) return form.pending
-  if (form.action === 'review') return { issue: form.text.trim() }
-  if (form.action === 'start') return { issue: form.text.trim(), fingerprint: form.plan.fingerprint, request_id: form.plan.request_id }
-  const request = { id: form.id, revision: form.revision, request_id: requestId() }
+  const workflow = form.plan?.workflow || form.workflow
+  if (form.action === 'review') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }) }
+  if (form.action === 'start') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }), fingerprint: form.plan.fingerprint, request_id: form.plan.request_id }
+  const request = { id: form.id, revision: form.revision, request_id: uuid() }
   if (form.action === 'answer') Object.assign(request, { answer: form.text, question_id: form.question.id })
+  if (form.action === 'approve') request.question_id = form.question.id
   return request
 }

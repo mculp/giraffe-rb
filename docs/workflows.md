@@ -1,9 +1,32 @@
-# Workflow definitions
+# Workflow Studio
 
 A workflow is a reusable definition for **one Linear issue**. Choose where
 Giraffe should stop, tune how it handles individual steps, and add requirements
 at specific points. The Ruby harness resolves the graph when you review a run.
 A model can produce work and evidence. Giraffe decides which step may run next.
+
+## Try a human gate
+
+1. Open [Giraffe in Orca](orca.md) and select **New run → Workflow Studio**.
+   To experiment without a repository or model, use [Preview](orca.md#try-it-offline).
+2. Choose **Duplicate workflow** beside the workflow name. Name your copy
+   `Draft with sign-off`, keep **Draft PR** as the ending, and apply the settings.
+3. Choose the **+** beside **Publish**, then **Human approval**. Ask
+   “Have you reviewed this commit and approved opening a draft PR?” Add the node.
+4. For a second check, insert **Repository check** before **Publish** and choose
+   one of the trusted checks. Open the approval node, select the check under
+   **Wait for**, and apply. The check must now pass before Giraffe asks for approval.
+5. **Save workflow → Use for new run** returns to the issue. Expand the workflow
+   on **Review run** to inspect the steps, inherited versions and overrides.
+   **Start run** begins execution. A real run can spend model budget.
+
+![A repository check feeding an approval before Publish](orca-studio.png)
+
+At the gate, inspect the candidate, choose **Review approval → Approve step**,
+then **Resume**. To withhold approval, leave the run waiting or cancel it.
+Answers, retries and template edits cannot grant approval. If verification sends
+work back to Build, gates on the changed candidate must run again. The inspector
+retains superseded attempts.
 
 ## Choose the ending
 

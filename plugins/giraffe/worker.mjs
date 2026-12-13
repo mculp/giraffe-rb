@@ -3,7 +3,8 @@ import { execute, failure, issueFromOrca } from './bridge.mjs'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const identifier = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
-const methods = ['observe', 'review', 'start', 'answer', 'resume', 'cancel', 'sync']
+const authoring = ['workflows', 'validate_workflow', 'save_workflow']
+const methods = ['observe', 'review', 'start', 'answer', 'approve', 'resume', 'cancel', 'sync', ...authoring]
 
 function only(input, keys) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -35,10 +36,28 @@ function ticketReference(input) {
   return { reference: 'https://linear.app/' + match[1] + '/issue/' + key, key }
 }
 
+function workflowRequest(action, input) {
+  if (action === 'workflows') return only(input, [])
+  only(input, action === 'save_workflow' ? ['template', 'revision'] : ['template'])
+  if (action === 'save_workflow' && !/^[0-9a-f]{64}$/.test(input.revision)) throw new Error('Missing library revision')
+  const { template } = input
+  only(template, ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings'])
+  if (!Array.isArray(template.nodes) || template.nodes.length > 24 || Buffer.byteLength(JSON.stringify(template)) > 49152) throw new Error('Invalid template')
+  for (const node of template.nodes) only(node, ['id', 'kind', 'name', 'before', 'after', 'prompt', 'check', 'model', 'budget'])
+  only(template.settings, ['TRIAGE', 'INVESTIGATE', 'REPRODUCE', 'PLAN', 'BUILD', 'VERIFY', 'PUBLISH'])
+  for (const options of Object.values(template.settings)) only(options, ['model', 'budget', 'prompt'])
+}
+
 function validate(action, input) {
   if (action === 'observe') return { args: argumentsFor(input) }
+  if (authoring.includes(action)) {
+    workflowRequest(action, input)
+    return {}
+  }
   if (action === 'review' || action === 'start') {
-    only(input, action === 'review' ? ['issue'] : ['issue', 'request_id', 'fingerprint'])
+    only(input, action === 'review' ? ['issue', 'workflow_id'] : ['issue', 'request_id', 'fingerprint', 'workflow_id'])
+    if (input.workflow_id !== undefined && (typeof input.workflow_id !== 'string' ||
+      !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(input.workflow_id))) throw new Error('Invalid workflow ID')
     if (action === 'start') {
       validId(input.request_id)
       if (typeof input.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(input.fingerprint)) throw new Error('Missing review')
@@ -46,6 +65,10 @@ function validate(action, input) {
     return ticketReference(input.issue)
   }
   const fields = ['id', 'revision', 'request_id']
+  if (action === 'approve') {
+    fields.push('question_id')
+    if (typeof input?.question_id !== 'string' || !input.question_id.startsWith('workflow-')) throw new Error('Invalid approval')
+  }
   only(input, action === 'answer' ? [...fields, 'question_id', 'answer'] : fields)
   validId(input.id)
   validId(input.request_id)
@@ -59,6 +82,13 @@ function validate(action, input) {
 
 function checked(result, query) {
   if (result?.error) return result
+  if (query.action === 'workflows' || query.action === 'save_workflow') {
+    return result?.catalog?.schema_version === 1 && Array.isArray(result.entries) &&
+      typeof result.revision === 'string' ? result : failure('version')
+  }
+  if (query.action === 'validate_workflow') {
+    return result?.schema_version === 1 && Array.isArray(result.steps) && result.id === query.template.id ? result : failure('version')
+  }
   if (query.action === 'observe') {
     if (result?.schema_version !== 1 || !Array.isArray(result.runs) || result.run?.run_id !== query.id) return failure('version')
     return result
