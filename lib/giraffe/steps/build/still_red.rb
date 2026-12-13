@@ -20,7 +20,7 @@ module Giraffe
         attr_reader :context
 
         def candidate = @feedback.fetch("candidate_sha")
-        def unchanged? = context.git.head(context.worktree) == candidate && context.run.state["answers"].size == @feedback["answers_seen"]
+        def unchanged? = context.git.head(context.worktree) == candidate && RunState.repair_input_count(context.run.state) == @feedback["answers_seen"]
 
         def question
           "VERIFY stays red and BUILD found no edit to make: #{@feedback.fetch('reason')}. #{open_clauses} #{screenshots}" \

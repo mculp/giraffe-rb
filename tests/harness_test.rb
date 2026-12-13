@@ -281,12 +281,13 @@ class HarnessTest < Minitest::Test
     refute_includes JSON.generate(row), proof
   end
 
-  def repair_runner
+  def repair_runner(edit: true)
     data = script
     first = copy(data["audit"].first)
     first["clauses"][0] = {"clause_id" => clauses[0], "verdict" => "unmet", "reason" => "Adjust greeting"}
     data["audit"].unshift(first)
-    data["build"] << {"output" => {"questions" => [], "summary" => "Changed greeting"}, "writes" => {"app.rb" => "puts 'fixed again'\n"}}
+    data["build"] << {"output" => {"questions" => [], "summary" => edit ? "Changed greeting" : "No edit"},
+                      "writes" => edit ? {"app.rb" => "puts 'fixed again'\n"} : {}}
     data["review"] *= 2
     Giraffe::Runners::Scripted.new(data)
   end
@@ -337,6 +338,39 @@ class HarnessTest < Minitest::Test
     execute(run, runner)
     assert_equal "verified", run.state["status"]
     assert_empty @github.calls
+  end
+
+  def answer_reopened_gate(reply)
+    gate = workflow_node("question", "BUILD", prompt: "Which greeting?")
+    run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
+    runner = repair_runner(edit: false)
+    ["Hello", reply].each do |answer|
+      execute(run, runner)
+      question = run.state["questions"].fetch(0)
+      assert_equal "w-question", question["node_id"]
+      run.answer(question["id"], answer)
+    end
+    execute(run, runner)
+    run
+  end
+
+  def test_workflow_repeated_reply_is_not_new_evidence_for_an_unchanged_failed_candidate
+    run = answer_reopened_gate("Hello")
+    assert_equal "waiting_for_answers", run.state["status"]
+    question = run.state["questions"].fetch(0)
+    assert_match(/VERIFY stays red/, question.fetch("text"))
+    assert_equal 1, calls_to("audit").size
+    assert_equal 1, calls_to("review").size
+    assert_empty @github.calls
+    run.answer(question["id"], "Verified the requested greeting locally.")
+    execute(run, @runner)
+    assert_equal "verified", run.state["status"]
+  end
+
+  def test_workflow_changed_reply_can_inform_a_repair_without_an_edit
+    run = answer_reopened_gate("The existing greeting matches the updated wording.")
+    assert_equal "verified", run.state["status"]
+    assert_equal 2, calls_to("audit").size
   end
 
   def test_workflow_independent_review_holds_publish_for_a_blocking_finding

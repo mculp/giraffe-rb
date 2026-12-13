@@ -57,7 +57,9 @@ still apply. Only Build writes the candidate. Only Publish can publish.
 
 If Verify requests a repair, every gate before Build runs again for that
 repair. A previous approval stays in the history as superseded. A successful
-Verify leaves the decision that permitted the build intact.
+Verify leaves the decision that permitted the build intact. If the repair
+leaves the failed commit unchanged, repeating the same answer at a reopened
+gate still leaves Build waiting for new evidence.
 
 | Added node | Where it can go | What it does |
 | --- | --- | --- |
