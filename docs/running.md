@@ -297,4 +297,6 @@ bin/giraffe events /absolute/path/to/run.jsonl --after 12
 ```
 
 See [graph-api.md](graph-api.md) for the versioned public read model and the intended editing contract.
-No web server, frontend, or graph editing is included in this slice.
+Use the local observer to inspect a runs directory. A trusted
+configuration also enables [local commands](graph-api.md#local-commands). The
+coordinator still enforces transitions. The CLI exposes no web server or graph editing.

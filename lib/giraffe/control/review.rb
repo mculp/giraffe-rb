@@ -1,0 +1,85 @@
+# frozen_string_literal: true
+
+require_relative "../tickets"
+require_relative "../git"
+
+module Giraffe
+  class Control
+    # Review and start independently resolve the target. Pin the approved
+    # commit in the run's config so a later fetch cannot move WORKTREE.
+    class Review
+      Source = Data.define(:fetch)
+      FIELDS = %w[github_repo base pr_base runner model run_budget_usd store dry_run].freeze
+
+      def self.project(config)
+        config.data.slice(*FIELDS).merge("checks" => config["checks"].length)
+      end
+
+      def initialize(config, input)
+        @config, @input, @git = config, input, Git.new
+        @ticket = ticket(input["ticket"])
+      end
+
+      def call
+        @sha = resolve
+        verify_origin if @config["runner"] == "claude"
+        verify_checkout
+        @input["action"] == "review" ? summary : start
+      end
+
+      private
+
+      def ticket(raw)
+        raise Refusal, "ticket" unless raw.is_a?(Hash) && raw["id"].to_s.match?(/\A[A-Z][A-Z0-9_]*-[1-9][0-9]*\z/)
+        data = validate_ticket(raw)
+        raise Refusal, "sensitive" if PrGraph::ContentScan.violation(data, JSON.generate(data))
+        data
+      end
+
+      def validate_ticket(raw)
+        raise Refusal, "ticket" if raw["url"] && !raw["url"].is_a?(String)
+        Tickets::Validated.new(Source.new(raw.slice("id", "title", "description", "url"))).fetch
+      rescue Error
+        raise Refusal, "ticket"
+      end
+
+      def resolve
+        @git.resolve_commit(@config["repo"], @config["base"])
+      rescue Error
+        raise Refusal, "base"
+      end
+
+      def verify_origin
+        url = @git.call(@config["repo"], "remote", "get-url", "--push", "--all", "origin")
+        name = url[%r{\A(?:https?://(?:[^/@]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])([^/\s]+/[^/\s]+)\z}i, 1]
+        raise Refusal, "origin" unless name&.delete_suffix(".git")&.casecmp?(@config["github_repo"])
+      rescue Error
+        raise Refusal, "origin"
+      end
+
+      def verify_checkout
+        @git.clean!(@config["repo"])
+      rescue Error
+        raise Refusal, "dirty"
+      end
+
+      def fingerprint(id)
+        Digest::SHA256.hexdigest(JSON.generate([id, @config.data, @ticket, @sha]))
+      end
+
+      def summary
+        id = SecureRandom.uuid
+        {"project" => self.class.project(@config), "ticket" => @ticket.slice("id", "title"),
+         "base_sha" => @sha, "fingerprint" => fingerprint(id), "request_id" => id}
+      end
+
+      def start
+        raise Refusal, "dry_run" if @config["dry_run"]
+        raise Refusal, "invalid" unless PrGraph::EventLog::UUID.match?(@input["request_id"].to_s)
+        raise Refusal, "changed" unless @input["fingerprint"] == fingerprint(@input["request_id"])
+        pinned = Config.new(@config.data.merge("base" => @sha), resolved: true)
+        Controller.new(background: true, request_id: @input["request_id"]).start(pinned, @ticket).except("path")
+      end
+    end
+  end
+end

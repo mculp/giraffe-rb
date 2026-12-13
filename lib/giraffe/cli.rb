@@ -5,6 +5,7 @@ require_relative "controller"
 require_relative "tickets"
 require_relative "graph_view"
 require_relative "observer"
+require_relative "control"
 
 module Giraffe
   class Cli
@@ -14,6 +15,7 @@ module Giraffe
              giraffe status|graph|events|harness|sync|cancel RUN.jsonl
              giraffe answer RUN.jsonl QUESTION_ID ANSWER
              giraffe observe [RUN_ID] --runs-dir DIR [--after SEQ]
+             giraffe control --config FILE < request.json
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
       Use --request-id ID on start, resume, harness, answer, cancel or sync for safe retries.
@@ -38,6 +40,7 @@ module Giraffe
     private
 
     def failure(error)
+      return {"code" => error.message} if error.is_a?(Control::Refusal)
       {"path" => (@run || @controller&.run)&.path, "error" => error.message}.compact
     end
 
@@ -71,6 +74,7 @@ module Giraffe
     end
 
     def dispatch
+      return Control.read(@options[:config], $stdin) if @command == "control"
       return start if @command == "start"
       return restore if @command == "restore"
       return observe if @command == "observe"
