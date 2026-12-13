@@ -110,6 +110,60 @@ check = <<~'HTML'
       await tick()
       assert(calls.length === before, 'samples never reach the bridge')
 
+      // Use the actual Studio and graph at sidebar width. The preview cannot
+      // save to the host, even with a live bridge available.
+      const action = (name, value) => click('[data-action="' + name + '"]' + (value ? '[data-value="' + value + '"]' : ''))
+      const choose = (selector, value) => {
+        $(selector).value = value
+        $(selector).dispatchEvent(new Event('change', { bubbles: true }))
+      }
+      click('#new')
+      choose('#workflow', 'example')
+      action('studio')
+      assert($('.wf-heading') && $('.wf-graph .edges path'), 'editable graph')
+      action('duplicate')
+      $('#wf-name').value = 'Mobile release'
+      click('[type=submit]')
+      action('insert', 'PUBLISH')
+      assert(document.querySelectorAll('.wf-choice').length === 4, 'catalog')
+      action('choose-kind', 'check')
+      $('#wf-name').value = 'Lint with Sandi'
+      choose('#wf-check', 'Sandi')
+      click('[type=submit]')
+      action('inspect-node', 'w-ux')
+      click('[name=after]')
+      click('[type=submit]')
+      const added = $('.extension').dataset.id
+      assert(added !== 'w-ux', 'dependency order')
+      action('inspect-node', added)
+      $('#wf-name').value = 'Keep this draft'
+      click('[name=after]')
+      click('[type=submit]')
+      assert($('[role=alert]').textContent.includes('cycle') && $('#wf-name').value === 'Keep this draft', 'editing survives a rejected link')
+      action('cancel-edit')
+      action('undo')
+      assert($('.extension').dataset.id === 'w-ux', 'undo')
+      action('redo')
+      assert($('.extension').dataset.id === added, 'redo')
+      fits()
+      action('save')
+      action('use')
+      assert($('#entry').value === 'DEMO-42' && $('#workflow').selectedOptions[0].textContent.includes('Mobile release'), 'kept issue and selected workflow')
+      click('#preferred')
+      click('[type=submit]')
+      await tick()
+      click('.wf-overview summary')
+      assert(document.querySelectorAll('.wf-overview li').length === 10, 'all steps are reviewable')
+      assert($('.wf-overview').textContent.includes('Lint with Sandi'), 'review includes added nodes')
+      fits()
+      click('[type=submit]')
+      await tick()
+      assert($('.question').textContent.includes('Approval required') && !$('.answer'), 'cannot approve a fictional gate')
+      click('#new')
+      assert($('#preferred').checked && $('#workflow').selectedOptions[0].textContent.includes('Mobile release'), 'personal default')
+      action('back')
+      assert(calls.length === before, 'preview cannot change a live template')
+
       const project = { github_repo: 'example/app', base: 'origin/main', pr_base: 'main', model: 'sonnet', runner: 'claude',
         run_budget_usd: 25, store: 'local', checks: 2 }
       const launched = '7f772641-d049-4893-b01f-9c09fcf1a0f9'
@@ -185,6 +239,22 @@ check = <<~'HTML'
       await tick()
       assert(!$('.cancel') && $('.cancelled'), 'cancelled run has no controls')
       fits()
+      const q = { kind: 'approval', id: 'workflow-42', candidate_sha: run.candidate_sha, role: 'Authorize release', text: 'Sign off?' }
+      live = { ...live, status: 'waiting_for_answers', questions: [q], actions: ['approve', 'cancel'], revision: 30,
+        workflow: { id: 'local', name: 'Local verification', version: 5, finish: 'VERIFY' } }
+      click('#refresh')
+      await tick()
+      assert(!$('[data-action=answer]') && !$('.resume'), 'an approval has no generic answer or resume button')
+      action('approve')
+      assert(!$('#entry') && $('.change').textContent.includes(q.candidate_sha), 'inspect exact candidate')
+      assert($('.change').textContent.includes('Local verification · v5'), 'pinned version')
+      assert(writes.at(-1).name === 'runs.cancel', 'approval needs confirmation')
+      click('[type=submit]')
+      await tick()
+      const last = writes.at(-1)
+      assert(last.name === 'runs.approve' && last.payload.question_id === q.id && last.payload.revision === 30, 'explicit decision')
+      assert(!('answer' in last.payload), 'approval cannot send answer text')
+      fits()
       document.body.dataset.result = 'pass'
     } catch (error) { document.body.dataset.result = error.message }
   </script>
@@ -208,14 +278,14 @@ Dir.mktmpdir("giraffe-panel") do |dir|
     <!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>
     <script>
       setTimeout(() => document.body.dataset.result =
-        document.querySelector('iframe').contentDocument.body.dataset.result || 'no response', 1500)
+        document.querySelector('iframe').contentDocument.body.dataset.result || 'no response', 3000)
     </script>
   HTML
   flags = %W[--headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
-             --allow-file-access-from-files --virtual-time-budget=2000 --dump-dom]
+             --allow-file-access-from-files --virtual-time-budget=3500 --dump-dom]
   dom, errors, status = Open3.capture3(ScreenFit.chrome, *flags, "file://#{wrapper}")
   abort("Chrome failed: #{errors}") unless status.success?
   result = dom[/<body data-result="(.*?)">/, 1]
   abort("Orca panel check failed: #{result || dom}") unless result == "pass"
-  puts "ok: 270px Orca sidebar supports inspection, preview, launch, retry, stale answers, resume and cancellation"
+  puts "ok: 270px Orca sidebar supports inspection, Workflow Studio, preview, launch, retry, answers, approval, resume and cancellation"
 end

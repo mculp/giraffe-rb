@@ -1,12 +1,14 @@
-import { samples } from './sample.mjs'
+import { samples, sampleRun } from './sample.mjs'
+import { Studio } from './studio.mjs'
+import { sampleLibrary, entry, choices } from './studio-model.mjs'
 import { browser, connect, el, icon, inspect } from './view.mjs'
 import { mergeRun } from './model.mjs'
-import { formView, intent, newRun, runAction } from './forms.mjs'
+import { formView, intent, newRun, prefer, runAction } from './forms.mjs'
 
 const $ = id => document.getElementById(id)
 const host = window.orca?.plugin
 const state = { rows: [], preview: false, browse: false, tab: 'Workflow' }
-let epoch = 0, timer, inFlight
+let epoch = 0, timer, inFlight, studio
 let preferred = null
 try { preferred = localStorage.getItem('selected-run') } catch { /* Ephemeral frame */ }
 
@@ -30,6 +32,8 @@ function draw() {
   $('source').textContent = state.preview ? 'Preview' : state.setup ? 'Setup' : 'Local'
   $('source').className = state.preview ? 'sample' : ''
   $('new').hidden = !!state.form
+  $('studio').hidden = !!state.form || !(state.preview || state.project?.workflows)
+  $('browse').hidden = false
   $('browse').disabled = !!state.form?.busy
   $('refresh').hidden = state.preview || !!state.form
   $('browse').setAttribute('aria-pressed', String(state.browse))
@@ -68,6 +72,7 @@ function select(run) {
 
 function preview() {
   reset()
+  state.samples ||= sampleLibrary()
   Object.assign(state, { preview: true, setup: false, rows: samples, skipped: 0 })
   state.query = ''
   select(samples[0])
@@ -79,7 +84,7 @@ function currentId() {
 }
 
 async function refresh(id = currentId(), manual = false) {
-  if (state.form) return
+  if (state.form || studio) return
   reset()
   if (state.preview) return preview()
   const sequence = epoch
@@ -130,6 +135,8 @@ async function refresh(id = currentId(), manual = false) {
 
 function local() {
   reset()
+  studio?.resize.disconnect()
+  studio = null
   select(null)
   Object.assign(state, { preview: false, browse: true, rows: [], skipped: 0, setup: !host, query: '', project: null })
   draw()
@@ -155,11 +162,36 @@ function show(form, focus = true) {
   if (focus) $('entry')?.focus({ preventScroll: true })
 }
 
+function openStudio() {
+  if (studio || state.form?.busy || !(state.preview || state.project?.workflows)) return
+  reset()
+  const previous = state.form
+  const root = el('div', 'studio')
+  $('content').replaceChildren(root)
+  $('notice').replaceChildren()
+  for (const id of ['browse', 'new', 'studio', 'refresh']) $(id).hidden = true
+  studio = new Studio(root, {
+    host, preview: state.preview, library: state.preview ? state.samples : null,
+    id: previous?.workflow?.id || state.run?.workflow?.id || 'default',
+    repository: state.project?.github_repo, returnLabel: previous ? 'New run' : 'Runs',
+    close(library, id) {
+      studio = null
+      if (library) {
+        if (state.preview) state.samples = library
+        else state.project = { ...state.project, workflows: choices(library) }
+      }
+      if (id || previous) return show(newRun(state, previous?.text, id || previous?.workflow?.id))
+      draw()
+      if (host && !state.preview) void refresh(currentId(), true)
+    }
+  })
+}
+
 function back() {
   const { form } = state
   if (form.busy) return
   if (form.pending) return local()
-  if (form.action === 'start') return show(newRun(state, form.text))
+  if (form.action === 'start') return show(newRun(state, form.text, form.workflow?.id))
   state.form = null
   draw()
   if (!state.preview && host) void refresh(currentId(), true)
@@ -168,7 +200,8 @@ function back() {
 function sample(form) {
   const row = samples.find(item => item.ticket.id === form.text.trim().toUpperCase())
   if (!row) return { error: 'Try DEMO-42, DEMO-41 or DEMO-39.' }
-  if (form.action === 'review') return { ticket: row.ticket, base_sha: row.candidate_sha, project: form.project }
+  if (form.action === 'review') return { ticket: row.ticket, base_sha: row.candidate_sha, project: form.project,
+    workflow: entry(state.samples, form.workflow.id).plan }
   return { run_id: row.run_id }
 }
 
@@ -185,6 +218,7 @@ function failed(form, payload, reply) {
 async function submit(form) {
   if (!form || form.busy || form.blocked || form.plan?.project.dry_run) return
   const checking = form.action === 'review'
+  if (checking && (!form.project || form.project.workflows?.length === 0)) return
   if ((checking || form.action === 'answer') && !form.text.trim()) return
   if (form.action === 'answer' && new TextEncoder().encode(form.text).length > 16384) {
     form.error = 'Shorten the answer to 16 KB or less.'
@@ -208,9 +242,9 @@ async function submit(form) {
     draw()
     return
   }
-  if (checking) return show({ action: 'start', text: form.text, plan: reply, project: reply.project })
+  if (checking) return show({ action: 'start', text: form.text, plan: reply, project: reply.project, workflow: form.workflow })
   if (state.preview) {
-    select(samples.find(row => row.run_id === reply.run_id))
+    select(sampleRun(samples.find(row => row.run_id === reply.run_id), form.plan.workflow))
     draw()
     return
   }
@@ -223,6 +257,8 @@ async function submit(form) {
 
 $('new').append(icon('plus'), 'New run')
 $('new').onclick = () => show(newRun(state))
+$('studio').append(icon('studio'))
+$('studio').onclick = openStudio
 $('browse').append(icon('browse'))
 $('browse').onclick = browse
 $('refresh').append(icon('refresh'))
@@ -231,19 +267,29 @@ $('content').oninput = event => {
   if (event.target.id === 'entry') {
     if (event.target.readOnly || event.target.disabled) return
     state.form.text = event.target.value
-    event.target.form.querySelector('[type="submit"]').disabled = !state.form.text.trim()
+    const next = event.target.form.querySelector('[type="submit"]')
+    if (next) next.disabled = !state.form.text.trim()
     return
   }
   if (!event.target.classList.contains('search')) return
   state.query = event.target.value
   filterRuns()
 }
+$('content').onchange = event => {
+  if (studio || state.form?.busy) return
+  if (event.target.id === 'preferred') return prefer(state.form, event.target.checked, state.preview)
+  if (event.target.id !== 'workflow') return
+  state.form.workflow = state.form.project.workflows.find(w => w.id === event.target.value)
+  state.form.error = null
+  draw()
+  $('workflow').focus({ preventScroll: true })
+}
 $('content').onsubmit = event => {
   event.preventDefault()
   void submit(state.form)
 }
 $('content').onkeydown = event => {
-  if (!state.form) return
+  if (!state.form || studio) return
   if (event.key === 'Escape' && !state.form.busy) back()
   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && event.target.id === 'entry') {
     event.preventDefault()
@@ -258,7 +304,8 @@ $('content').onclick = event => {
   if (action === 'back') return back()
   if (action === 'return') return local()
   if (action === 'new') return show(newRun(state))
-  if (['answer', 'resume', 'cancel', 'sync'].includes(action)) return show(runAction(state, action, value))
+  if (action === 'studio') return openStudio()
+  if (['answer', 'approve', 'resume', 'cancel', 'sync'].includes(action)) return show(runAction(state, action, value))
   if (action === 'browse') return browse()
   if (action === 'switch') return state.preview ? local() : preview()
   if (action === 'select') {
@@ -276,7 +323,7 @@ $('content').onclick = event => {
   draw()
 }
 
-new ResizeObserver(() => { if (state.run) connect($('content'), state.run) }).observe($('content'))
+new ResizeObserver(() => { if (!studio && state.run) connect($('content'), state.run) }).observe($('content'))
 window.orca?.settings?.onDidChange(() => local())
 if (host) void refresh()
 else preview()
