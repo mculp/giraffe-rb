@@ -5,7 +5,8 @@ This is the first executable slice of the design: ticket → triage → isolated
 coordinator remains the authority for dependencies, mutation leases, evidence, candidate invalidation,
 and red edges. Model calls cannot select transitions, execute project commands, commit, or publish.
 
-A successful invocation returns `draft_pr`, **not** terminal DONE. CI-WATCH, BOT-FEEDBACK, VALIDATE,
+The default workflow returns `draft_pr`. Shorter [workflows](workflows.md) return `planned` or
+`verified`. Each is a stopping point for the harness. Terminal DONE remains separate. CI-WATCH, BOT-FEEDBACK, VALIDATE,
 REVIEW-APP, DESC-SYNC, PR-RISK, cloud launching, programs, and knowledge writes remain follow-up work.
 The existing scripts for these gates remain available. The harness does not mark them passed.
 Linear integration reads tickets; posting plans or changing ticket state is not implemented yet.
@@ -14,7 +15,7 @@ linked private documents and remote prior art is not implemented yet.
 
 ## Configuration
 
-Needs Ruby 3.4+, Git, Claude Code 2.1.312+, `gh`, and a Temper CLI login for mirrored mode with
+Needs Ruby 3.4+, Git, Claude Code 2.1.312+ for model calls, `gh` for draft publication, and a Temper CLI login for mirrored mode with
 the Temper backend. Installing the `giraffe-rb` gem through Bundler installs `json_schemer` too.
 The SQLite backend also needs `gem install sqlite3`.
 No TypeScript runtime is needed. Configure Git author identity and fetch the target repository's
@@ -145,14 +146,21 @@ answer is the audit's evidence. Pictures stay on the execution host: only their 
 
 ```sh
 bin/giraffe start ENG-123 --config giraffe.json
+bin/giraffe start ENG-123 --config giraffe.json --workflow local-development
 bin/giraffe start --ticket-file ticket.json --config giraffe.json
 bin/giraffe start ENG-123 --config giraffe.json --dry-run
 bin/giraffe status /absolute/path/to/run.jsonl
 bin/giraffe answer /absolute/path/to/run.jsonl QUESTION_ID 'Your answer'
+bin/giraffe approve /absolute/path/to/run.jsonl APPROVAL_ID
 bin/giraffe resume /absolute/path/to/run.jsonl
 bin/giraffe cancel /absolute/path/to/run.jsonl
 bin/giraffe sync /absolute/path/to/run.jsonl
 ```
+
+Omit `--workflow` to use the configured repository definition. A named workflow
+must already exist in this configuration's library. See [workflow definitions](workflows.md)
+for how to list IDs, add required gates and limit a run to local verification.
+An approval requires the open approval ID from `status` and a separate `resume`.
 
 Linear reads `LINEAR_API_KEY`. A ticket file contains `id`, `title`, and `description`, and optionally
 `url`. `--dry-run` fetches/validates the ticket and configuration and prints the proposed stages and
@@ -190,7 +198,7 @@ while the model still judges their meaning and quality.
 
 Publishing pushes the verified clean candidate and uses GitHub's returned repository, PR identity,
 head SHA, and draft state. A compare URL is not a PR. Retries reuse a matching existing draft. Running
-a real ticket performs that push and draft creation; tests use temporary bare repositories and fakes.
+a ticket through Publish performs that push and draft creation. Tests use temporary bare repositories and fakes.
 
 ## Background execution
 

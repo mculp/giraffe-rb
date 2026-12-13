@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "optparse"
+require_relative "cli_help"
 require_relative "controller"
 require_relative "tickets"
 require_relative "graph_view"
@@ -9,20 +10,9 @@ require_relative "control"
 
 module Giraffe
   class Cli
-    USAGE = <<~TEXT.freeze
-      Usage: giraffe start TICKET --config FILE [--ticket-file FILE] [--dry-run | --background]
-             giraffe resume RUN.jsonl [--background]
-             giraffe status|graph|events|harness|sync|cancel RUN.jsonl
-             giraffe answer RUN.jsonl QUESTION_ID ANSWER
-             giraffe observe [RUN_ID] --runs-dir DIR [--after SEQ]
-             giraffe control --config FILE < request.json
-             giraffe restore RUN_ID --context REF --ticket ID --destination DIR
-             giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
-      Use --request-id ID on start, resume, harness, answer, cancel or sync for safe retries.
-      Use --expected-revision N on changes to an existing run to reject stale commands.
-    TEXT
-    MUTATIONS = %w[resume harness answer cancel sync].freeze
-    FLAGS = %w[config ticket-file context database ticket destination request-id runs-dir].freeze
+    include CliHelp
+    MUTATIONS = %w[resume harness answer approve cancel sync].freeze
+    FLAGS = %w[config ticket-file context database ticket destination request-id runs-dir workflow].freeze
 
     def initialize(args)
       @command = args.shift
@@ -40,6 +30,8 @@ module Giraffe
     private
 
     def failure(error)
+      return {"code" => "workflow", "error" => error.message} if error.is_a?(Workflows::Invalid)
+      return {"code" => "workflow_conflict"} if error.is_a?(Workflows::Conflict)
       return {"code" => error.message} if error.is_a?(Control::Refusal)
       {"path" => (@run || @controller&.run)&.path, "error" => error.message}.compact
     end
@@ -61,11 +53,16 @@ module Giraffe
     end
 
     def validate
+      start_flags
       raise Error, "--runs-dir requires observe" if @options[:runs_dir] && @command != "observe"
-      raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume].include?(@command)
-      raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
       return if MUTATIONS.include?(@command) || @command == "start"
       raise Error, "request flags require a write command" if @options[:request_id] || @options[:expected_revision]
+    end
+
+    def start_flags
+      raise Error, "--workflow requires start" if @options[:workflow] && @command != "start"
+      raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume].include?(@command)
+      raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
     end
 
     def help(code = 0)
@@ -83,9 +80,10 @@ module Giraffe
 
     def start
       config = Config.load(@options[:config], overrides: @options[:dry_run] ? {"dry_run" => true} : {})
+      config = config.pinned(Workflows::Library.new(config).resolve(@options[:workflow]))
       ticket = Tickets.load(identifier: @args.shift, file: @options[:ticket_file])
       return @controller.start(config, ticket) unless config["dry_run"]
-      config.data.slice("repo", "base", "checks", "screen_checks").merge("status" => "dry_run", "ticket" => ticket["id"], "steps" => Harness::ORDER)
+      config.data.slice("repo", "base", "checks", "screen_checks").merge("status" => "dry_run", "ticket" => ticket["id"], "steps" => config["workflow_snapshot"]["steps"])
     end
 
     def observe
