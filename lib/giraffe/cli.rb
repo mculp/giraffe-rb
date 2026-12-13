@@ -104,7 +104,7 @@ module Giraffe
       return view.events(after: @options.fetch(:after, 0)) if @command == "events"
       return view.snapshot if @command == "graph"
       graph = view.snapshot
-      {"path" => @run.path, "status" => @run.state["status"], "questions" => @run.state["questions"], "error" => @run.state["error"],
+      {"path" => @run.path, "status" => graph["status"], "questions" => @run.state["questions"], "error" => @run.state["error"],
        "cancel_requested" => @run.cancel_requested?, "graph" => graph, "sync" => graph["storage"]}
     end
 

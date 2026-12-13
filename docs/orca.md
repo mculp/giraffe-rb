@@ -16,9 +16,11 @@ cannot open the link, the panel shows a selectable address. For a different
 or unknown GitHub host, the panel shows the recorded name and number without
 constructing a GitHub.com link.
 
-**Unconfirmed** means the panel has no matching publication record for this
-candidate. Check the journal before retrying. **Simulated** appears on a
-sample Publish in Preview. Samples never create a branch or a pull request.
+The run list shows **Draft reported** until you open a run to check its
+publication record. **Unconfirmed** means the record does not establish a
+draft for this commit. Check the journal and GitHub before retrying.
+**Simulated** appears on a sample Publish in Preview. Samples never create
+a branch or a pull request.
 
 If a mirror falls behind, a sync, cancellation or saved decision can keep
 uploading after the panel stops waiting. Refresh to check the recorded state

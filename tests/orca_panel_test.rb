@@ -290,12 +290,16 @@ check = <<~'HTML'
       assert(!$('.publication') && $('.summary').textContent.includes('Verified locally'), 'local completion is explicit')
       const publication = { repository: 'example/app', number: 37, head_sha: live.candidate_sha, github_com: true, url: 'https://example.invalid' }
       const published = samples[1].nodes
+      const event = { seq: 1, ts: '2026-12-01T09:10:11Z', e: 'publish', pr: 37, candidate_sha: live.candidate_sha }
       live = { ...live, status: 'draft_pr', revision: 33, nodes: published, steps: samples[1].steps, workflow: null,
-        events: [], publication }
+        after: 0, events: [event], publication }
       click('#refresh')
       await tick()
       click('[data-value="Workflow"]')
       assert($('.publication').textContent.includes('example/app#37') && $('.summary .draft_pr'), 'identify the recorded draft')
+      click('[data-value="Activity"]')
+      assert($('.activity').textContent.includes('Draft PR #37 published'), 'a matching event identifies the actual draft')
+      click('[data-value="Workflow"]')
       assert(opened.length === 0, 'viewing a draft never opens a browser')
       click('.publication button')
       assert(opened.length === 1 && opened[0] === 'https://github.com/example/app/pull/37', 'construct a canonical URL only on click')
@@ -319,6 +323,18 @@ check = <<~'HTML'
         assert(!$('.publication') && !$('.summary .draft_pr'), 'a missing or mismatched record cannot prove publication')
         assert($('[data-id="PUBLISH"] .stage-status').textContent === 'Unconfirmed', 'an unconfirmed publish never looks passed')
       }
+      click('[data-value="Activity"]')
+      assert(!$('.activity').textContent.includes('#37 published') && $('.activity').textContent.includes('unconfirmed'),
+        'a publish event alone cannot claim success in Activity')
+      click('#browse')
+      await tick()
+      assert($('.run-row.selected .unconfirmed'), 'retain a selected run’s unconfirmed status in the list')
+      click('#browse')
+      await tick()
+      live = { ...live, terminal: true, status: 'unconfirmed', revision: 40, publication: null }
+      click('#refresh')
+      await tick()
+      assert($('.summary .unconfirmed') && !$('.summary .done'), 'terminal metadata cannot override unconfirmed evidence')
     }
   </script>
   <script type="module">

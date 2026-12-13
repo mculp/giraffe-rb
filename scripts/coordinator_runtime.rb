@@ -454,7 +454,7 @@ module PrGraph
            "runnable" => [], "blocked" => policy.fetch("nodes").keys.to_h { |node| [node, [error.message]] },
            "validation_error" => error.message}
         end
-        {"state" => state, "projection" => projection}
+        view_with_publication(state, projection)
       end
     end
 
@@ -568,6 +568,10 @@ module PrGraph
       runnable, blocked = runnable_nodes(state)
       projection = {"current_candidate" => current_candidate(state), "terminal" => state.fetch("terminal"),
                     "runnable" => runnable, "blocked" => blocked}
+      view_with_publication(state, projection)
+    end
+
+    def view_with_publication(state, projection)
       {"state" => state, "projection" => projection, "publication" => recorded_publication(state, projection["current_candidate"])}
     end
 

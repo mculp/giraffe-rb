@@ -166,6 +166,9 @@ class HarnessTest < Minitest::Test
     latest = cli("observe", run.id, "--runs-dir", run.config["runs_dir"], "--after", graph["cursor"].to_s).fetch("run")
     assert_empty latest["events"]
     assert_equal expected, latest["publication"], "a refresh must retain the draft independently of the event page"
+    require_relative "../lib/giraffe/control"
+    live = Giraffe::Control.new(run.config).call("action" => "observe", "id" => run.id).fetch("run")
+    assert_equal ["sync"], live["actions"], "a confirmed mirrored draft can still sync but cannot be cancelled"
     assert_empty view.events(after: graph["cursor"])["events"]
     assert_raises(Giraffe::Error) { view.events(after: graph["cursor"] + 1) }
   end
@@ -2394,6 +2397,49 @@ class HarnessTest < Minitest::Test
     assert_equal 12, observed.dig("publication", "number")
     assert_equal false, observed.dig("publication", "github_com")
     refute_includes JSON.generate(observed), "code.example.org"
+  end
+
+  def test_publish_status_requires_the_current_candidates_event_and_closed_attempt
+    require_relative "../lib/giraffe/control"
+    run = start
+    execute(run)
+    original = File.read(run.path)
+    events = run.events
+    events.find { |e| e["e"] == "publish" }["candidate_sha"] = "a" * 40
+    File.write(run.path, events.map { |e| JSON.generate(e) + "\n" }.join)
+    observed = assert_unconfirmed_publication(run)
+    node = observed["nodes"].find { |n| n["id"] == "PUBLISH" }
+    assert_equal "unconfirmed", node["status"]
+    assert_equal "closed", node["attempts"].last["state"], "the recorded attempt remains available for diagnosis"
+    assert_equal "a" * 40, observed["events"].find { |e| e["e"] == "publish" }["candidate_sha"]
+    run.update(status: "paused")
+    assert_raises(Giraffe::Error) { execute(run, {}) }
+    assert_equal "paused", run.state["status"]
+    assert_empty @runner.calls
+    run.update(status: "draft_pr")
+    File.write(run.path, original.lines[0...-1].join)
+    assert_unconfirmed_publication(run)
+    File.write(run.path, original)
+    assert_equal "draft_pr", cli("status", run.path)["status"]
+    assert_equal 1, @github.calls.size
+  end
+
+  def assert_unconfirmed_publication(run)
+    before = File.binread(run.path)
+    data = Giraffe::Control.new(run.config).call("action" => "observe", "id" => run.id)
+    detail = data.fetch("run")
+    assert_nil detail["publication"]
+    assert_equal "unconfirmed", detail["status"]
+    assert_empty detail["actions"]
+    assert_equal "unconfirmed", data["runs"].find { |row| row["run_id"] == run.id }["status"]
+    status = cli("status", run.path)
+    assert_equal "unconfirmed", status["status"]
+    [status.fetch("graph"), detail].each do |graph|
+      assert_equal "unconfirmed", graph["status"]
+      refute_equal "completed", graph["nodes"].find { |n| n["id"] == "PUBLISH" }["status"]
+    end
+    assert_equal before, File.binread(run.path)
+    detail
   end
 
   def test_a_publication_that_is_not_a_draft_of_this_repository_is_not_recorded_or_finished

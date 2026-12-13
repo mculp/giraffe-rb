@@ -29,12 +29,16 @@ export function draftFor(run) {
   return { label: repository + '#' + number, url }
 }
 
-export function describe(event) {
+export function describe(event, publication) {
   switch (event.e) {
     case 'run_start': return 'Run started'
     case 'node': return title(event.node) + ' ' + ({ start: 'started', partial: 'checkpointed', done: 'closed' }[event.phase] || event.phase)
     case 'edge': return title(event.from) + ' → ' + title(event.to)
-    case 'publish': return 'Draft PR #' + event.pr + ' published'
+    case 'publish':
+      if (publication && event.pr === publication.number && event.candidate_sha === publication.head_sha) {
+        return 'Draft PR #' + event.pr + ' published'
+      }
+      return 'Publication unconfirmed'
     case 'outcome': return title(event.kind) + (event.pass ? ' passed' : ' failed')
     case 'done': return 'Run completed'
     default: return [event.node && title(event.node), title(event.e)].filter(Boolean).join(' · ')

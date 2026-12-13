@@ -12,6 +12,7 @@ module Giraffe
       end
 
       def available(run, snapshot)
+        return [] if snapshot["status"] == "unconfirmed"
         return [] unless compatible?(run)
         busy = writing?(run)
         actions = busy || @config["store"] == "local" ? [] : ["sync"]

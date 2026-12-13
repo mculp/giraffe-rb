@@ -83,6 +83,14 @@ const stamp = (ts, options) => new Date(ts).toLocaleString(undefined, options)
 const when = ts => stamp(ts, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const label = (key, value) => el('div', 'field', el('span', 'muted', key), el('span', 'value', value))
 
+// The catalog reads metadata only. A selected run has checked evidence.
+function rowStatus(row, { preview, run }) {
+  if (row.status !== 'draft_pr') return row.status
+  if (preview) return 'simulated'
+  if (row.run_id !== run?.run_id || row.revision !== run.revision) return 'draft_reported'
+  return draftFor(run) ? 'draft_pr' : 'unconfirmed'
+}
+
 export function browser(state) {
   const root = el('section', 'browser', el('h2', '', state.preview ? 'Preview runs' : 'Local runs'))
   if (state.setup) root.append(el('p', 'hint', 'In Settings → Plugins → Giraffe, set the executable and configuration file. Set only a runs directory for read-only access.'))
@@ -101,7 +109,7 @@ export function browser(state) {
   for (const row of state.rows) {
     const current = row.run_id === state.run?.run_id
     root.append(button('run-row' + (current ? ' selected' : ''), 'select', row.run_id,
-      el('div', 'between', el('code', 'ticket', row.ticket.id), badge(state.preview && row.status === 'draft_pr' ? 'simulated' : row.status)),
+      el('div', 'between', el('code', 'ticket', row.ticket.id), badge(rowStatus(row, state))),
       el('strong', '', row.ticket.title), el('span', 'muted', when(row.created_at) + ' · ' + short(row.run_id))))
   }
   root.append(el('p', 'no-match muted', 'No matching runs'))
@@ -136,7 +144,7 @@ function publication(draft) {
 
 function summary({ run, preview, error, draft }) {
   const disabled = preview || error
-  let status = run.terminal && !['verified', 'planned'].includes(run.status) ? 'done' : run.status
+  let status = run.terminal && !['verified', 'planned', 'unconfirmed'].includes(run.status) ? 'done' : run.status
   if (status === 'draft_pr' && !draft) status = preview ? 'simulated' : 'unconfirmed'
   const header = el('section', 'summary',
     el('div', 'between', button('ticket', 'browse', '', run.ticket.id, icon('down')), badge(status)),
@@ -303,14 +311,14 @@ function gateRow(entry) {
   return row
 }
 
-function activity(run) {
+function activity({ run, draft }) {
   const root = el('section', 'activity')
   const entries = timeline(run)
   if (!entries.length) root.append(el('p', 'hint', 'No events recorded yet.'))
   for (const entry of entries) {
     if (entry.gate) { root.append(gateRow(entry)); continue }
     const time = stamp(entry.ts, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
-    const row = el('div', 'event', el('code', 'muted', '#' + entry.seq), describe(entry), el('code', 'muted', time))
+    const row = el('div', 'event', el('code', 'muted', '#' + entry.seq), describe(entry, draft && run.publication), el('code', 'muted', time))
     row.title = when(entry.ts)
     root.append(row)
   }
@@ -337,7 +345,7 @@ export function inspect(state) {
     btn.setAttribute('aria-pressed', String(tab === name))
     nav.append(btn)
   }
-  const body = tab === 'Workflow' ? workflow(display) : tab === 'Evidence' ? evidence(state) : activity(run)
+  const body = tab === 'Workflow' ? workflow(display) : tab === 'Evidence' ? evidence(state) : activity(display)
   const root = el('article', '', summary(display), nav, body, footer(run))
   const meter = root.querySelector('meter')
   meter.max = run.budget_usd

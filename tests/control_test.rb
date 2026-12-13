@@ -218,7 +218,7 @@ class ControlTest < Minitest::Test
     rejected(/unsafe run file/, action: "observe", id: row["run_id"])
   end
 
-  def test_mirrored_runs_can_sync_and_a_published_run_cannot_be_cancelled
+  def test_mirrored_runs_can_sync_but_an_unsubstantiated_draft_cannot_be_propagated
     File.write(@path, JSON.generate(@config.merge("store" => "mirrored", "backend" => "sqlite")))
     id = control(**launch)["run_id"]
     row = settled(id)
@@ -227,7 +227,9 @@ class ControlTest < Minitest::Test
     run = Giraffe::Run.load(File.join(@root, id, "run.jsonl"))
     run.update(status: "draft_pr", questions: [])
     draft = control(action: "observe", id: id)["run"]
-    assert_equal ["sync"], draft["actions"]
+    assert_equal "unconfirmed", draft["status"]
+    assert_empty draft["actions"]
+    rejected(/unavailable/, **change(draft, "sync"))
     rejected(/unavailable/, **change(draft, "cancel"))
   end
 end

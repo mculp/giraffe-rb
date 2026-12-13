@@ -17,7 +17,8 @@ module Giraffe
     def snapshot(view = @run.coordinator.read_view)
       definition = definition_of(@run.graph, @run.coordinator.policy)
       result = position(view, definition).merge(projected(view, definition)).merge(controls)
-      Workflows::Projection.new(@run, view).apply(result)
+      graph = Workflows::Projection.new(@run, view).apply(result)
+      confirm_publication(graph, view)
     end
 
     def events(after: 0)
@@ -28,6 +29,16 @@ module Giraffe
     end
 
     private
+
+    # An attempt can have closed even if the event and the current candidate
+    # disagree. Keep that history, but never award Publish on a status alone.
+    def confirm_publication(graph, view)
+      completed = graph.fetch("nodes").find { |row| row["id"] == "PUBLISH" && row["status"] == "completed" }
+      return graph if completed && view["publication"]
+      return graph unless completed || graph["status"] == "draft_pr"
+      completed["status"] = "unconfirmed" if completed
+      graph.merge("status" => "unconfirmed", "commands" => [])
+    end
 
     # Every answer says which run it describes, and at which revision of the run's metadata.
     def stamp = {"schema_version" => 1, "run_id" => @run.id, "revision" => @run.state["revision"]}
