@@ -61,7 +61,7 @@ events only for the same run ID. A sequence outside the current history is refus
 
 `giraffe control --config FILE` accepts one JSON object on stdin, up to 512 KiB.
 It writes JSON to stdout on success and JSON to stderr on failure. This interface
-is for a trusted local caller. The Orca worker
+is for a trusted local caller. The [Orca worker](../plugins/giraffe/worker.mjs)
 gets paths from operator settings and accepts only the following panel methods.
 With only a runs directory configured, the worker supports `runs.observe` via
 the local observer and refuses all other operations.

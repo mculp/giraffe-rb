@@ -14,7 +14,8 @@ mirroring, fresh Claude calls, executable verification, and resumable questions.
 and cloud/program automation remain separate follow-up stages. A draft PR does not mean DONE.
 
 - [Run it](docs/running.md): configuration, commands, storage, and current limits
-- [Live graph API](docs/graph-api.md): snapshots/events for a future frontend and editing boundary
+- [Giraffe in Orca](docs/orca.md) lets you review and launch a Linear issue, answer questions, resume or cancel, and inspect the workflow and evidence.
+- [Live graph API](docs/graph-api.md) describes snapshots, events and local commands.
 
 ## Install
 
@@ -33,6 +34,7 @@ its `json_schemer` dependency. The SQLite backend also needs `sqlite3` ([docs/ru
 | Path | Holds |
 | --- | --- |
 | `bin/giraffe`, `lib/giraffe/`, `giraffe-rb.gemspec` | Controller, harness, runners, local store, live Temper sync, and graph read model |
+| `plugins/giraffe/` | Orca desktop plugin and offline sample runs |
 | `prompts/`, `schemas/` | Fresh-context role instructions and validated model outputs |
 | `scripts/` | The coordinator, contract, CI, feedback, seed, metrics, run record, and Temper scripts |
 | `references/` | The v1 contracts, the coordinator policy, the automated feedback authors, and their docs |
@@ -53,9 +55,11 @@ bin/test
 ```
 
 The tests use temporary directories and fakes for `gh` and Temper, so they reach no real run
-state, GitHub, or Temper. One test draws a fixture in real Chrome and skips where there is none, and
-the sandbox's test skips off macOS. CI (`.github/workflows/test.yml`) runs `bin/test` on every PR
-and every push to `main`.
+state, GitHub, or Temper. Browser checks skip when Chrome is unavailable. The Orca panel
+test also skips when a sandbox denies Chrome's local profile socket. The Orca worker
+test skips when the Orca CLI is unavailable. The sandbox's test skips off macOS.
+CI (`.github/workflows/test.yml`) runs `bin/test` and `bundle exec sandi` on every PR and every
+push to `main`.
 
 New tests should catch failures that lose work, publish unverified changes, corrupt evidence, or
 break recovery. Prefer observable outcomes with real temporary Git repositories and executable

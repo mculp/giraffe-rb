@@ -30,4 +30,19 @@ ruby -I "$packed/lib" -e '
   puts "ok 2: require \"giraffe/rb\" loads every role (#{roles.size}) and contract from the gem"
 ' "$packed"
 grep -q '^  spec.name = "giraffe-rb"' giraffe-rb.gemspec
-echo "2 gem tests passed"
+
+ruby -I "$packed/lib" -rgiraffe -e '
+  abort "missing controller" unless defined?(Giraffe::Controller)
+  abort "missing controls" unless defined?(Giraffe::Control::Review) && defined?(Giraffe::Control::RunCommands)
+  abort "cannot observe" unless Giraffe::Observer.new(File.join(ARGV.first, "runs")).read.fetch("runs").empty?
+  plugin = File.join(ARGV.first, "plugins/giraffe")
+  manifest = JSON.parse(File.read(File.join(plugin, "orca-plugin.json")))
+  entries = [manifest.fetch("main"), manifest.dig("contributes", "panels", 0, "entry"), "bridge.mjs"]
+  entries.concat(Dir["plugins/giraffe/panel/*"].map { |path| path.delete_prefix("plugins/giraffe/") })
+  entries.each { |entry| abort "missing #{entry}" unless File.file?(File.join(plugin, entry)) }
+  %w[docs/orca.md docs/orca-preview.png docs/orca-launch.png scripts/orca_preview.mjs].each do |entry|
+    abort "missing #{entry}" unless File.file?(File.join(ARGV.first, entry))
+  end
+  puts "ok 3: the gem includes the controller, observer, controls, Orca plugin and guide"
+' "$packed"
+echo "3 gem tests passed"
