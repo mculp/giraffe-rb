@@ -159,6 +159,11 @@ check = <<~'HTML'
       click('[type=submit]')
       await tick()
       assert($('.question').textContent.includes('Approval required') && !$('.answer'), 'cannot approve a fictional gate')
+      click('[data-value="Activity"]')
+      const simulated = $('.activity').textContent
+      assert(simulated.includes('Lint with Sandi') && simulated.includes('Review on mobile'), 'custom preview history')
+      assert(!simulated.includes('Approved') && !simulated.includes('Publish started'), 'preview stops before approval')
+      fits()
       click('#new')
       assert($('#preferred').checked && $('#workflow').selectedOptions[0].textContent.includes('Mobile release'), 'personal default')
       action('back')
@@ -254,6 +259,26 @@ check = <<~'HTML'
       const last = writes.at(-1)
       assert(last.name === 'runs.approve' && last.payload.question_id === q.id && last.payload.revision === 30, 'explicit decision')
       assert(!('answer' in last.payload), 'approval cannot send answer text')
+      fits()
+
+      // A grid can fit horizontally while squeezing a label into one letter per line.
+      const name = 'x'.repeat(64)
+      const decision = { iteration: 2, state: 'completed', started_at: '2026-12-01T09:10:11Z',
+        approved_at: '2026-12-01T09:10:13Z', finished_at: '2026-12-01T09:10:13Z', result: 'Approved' }
+      const gate = { id: 'w-approval', kind: 'approval', name, artifacts: [], dependencies: [], status: 'completed',
+        attempts: [decision], blocked_reasons: [] }
+      live = { ...live, status: 'paused', questions: [], actions: ['resume'], revision: 31,
+        nodes: [...live.nodes, gate], steps: [...live.steps, gate.id] }
+      click('#refresh')
+      await tick()
+      click('[data-value="Activity"]')
+      const rowsForGate = [...document.querySelectorAll('.activity .gate')]
+      assert(rowsForGate.length === 2 && rowsForGate[0].textContent.includes('Approved'), 'approval in the timeline')
+      for (const row of rowsForGate) {
+        const label = row.querySelector('.attempt .muted')
+        assert(label.textContent === 'Attempt 2' && label.clientHeight < 23, 'attempt label fits one line')
+        assert(row.querySelector('strong').clientWidth >= 110 && row.clientHeight < 180, 'node name has room to wrap')
+      }
       fits()
       document.body.dataset.result = 'pass'
     } catch (error) { document.body.dataset.result = error.message }

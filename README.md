@@ -59,7 +59,8 @@ bin/test
 The tests use temporary directories and fakes for `gh` and Temper, so they reach no real run
 state, GitHub, or Temper. Browser checks skip when Chrome is unavailable. The Orca panel
 test also skips when a sandbox denies Chrome's local profile socket. The Orca worker
-test skips when the Orca CLI is unavailable. The sandbox's test skips off macOS.
+test skips when the Orca CLI is unavailable. The Activity tests use Node's built-in
+test runner and skip when Node is absent. The sandbox's test skips off macOS.
 CI (`.github/workflows/test.yml`) runs `bin/test` and `bundle exec sandi` on every PR and every
 push to `main`.
 
