@@ -2630,8 +2630,9 @@ class HarnessTest < Minitest::Test
     tree, attempt = build_worktree(run), build_attempt(run)
     commits = @git.call(tree, "log", "--reverse", "--format=%H", "#{run.state.dig('runtime', 'base_sha')}..HEAD").lines.map(&:strip)
     assert_equal 2, commits.length, "a unit with nothing to change makes no commit"
-    assert_equal ["Show the requested greeting\n\nGiraffe-Unit: build:#{attempt}:greeting", "Show the requested greeting\n\nGiraffe-Unit: build:#{attempt}:third"],
-                 commits.map { |sha| @git.call(tree, "log", "-1", "--format=%B", sha) }
+    note = "Ticket: #{ticket['id']} - #{ticket['title']}"
+    assert_equal ["Updated greeting\n\n#{note}\n\nGiraffe-Unit: build:#{attempt}:greeting", "The third unit\n\n#{note}\n\nGiraffe-Unit: build:#{attempt}:third"],
+                 commits.map { |sha| @git.call(tree, "log", "-1", "--format=%B", sha).strip }
     assert_equal({"build:#{attempt}:greeting" => commits[0], "build:#{attempt}:second" => commits[0], "build:#{attempt}:third" => commits[1]},
                  run.state.dig("runtime", "build_commits"))
     assert_equal "puts 'fixed'\n# autocorrected", @git.call(tree, "show", "#{commits[0]}:app.rb"), "what autocorrect changed is in the commit"
@@ -2640,6 +2641,26 @@ class HarnessTest < Minitest::Test
     assert_equal %w[ticket assignment test_plan reproduction], writes.first.keys
     assert_equal build_content(run, "test_plan"), writes.first["test_plan"]
     assert_nil writes.first["reproduction"]
+  end
+
+  def test_build_commit_subjects_describe_each_round_and_differ_even_when_summaries_repeat_or_run_long
+    data = script
+    long = "Move the sandbox skip into setup so that every restore path sees the same flag before it runs"
+    data["build"][0]["output"]["summary"] = long
+    data["build"][0]["writes"] = {"app.rb" => "puts 'wrong'\n"}
+    data["build"] << edit("Made it say fixed", "puts 'fixed'\n") << edit("Made it say fixed", "puts 'fixed again'\n")
+    blocking = {"id" => "greeting", "severity" => "blocking", "file" => "app.rb", "reason" => "Adjust the greeting"}
+    nit = {"id" => "style", "severity" => "nit", "file" => "app.rb", "reason" => "Prefer double quotes"}
+    data["review"] = [{"questions" => [], "summary" => "Only a nit", "findings" => [nit]}, {"questions" => [], "summary" => "Needs a fix", "findings" => [nit, blocking]},
+                      {"questions" => [], "summary" => "Only a nit left", "findings" => [nit]}]
+    run = start
+    execute(run, data)
+    tree = build_worktree(run)
+    subjects = @git.call(tree, "log", "--reverse", "--format=%s", "#{run.state.dig('runtime', 'base_sha')}..HEAD").lines.map(&:strip)
+    assert_equal 3, subjects.length
+    assert_equal subjects.uniq, subjects
+    assert subjects.all? { |subject| subject.length <= 72 && !subject.empty? && subject != ticket["title"] }, subjects.inspect
+    assert subjects.first.start_with?("Move the sandbox skip into setup"), subjects.first
   end
 
   def test_build_tells_the_writer_the_reproduction_it_is_to_fix

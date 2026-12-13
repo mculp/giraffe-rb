@@ -6,9 +6,12 @@ module Giraffe
   module Steps
     class Build
       # One commit of the writer's work: a unit of the plan, a fix for a review, or the fix VERIFY asked for. The commit
-      # carries a trailer naming the batch, so that a commit a crash left behind, before it could be checkpointed, is
-      # taken up rather than written twice.
+      # The commit's subject is the writer's summary of the round (at most 72 characters), its body a
+      # `Ticket: <id> - <title>` line, and it ends with a trailer naming the batch, so that a commit a crash left behind,
+      # before it could be checkpointed, is taken up rather than written twice.
       class Batch
+        SUBJECT_LIMIT = 72
+
         def initialize(context, unit, assignment)
           @context, @unit, @assignment = context, unit, assignment
         end
@@ -43,9 +46,9 @@ module Giraffe
 
         def write
           git.clean!(worktree)
-          ask_the_writer
+          output = ask_the_writer
           autocorrect
-          record(commit)
+          record(commit(output))
         end
 
         def ask_the_writer
@@ -61,9 +64,38 @@ module Giraffe
           guard_changed_paths!
         end
 
-        def commit
-          title = context.run.state.dig("ticket", "title")
-          git.commit(worktree, "#{title}\n\n#{trailer}") || git.head(worktree)
+        def commit(output = nil)
+          ticket = context.run.state["ticket"] || {}
+          message = "#{subject(output)}\n\nTicket: #{ticket['id']} - #{ticket['title']}\n\n#{trailer}"
+          git.commit(worktree, message) || git.head(worktree)
+        end
+
+        # What the writer said it did, else what the batch was for; made unique among the branch's commits so that
+        # rounds that report the same thing can still be told apart.
+        def subject(output)
+          text = summary_line(output.is_a?(Hash) ? output["summary"] : nil) || fallback
+          taken = git.call(worktree, "log", "--format=%s", "#{context.base_sha}..HEAD").lines.map(&:strip)
+          return shorten(text, SUBJECT_LIMIT) unless taken.include?(shorten(text, SUBJECT_LIMIT))
+          suffix = " (#{@unit})"
+          shorten(text, SUBJECT_LIMIT - suffix.length) + suffix
+        end
+
+        def summary_line(text)
+          line = text.to_s.lines.map { |each| each.strip.sub(/[.:;,]+\z/, "") }.find { |each| !each.empty? }
+          line && line[0].upcase + line[1..]
+        end
+
+        def fallback
+          intent = summary_line(@assignment.dig("assignment", "intent")) if @assignment["assignment"].is_a?(Hash)
+          return intent if intent
+          @unit == "verification-fix" ? "Fix verification failures" : "Fix review findings (#{@unit})"
+        end
+
+        def shorten(text, limit)
+          return text if text.length <= limit
+          cut = text[0, limit + 1]
+          cut = cut.include?(" ") ? cut.sub(/\s+\S*\z/, "") : text[0, limit]
+          cut.rstrip
         end
 
         def guard_changed_paths!
