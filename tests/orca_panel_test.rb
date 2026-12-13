@@ -20,6 +20,9 @@ check = <<~'HTML'
     let offline = false
     let delayed
     let postpone = false
+    let mismatch = false
+    const summary = '<img src=x onerror=alert(1)> ' + 'a'.repeat(200)
+    const reads = []
     let phase = 'waiting_for_answers'
     const rows = Array.from({length: 6}, (_, i) => ({ ...run, run_id: 'row-' + i, ticket: { ...run.ticket, id: 'CASE-' + i } }))
     const $ = selector => document.querySelector(selector)
@@ -29,6 +32,10 @@ check = <<~'HTML'
       $(selector).click()
     }
     const tick = () => new Promise(resolve => setTimeout(resolve, 20))
+    const closeReader = async () => {
+      click('.reader-close')
+      await tick()
+    }
     const fits = () => assert(document.body.scrollWidth <= document.documentElement.clientWidth, 'horizontal overflow')
 
     window.orca = { plugin: { request: async (name, input) => {
@@ -36,6 +43,13 @@ check = <<~'HTML'
       if (Object.values(input).includes(undefined)) throw new Error('invalid JSON request')
       if (postpone) await new Promise(resolve => { delayed = resolve })
       if (offline) return { error: 'Interrupted' }
+      if (name === 'runs.artifact') {
+        reads.push(input)
+        const item = run.nodes.flatMap(node => node.artifacts).find(a => a.artifact_id === input.artifact_id)
+        return { run_id: input.id, artifact_id: item.artifact_id, family: item.family,
+          content_sha256: mismatch ? '0'.repeat(64) : item.content_sha256, limited: true, content_bytes: 2600,
+          content: { summary, checks: [{ exit_code: 0 }], steps: ['Literal **text**'] } }
+      }
       const reply = { runs: rows, skipped: 0 }
       if (input.id) reply.run = { ...run, run_id: input.id, status: phase, ticket: { id: input.id, title: '<img src=x onerror=alert(1)>' },
         revision: phase === 'paused' ? 77 : 76, questions: phase === 'paused' ? [] : run.questions }
@@ -49,9 +63,43 @@ check = <<~'HTML'
       assert($('.detail').textContent.includes('Attempt 1'), 'attempt details')
       click('.proof-row')
       assert($('.facts').textContent.includes('SHA-256'), 'evidence details')
+      assert(!calls.includes('runs.artifact'), 'expanding metadata must not load content')
+      click('.view-artifact')
+      await tick()
+      const build = run.nodes.find(n => n.id === 'BUILD')
+      assert(reads.length === 1 && reads[0].id === 'row-0' && reads[0].artifact_id === build.artifacts[0].artifact_id,
+        'fetch only the selected run and artifact')
+      assert($('dialog[open] .meta').textContent.includes('Attempt 1') && $('.reader-note'), 'show attempt and filtering')
+      assert($('.reader-page').textContent.includes(summary) && !$('img'), 'render proof as text')
+      assert($('dialog').scrollWidth <= $('dialog').clientWidth, 'long artifact text must wrap')
+      click('dialog [data-action="json"]')
+      assert(JSON.parse($('.reader-page pre').textContent).summary === summary && !$('img'), 'same filtered JSON')
+      assert($('dialog').scrollWidth <= $('dialog').clientWidth, 'long JSON must wrap')
+      click('dialog [data-action="read"]')
+      assert($('.reader-section[open]') && reads.length === 1, 'toggle the local representation')
+      await closeReader()
+      assert(!$('dialog') && $('.detail .facts') && !document.body.textContent.includes(summary), 'return to the same step')
       fits()
       click('[data-value="Evidence"]')
       assert(document.querySelectorAll('.proof-row').length === 8, 'all evidence')
+      click('.proof-row')
+      mismatch = true
+      click('.view-artifact')
+      await tick()
+      assert($('dialog [role=alert]') && !$('.reader-page'), 'withhold a response for a different digest')
+      mismatch = false
+      click('dialog [data-action="retry"]')
+      await tick()
+      assert($('.reader-page') && reads[2].artifact_id === run.nodes[0].artifacts[0].artifact_id, 'retry from Evidence')
+      await closeReader()
+      postpone = true
+      click('.view-artifact')
+      postpone = false
+      assert($('dialog [role=status]'), 'show a pending read')
+      await closeReader()
+      delayed()
+      await tick()
+      assert(!$('dialog') && !document.body.textContent.includes(summary), 'discard an artifact after close')
       click('[data-value="Activity"]')
       assert($('.event').textContent.includes('Verify started'), 'newest first')
       fits()
@@ -92,7 +140,7 @@ check = <<~'HTML'
       delayed()
       await tick()
       assert($('.ticket').textContent === 'row-3', 'a late reply cannot replace a newer selection')
-      assert(calls.every(name => name === 'runs.observe'), 'read-only bridge')
+      assert(calls.every(name => ['runs.observe', 'runs.artifact'].includes(name)), 'read-only bridge')
       click('#browse')
       await tick()
       click('[data-action="switch"]')
@@ -100,6 +148,9 @@ check = <<~'HTML'
       click('[data-value="preview-41"]')
       assert($('.summary').textContent.includes('Sample run') && !$('.publication'), 'label the simulated draft')
       assert($('[data-id="PUBLISH"] .stage-status').textContent === 'Simulated', 'sample publish is not a pass')
+      click('[data-value="BUILD"]')
+      click('.proof-row')
+      assert(!$('.view-artifact') && $('.facts').textContent.includes('Sample metadata only'), 'never fetch sample content')
       click('[data-value="Activity"]')
       assert(!$('.activity').textContent.includes('PR #'), 'sample events must not advertise a real PR number')
       fits()
@@ -180,6 +231,13 @@ check = <<~'HTML'
       let live = { ...run, ticket, run_id: launched, actions: ['answer', 'cancel'], revision: 10 }
       window.orca.plugin.request = async (name, payload) => {
         if (name === 'runs.observe') return { runs: [rows[0], live], project, run: payload.id === launched ? live : null }
+        if (name === 'runs.artifact') {
+          const [item] = live.nodes.find(n => n.id === 'VERIFY').artifacts
+          return { ...item, run_id: live.run_id, content_bytes: 1200, limited: false, content: {
+            failures: 1, reason: 'ac_audit found unmet criteria: P2; P3',
+            ac_audit: { clauses: [{ clause_id: 'P1', verdict: 'met' }, { clause_id: 'P2', verdict: 'unmet' },
+              { clause_id: 'P3', verdict: 'unmet' }] } } }
+        }
         if (name === 'runs.review') return { ticket, project, fingerprint: 'abc', request_id: 'request-1', base_sha: 'a1234567' }
         writes.push({ name, payload })
         if (name === 'runs.start' && writes.length === 1) throw new Error('lost reply')
@@ -297,6 +355,15 @@ check = <<~'HTML'
       await tick()
       click('[data-value="Workflow"]')
       assert($('.publication').textContent.includes('example/app#37') && $('.summary .draft_pr'), 'identify the recorded draft')
+      click('[data-value="VERIFY"]')
+      click('.proof-row')
+      click('.view-artifact')
+      await tick()
+      assert($('.reader-outcome.failed') && $('.reader-page').textContent.includes('P2, P3'), 'explain verification failure')
+      assert($('.reader-item').textContent.includes('P2'), 'show unmet criteria first')
+      click('dialog [data-action="json"]')
+      assert(JSON.parse($('.reader-page pre').textContent).ac_audit.clauses[0].clause_id === 'P1', 'retain original clause order')
+      await closeReader()
       click('[data-value="Activity"]')
       assert($('.activity').textContent.includes('Draft PR #37 published'), 'a matching event identifies the actual draft')
       click('[data-value="Workflow"]')
@@ -371,5 +438,5 @@ Dir.mktmpdir("giraffe-panel") do |dir|
   abort("Chrome failed: #{errors}") unless status.success?
   result = dom[/<body data-result="(.*?)">/, 1]
   abort("Orca panel check failed: #{result || 'no response from the frame'}") unless result == "pass"
-  puts "ok: 270px Orca sidebar supports inspection, Studio, preview, launch, retry, answers, approval, resume, cancellation and draft PRs"
+  puts "ok: 270px Orca sidebar supports inspection, artifact reads, Studio, preview, launch, retry, answers, approval, resume, cancellation and draft PRs"
 end

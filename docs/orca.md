@@ -30,6 +30,34 @@ the status update without pushing again.
 
 ![The sample review shows the target, commit, budget and runner before launch](orca-launch.png)
 
+## Read an artifact
+
+Open a step in **Workflow** or find it in **Evidence**. Expand the record
+and select **View artifact**. Check the attempt, commit and status before
+using a result. You can read invalidated and superseded evidence from
+earlier attempts. **Back** or **Esc** returns to the selected record.
+
+**Read** groups the evidence and shows unmet acceptance criteria first.
+**JSON** shows the same filtered fields in their recorded order. A Giraffe
+ID identifies one entry in the run’s artifact journal. A Temper mirror has
+its own IDs. This reader always uses the local journal, including for a
+restored run. It never fetches a remote copy.
+
+Only an explicit request loads content into the panel. Giraffe checks the
+recorded reference, byte length and SHA-256 against the local file. The
+reader accepts supported JSON up to 1 MB and limits the preview to 60 KiB.
+It omits fields such as raw command output, ticket descriptions, saved
+answers and screenshot bytes. It withholds records that match known
+credential patterns. Free text can still contain private details. Review
+the preview before sharing it.
+
+The same read is available from a terminal with the two IDs and a trusted
+runs directory.
+
+```sh
+bin/giraffe artifact RUN_ID ARTIFACT_ID --runs-dir /path/to/.giraffe/runs
+```
+
 ## Try it offline
 
 From this checkout, build a standalone copy of the panel with Node.js and open
@@ -162,9 +190,10 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
   latest state. Runs with incompatible settings remain available for inspection.
 - **Workflow** shows dependencies, attempts and blockers. The unmodified
   default graph also lists later gates under **Outside the harness**.
-  A draft PR still has follow-up gates. **Evidence** shows
-  hashes, origins and which candidate each record covers. The panel omits
-  artifact bodies, saved answers, prompt inputs and screenshots.
+  A draft PR still has follow-up gates.
+- **Evidence** shows hashes, origins and which candidate each record covers.
+  Select [View artifact](#read-an-artifact) to read a filtered preview.
+  Live refresh pauses during the read and resumes when you go back.
 - **Activity** shows the latest 100 numbered coordinator events alongside
   attempts on added steps. Check, review and decision rows have timestamps
   and attempt numbers when available. Older attempts without a time appear

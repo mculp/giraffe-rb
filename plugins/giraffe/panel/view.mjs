@@ -177,8 +177,10 @@ function summary({ run, preview, error, draft }) {
   return header
 }
 
-function facts(artifact) {
-  const fields = [label('Artifact', artifact.artifact_id), label('Perspective', title(artifact.perspective))]
+function facts(artifact, state) {
+  const reader = state.preview ? el('p', 'muted', 'Sample metadata only') :
+    button('compact view-artifact', 'artifact', artifact.artifact_id, icon('file'), 'View artifact', icon('next'))
+  const fields = [reader, label('Giraffe ID', artifact.artifact_id), label('Perspective', title(artifact.perspective))]
   if (artifact.attempt_id) fields.push(label('Attempt', artifact.attempt_id))
   if (artifact.candidate_sha) fields.push(label('Commit', artifact.candidate_sha))
   if (artifact.covered_outcomes?.length) fields.push(label('Covers', artifact.covered_outcomes.join(', ')))
@@ -191,7 +193,7 @@ function proof(artifact, run, state) {
   const status = evidenceState(artifact, run.candidate_sha)
   return el('div', 'proof', disclosure(button('proof-row', 'proof', artifact.artifact_id,
     icon('file'), el('span', '', title(artifact.family)), badge(status), icon(expanded ? 'down' : 'arrow')), expanded),
-    expanded ? facts(artifact) : null)
+    expanded ? facts(artifact, state) : null)
 }
 
 function detail(node, state) {

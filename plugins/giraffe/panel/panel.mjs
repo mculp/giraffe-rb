@@ -2,13 +2,14 @@ import { samples, sampleRun } from './sample.mjs'
 import { Studio } from './studio.mjs'
 import { sampleLibrary, entry, choices } from './studio-model.mjs'
 import { browser, connect, el, icon, inspect } from './view.mjs'
+import { openArtifact } from './artifact.mjs'
 import { mergeRun } from './model.mjs'
 import { formView, intent, newRun, prefer, runAction } from './forms.mjs'
 
 const $ = id => document.getElementById(id)
 const host = window.orca?.plugin
 const state = { rows: [], preview: false, browse: false, tab: 'Workflow' }
-let epoch = 0, timer, inFlight, studio
+let epoch = 0, timer, inFlight, studio, reader
 let preferred = null
 try { preferred = localStorage.getItem('selected-run') } catch { /* Ephemeral frame */ }
 
@@ -84,7 +85,7 @@ function currentId() {
 }
 
 async function refresh(id = currentId(), manual = false) {
-  if (state.form || studio) return
+  if (state.form || studio || reader) return
   reset()
   if (state.preview) return preview()
   const sequence = epoch
@@ -134,6 +135,9 @@ async function refresh(id = currentId(), manual = false) {
 }
 
 function local() {
+  const previous = reader
+  reader = null
+  previous?.close()
   reset()
   studio?.resize.disconnect()
   studio = null
@@ -141,6 +145,21 @@ function local() {
   Object.assign(state, { preview: false, browse: true, rows: [], skipped: 0, setup: !host, query: '', project: null })
   draw()
   if (host) void refresh(null, true)
+}
+
+// Keep the focused run snapshot stable while reading. No content is saved
+// in polling state or browser storage. Closing resumes live observation.
+function inspectArtifact(id) {
+  if (reader || state.preview || !host || id !== state.proof) return
+  const node = state.run?.nodes.find(n => n.artifacts.some(item => item.artifact_id === id))
+  if (!node) return
+  const item = node.artifacts.find(a => a.artifact_id === id)
+  reset()
+  reader = openArtifact(host, state.run, node, item, () => {
+    if (!reader) return
+    reader = null
+    void refresh()
+  })
 }
 
 function browse() {
@@ -303,6 +322,7 @@ $('content').onclick = event => {
   if (!action || state.form?.busy) return
   if (action === 'back') return back()
   if (action === 'return') return local()
+  if (action === 'artifact') return inspectArtifact(value)
   if (action === 'new') return show(newRun(state))
   if (action === 'studio') return openStudio()
   if (['answer', 'approve', 'resume', 'cancel', 'sync'].includes(action)) return show(runAction(state, action, value))
