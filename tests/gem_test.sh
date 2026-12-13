@@ -40,7 +40,8 @@ ruby -I "$packed/lib" -rgiraffe -e '
   entries = [manifest.fetch("main"), manifest.dig("contributes", "panels", 0, "entry"), "bridge.mjs"]
   entries.concat(Dir["plugins/giraffe/panel/*"].map { |path| path.delete_prefix("plugins/giraffe/") })
   entries.each { |entry| abort "missing #{entry}" unless File.file?(File.join(plugin, entry)) }
-  %w[docs/orca.md docs/orca-preview.png docs/orca-launch.png scripts/orca_preview.mjs].each do |entry|
+  %w[docs/orca.md docs/workflows.md docs/giraffe-local.json docs/orca-preview.png docs/orca-launch.png
+     docs/orca-studio.png scripts/orca_preview.mjs].each do |entry|
     abort "missing #{entry}" unless File.file?(File.join(ARGV.first, entry))
   end
   puts "ok 3: the gem includes the controller, observer, controls, Orca plugin and guide"

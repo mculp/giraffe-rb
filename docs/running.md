@@ -158,7 +158,7 @@ bin/giraffe sync /absolute/path/to/run.jsonl
 ```
 
 Omit `--workflow` to use the configured repository definition. A named workflow
-must already exist in this configuration's library. See [workflow definitions](workflows.md)
+must already exist in this configuration's library. See [Workflow Studio](workflows.md)
 for how to list IDs, add required gates and limit a run to local verification.
 An approval requires the open approval ID from `status` and a separate `resume`.
 
@@ -202,10 +202,10 @@ a ticket through Publish performs that push and draft creation. Tests use tempor
 
 ## Background execution
 
-In [Orca](orca.md), choose **New run**, paste a Linear identifier or link and
-select **Review run**. Confirm the repository, commit, budget and draft PR
-destination before choosing **Start run**. The sidebar uses the same background
-controller as the CLI. It pins the commit shown at review.
+In [Orca](orca.md), choose **New run**, paste a Linear identifier or link,
+pick the workflow and select **Review run**. Confirm the repository, commit,
+budget and stopping point before choosing **Start run**. The sidebar uses
+the same background controller as the CLI. It pins the reviewed graph and commit.
 
 Start and resume still run in the foreground by default. On macOS and Linux, add
 `--background` to let the CLI return as soon as a separate Ruby process owns the

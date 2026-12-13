@@ -1,8 +1,8 @@
 # giraffe
 
-Giraffe takes a change from a Linear ticket to a reviewed draft PR. A Ruby harness owns the run. It
+Giraffe takes a Linear ticket through a plan, local verification or a reviewed draft PR. A Ruby harness owns the run. It
 runs every required step as code and calls a model only for judgment or for writing code, each call
-with a fresh context, a fixed tool list, and a validated output schema. Temper is the run store.
+with a fresh context, a fixed tool list, and a validated output schema. Journals are local and can be mirrored to Temper or SQLite.
 
 - Design: [docs/harness.md](docs/harness.md)
 - Knowledge tiers: [docs/knowledge.md](docs/knowledge.md)
@@ -14,7 +14,8 @@ mirroring, fresh Claude calls, executable verification, and resumable questions.
 and cloud/program automation remain separate follow-up stages. A draft PR does not mean DONE.
 
 - [Run it](docs/running.md): configuration, commands, storage, and current limits
-- [Giraffe in Orca](docs/orca.md) lets you review and launch a Linear issue, answer questions, resume or cancel, and inspect the workflow and evidence.
+- [Giraffe in Orca](docs/orca.md) lets you review and launch a Linear issue, decide approvals, resume or cancel, and inspect evidence.
+- [Workflow Studio](docs/workflows.md) lets you insert checks, independent reviews, questions and human approvals into a reusable workflow. Each run keeps the graph reviewed at launch.
 - [Live graph API](docs/graph-api.md) describes snapshots, events and local commands.
 
 ## Install
@@ -35,6 +36,7 @@ its `json_schemer` dependency. The SQLite backend also needs `sqlite3` ([docs/ru
 | --- | --- |
 | `bin/giraffe`, `lib/giraffe/`, `giraffe-rb.gemspec` | Controller, harness, runners, local store, live Temper sync, and graph read model |
 | `plugins/giraffe/` | Orca desktop plugin and offline sample runs |
+| `lib/giraffe/workflows/` | Workflow catalog, template validation, scheduling, approvals and progress |
 | `prompts/`, `schemas/` | Fresh-context role instructions and validated model outputs |
 | `scripts/` | The coordinator, contract, CI, feedback, seed, metrics, run record, and Temper scripts |
 | `references/` | The v1 contracts, the coordinator policy, the automated feedback authors, and their docs |
