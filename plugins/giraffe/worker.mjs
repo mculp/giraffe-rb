@@ -4,7 +4,8 @@ import { execute, failure, issueFromOrca } from './bridge.mjs'
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const identifier = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
 const authoring = ['workflows', 'validate_workflow', 'save_workflow']
-const methods = ['observe', 'review', 'start', 'answer', 'approve', 'resume', 'cancel', 'sync', ...authoring]
+const inspections = ['observe', 'artifact']
+const methods = [...inspections, 'review', 'start', 'answer', 'approve', 'resume', 'cancel', 'sync', ...authoring]
 
 function only(input, keys) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -50,6 +51,12 @@ function workflowRequest(action, input) {
 
 function validate(action, input) {
   if (action === 'observe') return { args: argumentsFor(input) }
+  if (action === 'artifact') {
+    only(input, ['id', 'artifact_id'])
+    validId(input.id)
+    validId(input.artifact_id)
+    return { args: [input.id, input.artifact_id] }
+  }
   if (authoring.includes(action)) {
     workflowRequest(action, input)
     return {}
@@ -80,7 +87,22 @@ function validate(action, input) {
   return {}
 }
 
+function checkedArtifact(result, query) {
+  if (result?.error) {
+    const known = ['artifact_private', 'artifact_large', 'timeout', 'executable', 'configuration', 'version']
+    return failure(known.includes(result.code) ? result.code : 'artifact_unavailable')
+  }
+  if (result?.schema_version !== 1 || result.run_id !== query.id || result.artifact_id !== query.artifact_id ||
+      typeof result.family !== 'string' || typeof result.content_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(result.content_sha256) ||
+      !Number.isSafeInteger(result.content_bytes) || result.content_bytes < 1 || typeof result.limited !== 'boolean' ||
+      !result.content || typeof result.content !== 'object' || Array.isArray(result.content) ||
+      !Object.keys(result.content).length || Buffer.byteLength(JSON.stringify(result.content)) > 60 * 1024) return failure('version')
+  const { schema_version, run_id, artifact_id, family, content_sha256, content_bytes, content, limited } = result
+  return { schema_version, run_id, artifact_id, family, content_sha256, content_bytes, content, limited }
+}
+
 function checked(result, query) {
+  if (query.action === 'artifact') return checkedArtifact(result, query)
   if (result?.error) return result
   if (query.action === 'workflows' || query.action === 'save_workflow') {
     return result?.catalog?.schema_version === 1 && Array.isArray(result.entries) &&
@@ -109,7 +131,7 @@ async function handle(settings, action, input, signal, lookup) {
   const { giraffePath, configPath, runsDir, rubyPath } = paths
   if (!giraffePath || !(configPath || runsDir)) return action === 'observe' ? { setup: true } : failure('configuration')
   if (![giraffePath, configPath || runsDir, rubyPath || giraffePath].every(isAbsolute)) return failure('configuration')
-  if (action !== 'observe' && !configPath) return failure('configuration')
+  if (!inspections.includes(action) && !configPath) return failure('configuration')
 
   const query = { action, ...input }
   if (reference) {
