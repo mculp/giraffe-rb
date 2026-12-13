@@ -157,6 +157,23 @@ class ControlTest < Minitest::Test
     refute File.exist?(File.join(@root, run["run_id"], "cancel.request"))
   end
 
+  def test_controls_survive_additions_to_the_catalog_but_never_a_replacement_or_removal
+    catalog = {"workflow_checks" => {"Pinned" => ["true"]}, "workflow_models" => ["sonnet"]}
+    File.write(@path, JSON.generate(@config.merge(catalog)))
+    row = settled(control(**launch)["run_id"])
+    changed = {"workflow_checks" => {"Pinned" => ["true"], "New" => ["false"]}, "workflow_models" => %w[haiku sonnet]}
+    actions = lambda do |options|
+      File.write(@path, JSON.generate(@config.merge(options)))
+      control(action: "observe", id: row["run_id"])["run"]["actions"]
+    end
+    assert_includes actions.call(changed), "answer"
+    assert_empty actions.call(changed.merge("workflow_checks" => {"Pinned" => ["false"]}))
+    assert_empty actions.call(changed.merge("workflow_models" => ["haiku"]))
+    assert_empty actions.call(changed.merge("checks" => [["false"]]))
+    assert_includes actions.call(changed), "cancel"
+    assert_equal "accepted", control(**change(row, "cancel"))["status"]
+  end
+
   def test_an_active_writer_only_accepts_a_cancellation_request
     row = settled(control(**launch)["run_id"])
     id = row.fetch("run_id")

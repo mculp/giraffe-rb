@@ -281,15 +281,43 @@ class HarnessTest < Minitest::Test
     refute_includes JSON.generate(row), proof
   end
 
-  def test_workflow_repair_requires_a_new_decision_on_the_new_candidate
-    require_relative "../lib/giraffe/controller"
+  def repair_runner
     data = script
     first = copy(data["audit"].first)
     first["clauses"][0] = {"clause_id" => clauses[0], "verdict" => "unmet", "reason" => "Adjust greeting"}
     data["audit"].unshift(first)
     data["build"] << {"output" => {"questions" => [], "summary" => "Changed greeting"}, "writes" => {"app.rb" => "puts 'fixed again'\n"}}
     data["review"] *= 2
-    runner = Giraffe::Runners::Scripted.new(data)
+    Giraffe::Runners::Scripted.new(data)
+  end
+
+  def test_workflow_repair_reopens_the_gate_before_the_next_build
+    require_relative "../lib/giraffe/controller"
+    runner = repair_runner
+    gate = workflow_node("approval", "BUILD", prompt: "Permit this build?")
+    run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
+    controller = Giraffe::Controller.new({})
+    execute(run, runner)
+    first = run.state["questions"].fetch(0)["id"]
+    controller.change(run, "approve", [first])
+    execute(run, runner)
+    assert_equal "waiting_for_answers", run.state["status"]
+    assert_equal 1, runner.calls.count { |call| call[:step] == "build" }
+    second = run.state["questions"].fetch(0)["id"]
+    refute_equal first, second
+    assert_raises(Giraffe::Error) { controller.change(run, "approve", [first]) }
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("BUILD", worktree: File.join(run.directory, "worktree")) }
+    controller.change(run, "approve", [second])
+    execute(run, runner)
+    assert_equal "verified", run.state["status"]
+    assert_equal 2, runner.calls.count { |call| call[:step] == "build" }
+    node = Giraffe::GraphView.new(run).snapshot["nodes"].find { |row| row["id"] == "w-approval" }
+    assert_equal %w[superseded completed], node["attempts"].map { |attempt| attempt["state"] }
+  end
+
+  def test_workflow_repair_requires_a_new_decision_on_the_new_candidate
+    require_relative "../lib/giraffe/controller"
+    runner = repair_runner
     gate = workflow_node("approval", "VERIFY", prompt: "May this candidate go to Verify?")
     run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
     execute(run, runner)
@@ -317,7 +345,11 @@ class HarnessTest < Minitest::Test
     data["review"] << {"questions" => [], "summary" => "Possible regression", "findings" => [finding]}
     run = start(workflow: {"nodes" => [workflow_node("review", "PUBLISH", prompt: "Check name handling")]})
     error = assert_raises(Giraffe::Error) { execute(run, data) }
-    assert_includes error.message, "1 blocking"
+    assert_includes error.message, "1 blocking finding in app.rb"
+    refute_includes error.message, finding["reason"]
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_includes observed["error"], "app.rb"
+    refute_includes JSON.generate(observed), finding["reason"]
     assert_equal "paused", run.state["status"]
     assert_equal "failed", run.state.dig("runtime", "workflow_progress", "w-review", "status")
     assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("PUBLISH", worktree: File.join(run.directory, "worktree")) }

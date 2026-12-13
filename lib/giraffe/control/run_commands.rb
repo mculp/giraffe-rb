@@ -60,9 +60,17 @@ module Giraffe
 
       def compatible?(run)
         saved = run.state.fetch("config")
-        ignored = %w[base workflow_snapshot workflow]
+        ignored = %w[base workflow_snapshot] + Workflows::Settings::KEYS
         return false if @config["dry_run"] || saved.except(*ignored) != @config.data.except(*ignored)
+        return false unless catalog_preserved?(saved)
         saved["base"] == @config["base"] || PrGraph::EventLog::GIT_SHA.match?(saved["base"].to_s)
+      end
+
+      # A run executes its pinned copy. New choices are harmless, but
+      # removing or replacing an old capability must still revoke control.
+      def catalog_preserved?(saved)
+        saved.fetch("workflow_checks", {}) <= (@config["workflow_checks"] || {}) &&
+          (saved.fetch("workflow_models", []) - Array(@config["workflow_models"])).empty?
       end
 
       def writer_actions(run, snapshot, busy)

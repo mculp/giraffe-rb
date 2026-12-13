@@ -22,6 +22,8 @@ module Giraffe
       def subject(node)
         stage = node.fetch("before")
         attempts = Contract::DEPENDENCIES.fetch(stage).map { |name| last_completed(name) }
+        repair = last_repair if stage == "BUILD"
+        attempts << repair if repair
         Contract.digest([@plan["digest"], node.fetch("id"), attempts, commit(node)])
       end
 
@@ -53,6 +55,13 @@ module Giraffe
       end
 
       private
+
+      # A repair consumes feedback from a failed Verify, even when Plan
+      # and Worktree have not changed. A passing Verify adds no repair edge.
+      def last_repair
+        edge = @graph.fetch("edges", []).reverse_each.find { |row| row["from"] == "VERIFY" && row["to"] == "BUILD" }
+        edge&.fetch("from_attempt_id")
+      end
 
       def public_attempt(row, node, status)
         status = "superseded" if row["subject"] != subject(node)
