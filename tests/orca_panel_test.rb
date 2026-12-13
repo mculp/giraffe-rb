@@ -288,7 +288,7 @@ check = <<~'HTML'
       click('#refresh')
       await tick()
       assert(!$('.publication') && $('.summary').textContent.includes('Verified locally'), 'local completion is explicit')
-      const publication = { repository: 'example/app', number: 37, head_sha: live.candidate_sha, url: 'https://example.invalid' }
+      const publication = { repository: 'example/app', number: 37, head_sha: live.candidate_sha, github_com: true, url: 'https://example.invalid' }
       const published = samples[1].nodes
       live = { ...live, status: 'draft_pr', revision: 33, nodes: published, steps: samples[1].steps, workflow: null,
         events: [], publication }
@@ -299,6 +299,14 @@ check = <<~'HTML'
       assert(opened.length === 0, 'viewing a draft never opens a browser')
       click('.publication button')
       assert(opened.length === 1 && opened[0] === 'https://github.com/example/app/pull/37', 'construct a canonical URL only on click')
+      for (const confirmed of [false, undefined]) {
+        live = { ...live, publication: { ...publication, github_com: confirmed } }
+        click('#refresh')
+        await tick()
+        assert($('.publication').textContent.includes('example/app#37'), 'retain the recorded draft identity')
+        assert(!$('.pr-link') && !$('.pr-address'), 'no cross-host GitHub link for other or unknown hosts')
+      }
+      live = { ...live, publication }
       window.orca.shell = undefined
       click('#refresh')
       await tick()

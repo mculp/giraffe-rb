@@ -112,6 +112,10 @@ export function browser(state) {
 
 function publication(draft) {
   const box = el('div', 'notice publication')
+  if (!draft.url) {
+    box.append(el('strong', '', draft.label), el('div', 'muted', 'Check the draft on the original GitHub host.'))
+    return box
+  }
   const address = el('code', 'pr-address', draft.url)
   if (!window.orca?.shell?.openExternal) {
     box.append(el('strong', '', draft.label), address)

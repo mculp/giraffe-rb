@@ -586,7 +586,12 @@ module PrGraph
       @pr_ci_contract.validate_publish!(manifest, artifact: artifact, pr: event["pr"], candidate_sha: event["candidate_sha"])
       pr = manifest.fetch("pull_request")
       return unless pr["is_draft"]
-      pr.slice("number", "head_sha").merge("repository" => manifest.dig("repository", "name_with_owner"))
+      publication_reference(manifest.dig("repository", "name_with_owner"), pr)
+    end
+
+    def publication_reference(repo, pr)
+      public_url = "https://github.com/#{repo}/pull/#{pr['number']}"
+      pr.slice("number", "head_sha").merge("repository" => repo, "github_com" => pr["url"].casecmp?(public_url))
     end
 
     def load_state

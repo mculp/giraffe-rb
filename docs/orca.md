@@ -12,7 +12,9 @@ Only the harness can choose the next step, execute checks or publish a draft PR.
 repository and PR number recorded at Publish for the displayed commit.
 Select that reference to open GitHub and check the current head and draft
 state. Orca may ask for confirmation before opening the browser. If the host
-cannot open the link, the panel shows a selectable address instead.
+cannot open the link, the panel shows a selectable address. For a different
+or unknown GitHub host, the panel shows the recorded name and number without
+constructing a GitHub.com link.
 
 **Unconfirmed** means the panel has no matching publication record for this
 candidate. Check the journal before retrying. **Simulated** appears on a

@@ -93,6 +93,16 @@ class ControlTest < Minitest::Test
     refute File.exist?(@root)
   end
 
+  def test_review_checks_the_exact_github_ssh_over_443_destination
+    File.write(@path, JSON.generate(@config.merge("runner" => "claude")))
+    git("remote", "set-url", "origin", "ssh://git@ssh.github.com:443/example/app.git")
+    assert_equal "claude", review.dig("project", "runner")
+    %w[ssh.github.com:443/other/app.git ssh.github.com:44/example/app.git ssh.github.com.invalid:443/example/app.git].each do |target|
+      git("remote", "set-url", "origin", "ssh://git@#{target}")
+      rejected(/origin/, action: "review", ticket: @ticket)
+    end
+  end
+
   def test_no_run_without_review_or_with_dry_run_or_sensitive_data
     rejected(/invalid/, **launch.merge(request_id: nil))
     rejected(/changed/, **launch.merge(fingerprint: nil))

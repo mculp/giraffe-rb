@@ -161,7 +161,7 @@ class HarnessTest < Minitest::Test
     assert_equal "completed", attempt["result"]
     assert_equal attempt["attempt_id"], publish["artifacts"].last.fetch("attempt_id")
     assert_equal 12, observed["events"].find { |event| event["e"] == "publish" }.fetch("pr")
-    expected = {"repository" => "example/app", "number" => 12, "head_sha" => candidate}
+    expected = {"repository" => "example/app", "number" => 12, "head_sha" => candidate, "github_com" => true}
     assert_equal expected, observed["publication"]
     latest = cli("observe", run.id, "--runs-dir", run.config["runs_dir"], "--after", graph["cursor"].to_s).fetch("run")
     assert_empty latest["events"]
@@ -2349,6 +2349,17 @@ class HarnessTest < Minitest::Test
   # A GitHub whose publication comes back changed by the block.
   def github_answering(&change)
     FakeGitHub.new.tap { |github| github.define_singleton_method(:publish) { |**args| super(**args).tap(&change) } }
+  end
+
+  def test_observation_cannot_turn_an_enterprise_pr_into_a_github_com_link
+    @github = github_answering { |manifest| manifest["pull_request"]["url"] = "https://code.example.org/example/app/pull/12" }
+    run = start
+    execute(run)
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_equal "draft_pr", observed["status"]
+    assert_equal 12, observed.dig("publication", "number")
+    assert_equal false, observed.dig("publication", "github_com")
+    refute_includes JSON.generate(observed), "code.example.org"
   end
 
   def test_a_publication_that_is_not_a_draft_of_this_repository_is_not_recorded_or_finished

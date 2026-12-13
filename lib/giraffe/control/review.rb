@@ -9,6 +9,7 @@ module Giraffe
     # commit in the run's config so a later fetch cannot move WORKTREE.
     class Review
       Source = Data.define(:fetch)
+      GITHUB_ORIGIN = %r{\A(?:https?://(?:[^/@]+@)?github\.com/|(?:ssh://)?git@github\.com[:/]|ssh://git@ssh\.github\.com:443/)([^/\s]+/[^/\s]+)\z}i
       FIELDS = %w[github_repo base pr_base runner model run_budget_usd store dry_run].freeze
 
       def self.project(config)
@@ -52,7 +53,7 @@ module Giraffe
 
       def verify_origin
         url = @git.call(@config["repo"], "remote", "get-url", "--push", "--all", "origin")
-        name = url[%r{\A(?:https?://(?:[^/@]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])([^/\s]+/[^/\s]+)\z}i, 1]
+        name = url[GITHUB_ORIGIN, 1]
         raise Refusal, "origin" unless name&.delete_suffix(".git")&.casecmp?(@config["github_repo"])
       rescue Error
         raise Refusal, "origin"

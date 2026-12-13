@@ -66,8 +66,10 @@ events only for the same run ID. A sequence outside the current history is refus
 
 The selected run also includes `publication`. It is null until the current
 candidate has a closed Publish attempt, a publish event and a matching draft
-manifest. The object contains only `repository`, `number` and `head_sha`. It
-remains available on an empty event page. It describes the draft at publication
+manifest. The object contains `repository`, `number`, `head_sha` and `github_com`.
+The flag is true only for the canonical GitHub.com URL of that repository and
+PR number. The recorded URL stays private. The object remains available on
+an empty event page. It describes the draft at publication
 time. An observer never contacts GitHub to refresh a PR's current state.
 
 ## Local commands

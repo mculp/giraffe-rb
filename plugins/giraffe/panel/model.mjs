@@ -25,7 +25,8 @@ export function draftFor(run) {
   const { repository, number } = record
   if (typeof repository !== 'string' || !/^[a-z0-9][a-z0-9-]{0,38}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/i.test(repository)) return
   if (!Number.isSafeInteger(number) || number < 1) return
-  return { label: repository + '#' + number, url: 'https://github.com/' + repository + '/pull/' + number }
+  const url = record.github_com === true ? 'https://github.com/' + repository + '/pull/' + number : null
+  return { label: repository + '#' + number, url }
 }
 
 export function describe(event) {
