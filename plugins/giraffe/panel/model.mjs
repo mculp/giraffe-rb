@@ -28,6 +28,91 @@ export function describe(event) {
   }
 }
 
+const gateKinds = { approval: 'Approval', question: 'Question', review: 'Review', check: 'Check' }
+const passedResults = ['passed', 'pass', 'completed', 'success', 'succeeded']
+const failedResults = ['failed', 'fail', 'failure', 'rejected', 'error']
+
+// Returns { ms, sub } or null. sub holds digits beyond milliseconds (0..999999).
+function instant(value) {
+  if (typeof value === 'number') return Number.isFinite(new Date(value).getTime()) ? { ms: value, sub: 0 } : null
+  if (typeof value !== 'string' || !value) return null
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return null
+  const digits = /:\d{2}\.(\d+)/.exec(value)?.[1] || ''
+  return { ms, sub: Number(digits.slice(3, 9).padEnd(6, '0')) }
+}
+
+const compareInstants = (a, b) => a.ms - b.ms || a.sub - b.sub
+
+function outcome(kind, attempt, approved) {
+  const state = String(attempt.state ?? '').toLowerCase()
+  const result = String(attempt.result ?? '').toLowerCase()
+  if (approved) return 'Approved'
+  if (state === 'superseded') return 'Superseded'
+  if (state === 'failed' || failedResults.includes(result)) return 'Failed'
+  if (['paused', 'waiting_for_answers', 'cancelled'].includes(state)) return names[state]
+  if (kind === 'question' && state === 'completed') return 'Answered'
+  if (kind === 'approval') return state === 'completed' ? 'Completed' : 'Pending'
+  if (passedResults.includes(result) || ['completed', 'passed'].includes(state)) return 'Passed'
+  if (['running', 'active', 'started'].includes(state)) return 'Running'
+  return 'Pending'
+}
+
+// Pure. Core events pass through unchanged. Gate entries are built only from
+// whitelisted attempt fields, never from prompts, answers, outputs or commands.
+export function timeline(run) {
+  const events = run.events || []
+  const steps = run.steps || []
+  const dated = []
+  const undated = []
+  ;(run.nodes || []).forEach((node, position) => {
+    if (!node || !Object.hasOwn(gateKinds, node.kind)) return
+    const listed = steps.indexOf(node.id)
+    const order = listed >= 0 ? listed : steps.length + position
+    const name = node.name || title(node.id)
+    const attempts = node.attempts || []
+    attempts.forEach((attempt, index) => {
+      const number = Number.isFinite(attempt.iteration) ? attempt.iteration : index + 1
+      const start = instant(attempt.started_at), finish = instant(attempt.finished_at)
+      const decided = node.kind === 'approval' && instant(attempt.approved_at)
+      const base = {
+        gate: true, node: name, kind: node.kind, kindLabel: gateKinds[node.kind],
+        attempt: 'Attempt ' + number, superseded: attempt.state === 'superseded',
+        outcome: outcome(node.kind, attempt, Boolean(decided))
+      }
+      const rank = { number, index, order }
+      const rows = []
+      if (start) rows.push({ moment: 'Started', time: start, finish: 0 })
+      if (decided) rows.push({ moment: 'Approved', time: decided, finish: 1 })
+      else if (finish) rows.push({ moment: 'Finished', time: finish, finish: 1 })
+      if (!rows.length) return undated.push({ ...base, ...rank })
+      for (const row of rows) {
+        dated.push({ at: row.time, rank: { ...rank, finish: row.finish }, entry: {
+          ...base, moment: row.moment, at: instantText(attempt, row.moment), lone: rows.length === 1 } })
+      }
+    })
+  })
+  dated.sort((a, b) => compareInstants(b.at, a.at) ||
+    b.rank.number - a.rank.number || b.rank.index - a.rank.index ||
+    b.rank.finish - a.rank.finish || a.rank.order - b.rank.order)
+  undated.sort((a, b) => a.order - b.order || b.number - a.number || b.index - a.index)
+  // Core events keep their existing order (reverse of run.events). Gate entries
+  // are merged in by time; a core event with no valid time never moves them.
+  const out = []
+  let next = 0
+  for (const event of [...events].reverse()) {
+    const at = instant(event.ts)
+    while (at && next < dated.length && compareInstants(dated[next].at, at) > 0) out.push(dated[next++].entry)
+    out.push(event)
+  }
+  while (next < dated.length) out.push(dated[next++].entry)
+  return [...out, ...undated.map(({ number, index, order, ...entry }) => entry)]
+}
+
+function instantText(attempt, moment) {
+  return moment === 'Started' ? attempt.started_at : moment === 'Approved' ? attempt.approved_at : attempt.finished_at
+}
+
 // Cursor is the source's high water mark. next_cursor includes only the page
 // actually returned. A newer revision with no new events still replaces state.
 export function mergeRun(previous, next) {

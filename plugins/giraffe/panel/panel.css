@@ -98,8 +98,16 @@ h3 { font-size: 12px; color: var(--dim); margin-top: 16px; font-weight: 550 }
 .activity { padding: 4px var(--pad) 16px }
 .event { display: grid; grid-template-columns: 30px 1fr auto; align-items: baseline; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 12px }
 .event code { font-size: 10px }
+.event.gate { display: block }
+.gate .attempt { margin-top: 0; gap: 6px; align-items: baseline }
+.gate .attempt strong { flex: 1 1 0; min-width: 0 }
+.gate .attempt .muted { white-space: nowrap; flex: none; font-size: 11px }
+.gate .meta { margin: 2px 0 }
+.gate .meta.approved { color: var(--green) }
+.gate .meta.failed { color: var(--red) }
 footer { border-top: 1px solid var(--line); padding: 12px var(--pad) 20px; font-size: 11px; color: var(--dim) }
 footer code:not(.run-id) { color: var(--ink) }
+footer .between:last-child { flex-wrap: wrap; row-gap: 4px }
 .run-id { font-size: 10px; user-select: all }
 meter { width: 100%; height: 8px; display: block; margin: 5px 0 9px; appearance: none }
 meter::-webkit-meter-bar { background: var(--line); border: none; height: 4px; border-radius: 4px }
