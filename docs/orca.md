@@ -6,6 +6,18 @@ Check the target, commit, budget and where the run stops.
 **Start run** launches a separate Giraffe process and opens its workflow.
 Only the harness can choose the next step, execute checks or publish a draft PR.
 
+## Verify the result
+
+**Verified** means the workflow stopped locally. **Draft PR** shows the
+repository and PR number recorded at Publish for the displayed commit.
+Select that reference to open GitHub and check the current head and draft
+state. Orca may ask for confirmation before opening the browser. If the host
+cannot open the link, the panel shows a selectable address instead.
+
+**Unconfirmed** means the panel has no matching publication record for this
+candidate. Check the journal before retrying. **Simulated** appears on a
+sample Publish in Preview. Samples never create a branch or a pull request.
+
 ![The sample review shows the target, commit, budget and runner before launch](orca-launch.png)
 
 ## Try it offline

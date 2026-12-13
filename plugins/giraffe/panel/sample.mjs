@@ -30,7 +30,6 @@ function example(number, title, status) {
       const fields = { node: id, attempt_id, iteration: 1 }
       const start_seq = event('node', { ...fields, phase: 'start' })
       if (complete && id === 'VERIFY') event('outcome', { attempt_id, kind: 'verify', pass: true })
-      if (complete && id === 'PUBLISH') event('publish', { pr: 82, candidate_sha: candidate })
       const done_seq = complete ? event('node', { ...fields, phase: 'done' }) : undefined
       attempts.push({ attempt_id, iteration: 1, start_seq, done_seq, state: complete ? 'closed' : 'open', result: complete ? 'completed' : null })
       if (complete) families[i].forEach((family, j) => artifacts.push({

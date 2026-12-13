@@ -98,7 +98,10 @@ check = <<~'HTML'
       click('[data-action="switch"]')
       click('#browse')
       click('[data-value="preview-41"]')
-      assert($('.summary .draft_pr') && !$('.summary .done'), 'draft is not done')
+      assert($('.summary').textContent.includes('Sample run') && !$('.publication'), 'label the simulated draft')
+      assert($('[data-id="PUBLISH"] .stage-status').textContent === 'Simulated', 'sample publish is not a pass')
+      click('[data-value="Activity"]')
+      assert(!$('.activity').textContent.includes('PR #'), 'sample events must not advertise a real PR number')
       fits()
       const before = calls.length
       click('#new')
@@ -279,6 +282,35 @@ check = <<~'HTML'
         assert(row.querySelector('strong').clientWidth >= 110 && row.clientHeight < 180, 'node name has room to wrap')
       }
       fits()
+      const opened = []
+      window.orca.shell = { openExternal: async url => { opened.push(url); return { opened: true } } }
+      live = { ...live, status: 'verified', revision: 32, actions: [], questions: [] }
+      click('#refresh')
+      await tick()
+      assert(!$('.publication') && $('.summary').textContent.includes('Verified locally'), 'local completion is explicit')
+      const publication = { repository: 'example/app', number: 37, head_sha: live.candidate_sha, url: 'https://example.invalid' }
+      const published = samples[1].nodes
+      live = { ...live, status: 'draft_pr', revision: 33, nodes: published, steps: samples[1].steps, workflow: null,
+        events: [], publication }
+      click('#refresh')
+      await tick()
+      click('[data-value="Workflow"]')
+      assert($('.publication').textContent.includes('example/app#37') && $('.summary .draft_pr'), 'identify the recorded draft')
+      assert(opened.length === 0, 'viewing a draft never opens a browser')
+      click('.publication button')
+      assert(opened.length === 1 && opened[0] === 'https://github.com/example/app/pull/37', 'construct a canonical URL only on click')
+      window.orca.shell = undefined
+      click('#refresh')
+      await tick()
+      assert($('.pr-address').textContent === opened[0], 'offer a selectable address on hosts without a browser action')
+      fits()
+      for (const invalid of [null, { ...publication, head_sha: 'b'.repeat(40) }, { ...publication, repository: '../outside' }]) {
+        live = { ...live, revision: live.revision + 1, publication: invalid }
+        click('#refresh')
+        await tick()
+        assert(!$('.publication') && !$('.summary .draft_pr'), 'a missing or mismatched record cannot prove publication')
+        assert($('[data-id="PUBLISH"] .stage-status').textContent === 'Unconfirmed', 'an unconfirmed publish never looks passed')
+      }
     }
   </script>
   <script type="module">
@@ -315,5 +347,5 @@ Dir.mktmpdir("giraffe-panel") do |dir|
   abort("Chrome failed: #{errors}") unless status.success?
   result = dom[/<body data-result="(.*?)">/, 1]
   abort("Orca panel check failed: #{result || 'no response from the frame'}") unless result == "pass"
-  puts "ok: 270px Orca sidebar supports inspection, Studio, preview, launch, retry, answers, approval, resume and cancellation"
+  puts "ok: 270px Orca sidebar supports inspection, Studio, preview, launch, retry, answers, approval, resume, cancellation and draft PRs"
 end

@@ -1,4 +1,4 @@
-import { describe, evidenceState, groups, names, timeline, title } from './model.mjs'
+import { describe, draftFor, evidenceState, groups, names, timeline, title } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 
 const paths = {
@@ -29,6 +29,7 @@ const paths = {
   browse: 'M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5',
   refresh: 'M20 10a8 8 0 1 0-1 7M20 4v6h-6',
   arrow: 'm9 6 6 6-6 6',
+  external: 'M14 4h6v6m0-6L9 15m1-10H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',
   down: 'm6 9 6 6 6-6',
   check: 'm5 12 4 4L19 6',
   stop: 'M8 6v12m8-12v12',
@@ -100,7 +101,7 @@ export function browser(state) {
   for (const row of state.rows) {
     const current = row.run_id === state.run?.run_id
     root.append(button('run-row' + (current ? ' selected' : ''), 'select', row.run_id,
-      el('div', 'between', el('code', 'ticket', row.ticket.id), badge(row.status)),
+      el('div', 'between', el('code', 'ticket', row.ticket.id), badge(state.preview && row.status === 'draft_pr' ? 'simulated' : row.status)),
       el('strong', '', row.ticket.title), el('span', 'muted', when(row.created_at) + ' · ' + short(row.run_id))))
   }
   root.append(el('p', 'no-match muted', 'No matching runs'))
@@ -109,8 +110,30 @@ export function browser(state) {
   return root
 }
 
-function summary(run, disabled) {
-  const status = run.terminal && !['verified', 'planned'].includes(run.status) ? 'done' : run.status
+function publication(draft) {
+  const box = el('div', 'notice publication')
+  const address = el('code', 'pr-address', draft.url)
+  if (!window.orca?.shell?.openExternal) {
+    box.append(el('strong', '', draft.label), address)
+    return box
+  }
+  const open = el('button', 'pr-link', draft.label, icon('external'))
+  open.type = 'button'
+  open.title = 'Open ' + draft.label + ' on GitHub'
+  open.onclick = async () => {
+    try {
+      const result = await window.orca.shell.openExternal(draft.url)
+      if (!result.opened && result.reason !== 'cancelled') box.append(address)
+    } catch { box.append(address) }
+  }
+  box.append(open, el('div', 'muted', 'Recorded at publication'))
+  return box
+}
+
+function summary({ run, preview, error, draft }) {
+  const disabled = preview || error
+  let status = run.terminal && !['verified', 'planned'].includes(run.status) ? 'done' : run.status
+  if (status === 'draft_pr' && !draft) status = preview ? 'simulated' : 'unconfirmed'
   const header = el('section', 'summary',
     el('div', 'between', button('ticket', 'browse', '', run.ticket.id, icon('down')), badge(status)),
     el('h1', '', run.ticket.title))
@@ -126,11 +149,13 @@ function summary(run, disabled) {
     if (run.workflow.digest) workflow.title = run.workflow.digest
     header.append(workflow)
   }
-  if (status === 'planned') header.append(el('div', 'notice success', 'Plan ready. This workflow stops before Build.'))
-  if (status === 'verified') header.append(el('div', 'notice success', 'Verified locally. No branch pushed or draft PR opened.'))
+  if (preview) header.append(el('div', 'notice', 'Sample run. No branch pushed or draft PR opened.'))
+  else if (draft) header.append(publication(draft))
+  else if (status === 'unconfirmed') header.append(el('div', 'notice failed', 'No matching draft PR record for this commit.'))
+  else if (status === 'planned') header.append(el('div', 'notice success', 'Plan ready. This workflow stops before Build.'))
+  else if (status === 'verified') header.append(el('div', 'notice success', 'Verified locally. No branch pushed or draft PR opened.'))
   if (run.error) header.append(el('div', status === 'cancelled' ? 'notice' : 'notice failed', run.error))
   if (run.cancel_requested && status !== 'cancelled') header.append(el('div', 'notice', 'Cancellation requested'))
-  if (status === 'draft_pr') header.append(el('div', 'notice', 'Draft published. Follow-up checks remain outside this harness.'))
   const controls = el('div', 'run-actions')
   for (const [action, text] of [['resume', 'Resume'], ['sync', 'Sync'], ['cancel', 'Cancel run']]) {
     if (!run.actions?.includes(action) || disabled) continue
@@ -182,6 +207,9 @@ function detail(node, state) {
 }
 
 function step(node, state) {
+  if (node.id === 'PUBLISH' && node.status === 'completed' && !state.draft) {
+    node = { ...node, status: state.preview ? 'simulated' : 'unconfirmed' }
+  }
   const open = state.node === node.id
   const mark = {completed: 'check', failed: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
   const dot = el('span', 'dot ' + node.status, mark ? icon(mark) : null)
@@ -297,6 +325,7 @@ function footer(run) {
 
 export function inspect(state) {
   const { run, tab } = state
+  const display = { ...state, draft: !state.preview && draftFor(run) }
   const count = run.nodes.reduce((n, row) => n + row.artifacts.length, 0)
   const nav = el('nav', '')
   for (const name of ['Workflow', 'Evidence', 'Activity']) {
@@ -304,8 +333,8 @@ export function inspect(state) {
     btn.setAttribute('aria-pressed', String(tab === name))
     nav.append(btn)
   }
-  const body = tab === 'Workflow' ? workflow(state) : tab === 'Evidence' ? evidence(state) : activity(run)
-  const root = el('article', '', summary(run, state.preview || state.error), nav, body, footer(run))
+  const body = tab === 'Workflow' ? workflow(display) : tab === 'Evidence' ? evidence(state) : activity(run)
+  const root = el('article', '', summary(display), nav, body, footer(run))
   const meter = root.querySelector('meter')
   meter.max = run.budget_usd
   meter.value = run.charged_usd
