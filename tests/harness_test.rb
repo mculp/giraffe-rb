@@ -2622,7 +2622,7 @@ class HarnessTest < Minitest::Test
     data = script
     units = data["plan"][0]["implementation_plan"]["steps"]
     units.push(units[0].merge("id" => "second"), units[0].merge("id" => "third"))
-    data["build"].push({"output" => {"questions" => [], "summary" => "Nothing for this unit"}}, edit("The third unit", "puts 'fixed'\nputs 'third'\n"))
+    data["build"].push({"output" => {"questions" => [], "summary" => "Nothing for this unit"}}, edit("Add the third unit", "puts 'fixed'\nputs 'third'\n"))
     autocorrect = [RbConfig.ruby, "-e", "text = File.read('app.rb'); File.write('app.rb', text + \"# autocorrected\\n\") unless text.include?('autocorrected')"]
     run = start(lint: [autocorrect])
     execute(run, data)
@@ -2631,7 +2631,7 @@ class HarnessTest < Minitest::Test
     commits = @git.call(tree, "log", "--reverse", "--format=%H", "#{run.state.dig('runtime', 'base_sha')}..HEAD").lines.map(&:strip)
     assert_equal 2, commits.length, "a unit with nothing to change makes no commit"
     note = "Ticket: #{ticket['id']} - #{ticket['title']}"
-    assert_equal ["Updated greeting\n\n#{note}\n\nGiraffe-Unit: build:#{attempt}:greeting", "The third unit\n\n#{note}\n\nGiraffe-Unit: build:#{attempt}:third"],
+    assert_equal ["Update greeting\n\n#{note}\n\nGiraffe-Unit: build:#{attempt}:greeting", "Add the third unit\n\n#{note}\n\nGiraffe-Unit: build:#{attempt}:third"],
                  commits.map { |sha| @git.call(tree, "log", "-1", "--format=%B", sha).strip }
     assert_equal({"build:#{attempt}:greeting" => commits[0], "build:#{attempt}:second" => commits[0], "build:#{attempt}:third" => commits[1]},
                  run.state.dig("runtime", "build_commits"))
@@ -2700,16 +2700,25 @@ class HarnessTest < Minitest::Test
     assert_equal ["Change greeting and preserve input behavior", "Fix review findings (round 1)", "Fix verification failures"], build_subjects(run)
   end
 
+  def test_build_commit_subject_puts_a_past_tense_summary_in_the_imperative
+    batch = Giraffe::Steps::Build::Batch.allocate
+    {"Added a check" => "Add a check", "Moved the flag" => "Move the flag", "Updated greeting" => "Update greeting",
+     "Fixed the bug" => "Fix the bug", "Changed it" => "Change it", "Dropped rows" => "Drop rows", "Made it so" => "Make it so",
+     "Renamed x" => "Rename x", "Refactored run" => "Refactor run", "Reverted it" => "Revert it", "Add a check" => "Add a check"}.each do |given, wanted|
+      assert_equal wanted, batch.send(:imperative, given)
+    end
+  end
+
   def test_build_commit_subjects_stay_distinct_when_two_rounds_report_the_same_summary
     data = script
-    data["build"] = [edit("Made it say fixed", "puts 'wrong'\n"), edit("Made it say fixed", "puts 'fixed'\n")]
+    data["build"] = [edit("Make it say fixed", "puts 'wrong'\n"), edit("Make it say fixed", "puts 'fixed'\n")]
     data["review"].unshift({"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]})
     run = start
     execute(run, data)
     subjects = build_subjects(run)
     assert_equal 2, subjects.length
     assert_equal subjects.uniq, subjects
-    assert subjects.all? { |subject| subject.start_with?("Made it say fixed") && subject.length <= 72 }, subjects.inspect
+    assert subjects.all? { |subject| subject.start_with?("Make it say fixed") && subject.length <= 72 }, subjects.inspect
   end
 
   def test_build_tells_the_writer_the_reproduction_it_is_to_fix

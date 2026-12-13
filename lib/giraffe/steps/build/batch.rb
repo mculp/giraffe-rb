@@ -81,7 +81,26 @@ module Giraffe
 
         def summary_line(text)
           line = text.to_s.lines.map { |each| each.strip.sub(/[.:;,]+\z/, "") }.find { |each| !each.empty? }
-          line && line[0].upcase + line[1..]
+          line && imperative(line[0].upcase + line[1..])
+        end
+
+        IRREGULAR = {"Made" => "Make", "Ran" => "Run", "Wrote" => "Write", "Took" => "Take", "Built" => "Build", "Set" => "Set",
+                     "Kept" => "Keep", "Got" => "Get", "Split" => "Split", "Put" => "Put"}.freeze
+
+        # The writer reports in the past tense as often as not; a subject says what the commit does.
+        def imperative(line)
+          first, rest = line.split(/\s+/, 2)
+          verb = IRREGULAR[first] || bare(first)
+          rest ? "#{verb} #{rest}" : verb
+        end
+
+        def bare(word)
+          return word unless word.length > 4 && word.end_with?("ed")
+          stem = word[0..-3]
+          return stem[0..-2] if stem.match?(/(.)\1\z/) && !stem.match?(/(ll|ss|ff|zz|dd)\z/)
+          return stem + "e" if stem.match?(/(ng|rg|nc|rc|ns|rs|rv|lv|th|[bdfgkptcz]l)\z/)
+          return stem if stem.match?(/[xwy]\z|[^aeiou]{2}\z|(er|en|el|or|on|it)\z/)
+          stem.match?(/[^aeiou][aeiou][^aeiouwxy]\z/) ? stem + "e" : stem
         end
 
         def fallback
