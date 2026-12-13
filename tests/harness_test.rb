@@ -160,6 +160,11 @@ class HarnessTest < Minitest::Test
     assert_equal "completed", attempt["result"]
     assert_equal attempt["attempt_id"], publish["artifacts"].last.fetch("attempt_id")
     assert_equal 12, observed["events"].find { |event| event["e"] == "publish" }.fetch("pr")
+    expected = {"repository" => "example/app", "number" => 12, "head_sha" => candidate}
+    assert_equal expected, observed["publication"]
+    latest = cli("observe", run.id, "--runs-dir", run.config["runs_dir"], "--after", graph["cursor"].to_s).fetch("run")
+    assert_empty latest["events"]
+    assert_equal expected, latest["publication"], "a refresh must retain the draft independently of the event page"
     assert_empty view.events(after: graph["cursor"])["events"]
     assert_raises(Giraffe::Error) { view.events(after: graph["cursor"] + 1) }
   end
@@ -217,6 +222,9 @@ class HarnessTest < Minitest::Test
     run = Giraffe::Run.load(run.path)
     execute(run, runner)
     assert_equal "verified", run.state["status"]
+    local = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_nil local["publication"]
+    refute_includes local["nodes"].map { |node| node["id"] }, "PUBLISH"
     assert_includes runner.calls.find { |c| c[:step] == "build" }[:prompt], "Keep it friendly"
     review = runner.calls.select { |c| c[:step] == "review" }.last
     assert_includes review[:prompt], "Verify localization"
@@ -2321,6 +2329,8 @@ class HarnessTest < Minitest::Test
     run = start
     crash_as_attempt_finishes(run, "PUBLISH")
     assert_raises(Crash) { execute(run) }
+    pending = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_nil pending["publication"], "a saved response alone does not complete Publish"
     changes = [{"head_sha" => "f" * 40}, {"is_draft" => false}, {"state" => "closed"}, {"id" => "pr-2"}]
     changes.each do |now|
       @github.now = now
@@ -2331,6 +2341,8 @@ class HarnessTest < Minitest::Test
     resumed = Giraffe::Run.load(run.path)
     execute(resumed)
     assert_equal "draft_pr", resumed.state["status"]
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_equal 12, observed.dig("publication", "number")
     assert_equal 1, @github.calls.length, "the pull request is not published again"
     assert_equal [["example/app", 12]] * (changes.size + 1), @github.asked, "each resume asked GitHub about the pull request the first one made"
   end

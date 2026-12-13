@@ -36,7 +36,7 @@ module Giraffe
       view = @run.coordinator.recorded_view
       graph = GraphView.new(@run).snapshot(view)
       link_attempts(graph.fetch("nodes"), view.fetch("state"))
-      selected(graph).merge(activity(view["state"].fetch("events"), after)).merge(details)
+      selected(graph).merge(activity(view["state"].fetch("events"), after)).merge(details, "publication" => view["publication"])
     end
 
     # Keep the shared graph API stable. Inspector rows also identify the attempt

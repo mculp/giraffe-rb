@@ -64,6 +64,12 @@ the latest 100 events. Pass `next_cursor` as `--after` to fetch up to 100 subseq
 events. Use the new snapshot on every response, even with an empty page. Keep
 events only for the same run ID. A sequence outside the current history is refused.
 
+The selected run also includes `publication`. It is null until the current
+candidate has a closed Publish attempt, a publish event and a matching draft
+manifest. The object contains only `repository`, `number` and `head_sha`. It
+remains available on an empty event page. It describes the draft at publication
+time. An observer never contacts GitHub to refresh a PR's current state.
+
 ## Local commands
 
 `giraffe control --config FILE` accepts one JSON object on stdin, up to 512 KiB.
