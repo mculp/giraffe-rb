@@ -2674,7 +2674,7 @@ class HarnessTest < Minitest::Test
     tree = build_worktree(run)
     first, second = run.coordinator.snapshot["attempts"].select { |_id, row| row["node"] == "BUILD" }.keys
     bodies = @git.call(tree, "log", "--reverse", "--format=%B%x00", "#{run.state.dig('runtime', 'base_sha')}..HEAD").split("\0").map(&:strip)
-    keys = ["build:#{first}:greeting", "build:#{first}:fix-1", "build:#{second}:verification-fix"]
+    keys = ["build:#{first}:greeting", "build:#{first}:fix-0", "build:#{second}:verification-fix"]
     bodies.zip(summaries, keys).each do |body, summary, key|
       assert_equal "#{summary}\n\nTicket: #{ticket['id']} - #{ticket['title']}\n\nGiraffe-Unit: #{key}", body
     end

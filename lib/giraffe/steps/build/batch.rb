@@ -5,8 +5,7 @@ require_relative "../../protected_paths"
 module Giraffe
   module Steps
     class Build
-      # One commit of the writer's work: a unit of the plan, a fix for a review, or the fix VERIFY asked for. The commit
-      # The commit's subject is the writer's summary of the round (at most 72 characters), its body a
+      # One commit of the writer's work: a unit of the plan, a fix for a review, or the fix VERIFY asked for. The commit's subject is the writer's summary of the round (at most 72 characters), its body a
       # `Ticket: <id> - <title>` line, and it ends with a trailer naming the batch, so that a commit a crash left behind,
       # before it could be checkpointed, is taken up rather than written twice.
       class Batch
@@ -90,7 +89,7 @@ module Giraffe
           return intent if intent
           return "Fix verification failures" if @unit == "verification-fix"
           round = @unit[/\Afix-(\d+)\z/, 1]
-          round ? "Fix review findings (round #{round})" : "Fix review findings"
+          round ? "Fix review findings (round #{round.to_i + 1})" : "Fix review findings"
         end
 
         def shorten(text, limit)
