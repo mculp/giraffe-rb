@@ -2,11 +2,27 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomUUID } from 'node:crypto'
 import * as worker from './worker.mjs'
 import { evidenceState, groups, mergeRun } from './panel/model.mjs'
-import { layout } from './panel/studio-model.mjs'
+import { entry, layout, sampleLibrary, saveSample } from './panel/studio-model.mjs'
 import { samples } from './panel/sample.mjs'
 import { controllerOptions } from './bridge.mjs'
 
 const id = 'f79b4e0f-f181-4d78-8a05-a57c819f91a4'
+
+test('a preview resolves newer parents before their children and refuses a broken chain', () => {
+  const library = sampleLibrary()
+  const child = entry(library, 'example').template
+  const check = { kind: 'check', id: 'w-test', name: 'Run tests', before: 'BUILD', after: [], check: 'Test suite' }
+  const parent = { ...child, id: 'new-parent', scope: 'repository', name: 'Base checks', version: 0,
+    nodes: [check], settings: { BUILD: { prompt: 'Keep the checks' } } }
+  const both = saveSample(library, parent)
+  const saved = saveSample(both, { ...child, parent: parent.id })
+  const plan = entry(saved, child.id).plan
+  assert.deepEqual(plan.nodes.map(node => node.id), ['w-test', 'w-ux'])
+  assert.equal(plan.settings.BUILD.prompt, 'Keep the checks')
+  assert.deepEqual(plan.dependencies.BUILD, [check.id])
+  assert.throws(() => saveSample(saved, { ...child, parent: 'missing' }))
+  assert.throws(() => saveSample(saved, { ...entry(saved, parent.id).template, parent: child.id }))
+})
 
 test('a panel timeout cannot kill a mirror catch-up after a local write', () => {
   const signal = new AbortController().signal
