@@ -150,6 +150,16 @@ class HarnessTest < Minitest::Test
     graph = view.snapshot
     assert_equal "completed", graph["nodes"].find { |n| n["id"] == "PUBLISH" }["status"]
     assert_equal "runnable", graph["nodes"].find { |n| n["id"] == "CI-WATCH" }["status"]
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    refute observed["terminal"]
+    assert_equal "draft_pr", observed["status"]
+    assert_equal candidate, observed["candidate_sha"]
+    assert_equal graph["nodes"].map { |n| [n["id"], n["status"]] }, observed["nodes"].map { |n| [n["id"], n["status"]] }
+    publish = observed["nodes"].find { |node| node["id"] == "PUBLISH" }
+    attempt = publish["attempts"].last
+    assert_equal "completed", attempt["result"]
+    assert_equal attempt["attempt_id"], publish["artifacts"].last.fetch("attempt_id")
+    assert_equal 12, observed["events"].find { |event| event["e"] == "publish" }.fetch("pr")
     assert_empty view.events(after: graph["cursor"])["events"]
     assert_raises(Giraffe::Error) { view.events(after: graph["cursor"] + 1) }
   end

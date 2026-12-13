@@ -192,6 +192,47 @@ Publishing pushes the verified clean candidate and uses GitHub's returned reposi
 head SHA, and draft state. A compare URL is not a PR. Retries reuse a matching existing draft. Running
 a real ticket performs that push and draft creation; tests use temporary bare repositories and fakes.
 
+## Background execution
+
+Start and resume still run in the foreground by default. On macOS and Linux, add
+`--background` to let the CLI return as soon as a separate Ruby process owns the
+run's writer lock. The launcher validates the config and fetches the ticket first.
+The local run and start event are durable before handoff. The writer creates a
+new session and closes its connection to the caller before it syncs the initial
+records or opens the model runner. It needs the same environment as a foreground
+invocation. No network listener, persistent daemon or Orca session is required.
+
+```sh
+request=$(ruby -rsecurerandom -e 'print SecureRandom.uuid')
+bin/giraffe start ENG-123 --config giraffe.json --background --request-id "$request"
+bin/giraffe status /absolute/path/to/run.jsonl
+bin/giraffe answer /absolute/path/to/run.jsonl QUESTION_ID 'Your answer' --expected-revision 14 --request-id reply-1
+bin/giraffe resume /absolute/path/to/run.jsonl --background --expected-revision 15 --request-id resume-1
+```
+
+Use the returned `path` for subsequent commands. Replace example revisions with
+the latest `graph.revision` from status. An `accepted` response contains the
+run ID, path and request ID. Inspect the journal for the actual outcome, including
+a paused run, unanswered questions or a draft PR. No model call follows a dry run.
+An idle or crashed writer can be resumed explicitly. A second writer is refused.
+The host must stay running. This is local process isolation, with no reboot
+supervisor or multi-host lease.
+
+Use a fresh `--request-id` for each logical command and keep it to retry a lost
+response. A background invocation generates one if omitted. IDs take 1–128
+letters, digits, hyphens or underscores. A start ID is scoped to the runs
+directory. Other IDs are scoped to the run. A matching retry returns the same
+run without acting again. Changed inputs, including a changed ticket or config,
+are rejected. Local `.requests` receipts contain a digest and run identity and
+are separate from mirrored checkpoints. If a claim was interrupted, inspect that
+run and use a fresh request ID for deliberate recovery. Do not reuse IDs across
+restores or delete receipts while clients can retry.
+
+For writes to an existing run, `--expected-revision` rejects stale commands.
+The writer checks the latest state under the lock. Cancellation also works
+while the writer owns that lock, using a shared state journal lock for its
+revision check. Existing callers can omit both flags.
+
 ## Local files and live Temper
 
 The local event, artifact, failure, manifest, and state journals are durable first. Every journal
@@ -256,4 +297,6 @@ bin/giraffe events /absolute/path/to/run.jsonl --after 12
 ```
 
 See [graph-api.md](graph-api.md) for the versioned public read model and the intended editing contract.
-No web server, frontend, or graph editing is included in this slice.
+Use the local observer to inspect a runs directory. A trusted
+configuration also enables [local commands](graph-api.md#local-commands). The
+coordinator still enforces transitions. The CLI exposes no web server or graph editing.
