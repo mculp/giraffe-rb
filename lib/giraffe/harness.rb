@@ -19,54 +19,80 @@ module Giraffe
     ORDER = %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN BUILD VERIFY PUBLISH].freeze
 
     def initialize(run, runner: nil, checks: nil, github: nil)
-      @run = run
-      command = Command.new(cancelled: -> { run.cancel_requested? })
-      @git = Git.new(command: command)
-      @checks = checks || Checks.new(run.config, command: command)
+      @run, @runner = run, runner
+      @command = Command.new(cancelled: -> { run.cancel_requested? })
+      @git = Git.new(command: @command)
+      @checks = checks || Checks.new(run.config, command: @command)
       @github = github || PrGraph::GitHubPrCi.new
-      @model = Model.new(run, runner || Runners.for(run, command: command), git: @git)
-      @services = Services.new(git: @git, checks: @checks, github: @github, model: @model)
     end
 
-    def run
-      @run.lock do
-        raise Cancelled, "run cancelled" if cancelled?
-        return @run.state if @run.state["status"] == "draft_pr"
-        return @run.state if @run.state["questions"].any?
-        @run.update(status: "running", error: nil)
-        loop do
-          raise Cancelled, "run cancelled" if cancelled?
-          projection = replayed_projection
-          if state["published"]
-            @run.update(status: "draft_pr")
-            break
-          end
-          open = projection["open_attempts"].find { |attempt| ORDER.include?(attempt["node"]) }
-          node = open ? open["node"] : ORDER.find { |name| projection["runnable"].include?(name) }
-          raise Error, "no supported runnable step; inspect coordinator status" unless node
-          attempt = open || @run.coordinator.start(node, worktree: protected?(node) ? worktree : nil)
-          perform(node, attempt.fetch("attempt_id"))
-          # Also moves the revision on, so this boundary's checkpoint is the one hydrate and restore pick.
-          checkpoint("last_step", node)
-          @run.sync
-        end
-      rescue Parked
-        # The step remains open; an answer creates a fresh model call with that answer as input.
-      rescue Cancelled => error
-        @run.update(status: "cancelled", error: error.message)
-      rescue StandardError => error
-        @run.update(status: "paused", error: PrGraph::ContentScan.redact(error.message))
-        @run.sync
-        raise
+    def run(expected_revision: nil, &ready)
+      @run.lock(expected_revision: expected_revision) do
+        ready&.call
+        execute
       end
-      @run.sync
-      @run.state
     end
 
     private
 
+    def execute
+      return @run.state if @run.state["status"] == "draft_pr" || @run.state["questions"].any?
+      attempt_steps
+      @run.sync
+      @run.state
+    end
+
+    # Runner setup can block or fail. It belongs inside the writer lease and
+    # uses the reloaded script position, including on a resumed attempt.
+    def prepare_services
+      @model = Model.new(@run, @runner || Runners.for(@run, command: @command), git: @git)
+      @services = Services.new(git: @git, checks: @checks, github: @github, model: @model)
+    end
+
+    def begin_run
+      @run.check_cancelled!
+      @run.sync if @run.state["status"] == "queued"
+      @run.update(status: "running", error: nil)
+      prepare_services
+    end
+
+    def attempt_steps
+      begin_run
+      run_to_publication
+    rescue StandardError => error
+      # A parked attempt already recorded its questions. Leave it open.
+      record_stop(error) unless error.is_a?(Parked)
+    end
+
+    def record_stop(error)
+      return @run.update(status: "cancelled", error: error.message) if error.is_a?(Cancelled)
+      @run.update(status: "paused", error: PrGraph::ContentScan.redact(error.message))
+      @run.sync
+      raise error
+    end
+
+    def run_to_publication
+      loop do
+        projection = replayed_projection
+        return @run.update(status: "draft_pr") if state["published"]
+        perform_next(projection)
+      end
+    end
+
+    def perform_next(projection)
+      attempt = projection["open_attempts"].find { |row| ORDER.include?(row["node"]) } || start_next(projection)
+      perform(attempt.fetch("node"), attempt.fetch("attempt_id"))
+      checkpoint("last_step", attempt.fetch("node"))
+      @run.sync
+    end
+
+    def start_next(projection)
+      node = ORDER.find { |name| projection["runnable"].include?(name) }
+      raise Error, "no supported runnable step; inspect coordinator status" unless node
+      @run.coordinator.start(node, worktree: protected?(node) ? worktree : nil)
+    end
+
     def protected?(node) = @run.coordinator.policy.dig("nodes", node, "mutation_guard")
-    def cancelled? = @run.state["status"] == "cancelled" || @run.cancel_requested?
     def state = @run.coordinator.snapshot
     def checkpoint(key, value) = @run.checkpoint(key, value)
     def worktree = File.join(@run.directory, "worktree")
@@ -99,14 +125,17 @@ module Giraffe
 
     # The graph after finishing any result a crash left half recorded.
     def replayed_projection
+      @run.check_cancelled!
       projection = @run.coordinator.check(offline: true)
       partial = projection.dig("recovery", "partial_results")
-      return projection if partial.empty?
-      partial.each do |result|
-        arguments = result.fetch("retry")
-        @run.coordinator.public_send(arguments.fetch("command"), result.fetch("node"), result.fetch("attempt_id"), **arguments.except("command").transform_keys(&:to_sym))
-      end
-      @run.coordinator.check(offline: true)
+      partial.each { |result| replay(result) }
+      partial.empty? ? projection : @run.coordinator.check(offline: true)
+    end
+
+    def replay(result)
+      arguments = result.fetch("retry")
+      options = arguments.except("command").transform_keys(&:to_sym)
+      @run.coordinator.public_send(arguments.fetch("command"), result.fetch("node"), result.fetch("attempt_id"), **options)
     end
   end
 end

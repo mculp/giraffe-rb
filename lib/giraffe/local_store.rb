@@ -16,7 +16,8 @@ module Giraffe
     def self.read_states(path)
       File.open(sibling(path, ".state.jsonl")) do |file|
         file.flock(File::LOCK_SH)
-        file.each_line.map { |line| JSON.parse(line) }
+        rows = file.each_line.map { |line| JSON.parse(line) }
+        block_given? ? yield(rows) : rows
       end
     rescue JSON::ParserError
       raise Error, "local state journal is damaged; recover from the last mirrored checkpoint"
