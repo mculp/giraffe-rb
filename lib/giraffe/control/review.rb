@@ -21,6 +21,7 @@ module Giraffe
       end
 
       def call
+        @workflow = Workflows::Library.new(@config).resolve(@input["workflow_id"])
         @sha = resolve
         verify_origin if @config["runner"] == "claude"
         verify_checkout
@@ -64,12 +65,12 @@ module Giraffe
       end
 
       def fingerprint(id)
-        Digest::SHA256.hexdigest(JSON.generate([id, @config.data, @ticket, @sha]))
+        Digest::SHA256.hexdigest(JSON.generate([id, @config.data, @ticket, @sha, @workflow["digest"]]))
       end
 
       def summary
         id = SecureRandom.uuid
-        {"project" => self.class.project(@config), "ticket" => @ticket.slice("id", "title"),
+        {"project" => self.class.project(@config), "ticket" => @ticket.slice("id", "title"), "workflow" => @workflow,
          "base_sha" => @sha, "fingerprint" => fingerprint(id), "request_id" => id}
       end
 
@@ -78,7 +79,7 @@ module Giraffe
         raise Refusal, "invalid" unless PrGraph::EventLog::UUID.match?(@input["request_id"].to_s)
         raise Refusal, "changed" unless @input["fingerprint"] == fingerprint(@input["request_id"])
         pinned = Config.new(@config.data.merge("base" => @sha), resolved: true)
-        Controller.new(background: true, request_id: @input["request_id"]).start(pinned, @ticket).except("path")
+        Controller.new(background: true, request_id: @input["request_id"]).start(pinned.pinned(@workflow), @ticket).except("path")
       end
     end
   end

@@ -43,7 +43,7 @@ module Giraffe
       def opened = [*("Bash" if profile.shell?), *("Agent" if profile.subagents?)]
       def effort = profile.effort ? ["--effort", profile.effort] : []
       def profile = @task.profile
-      def model = (@config["models"] || {}).fetch(@task.step, @config["model"])
+      def model = @task.model || (@config["models"] || {}).fetch(@task.step, @config["model"])
     end
   end
 end

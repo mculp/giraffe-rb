@@ -2,6 +2,7 @@
 
 require_relative "controller/background"
 require_relative "controller/request"
+require_relative "workflows/approval"
 
 module Giraffe
   # Both foreground and background commands go through the same harness. A
@@ -43,6 +44,7 @@ module Giraffe
       yield if block_given?
       return execute if %w[resume harness].include?(command)
       return answer(args) if command == "answer"
+      return approve(args.first) if command == "approve"
       maintenance(command)
     end
 
@@ -54,6 +56,14 @@ module Giraffe
 
     def answer(args)
       @run.answer(args.first, args.drop(1).join(" "), expected_revision: @revision) { @run.sync }
+    end
+
+    def approve(id)
+      @run.lock(expected_revision: @revision) do
+        @run.check_cancelled!
+        Workflows::Approval.new(@run, id).accept!
+        @run.sync
+      end
     end
 
     def execute(initial: false)

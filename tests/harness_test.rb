@@ -180,6 +180,141 @@ class HarnessTest < Minitest::Test
     assert_includes calls.last[:prompt], "Use fixed"
   end
 
+  def workflow_node(kind, before, **fields)
+    {"id" => "w-#{kind}", "kind" => kind, "name" => kind.capitalize, "before" => before,
+     "after" => []}.merge(fields.transform_keys(&:to_s))
+  end
+
+  def test_workflow_stops_after_plan_and_never_admits_a_writer
+    options = {"model" => "haiku", "budget" => 0.5, "prompt" => "Preserve input"}
+    run = start(workflow_models: ["haiku"], workflow: {"finish" => "PLAN", "settings" => {"PLAN" => options}})
+    execute(run)
+    assert_equal "planned", run.state["status"]
+    assert_equal "plan", @runner.calls.last[:step]
+    assert_equal "haiku", @runner.calls.last[:model]
+    assert_equal 0.5, @runner.calls.last[:budget_usd]
+    assert_includes @runner.calls.last[:prompt], "Preserve input"
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("BUILD", worktree: File.join(run.directory, "worktree")) }
+    execute(Giraffe::Run.load(run.path), {})
+    assert_empty @runner.calls
+    assert_empty @github.calls
+    assert_raises(Giraffe::Error) { run.cancel }
+    refute run.cancel_requested?
+  end
+
+  def test_workflow_replays_question_check_and_review_then_stops_at_verify
+    nodes = [workflow_node("question", "BUILD", prompt: "Preferred greeting?"),
+             workflow_node("review", "VERIFY", prompt: "Verify localization", after: ["w-check"]),
+             workflow_node("check", "VERIFY", check: "Check 1")]
+    run = start(workflow: {"finish" => "VERIFY", "nodes" => nodes})
+    data = script
+    data["review"] *= 2
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    question = run.state["questions"].first
+    assert_equal "Preferred greeting?", question["text"]
+    run.answer(question.fetch("id"), "Keep it friendly")
+    run = Giraffe::Run.load(run.path)
+    execute(run, runner)
+    assert_equal "verified", run.state["status"]
+    assert_includes runner.calls.find { |c| c[:step] == "build" }[:prompt], "Keep it friendly"
+    review = runner.calls.select { |c| c[:step] == "review" }.last
+    assert_includes review[:prompt], "Verify localization"
+    refute review[:writable]
+    assert_equal %w[w-question w-check w-review], run.state.dig("runtime", "workflow_progress").keys
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("PUBLISH", worktree: File.join(run.directory, "worktree")) }
+    assert_empty @github.calls
+  end
+
+  def test_workflow_requires_an_explicit_decision_on_the_exact_verified_candidate
+    require_relative "../lib/giraffe/controller"
+    nodes = [workflow_node("approval", "PUBLISH", prompt: "Review the greeting")]
+    run = start(workflow: {"nodes" => nodes})
+    execute(run)
+    question = run.state["questions"].first
+    assert_equal "approval", question["kind"]
+    tree = File.join(run.directory, "worktree")
+    assert_equal @git.head(tree), question.fetch("candidate_sha")
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("PUBLISH", worktree: tree) }
+    assert_raises(Giraffe::Error) { run.answer(question["id"], "Yes") }
+    execute(Giraffe::Run.load(run.path), {})
+    assert_empty @github.calls
+    revision = run.state["revision"]
+    changed = File.join(tree, "not-approved")
+    File.write(changed, "unreviewed")
+    approval = Giraffe::Controller.new(expected_revision: revision)
+    assert_raises(Giraffe::Error) { approval.change(run, "approve", [question["id"]]) }
+    File.unlink(changed)
+    approval.change(run, "approve", [question["id"]])
+    assert_equal "paused", run.state["status"]
+    assert_empty @github.calls
+    run = Giraffe::Run.load(run.path)
+    execute(run, script)
+    assert_equal "draft_pr", run.state["status"]
+    assert_equal 1, @github.calls.size
+  end
+
+  def test_workflow_blocks_and_retries_a_failed_check_without_rebuilding
+    gate = workflow_node("check", "VERIFY", check: "Extra")
+    proof = File.join(@tmp, "ready")
+    run = start(workflow_checks: {"Extra" => ["test", "-f", proof]}, workflow: {"nodes" => [gate], "finish" => "VERIFY"})
+    assert_match(/Check exited/, assert_raises(Giraffe::Error) { execute(run) }.message)
+    assert_equal "failed", run.state.dig("runtime", "workflow_progress", "w-check", "status")
+    assert_empty @github.calls
+    File.write(proof, "ready")
+    execute(run)
+    assert_equal ["audit"], @runner.calls.map { |c| c[:step] }
+    assert_equal 2, run.state.dig("runtime", "workflow_progress", "w-check", "iteration")
+    assert_equal "verified", run.state["status"]
+    row = Giraffe::GraphView.new(run).snapshot["nodes"].find { |node| node["id"] == "w-check" }
+    assert_equal %w[failed completed], row["attempts"].map { |a| a["state"] }
+    assert row["attempts"].all? { |a| a["evidence_sha256"]&.size == 64 }
+    refute_includes JSON.generate(row), proof
+  end
+
+  def test_workflow_repair_requires_a_new_decision_on_the_new_candidate
+    require_relative "../lib/giraffe/controller"
+    data = script
+    first = copy(data["audit"].first)
+    first["clauses"][0] = {"clause_id" => clauses[0], "verdict" => "unmet", "reason" => "Adjust greeting"}
+    data["audit"].unshift(first)
+    data["build"] << {"output" => {"questions" => [], "summary" => "Changed greeting"}, "writes" => {"app.rb" => "puts 'fixed again'\n"}}
+    data["review"] *= 2
+    runner = Giraffe::Runners::Scripted.new(data)
+    gate = workflow_node("approval", "VERIFY", prompt: "May this candidate go to Verify?")
+    run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
+    execute(run, runner)
+    question = run.state["questions"].fetch(0)
+    Giraffe::Controller.new({}).change(run, "approve", [question["id"]])
+    execute(run, runner)
+    assert_equal "waiting_for_answers", run.state["status"]
+    next_question = run.state["questions"].fetch(0)
+    refute_equal question["candidate_sha"], next_question["candidate_sha"]
+    refute_equal question["id"], next_question["id"]
+    assert_raises(Giraffe::Error) { Giraffe::Controller.new({}).change(run, "approve", [question["id"]]) }
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("VERIFY", worktree: File.join(run.directory, "worktree")) }
+    row = Giraffe::GraphView.new(run).snapshot["nodes"].find { |node| node["id"] == "w-approval" }
+    assert_equal %w[superseded waiting_for_answers], row["attempts"].map { |a| a["state"] }
+    refute row.key?("approved_at")
+    Giraffe::Controller.new({}).change(run, "approve", [next_question["id"]])
+    execute(run, runner)
+    assert_equal "verified", run.state["status"]
+    assert_empty @github.calls
+  end
+
+  def test_workflow_independent_review_holds_publish_for_a_blocking_finding
+    data = script
+    finding = {"id" => "greeting", "severity" => "blocking", "file" => "app.rb", "reason" => "Check the name"}
+    data["review"] << {"questions" => [], "summary" => "Possible regression", "findings" => [finding]}
+    run = start(workflow: {"nodes" => [workflow_node("review", "PUBLISH", prompt: "Check name handling")]})
+    error = assert_raises(Giraffe::Error) { execute(run, data) }
+    assert_includes error.message, "1 blocking"
+    assert_equal "paused", run.state["status"]
+    assert_equal "failed", run.state.dig("runtime", "workflow_progress", "w-review", "status")
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("PUBLISH", worktree: File.join(run.directory, "worktree")) }
+    assert_empty @github.calls
+  end
+
   # Puts the class in as a node's step for the block, whatever was there.
   def with_step(name, step)
     original = Giraffe::Steps.send(:remove_const, name) if Giraffe::Steps.const_defined?(name, false)
@@ -1204,6 +1339,17 @@ class HarnessTest < Minitest::Test
     assert_mutation_refused(MUTATION.sub("Hello", "Howdy"), /does not apply/)
   end
 
+  def test_corrupt_mutation_identifies_the_failed_example_on_resume
+    data = bug_script
+    data["build"][0]["writes"]["test/greeting_test.rb"] += "abort unless greeting('Lin') == 'Hello Lin'\n"
+    audit = data["spec_audit"].first
+    audit["specs"] << audit["specs"].first.merge("ref" => "test/greeting_test.rb:2", "behavior" => "Also greets Lin")
+    bad = copy(audit)
+    bad["specs"].last["patch"] = MUTATION.sub("@@ -1 +1 @@", "@@ -1,3 +1,3 @@")
+    reason = %r{test/greeting_test\.rb:2.*does not apply.*hunk}i
+    assert_resume_asks_again("spec_audit", data, bad, reason)
+  end
+
   def test_mutation_that_changes_nothing_is_asked_again_on_resume
     assert_mutation_refused(MUTATION.sub("hello", "Hello"), /changed nothing/)
   end
@@ -2000,9 +2146,26 @@ class HarnessTest < Minitest::Test
   def test_run_started_under_an_older_spec_command_stays_readable
     [[], ["rspec"], ["rspec", "--line", "{line}"]].each do |older|
       run = start
-      run.update(config: run.state["config"].merge("spec_command" => older))
+      # A pre-workflow journal never had a workflow pin in its first record.
+      legacy = run.state["config"].except("workflow_snapshot").merge("spec_command" => older)
+      File.write(File.join(run.directory, "run.state.jsonl"), JSON.generate(run.state.merge("config" => legacy)) + "\n")
       assert_equal older, Giraffe::Run.load(run.path).config["spec_command"]
       assert_equal run.id, cli("status", run.path).dig("graph", "run_id")
+    end
+  end
+
+  def test_workflow_pin_cannot_be_removed_replaced_or_used_with_a_different_spec_command
+    run = start
+    run.update(config: run.state["config"].merge("spec_command" => ["different", "{spec}"]))
+    assert_raises(Giraffe::Workflows::Invalid) { Giraffe::Run.load(run.path) }
+
+    alternate = config(workflow: {"finish" => "PLAN"}).pinned.data
+    [config.data, alternate].each do |replacement|
+      pinned = start
+      pinned.update(config: replacement)
+      error = assert_raises(Giraffe::Error) { Giraffe::Run.load(pinned.path) }
+      assert_match(/workflow changed/, error.message)
+      assert_raises(Giraffe::Error) { pinned.lock { flunk "unexpected writer" } }
     end
   end
 

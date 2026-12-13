@@ -45,14 +45,15 @@ module Giraffe
       sources = state["artifacts"].to_h { |item| [item["artifact_id"], item["attempt_id"]] }
       nodes.each do |node|
         node["artifacts"].each { |item| item["attempt_id"] = sources[item["artifact_id"]] }
-        node["attempts"].each { |row| row["result"] = state.dig("manifests", row["attempt_id"], "result", "state") }
+        node["attempts"].each { |row| row["result"] ||= state.dig("manifests", row["attempt_id"], "result", "state") }
       end
     end
 
     def selected(graph)
       public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error")
-      public.merge("storage" => storage(graph), "steps" => Harness::ORDER,
-                   "questions" => graph["questions"].map { |q| q.slice("text", "role", "attempt_id", "id") })
+      public.merge("storage" => storage(graph), "steps" => @run.workflow&.dig("steps") || Harness::ORDER,
+                   "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY),
+                   "questions" => graph["questions"].map { |q| q.slice("text", "role", "attempt_id", "id", "kind", "candidate_sha", "node_id") })
     end
 
     def storage(graph)

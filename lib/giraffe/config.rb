@@ -6,6 +6,8 @@ require_relative "../../scripts/pr_ci_contract"
 require_relative "../../scripts/temper_cli"
 require_relative "backends"
 require_relative "errors"
+require_relative "workflows/settings"
+require_relative "workflows/library"
 
 module Giraffe
   class Config
@@ -43,11 +45,19 @@ module Giraffe
 
     def [](key) = data[key]
 
+    def pinned(plan = nil)
+      return self if data.key?("workflow_snapshot")
+      plan ||= Workflows::Library.new(self).resolve
+      self.class.new(data.merge("workflow_snapshot" => plan), resolved: true)
+    end
+
     private
 
     def validate!
-      unknown = data.keys - DEFAULTS.keys - %w[repo runs_dir context database github_repo script profiles]
+      unknown = data.keys - DEFAULTS.keys - %w[repo runs_dir context database github_repo script profiles] - Workflows::Settings::KEYS
+      unknown.delete("workflow_snapshot") if @resolved
       raise Error, "unknown configuration key(s): #{unknown.join(', ')}" if unknown.any?
+      Workflows::Settings.validate!(@data)
       # A run started before backend existed has none, and stays readable.
       backend = data.fetch("backend", Backends::DEFAULT)
       raise Error, "backend must be #{Backends.names.join(' or ')}, not #{backend}" unless Backends.names.include?(backend)

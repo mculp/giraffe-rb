@@ -10,13 +10,14 @@ require_relative "runners"
 require_relative "services"
 require_relative "step_context"
 require_relative "steps"
+require_relative "workflows/schedule"
 
 module Giraffe
   # First vertical slice: the existing graph owns transitions through PUBLISH. Later gates remain
   # visibly incomplete. No model chooses a node, runs a check, commits or publishes.
   class Harness
     Steps.mixins.each { |mixin| include mixin }
-    ORDER = %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN BUILD VERIFY PUBLISH].freeze
+    ORDER = Workflows::Contract::STAGES
 
     def initialize(run, runner: nil, checks: nil, github: nil)
       @run, @runner = run, runner
@@ -36,7 +37,7 @@ module Giraffe
     private
 
     def execute
-      return @run.state if @run.state["status"] == "draft_pr" || @run.state["questions"].any?
+      return @run.state if Workflows::Contract::GOALS.value?(@run.state["status"]) || @run.state["questions"].any?
       attempt_steps
       @run.sync
       @run.state
@@ -47,6 +48,7 @@ module Giraffe
     def prepare_services
       @model = Model.new(@run, @runner || Runners.for(@run, command: @command), git: @git)
       @services = Services.new(git: @git, checks: @checks, github: @github, model: @model)
+      @schedule = Workflows::Schedule.new(@run, @services)
     end
 
     def begin_run
@@ -58,7 +60,7 @@ module Giraffe
 
     def attempt_steps
       begin_run
-      run_to_publication
+      run_workflow
     rescue StandardError => error
       # A parked attempt already recorded its questions. Leave it open.
       record_stop(error) unless error.is_a?(Parked)
@@ -71,28 +73,22 @@ module Giraffe
       raise error
     end
 
-    def run_to_publication
+    def run_workflow
       loop do
         projection = replayed_projection
-        return @run.update(status: "draft_pr") if state["published"]
+        return @schedule.finish if @schedule.finished?(projection)
         perform_next(projection)
       end
     end
 
     def perform_next(projection)
-      attempt = projection["open_attempts"].find { |row| ORDER.include?(row["node"]) } || start_next(projection)
+      attempt = @schedule.next_attempt(projection)
+      return unless attempt
       perform(attempt.fetch("node"), attempt.fetch("attempt_id"))
       checkpoint("last_step", attempt.fetch("node"))
       @run.sync
     end
 
-    def start_next(projection)
-      node = ORDER.find { |name| projection["runnable"].include?(name) }
-      raise Error, "no supported runnable step; inspect coordinator status" unless node
-      @run.coordinator.start(node, worktree: protected?(node) ? worktree : nil)
-    end
-
-    def protected?(node) = @run.coordinator.policy.dig("nodes", node, "mutation_guard")
     def state = @run.coordinator.snapshot
     def checkpoint(key, value) = @run.checkpoint(key, value)
     def worktree = File.join(@run.directory, "worktree")
@@ -102,7 +98,7 @@ module Giraffe
     def perform(node, attempt)
       @node, @attempt = node, attempt
       @context = StepContext.new(@run, @services, node, attempt)
-      @model.begin_attempt(attempt)
+      @model.begin_attempt(attempt, @schedule.options(node))
       (Steps.for(node) || legacy_step(node)).call(@context)
     end
 

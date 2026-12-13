@@ -68,6 +68,7 @@ module PrGraph
         state = load_state
         errors = start_errors(node, state, refresh: refresh)
         error!(errors.join("; ")) if errors.any?
+        check_workflow!(node, state)
         verify_done_gates!(state, current_candidate!(state)) if node == "DONE"
 
         attempt_id = SecureRandom.uuid
@@ -554,6 +555,13 @@ module PrGraph
         lock.flock(File::LOCK_EX)
         yield
       end
+    end
+
+    def check_workflow!(node, state)
+      journal = execution_path.delete_suffix(".jsonl") + ".state.jsonl"
+      return unless File.exist?(journal) || File.symlink?(journal)
+      require_relative "../lib/giraffe/workflows/admission"
+      Giraffe::Workflows::Admission.check!(journal, run_id, node, state) { |message| error!(message) }
     end
 
     def recorded_projection(state)

@@ -1,0 +1,106 @@
+# frozen_string_literal: true
+
+require_relative "progress"
+require_relative "../step_context"
+require "time"
+
+module Giraffe
+  module Workflows
+    # An added node has its own durable attempt in the harness checkpoint.
+    # It has no lease to write a candidate or publish a PR.
+    class Gate
+      def initialize(run, services, node, progress)
+        @run, @services, @node, @progress = run, services, node, progress
+        @record = attempt
+        @context = StepContext.new(run, services, node["id"], @record["attempt_id"])
+      end
+
+      def execute
+        check_candidate! if @record["candidate_sha"]
+        save(@record)
+        result = perform
+        @run.check_cancelled!
+        finish("completed", result)
+      end
+
+      private
+
+      def attempt
+        previous = @progress.current(@node)
+        return previous if previous && previous["status"] != "failed"
+        last = @run.state.dig("runtime", "workflow_progress", @node["id"])
+        fresh(last ? last.fetch("history", []) + [last.except("history")] : [])
+      end
+
+      def fresh(history)
+        {"attempt_id" => SecureRandom.uuid, "iteration" => history.size + 1, "subject" => @progress.subject(@node),
+         "started_at" => Time.now.utc.iso8601(6), "history" => history,
+         "candidate_sha" => @progress.commit(@node), "status" => "active"}.compact
+      end
+
+      def check_candidate!
+        @context.git.clean!(@context.worktree)
+        return if @context.git.head(@context.worktree) == @record["candidate_sha"]
+        raise Invalid, "The worktree changed after the build."
+      end
+
+      def save(record) = @run.checkpoint_entry("workflow_progress", @node["id"], record)
+
+      def finish(status, result)
+        save(@record.merge("status" => status, "result" => result, "finished_at" => Time.now.utc.iso8601(6)))
+      end
+
+      def perform
+        kind = @node.fetch("kind")
+        return wait_for_person if %w[approval question].include?(kind)
+        return check if kind == "check"
+        return review if kind == "review"
+        raise Invalid, "Unknown workflow node."
+      end
+
+      def wait_for_person
+        id = "workflow-#{@record['attempt_id']}"
+        return "Answered" if @node["kind"] == "question" && @run.state["answers"].key?(id)
+        save(@record.merge("status" => "waiting_for_answers", "approval_id" => id))
+        @run.update(status: "waiting_for_answers", questions: [question(id)])
+        raise Parked, "A workflow decision is pending."
+      end
+
+      def question(id)
+        {"id" => id, "kind" => @node["kind"], "node_id" => @node["id"], "role" => @node["name"],
+         "text" => @node["prompt"], "attempt_id" => @record["attempt_id"], "candidate_sha" => @record["candidate_sha"]}.compact
+      end
+
+      def check
+        command = Contract.checks(@run.config).fetch(@node["check"])
+        result = @context.read_only_checks([command]).first
+        code = note(result).fetch("exit_code")
+        fail_gate("Check exited with status #{code}") unless code.zero?
+        "Check passed"
+      end
+
+      def review
+        @services.model.begin_attempt(@record["attempt_id"], @node)
+        result = @context.ask("review", review_inputs, unit: @node["id"])
+        findings = note(result)["findings"].count { |item| item["severity"] == "blocking" }
+        fail_gate("#{findings} blocking findings") if findings.positive?
+        "No blocking findings"
+      end
+
+      def review_inputs
+        {"plan" => @context.artifact("implementation_plan"), "diff" => @context.git.diff(@context.worktree, @context.base_sha),
+         "checks" => @context.artifact("build_manifest")["checks"], "candidate_sha" => @record["candidate_sha"]}
+      end
+
+      def fail_gate(message)
+        finish("failed", message)
+        raise Error, "#{@node['name']} · #{message}"
+      end
+
+      def note(result)
+        @record = @record.merge("evidence_sha256" => Contract.digest(result))
+        result
+      end
+    end
+  end
+end

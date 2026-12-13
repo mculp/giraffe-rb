@@ -47,7 +47,10 @@ module Giraffe
       deliver(output, request, key, &accept)
     end
 
-    def begin_attempt(attempt) = @ledger.retire_outcomes(attempt)
+    def begin_attempt(attempt, options = {})
+      @options = options
+      @ledger.retire_outcomes(attempt)
+    end
 
     private
 
@@ -55,18 +58,18 @@ module Giraffe
       profiles = @run.config["profiles"].fetch("instructions", []) + @run.config["profiles"].fetch(request.role, [])
       request.instructions + "\n\n" + JSON.generate({
         "preferences_and_skills" => profiles, "inputs" => request.inputs, "human_answers" => @run.state["answers"],
-        "previous_output_refused_because" => refusal}.compact)
+        "workflow_instructions" => @options&.dig("prompt"), "previous_output_refused_because" => refusal}.compact)
     end
 
     def budget
       available = @run.config["run_budget_usd"] - @ledger.spent
       raise Error, "run budget exhausted; unresolved calls retain their reserved cost" unless available > 0.001
-      [@run.config["call_budget_usd"], available].min
+      [@options&.dig("budget"), @run.config["call_budget_usd"], available].compact.min
     end
 
     def paid_call(request, key)
       limit = budget
-      task = request.for_runner(prompt(request, @ledger.refusal(key)), limit)
+      task = request.for_runner(prompt(request, @ledger.refusal(key)), limit).with(model: @options&.dig("model"))
       result = guarded(request) { billed(key, request.role, limit) { @runner.call(task) } }
       result.fetch("output")
     end

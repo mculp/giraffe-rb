@@ -1,0 +1,101 @@
+# frozen_string_literal: true
+
+require_relative "contract"
+
+module Giraffe
+  module Workflows
+    # Errors are suitable for the editor. Never interpolate untrusted input
+    # or a configured command into a validation message.
+    class Validation
+      OPTIONS = %w[prompt model budget].freeze
+      COMMON = %w[id kind name before after].freeze
+      FIELDS = {"approval" => ["prompt"], "question" => ["prompt"], "review" => OPTIONS, "check" => ["check"]}.freeze
+
+      def initialize(config) = @config = config
+
+      def template!(form)
+        fields!(form, %w[id name scope parent version finish nodes settings])
+        identity!(form)
+        validate_size!(form)
+        raise Invalid, "Choose a valid stopping point." unless Contract::GOALS.key?(form["finish"])
+        details!(form)
+      end
+
+      def details!(form)
+        nodes!(form["nodes"], Contract.stages(form.fetch("finish")))
+        settings!(form["settings"], Contract.stages(form.fetch("finish")))
+      end
+
+      private
+
+      def fields!(data, allowed)
+        raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?
+      end
+
+      def identity!(form)
+        ids = form.values_at("id", "parent")
+        raise Invalid, "Invalid template ID." unless ids.all? { |id| id.is_a?(String) && Contract::TEMPLATE_ID.match?(id) }
+        raise Invalid, "Invalid template revision." unless form["version"].is_a?(Integer) && form["version"] >= 0
+        raise Invalid, "Select a workflow scope." unless Contract::SCOPES.include?(form["scope"])
+        name!(form["name"])
+      end
+
+      def validate_size!(form)
+        json = JSON.generate(form)
+        raise Invalid, "Workflow exceeds 48 KB." if json.bytesize > 49_152
+        raise Invalid, "Remove credentials from this workflow." if PrGraph::ContentScan.violation(form, json)
+      end
+
+      def nodes!(nodes, stages)
+        raise Invalid, "Use up to 24 additional nodes." unless nodes.is_a?(Array) && nodes.size <= Contract::MAX_NODES
+        nodes.each { |node| node!(node, stages) }
+        ids = nodes.map { |node| node["id"] }
+        raise Invalid, "Node IDs must be unique." unless ids.uniq == ids
+      end
+
+      def node!(node, stages)
+        raise Invalid, "Choose a known node type." unless node.is_a?(Hash) && FIELDS.key?(node["kind"])
+        fields!(node, COMMON + FIELDS.fetch(node["kind"]))
+        name!(node["name"])
+        placement!(node, stages)
+        arguments!(node)
+      end
+
+      def placement!(node, stages)
+        raise Invalid, "Invalid node ID." unless node["id"].is_a?(String) && Contract::NODE_ID.match?(node["id"])
+        allowed = Contract::BEFORE.fetch(node["kind"]) & stages
+        raise Invalid, "Move this node to a supported step before the workflow ends." unless allowed.include?(node["before"])
+        links = node["after"]
+        raise Invalid, "Use unique dependencies." unless links.is_a?(Array) && links.uniq == links
+      end
+
+      def name!(name)
+        raise Invalid, "Use a name of 1–64 characters on a single line." unless name.is_a?(String) &&
+          name == name.strip && name.size.between?(1, 64) && !name.match?(/[[:cntrl:]]/)
+      end
+
+      def arguments!(node)
+        return options!(node) if node["kind"] == "review"
+        return prompt!(node["prompt"]) unless node["kind"] == "check"
+        raise Invalid, "Select a trusted repository check." unless Contract.checks(@config).key?(node["check"])
+      end
+
+      def prompt!(text)
+        raise Invalid, "Enter instructions of up to 2,000 characters." unless text.is_a?(String) && !text.strip.empty? && text.size <= 2000
+      end
+
+      def settings!(settings, stages)
+        fields!(settings, Contract::MODEL_STAGES & stages)
+        settings.each_value { |options| fields!(options, OPTIONS); options!(options) }
+      end
+
+      def options!(data)
+        prompt!(data["prompt"]) if data.key?("prompt") || data["kind"] == "review"
+        raise Invalid, "Select a configured model." if data.key?("model") && !Contract.models(@config).include?(data["model"])
+        return unless data.key?("budget")
+        amount = data["budget"]
+        raise Invalid, "Stay within the configured per-call budget." unless amount.is_a?(Numeric) && amount.positive? && amount <= @config["call_budget_usd"]
+      end
+    end
+  end
+end

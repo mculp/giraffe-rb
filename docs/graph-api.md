@@ -22,16 +22,23 @@ The [local commands](#local-commands) use request IDs and expected revisions. Do
 run paths, full configuration, prompt snapshots, or local file contents to a browser.
 Authentication, authorization, streaming transport and remote-reader indexing remain outside the local interface.
 
-Graph editing needs a separate definition command. Before accepting an edit, validate the graph's
-node/edge schema, required gates, dependency cycles, allowed mutation capabilities, evidence contracts,
-and compatibility with open attempts. An accepted edit must create an immutable new definition
-version with a parent version and audit trail. Running work should keep its pinned definition unless
-an explicit migration proves which evidence can remain valid. A rejected edit changes nothing.
+## Definitions and runs
 
-The current harness uses the existing checked-in coordinator policy and execution contract; it does
-not yet implement per-run definition versions, migrations, or an edit command. `graph_editing` is
-therefore false. The definition digest lets a frontend detect code/policy changes; it is not itself
-an authorization or migration mechanism.
+[Workflow Studio](workflows.md) edits templates through separate local commands.
+Each new run pins a versioned snapshot with its resolved steps, directed dependencies,
+ancestor revisions, check and model configuration digest, and coordinator contract
+signature. A stored run cannot change templates, so `graph_editing` stays false.
+Older runs retain their original coordinator behavior. A changed contract prevents
+execution of an incompatible snapshot until a compatible engine is available.
+
+The unchanged default keeps the original graph response. A custom graph contains
+the supported steps through its chosen endpoint, including added nodes and the
+Verify → Build repair edge where applicable. A node can have a `kind`, display
+`name`, insertion point `before`, `candidate_sha` and `approved_at`. Gate attempts
+carry their own IDs and results in the state journal. They can change the metadata
+revision without changing the coordinator event cursor. Attempts for earlier inputs
+are marked `superseded`. An added node can block a coordinator lease. Only the
+coordinator can accept the evidence for a core stage.
 
 ## Local observer
 
@@ -49,8 +56,8 @@ never loads the run's backend. It omits paths to journals, raw config, answers,
 prompt snapshots and evidence bodies. Ticket titles, open questions and recorded
 errors are operator-visible text and can contain project information.
 
-The snapshot includes the ordered supported `steps`, all `nodes` (including later
-gates), the definition digest, candidate SHA, terminal flag, cancellation request,
+The snapshot includes the ordered supported `steps`, projected `nodes`, an optional
+`workflow` summary with its version and digest, the graph digest, candidate SHA, terminal flag, cancellation request,
 storage status, budget, charges and reservations. Artifact rows also carry the
 producing attempt ID. `cursor` is the complete event count. The default page is
 the latest 100 events. Pass `next_cursor` as `--after` to fetch up to 100 subsequent
@@ -69,9 +76,13 @@ the local observer and refuses all other operations.
 | Panel method | Panel fields | Result |
 | --- | --- | --- |
 | `runs.observe` | Optional `id`, then optional `after` | Observer response plus a project summary and the selected run's available `actions` |
-| `runs.review` | `issue` | Issue ID and title, project summary, `base_sha`, `fingerprint` and a new `request_id` |
-| `runs.start` | `issue`, `fingerprint`, `request_id` from review | Accepted background run |
+| `runs.workflows` | Empty object | Catalog, library revision, entries with editable `template` and resolved `plan` |
+| `runs.validate_workflow` | `template` | Compiled plan without persisting it |
+| `runs.save_workflow` | `template`, library `revision` | Updated library and new revision after validating all descendants |
+| `runs.review` | `issue`, optional `workflow_id` | Issue ID and title, effective `workflow`, project, `base_sha`, `fingerprint` and new `request_id` |
+| `runs.start` | Same `issue` and `workflow_id`, `fingerprint`, `request_id` from review | Accepted background run |
 | `runs.answer` | `id`, `revision`, `request_id`, `question_id`, `answer` | Saved answer of up to 16 KiB |
+| `runs.approve` | `id`, `revision`, `request_id`, `question_id` | Explicit approval for the current inputs, followed by a paused run |
 | `runs.resume` | `id`, `revision`, `request_id` | Accepted background writer |
 | `runs.cancel` | `id`, `revision`, `request_id` | Recorded cancellation request |
 | `runs.sync` | `id`, `revision`, `request_id` | Explicit mirror sync |
@@ -82,12 +93,18 @@ resolves the issue via Orca and replaces `issue` with a `ticket` containing
 over stdin. The panel cannot supply a ticket body, executable, config, path,
 shell command or graph transition.
 
-Review binds the request ID, resolved configuration, ticket and base SHA with a digest.
+Review binds the request ID, resolved workflow digest, configuration, ticket and base SHA.
 Start recomputes it, rejects changes, and pins that SHA before starting the
 writer. The digest detects stale input. It provides no authentication.
-Each accepted write returns `status: "accepted"`, `run_id` and `request_id`.
+Each accepted run command returns `status: "accepted"`, `run_id` and `request_id`.
 The run ID and request ID are UUIDs. Reuse the same request and payload after
 a lost response. See [request receipts](running.md#background-execution).
+
+Template saves use a separate optimistic lock. The latest library `revision` is a
+digest and the editable template's `version` is an integer. Submit version zero
+for a new ID. A conflict returns `workflow_conflict`. Read the library again before
+retrying. The saved library holds the latest template for each ID. Each run
+retains its own snapshot independently of subsequent saves.
 
 The controller resolves the run by its journal identity and checks the saved
 project settings. It derives allowed actions from the writer lock, open
