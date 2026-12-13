@@ -1,0 +1,68 @@
+# frozen_string_literal: true
+
+require "json"
+require "digest"
+require_relative "../errors"
+require_relative "../../../scripts/content_scan"
+
+module Giraffe
+  module Workflows
+    class Invalid < Error; end
+    class Conflict < Error; end
+
+    # V1 can extend the trusted ticket workflow without inventing new writers,
+    # model tools, shell commands, evidence contracts or red edges.
+    module Contract
+      ROOT = File.expand_path("../../../references", __dir__)
+      STAGES = %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN BUILD VERIFY PUBLISH].freeze
+      GOALS = {"PLAN" => "planned", "VERIFY" => "verified", "PUBLISH" => "draft_pr"}.freeze
+      SCOPES = %w[repository project personal].freeze
+      MODEL_STAGES = (STAGES - ["WORKTREE"]).freeze
+      GRAPH = JSON.parse(File.read("#{ROOT}/execution-contract-v1.json")).fetch("graph")
+      POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
+      DEPENDENCIES = GRAPH.fetch("dependencies").slice(*STAGES).freeze
+      BEFORE = {"approval" => STAGES, "question" => STAGES, "check" => STAGES.drop(3), "review" => %w[VERIFY PUBLISH]}.freeze
+      NODE_ID = /\Aw-[a-z0-9-]{1,48}\z/
+      TEMPLATE_ID = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
+      MAX_NODES = 24
+
+      def self.canonical(value)
+        case value
+        when Hash then value.sort.to_h.transform_values { |v| canonical(v) }
+        when Array then value.map { |v| canonical(v) }
+        else value
+        end
+      end
+
+      def self.digest(value) = Digest::SHA256.hexdigest(JSON.generate(canonical(value)))
+      SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES]).freeze
+
+      # A catalog label can stay the same while its trusted executable changes.
+      # Bind the actual checks and model limits without disclosing argv to the UI.
+      def self.execution(config)
+        digest(%w[runner model models workflow_models call_budget_usd run_budget_usd checks workflow_checks
+                  lint screen_checks spec_command sandbox_checks].map { |key| [key, config[key]] })
+      end
+
+      def self.stages(goal) = STAGES.take(STAGES.index(goal) + 1)
+      def self.checks(config)
+        configured = config["checks"].each_with_index.to_h { |args, i| ["Check #{i + 1}", args] }
+        configured.merge(config["workflow_checks"] || {})
+      end
+
+      def self.check_names(config)
+        names = checks(config)
+        named = (config["workflow_checks"] || {}).values
+        names.reject { |label, argv| label.match?(/\ACheck \d+\z/) && named.include?(argv) }.keys
+      end
+
+      def self.models(config) = [config["model"], *config["models"]&.values, *config["workflow_models"]].compact.uniq
+
+      def self.catalog(config)
+        {"schema_version" => 1, "stages" => STAGES, "dependencies" => DEPENDENCIES, "before" => BEFORE,
+         "goals" => GOALS.keys, "max_nodes" => MAX_NODES, "checks" => check_names(config),
+         "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES}
+      end
+    end
+  end
+end
