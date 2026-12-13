@@ -16,6 +16,20 @@ module PrGraph
     CHECK_KEYS = %w[attempt completed_at details_url head_sha logical_id provider provider_identity revision run_id started_at state supersedes_run_id terminal].freeze
     CHECK_STATES = %w[pending passed failed cancelled].freeze
     REPOSITORY_NAME = %r{\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}\z}.freeze
+    PR_IDENTITY = {
+      "repository id" => %w[repository id], "repository name" => %w[repository name_with_owner],
+      "pull request id" => %w[pull_request id], "pull request number" => %w[pull_request number],
+      "base ref" => %w[pull_request base_ref], "head ref" => %w[pull_request head_ref]
+    }.freeze
+
+    # Reconciliation and crash recovery agree on identity. Each stage decides
+    # separately whether the current head, draft flag and lifecycle are valid.
+    def self.identity_errors(expected, live)
+      PR_IDENTITY.filter_map do |label, path|
+        recorded = expected.dig(*path)
+        label unless recorded && recorded == live.dig(*path)
+      end
+    end
 
     def validate_publish!(manifest, artifact: nil, pr: nil, candidate_sha: nil)
       object!(manifest, "publish manifest")

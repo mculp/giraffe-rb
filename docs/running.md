@@ -200,6 +200,13 @@ Publishing pushes the verified clean candidate and uses GitHub's returned reposi
 head SHA, and draft state. A compare URL is not a PR. Retries reuse a matching existing draft. Running
 a ticket through Publish performs that push and draft creation. Tests use temporary bare repositories and fakes.
 
+If publication stops after saving GitHub's response, resume checks the recorded draft
+again before closing Publish. This includes a crash between writing the result and
+appending its events. The repository, PR number and identity, base and head branches,
+and verified commit must still match. The PR must remain open and in draft. If GitHub
+is unavailable or the draft has changed, the run pauses. Inspect the existing PR
+before retrying. Recovery from a saved response never pushes or creates a second PR.
+
 ## Background execution
 
 In [Orca](orca.md), choose **New run**, paste a Linear identifier or link,

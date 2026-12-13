@@ -2309,18 +2309,20 @@ class HarnessTest < Minitest::Test
   # A GitHub that remembers the pull request it published, and answers when asked again with what a test says changed.
   class RecoveryGitHub < FakeGitHub
     attr_reader :asked
-    attr_accessor :now
+    attr_accessor :now, :repository_now
 
     def initialize
       super
-      @asked, @now = [], {}
+      @asked, @now, @repository_now = [], {}, {}
     end
 
     def publish(**args) = super.tap { |manifest| @published = manifest }
 
     def reconcile_pr(repo:, pr_number:)
       @asked << [repo, pr_number]
-      @published.merge("action" => "reconciled", "pull_request" => @published["pull_request"].merge(now))
+      raise now if now.is_a?(Exception)
+      @published.merge("action" => "reconciled", "repository" => @published["repository"].merge(repository_now),
+                       "pull_request" => @published["pull_request"].merge(now))
     end
   end
 
@@ -2331,7 +2333,8 @@ class HarnessTest < Minitest::Test
     assert_raises(Crash) { execute(run) }
     pending = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
     assert_nil pending["publication"], "a saved response alone does not complete Publish"
-    changes = [{"head_sha" => "f" * 40}, {"is_draft" => false}, {"state" => "closed"}, {"id" => "pr-2"}]
+    changes = [{"head_sha" => "f" * 40}, {"is_draft" => false}, {"state" => "closed"}, {"id" => "pr-2"},
+               {"number" => 13}, {"base_ref" => "unexpected"}, {"head_ref" => "other-branch"}]
     changes.each do |now|
       @github.now = now
       error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(run.path)) }
@@ -2345,6 +2348,51 @@ class HarnessTest < Minitest::Test
     assert_equal 12, observed.dig("publication", "number")
     assert_equal 1, @github.calls.length, "the pull request is not published again"
     assert_equal [["example/app", 12]] * (changes.size + 1), @github.asked, "each resume asked GitHub about the pull request the first one made"
+  end
+
+  def test_replay_checks_github_even_after_the_publish_result_was_written
+    @github = RecoveryGitHub.new
+    run = start
+    # The result is durable, but the publish and node-done events have not been appended.
+    run.store.event_log.define_singleton_method(:emit_many) do |path, payloads:, **options|
+      raise Crash if payloads.any? { |row| row["e"] == "publish" }
+      super(path, payloads: payloads, **options)
+    end
+    assert_raises(Crash) { execute(run) }
+    partial = run.coordinator.check(offline: true).dig("recovery", "partial_results")
+    assert_equal ["PUBLISH"], partial.map { |row| row["node"] }
+    # A successful retry must not need even a working push destination.
+    @git.call(@repo, "remote", "set-url", "--push", "origin", File.join(@tmp, "unavailable.git"))
+    changes = [{"state" => "closed"}, {"base_ref" => "other"}, Giraffe::Error.new("GitHub offline")]
+    changes.each do |change|
+      @github.now = change
+      assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(run.path)) }
+      assert_unpublished(run)
+    end
+    @github.now = {}
+    repositories = [{"id" => "other"}, {"name_with_owner" => "elsewhere/app"}]
+    repositories.each do |change|
+      @github.repository_now = change
+      assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(run.path)) }
+      assert_unpublished(run)
+    end
+    @github.repository_now = {}
+    @github.now = {"updated_at" => "2026-11-01T00:00:00Z"}
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_equal [12], resumed.events.select { |row| row["e"] == "publish" }.map { |row| row["pr"] }
+    assert_equal [["example/app", 12]] * (changes.size + repositories.size + 1), @github.asked
+    assert_equal 1, @github.calls.length
+    assert_empty @runner.calls
+  end
+
+  def assert_unpublished(run)
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_equal "paused", observed["status"]
+    assert_nil observed["publication"]
+    refute observed["events"].any? { |row| row["e"] == "publish" }
+    refute_equal "completed", observed["nodes"].find { |node| node["id"] == "PUBLISH" }["status"]
   end
 
   def test_feedback_to_build_leaves_out_the_raw_mutation_proofs

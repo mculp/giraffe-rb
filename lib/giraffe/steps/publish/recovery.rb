@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../errors"
+require_relative "../../../../scripts/pr_ci_contract"
 
 module Giraffe
   module Steps
@@ -24,8 +25,9 @@ module Giraffe
         private
 
         def unchanged?(live, saved, candidate)
-          live.dig("pull_request", "head_sha") == candidate && live.dig("pull_request", "is_draft") &&
-            live.dig("pull_request", "state") == "open" && live.dig("pull_request", "id") == saved.dig("pull_request", "id")
+          pr = live.fetch("pull_request")
+          pr["head_sha"] == candidate && pr["is_draft"] == true && pr["state"] == "open" &&
+            PrGraph::PrCiContract.identity_errors(saved, live).empty?
         end
       end
     end
