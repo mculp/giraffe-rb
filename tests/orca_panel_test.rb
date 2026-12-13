@@ -41,8 +41,7 @@ check = <<~'HTML'
         revision: phase === 'paused' ? 77 : 76, questions: phase === 'paused' ? [] : run.questions }
       return reply
     } } }
-    try {
-      await import('./panel.mjs')
+    window.checkPanel = async () => {
       await tick()
       assert($('h1').textContent.includes('<img') && !$('img'), 'ticket must remain text')
       assert($('.question') && $('.edges path'), 'question and graph')
@@ -280,8 +279,16 @@ check = <<~'HTML'
         assert(row.querySelector('strong').clientWidth >= 110 && row.clientHeight < 180, 'node name has room to wrap')
       }
       fits()
-      document.body.dataset.result = 'pass'
-    } catch (error) { document.body.dataset.result = error.message }
+    }
+  </script>
+  <script type="module">
+    // Static imports participate in page load. A dynamic import can lose
+    // the race to Chrome's virtual clock before the first assertion runs.
+    import './panel.mjs'
+    try {
+      await window.checkPanel()
+      parent.document.body.dataset.result = 'pass'
+    } catch (error) { parent.document.body.dataset.result = error.message }
   </script>
 HTML
 
@@ -299,18 +306,14 @@ Dir.mktmpdir("giraffe-panel") do |dir|
   page = File.join(dir, "panel/index.html")
   File.write(page, File.read(page).sub(%r{<script type="module".*?</script>}) { check })
   wrapper = File.join(dir, "test.html")
-  File.write(wrapper, <<~HTML)
-    <!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>
-    <script>
-      setTimeout(() => document.body.dataset.result =
-        document.querySelector('iframe').contentDocument.body.dataset.result || 'no response', 3000)
-    </script>
-  HTML
+  # The panel reports directly when its last assertion settles. Sampling it
+  # on a timer in the parent can miss a late module import in the frame.
+  File.write(wrapper, '<!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>')
   flags = %W[--headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
-             --allow-file-access-from-files --virtual-time-budget=3500 --dump-dom]
+             --allow-file-access-from-files --virtual-time-budget=6000 --dump-dom]
   dom, errors, status = Open3.capture3(ScreenFit.chrome, *flags, "file://#{wrapper}")
   abort("Chrome failed: #{errors}") unless status.success?
   result = dom[/<body data-result="(.*?)">/, 1]
-  abort("Orca panel check failed: #{result || dom}") unless result == "pass"
-  puts "ok: 270px Orca sidebar supports inspection, Workflow Studio, preview, launch, retry, answers, approval, resume and cancellation"
+  abort("Orca panel check failed: #{result || 'no response from the frame'}") unless result == "pass"
+  puts "ok: 270px Orca sidebar supports inspection, Studio, preview, launch, retry, answers, approval, resume and cancellation"
 end
