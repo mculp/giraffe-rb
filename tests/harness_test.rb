@@ -1204,6 +1204,17 @@ class HarnessTest < Minitest::Test
     assert_mutation_refused(MUTATION.sub("Hello", "Howdy"), /does not apply/)
   end
 
+  def test_corrupt_mutation_identifies_the_failed_example_on_resume
+    data = bug_script
+    data["build"][0]["writes"]["test/greeting_test.rb"] += "abort unless greeting('Lin') == 'Hello Lin'\n"
+    audit = data["spec_audit"].first
+    audit["specs"] << audit["specs"].first.merge("ref" => "test/greeting_test.rb:2", "behavior" => "Also greets Lin")
+    bad = copy(audit)
+    bad["specs"].last["patch"] = MUTATION.sub("@@ -1 +1 @@", "@@ -1,3 +1,3 @@")
+    reason = %r{test/greeting_test\.rb:2.*does not apply.*hunk}i
+    assert_resume_asks_again("spec_audit", data, bad, reason)
+  end
+
   def test_mutation_that_changes_nothing_is_asked_again_on_resume
     assert_mutation_refused(MUTATION.sub("hello", "Hello"), /changed nothing/)
   end

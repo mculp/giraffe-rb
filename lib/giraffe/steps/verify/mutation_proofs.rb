@@ -14,14 +14,17 @@ module Giraffe
         end
 
         # The runner's result for each spec, in order. A spec is checked just before its own mutation runs.
-        def call(specs)
-          specs.map do |spec|
-            require_changed_spec_line!(spec.fetch("ref"))
-            @runner.prove(spec.fetch("patch"), @spec_command.for(spec["ref"]))
-          end
-        end
+        def call(specs) = specs.map { |spec| prove(spec.fetch("ref"), spec.fetch("patch")) }
 
         private
+
+        def prove(ref, patch)
+          require_changed_spec_line!(ref)
+          @runner.prove(patch, @spec_command.for(ref))
+        rescue PatchRejected => error
+          hint = error.message.include?("corrupt patch") ? "Check the hunk counts and trailing newline." : "Check the paths and context against the candidate."
+          raise PatchRejected, "The mutation patch for #{ref} does not apply. #{hint}"
+        end
 
         def require_changed_spec_line!(ref)
           path, line = ref.split(":", 2)
