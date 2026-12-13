@@ -2618,7 +2618,7 @@ class HarnessTest < Minitest::Test
   # What the model was told: the last line of a prompt is the JSON of everything that is not instructions.
   def build_inputs(call) = JSON.parse(call[:prompt].lines.last).fetch("inputs")
 
-  def test_build_commits_each_unit_in_plan_order_under_the_ticket_title_with_its_trailer_and_its_autocorrection
+  def test_build_commits_each_unit_in_plan_order_with_a_subject_from_its_summary_the_ticket_in_the_body_its_trailer_and_its_autocorrection
     data = script
     units = data["plan"][0]["implementation_plan"]["steps"]
     units.push(units[0].merge("id" => "second"), units[0].merge("id" => "third"))
@@ -2643,24 +2643,72 @@ class HarnessTest < Minitest::Test
     assert_nil writes.first["reproduction"]
   end
 
-  def test_build_commit_subjects_describe_each_round_and_differ_even_when_summaries_repeat_or_run_long
+  def build_subjects(run)
+    @git.call(build_worktree(run), "log", "--reverse", "--format=%s", "#{run.state.dig('runtime', 'base_sha')}..HEAD").lines.map(&:strip)
+  end
+
+  def blocking_finding = {"id" => "greeting", "severity" => "blocking", "file" => "app.rb", "reason" => "Adjust the greeting"}
+
+  # A plan unit, a review fix and a verification fix, each reporting what it did.
+  def three_round_script(plan:, review_fix:, verification_fix:)
     data = script
+    data["build"] = [edit(plan, "puts 'wrong'\n"), edit(review_fix, "puts 'fixed'\n"), edit(verification_fix, "puts 'fixed'\n# adjusted\n")]
+    none = {"questions" => [], "summary" => "Nothing left", "findings" => []}
+    data["review"] = [{"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]}, none, none]
+    unmet = copy(data["audit"][0])
+    unmet["clauses"][0] = {"clause_id" => clauses[0], "verdict" => "unmet", "reason" => "Greeting needs another adjustment"}
+    data["audit"] = [unmet, data["audit"][0]]
+    data
+  end
+
+  def test_build_commit_subjects_of_a_multi_round_run_differ_and_each_reflects_its_summary
+    summaries = ["Move sandbox skip into setup", "Move restore flag check into Run.restore", "Make the greeting say fixed"]
+    run = start
+    execute(run, three_round_script(plan: summaries[0], review_fix: summaries[1], verification_fix: summaries[2]))
+    assert_equal "draft_pr", run.state["status"]
+    subjects = build_subjects(run)
+    assert_equal summaries, subjects
+    assert_equal subjects.uniq, subjects
+    assert subjects.none? { |subject| subject == ticket["title"] }, subjects.inspect
+    assert subjects.all? { |subject| subject.length <= 72 }, subjects.inspect
+    tree, attempt = build_worktree(run), build_attempt(run)
+    bodies = @git.call(tree, "log", "--reverse", "--format=%B%x00", "#{run.state.dig('runtime', 'base_sha')}..HEAD").split("\0").map(&:strip)
+    units = %w[greeting fix-1 verification-fix]
+    bodies.zip(summaries, units).each do |body, summary, unit|
+      assert_equal "#{summary}\n\nTicket: #{ticket['id']} - #{ticket['title']}\n\nGiraffe-Unit: build:#{attempt}:#{unit}", body
+    end
+  end
+
+  def test_build_commit_subject_is_cut_at_a_word_boundary_within_the_limit
     long = "Move the sandbox skip into setup so that every restore path sees the same flag before it runs"
+    data = script
     data["build"][0]["output"]["summary"] = long
-    data["build"][0]["writes"] = {"app.rb" => "puts 'wrong'\n"}
-    data["build"] << edit("Made it say fixed", "puts 'fixed'\n") << edit("Made it say fixed", "puts 'fixed again'\n")
-    blocking = {"id" => "greeting", "severity" => "blocking", "file" => "app.rb", "reason" => "Adjust the greeting"}
-    nit = {"id" => "style", "severity" => "nit", "file" => "app.rb", "reason" => "Prefer double quotes"}
-    data["review"] = [{"questions" => [], "summary" => "Only a nit", "findings" => [nit]}, {"questions" => [], "summary" => "Needs a fix", "findings" => [nit, blocking]},
-                      {"questions" => [], "summary" => "Only a nit left", "findings" => [nit]}]
     run = start
     execute(run, data)
-    tree = build_worktree(run)
-    subjects = @git.call(tree, "log", "--reverse", "--format=%s", "#{run.state.dig('runtime', 'base_sha')}..HEAD").lines.map(&:strip)
-    assert_equal 3, subjects.length
+    subject = build_subjects(run).first
+    assert_operator subject.length, :<=, 72
+    assert_operator subject.length, :>, 40
+    assert long.start_with?(subject), subject
+    assert_equal " ", long[subject.length], "cut between words"
+  end
+
+  def test_build_commit_subjects_fall_back_to_what_each_round_was_for_when_the_summary_is_blank
+    run = start
+    execute(run, three_round_script(plan: "  \n ", review_fix: " ", verification_fix: "\t"))
+    assert_equal "draft_pr", run.state["status"]
+    assert_equal ["Change greeting and preserve input behavior", "Fix review findings (round 1)", "Fix verification failures"], build_subjects(run)
+  end
+
+  def test_build_commit_subjects_stay_distinct_when_two_rounds_report_the_same_summary
+    data = script
+    data["build"] = [edit("Made it say fixed", "puts 'wrong'\n"), edit("Made it say fixed", "puts 'fixed'\n")]
+    data["review"].unshift({"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]})
+    run = start
+    execute(run, data)
+    subjects = build_subjects(run)
+    assert_equal 2, subjects.length
     assert_equal subjects.uniq, subjects
-    assert subjects.all? { |subject| subject.length <= 72 && !subject.empty? && subject != ticket["title"] }, subjects.inspect
-    assert subjects.first.start_with?("Move the sandbox skip into setup"), subjects.first
+    assert subjects.all? { |subject| subject.start_with?("Made it say fixed") && subject.length <= 72 }, subjects.inspect
   end
 
   def test_build_tells_the_writer_the_reproduction_it_is_to_fix
