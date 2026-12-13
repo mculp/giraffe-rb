@@ -164,4 +164,98 @@ offline=$("$FAILURES_CLI" replay "$missing" "$events")
 printf '%s' "$offline" | ruby -r json -e 'value=JSON.parse($stdin.read); abort unless value.fetch("findings").empty? && !value.fetch("stopped")' || fail "absent local queue did not replay empty"
 ok "replays an absent queue locally without an optional service"
 
+ruby -I "$SCRIPTS" -r failure_log -e '
+  log = PrGraph::FailureLog.new
+  batches = 4.times.map do |index|
+    {
+      "batch_id" => format("%08d-1111-4111-8111-111111111111", index + 1),
+      "done_seq" => index + 1,
+      "failures" => [{"failure_id" => "failure:recurring", "occurrence_ids" => []}]
+    }
+  end
+  cleared = [batches[1].fetch("batch_id")]
+  abort unless log.stop_history(processed_batches: batches.first(3), failure_id: "failure:recurring", cleared_batch_ids: cleared).nil?
+  cleared_first = [batches[0].fetch("batch_id")]
+  history = log.stop_history(processed_batches: batches, failure_id: "failure:recurring", cleared_batch_ids: cleared_first)
+  abort unless history.fetch("batch_ids") == batches.drop(1).map { |batch| batch.fetch("batch_id") }
+'
+ok "stops counting consecutive batches at cleared human-answer boundaries"
+
+before_bytes=$(wc -c < "$failures" | tr -d ' ')
+set +e
+bad_lift=$(ruby -I "$SCRIPTS" -r failure_log -e '
+  PrGraph::FailureLog.new.record_resume(
+    ARGV.fetch(0),
+    execution_path: ARGV.fetch(1),
+    resume: {
+      "run_id" => ARGV.fetch(2),
+      "session" => ARGV.fetch(3),
+      "question_id" => "bad-lift",
+      "lifted_stop_ids" => ["00000000-0000-4000-8000-000000000000"],
+      "cleared_batch_ids" => [],
+      "reason" => "unknown stop"
+    }
+  )
+' "$failures" "$events" "$run_id" "$session" 2>&1)
+bad_status=$?
+set -e
+[ "$bad_status" -ne 0 ] || fail "unknown stop lift was accepted"
+[ "$before_bytes" = "$(wc -c < "$failures" | tr -d ' ')" ] || fail "failed resume mutated the failure log"
+printf '%s' "$bad_lift" | grep -Fq "unknown stop" || fail "unknown stop lift diagnostic was hidden"
+ok "refuses a resume event for an unknown stop without mutating the journal"
+
+ruby -I "$SCRIPTS" -r failure_log -r json -e '
+  log = PrGraph::FailureLog.new
+  projection = log.validate_file!(ARGV.fetch(0), execution_events: PrGraph::EventLog.new.validate_file!(ARGV.fetch(1)))
+  stop_id = projection.fetch("active_stops").first.fetch("stop_id")
+  log.record_resume(
+    ARGV.fetch(0),
+    execution_path: ARGV.fetch(1),
+    resume: {
+      "run_id" => ARGV.fetch(2),
+      "session" => ARGV.fetch(3),
+      "question_id" => stop_id,
+      "lifted_stop_ids" => [stop_id],
+      "cleared_batch_ids" => JSON.parse(ARGV.fetch(4)),
+      "reason" => "operator guidance provided"
+    }
+  )
+' "$failures" "$events" "$run_id" "$session" "$batch_ids" >/dev/null
+"$FAILURES_CLI" validate "$failures" "$events" >/dev/null || fail "failures validate rejected resume event"
+replay=$("$FAILURES_CLI" replay "$failures" "$events")
+printf '%s' "$replay" | ruby -r json -e '
+  value = JSON.parse($stdin.read)
+  abort if value.fetch("stopped")
+  abort unless value.fetch("stops").one? && value.fetch("active_stops").empty? && value.fetch("resumes").one?
+  abort unless value.fetch("cleared_batch_ids").length == 3
+' || fail "resume event did not lift stop in replay"
+"$COORDINATE" start "$session" TRIAGE >/dev/null || fail "coordinator stayed blocked after stop was lifted"
+ok "lifts a recorded stop with a durable resume event and unblocks the coordinator"
+
+before_repeat_bytes=$(wc -c < "$failures" | tr -d ' ')
+set +e
+repeat_lift=$(ruby -I "$SCRIPTS" -r failure_log -r json -e '
+  log = PrGraph::FailureLog.new
+  projection = log.validate_file!(ARGV.fetch(0), execution_events: PrGraph::EventLog.new.validate_file!(ARGV.fetch(1)))
+  stop_id = projection.fetch("stops").first.fetch("stop_id")
+  log.record_resume(
+    ARGV.fetch(0),
+    execution_path: ARGV.fetch(1),
+    resume: {
+      "run_id" => ARGV.fetch(2),
+      "session" => ARGV.fetch(3),
+      "question_id" => stop_id,
+      "lifted_stop_ids" => [stop_id],
+      "cleared_batch_ids" => [],
+      "reason" => "duplicate lift"
+    }
+  )
+' "$failures" "$events" "$run_id" "$session" 2>&1)
+repeat_status=$?
+set -e
+[ "$repeat_status" -ne 0 ] || fail "duplicate lift of the same stop was accepted"
+[ "$before_repeat_bytes" = "$(wc -c < "$failures" | tr -d ' ')" ] || fail "duplicate lift mutated the failure log"
+printf '%s' "$repeat_lift" | grep -Fq "was already lifted" || fail "duplicate lift diagnostic was hidden"
+ok "refuses to lift an already-lifted stop without mutating the journal"
+
 echo "1..${tests}"

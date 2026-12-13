@@ -9,6 +9,7 @@ require_relative "store"
 require_relative "local_store"
 require_relative "config"
 require_relative "run_creation"
+require_relative "run_answer"
 require_relative "run_state"
 require_relative "writer_lock"
 
@@ -103,7 +104,7 @@ module Giraffe
     def answer(question_id, text, expected_revision: nil)
       lock(expected_revision: expected_revision) do
         check_cancelled!
-        update(**RunState.answer(state, question_id, text))
+        RunAnswer.new(self).call(question_id, text)
         yield if block_given?
       end
     end

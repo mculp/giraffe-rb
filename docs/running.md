@@ -192,7 +192,10 @@ records the command result in the verification artifact. A spec that fails unmut
 For reproduced bugs, it executes the new regression spec on the base and candidate, requiring red then
 green; a candidate without that spec goes red too, and one a `.gitignore` would hide is refused when
 reproducing. A spec a clean checkout cannot run, for want of dependencies only the worktree has, also goes red;
-BUILD can ask a question about that, and if it recurs the stop message carries the reason. A regression spec that loads a file only the candidate adds is red on the base for that
+BUILD can ask a question about that, and if the same verification failure cause recurs across three consecutive
+repair cycles without human intervention, the stop message carries the reason. Answering via `bin/giraffe answer`
+resets the recurrence streak and can answer a recorded recurrence stop directly to lift it in the failure ledger
+so `bin/giraffe resume` can continue with the answer in hand. A regression spec that loads a file only the candidate adds is red on the base for that
 reason alone, which the harness cannot tell from the bug being red. Those proofs are executable evidence,
 while the model still judges their meaning and quality.
 

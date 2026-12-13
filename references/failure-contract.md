@@ -46,9 +46,11 @@ fails closed.
 ## Recurrence cap
 
 For a new occurrence, replay walks completed BUILD batches backward. Batches containing the same
-failure identity count until a batch without it resets the streak. If three consecutive batches
-contain the identity, the next report appends both the occurrence and a `stop` event with the three
-batch UUIDs. The reporting attempt can close, but the coordinator rejects all future node starts.
+failure identity count until a batch without it, or a batch cleared by a recorded human `resume`
+event, resets the streak. If three consecutive batches contain the identity, the next report appends
+both the occurrence and a `stop` event with the three batch UUIDs. The reporting attempt can close,
+but the coordinator rejects all future node starts until a `resume` event lifts the active stop(s)
+and records the processed batches cleared at that answer.
 
 This history survives interruption and does not depend on chat memory. A user may inspect it with:
 

@@ -263,7 +263,8 @@ module PrGraph
         lifecycle = artifact_lifecycle_payloads(node, outputs, state, current_candidate)
         stop_history = @failure_log.stop_history(
           processed_batches: state.dig("failure_queue", "processed"),
-          failure_id: failure_id
+          failure_id: failure_id,
+          cleared_batch_ids: state.dig("failure_queue", "cleared_batch_ids")
         )
         failure_record = @failure_log.record(
           failure_path,
@@ -404,6 +405,10 @@ module PrGraph
         state = load_state
         resume_projection(state, worktree: worktree, offline: offline)
       end
+    end
+
+    def record_human_answer(question_id:, reason: nil)
+      with_lock { append_failure_resume(load_state.fetch("failure_queue"), question_id, reason) }
     end
 
     def check(worktree: nil, offline: false)
@@ -1062,7 +1067,7 @@ module PrGraph
     def recurring_failure_stop(state)
       return unless state.dig("failure_queue", "stopped")
 
-      stops = state.dig("failure_queue", "stops")
+      stops = state.dig("failure_queue", "active_stops")
       last = state.dig("failure_queue", "findings").find { |finding| finding["occurrence_id"] == stops.last["triggering_occurrence_id"] }
       "run stopped by recurring failure(s): #{stops.map { |stop| stop['failure_id'] }.uniq.join(', ')}; last reason: #{last['reason']}"
     end
@@ -1282,6 +1287,21 @@ module PrGraph
       }
     end
 
+    def append_failure_resume(queue, question_id, reason)
+      lifted = queue.fetch("active_stops").map { |stop| stop.fetch("stop_id") }
+      processed = queue.fetch("processed").map { |batch| batch.fetch("batch_id") }.sort
+      return nil if lifted.empty? && (processed - queue.fetch("cleared_batch_ids")).empty?
+
+      entry = resume_entry(question_id, lifted, processed, reason)
+      @failure_log.record_resume(failure_path, execution_path: execution_path, resume: entry)
+    end
+
+    def resume_entry(question_id, lifted, processed, reason)
+      text = reason || (lifted.any? ? "lifted recurring stop after human answer to #{question_id}" : "reset recurrence after human answer to #{question_id}")
+      {"run_id" => run_id, "session" => session, "question_id" => question_id,
+       "lifted_stop_ids" => lifted, "cleared_batch_ids" => processed, "reason" => text}
+    end
+
     def emit_artifact_links(payloads)
       return if payloads.empty?
 
@@ -1341,6 +1361,9 @@ module PrGraph
         "processing" => batches.select { |batch| batch["state"] == "processing" },
         "processed" => batches.select { |batch| batch["state"] == "processed" },
         "stops" => failure_projection.fetch("stops"),
+        "active_stops" => failure_projection.fetch("active_stops"),
+        "resumes" => failure_projection.fetch("resumes"),
+        "cleared_batch_ids" => failure_projection.fetch("cleared_batch_ids"),
         "stopped" => failure_projection.fetch("stopped")
       }
     end
@@ -1522,7 +1545,9 @@ module PrGraph
         "runnable" => runnable,
         "blocked" => blocked,
         "live_wakes" => state.fetch("wakes").values.select { |wake| %w[registered armed].include?(wake["state"]) },
-        "failure_queue" => state.fetch("failure_queue").slice("pending", "processing", "processed", "stops", "stopped"),
+        "failure_queue" => state.fetch("failure_queue").slice(
+          "pending", "processing", "processed", "stops", "active_stops", "resumes", "cleared_batch_ids", "stopped"
+        ),
         "outcome_coverage" => state.fetch("outcome_coverage"),
         "recovery" => {
           "partial_results" => state.fetch("attempts").values.select do |attempt|
