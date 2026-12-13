@@ -34,3 +34,27 @@ The current harness uses the existing checked-in coordinator policy and executio
 not yet implement per-run definition versions, migrations, or an edit command. `graph_editing` is
 therefore false. The definition digest lets a frontend detect code/policy changes; it is not itself
 an authorization or migration mechanism.
+
+## Local observer
+
+`giraffe observe --runs-dir DIR` returns schema version 1, a newest-first `runs`
+array and the number of unreadable summaries skipped. Each entry identifies the
+run, ticket ID and title, created time, revision and status. The observer reads
+only the last state record for each summary.
+
+`giraffe observe UUID --runs-dir DIR [--after N]` includes the selected `run`.
+The ID selects an indexed child directory. An unknown or ambiguous ID is refused.
+The coordinator projects dependencies, blockers, attempts, artifact identities
+and their status from recorded evidence. It skips live worktree and remote checks,
+so the result can explain progress but cannot authorize a transition. The observer
+never loads the run's backend. It omits paths to journals, raw config, answers,
+prompt snapshots and evidence bodies. Ticket titles, open questions and recorded
+errors are operator-visible text and can contain project information.
+
+The snapshot includes the ordered supported `steps`, all `nodes` (including later
+gates), the definition digest, candidate SHA, terminal flag, cancellation request,
+storage status, budget, charges and reservations. Artifact rows also carry the
+producing attempt ID. `cursor` is the complete event count. The default page is
+the latest 100 events. Pass `next_cursor` as `--after` to fetch up to 100 subsequent
+events. Use the new snapshot on every response, even with an empty page. Keep
+events only for the same run ID. A sequence outside the current history is refused.

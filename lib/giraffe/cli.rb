@@ -4,6 +4,7 @@ require "optparse"
 require_relative "controller"
 require_relative "tickets"
 require_relative "graph_view"
+require_relative "observer"
 
 module Giraffe
   class Cli
@@ -12,13 +13,14 @@ module Giraffe
              giraffe resume RUN.jsonl [--background]
              giraffe status|graph|events|harness|sync|cancel RUN.jsonl
              giraffe answer RUN.jsonl QUESTION_ID ANSWER
+             giraffe observe [RUN_ID] --runs-dir DIR [--after SEQ]
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
       Use --request-id ID on start, resume, harness, answer, cancel or sync for safe retries.
       Use --expected-revision N on changes to an existing run to reject stale commands.
     TEXT
     MUTATIONS = %w[resume harness answer cancel sync].freeze
-    FLAGS = %w[config ticket-file context database ticket destination request-id].freeze
+    FLAGS = %w[config ticket-file context database ticket destination request-id runs-dir].freeze
 
     def initialize(args)
       @command = args.shift
@@ -56,6 +58,7 @@ module Giraffe
     end
 
     def validate
+      raise Error, "--runs-dir requires observe" if @options[:runs_dir] && @command != "observe"
       raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume].include?(@command)
       raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
       return if MUTATIONS.include?(@command) || @command == "start"
@@ -70,6 +73,7 @@ module Giraffe
     def dispatch
       return start if @command == "start"
       return restore if @command == "restore"
+      return observe if @command == "observe"
       existing
     end
 
@@ -78,6 +82,13 @@ module Giraffe
       ticket = Tickets.load(identifier: @args.shift, file: @options[:ticket_file])
       return @controller.start(config, ticket) unless config["dry_run"]
       config.data.slice("repo", "base", "checks", "screen_checks").merge("status" => "dry_run", "ticket" => ticket["id"], "steps" => Harness::ORDER)
+    end
+
+    def observe
+      directory = @options.fetch(:runs_dir) { raise Error, "--runs-dir is required" }
+      raise Error, "expected one run ID" if @args.size > 1
+      raise Error, "--after requires a run ID" if @args.empty? && @options[:after]
+      Observer.new(directory).read(@args.first, after: @options[:after])
     end
 
     def existing

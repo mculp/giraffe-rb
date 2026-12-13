@@ -13,8 +13,7 @@ module Giraffe
       @run = run
     end
 
-    def snapshot
-      view = @run.coordinator.read_view
+    def snapshot(view = @run.coordinator.read_view)
       definition = definition_of(@run.graph, @run.coordinator.policy)
       position(view, definition).merge(projected(view, definition)).merge(controls)
     end

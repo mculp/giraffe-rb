@@ -433,6 +433,14 @@ module PrGraph
       with_lock { load_state }
     end
 
+    # Project recorded transitions only. An observer must never run Git against
+    # a path from a lease, create a lock file, or contact an external service.
+    def recorded_view
+      path = "#{execution_path}.coordinator.lock"
+      return recorded_projection(load_state) unless File.exist?(path)
+      File.open(path, "r") { |lock| lock.flock(File::LOCK_SH); recorded_projection(load_state) }
+    end
+
     def read_view
       with_lock do
         state = load_state
@@ -546,6 +554,13 @@ module PrGraph
         lock.flock(File::LOCK_EX)
         yield
       end
+    end
+
+    def recorded_projection(state)
+      runnable, blocked = runnable_nodes(state)
+      projection = {"current_candidate" => current_candidate(state), "terminal" => state.fetch("terminal"),
+                    "runnable" => runnable, "blocked" => blocked}
+      {"state" => state, "projection" => projection}
     end
 
     def load_state
