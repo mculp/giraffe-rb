@@ -2704,7 +2704,8 @@ class HarnessTest < Minitest::Test
     batch = Giraffe::Steps::Build::Batch.allocate
     {"Added a check" => "Add a check", "Moved the flag" => "Move the flag", "Updated greeting" => "Update greeting",
      "Fixed the bug" => "Fix the bug", "Changed it" => "Change it", "Dropped rows" => "Drop rows", "Made it so" => "Make it so",
-     "Renamed x" => "Rename x", "Refactored run" => "Refactor run", "Reverted it" => "Revert it", "Add a check" => "Add a check"}.each do |given, wanted|
+     "Renamed x" => "Rename x", "Embed the flag" => "Embed the flag", "Speed up boot" => "Speed up boot", "Cached rows" => "Cached rows",
+     "Proceed with it" => "Proceed with it", "Reused code" => "Reused code", "Add a check" => "Add a check"}.each do |given, wanted|
       assert_equal wanted, batch.send(:imperative, given)
     end
   end
