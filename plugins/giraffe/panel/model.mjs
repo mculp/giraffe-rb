@@ -16,6 +16,18 @@ export function evidenceState(artifact, candidate) {
   return artifact.candidate_sha && artifact.candidate_sha !== candidate ? 'previous' : 'current'
 }
 
+// Only link the recorded draft for this candidate. Never open a URL from
+// a ticket, the event stream or an artifact body.
+export function draftFor(run) {
+  const record = run.publication
+  if (!record || record.head_sha !== run.candidate_sha || !/^[0-9a-f]{40}$/i.test(record.head_sha)) return
+  if (!run.nodes.some(node => node.id === 'PUBLISH' && node.status === 'completed')) return
+  const { repository, number } = record
+  if (typeof repository !== 'string' || !/^[a-z0-9][a-z0-9-]{0,38}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/i.test(repository)) return
+  if (!Number.isSafeInteger(number) || number < 1) return
+  return { label: repository + '#' + number, url: 'https://github.com/' + repository + '/pull/' + number }
+}
+
 export function describe(event) {
   switch (event.e) {
     case 'run_start': return 'Run started'

@@ -568,7 +568,25 @@ module PrGraph
       runnable, blocked = runnable_nodes(state)
       projection = {"current_candidate" => current_candidate(state), "terminal" => state.fetch("terminal"),
                     "runnable" => runnable, "blocked" => blocked}
-      {"state" => state, "projection" => projection}
+      {"state" => state, "projection" => projection, "publication" => recorded_publication(state, projection["current_candidate"])}
+    end
+
+    # The event may be outside the observer's current page. Pair it with the
+    # recorded GitHub response for this candidate without contacting GitHub.
+    def recorded_publication(state, candidate)
+      event = state["published"]
+      return unless candidate && event && event["candidate_sha"] == candidate
+      matches = current_artifacts(state, "publish_manifest", candidate: "current")
+      return unless matches.one? && state.dig("attempts", matches.first["attempt_id"], "state") == "closed"
+      draft_identity(matches.first, event)
+    end
+
+    def draft_identity(artifact, event)
+      manifest = read_structured_artifact!(artifact)
+      @pr_ci_contract.validate_publish!(manifest, artifact: artifact, pr: event["pr"], candidate_sha: event["candidate_sha"])
+      pr = manifest.fetch("pull_request")
+      return unless pr["is_draft"]
+      pr.slice("number", "head_sha").merge("repository" => manifest.dig("repository", "name_with_owner"))
     end
 
     def load_state

@@ -30,7 +30,6 @@ function example(number, title, status) {
       const fields = { node: id, attempt_id, iteration: 1 }
       const start_seq = event('node', { ...fields, phase: 'start' })
       if (complete && id === 'VERIFY') event('outcome', { attempt_id, kind: 'verify', pass: true })
-      if (complete && id === 'PUBLISH') event('publish', { pr: 82, candidate_sha: candidate })
       const done_seq = complete ? event('node', { ...fields, phase: 'done' }) : undefined
       attempts.push({ attempt_id, iteration: 1, start_seq, done_seq, state: complete ? 'closed' : 'open', result: complete ? 'completed' : null })
       if (complete) families[i].forEach((family, j) => artifacts.push({
@@ -60,10 +59,29 @@ export const samples = [
   example(39, 'Preserve filter choices when changing pages', 'paused')
 ]
 
-// Illustrate a custom plan without borrowing events or evidence from a
-// different workflow. Keep the original, inspectable samples intact.
+// Build a fictional history for the selected plan. Only core events get
+// sequence numbers. A person-dependent step stops the example before a decision.
+function sampleHistory(row) {
+  let clock = Date.parse(row.created_at)
+  const tick = () => new Date(clock += 15000).toISOString()
+  const events = [{ e: 'run_start', seq: 1, ts: row.created_at }]
+  function attempts(id, kind, status) {
+    if (status === 'blocked') return []
+    const identity = { attempt_id: 'sample-' + id, iteration: 1 }
+    if (!kind) {
+      const emit = phase => events.push({ ...identity, e: 'node', node: id, phase, ts: tick(), seq: events.length + 1 })
+      return [{ ...identity, start_seq: emit('start'), done_seq: emit('done'), state: 'closed', result: 'completed' }]
+    }
+    const record = { ...identity, state: status, started_at: tick() }
+    if (status === 'completed') record.finished_at = tick()
+    return [record]
+  }
+  return { events, attempts }
+}
+
 export function sampleRun(row, plan) {
   if (plan.id === 'default') return row
+  const { events, attempts } = sampleHistory(row)
   const nodes = []
   const questions = []
   let stopped = false
@@ -75,9 +93,9 @@ export function sampleRun(row, plan) {
       stopped = true
     }
     nodes.push({ id, kind: node?.kind, name: node?.name, status, dependencies: plan.dependencies[id],
-      attempts: [], blocked_reasons: [], artifacts: [] })
+      attempts: attempts(id, node?.kind, status), blocked_reasons: [], artifacts: [] })
   }
   const status = stopped ? 'waiting_for_answers' : { PLAN: 'planned', VERIFY: 'verified', PUBLISH: 'draft_pr' }[plan.finish]
   return { ...row, status, steps: plan.steps, nodes, questions, workflow: plan, error: null, candidate_sha: null,
-    events: [], cursor: 0, next_cursor: 0, charged_usd: 0 }
+    events, cursor: events.length, next_cursor: events.length, charged_usd: 0 }
 }

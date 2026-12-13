@@ -41,8 +41,7 @@ check = <<~'HTML'
         revision: phase === 'paused' ? 77 : 76, questions: phase === 'paused' ? [] : run.questions }
       return reply
     } } }
-    try {
-      await import('./panel.mjs')
+    window.checkPanel = async () => {
       await tick()
       assert($('h1').textContent.includes('<img') && !$('img'), 'ticket must remain text')
       assert($('.question') && $('.edges path'), 'question and graph')
@@ -99,7 +98,10 @@ check = <<~'HTML'
       click('[data-action="switch"]')
       click('#browse')
       click('[data-value="preview-41"]')
-      assert($('.summary .draft_pr') && !$('.summary .done'), 'draft is not done')
+      assert($('.summary').textContent.includes('Sample run') && !$('.publication'), 'label the simulated draft')
+      assert($('[data-id="PUBLISH"] .stage-status').textContent === 'Simulated', 'sample publish is not a pass')
+      click('[data-value="Activity"]')
+      assert(!$('.activity').textContent.includes('PR #'), 'sample events must not advertise a real PR number')
       fits()
       const before = calls.length
       click('#new')
@@ -159,6 +161,11 @@ check = <<~'HTML'
       click('[type=submit]')
       await tick()
       assert($('.question').textContent.includes('Approval required') && !$('.answer'), 'cannot approve a fictional gate')
+      click('[data-value="Activity"]')
+      const simulated = $('.activity').textContent
+      assert(simulated.includes('Lint with Sandi') && simulated.includes('Review on mobile'), 'custom preview history')
+      assert(!simulated.includes('Approved') && !simulated.includes('Publish started'), 'preview stops before approval')
+      fits()
       click('#new')
       assert($('#preferred').checked && $('#workflow').selectedOptions[0].textContent.includes('Mobile release'), 'personal default')
       action('back')
@@ -255,8 +262,65 @@ check = <<~'HTML'
       assert(last.name === 'runs.approve' && last.payload.question_id === q.id && last.payload.revision === 30, 'explicit decision')
       assert(!('answer' in last.payload), 'approval cannot send answer text')
       fits()
-      document.body.dataset.result = 'pass'
-    } catch (error) { document.body.dataset.result = error.message }
+
+      // A grid can fit horizontally while squeezing a label into one letter per line.
+      const name = 'x'.repeat(64)
+      const decision = { iteration: 2, state: 'completed', started_at: '2026-12-01T09:10:11Z',
+        approved_at: '2026-12-01T09:10:13Z', finished_at: '2026-12-01T09:10:13Z', result: 'Approved' }
+      const gate = { id: 'w-approval', kind: 'approval', name, artifacts: [], dependencies: [], status: 'completed',
+        attempts: [decision], blocked_reasons: [] }
+      live = { ...live, status: 'paused', questions: [], actions: ['resume'], revision: 31,
+        nodes: [...live.nodes, gate], steps: [...live.steps, gate.id] }
+      click('#refresh')
+      await tick()
+      click('[data-value="Activity"]')
+      const rowsForGate = [...document.querySelectorAll('.activity .gate')]
+      assert(rowsForGate.length === 2 && rowsForGate[0].textContent.includes('Approved'), 'approval in the timeline')
+      for (const row of rowsForGate) {
+        const label = row.querySelector('.attempt .muted')
+        assert(label.textContent === 'Attempt 2' && label.clientHeight < 23, 'attempt label fits one line')
+        assert(row.querySelector('strong').clientWidth >= 110 && row.clientHeight < 180, 'node name has room to wrap')
+      }
+      fits()
+      const opened = []
+      window.orca.shell = { openExternal: async url => { opened.push(url); return { opened: true } } }
+      live = { ...live, status: 'verified', revision: 32, actions: [], questions: [] }
+      click('#refresh')
+      await tick()
+      assert(!$('.publication') && $('.summary').textContent.includes('Verified locally'), 'local completion is explicit')
+      const publication = { repository: 'example/app', number: 37, head_sha: live.candidate_sha, url: 'https://example.invalid' }
+      const published = samples[1].nodes
+      live = { ...live, status: 'draft_pr', revision: 33, nodes: published, steps: samples[1].steps, workflow: null,
+        events: [], publication }
+      click('#refresh')
+      await tick()
+      click('[data-value="Workflow"]')
+      assert($('.publication').textContent.includes('example/app#37') && $('.summary .draft_pr'), 'identify the recorded draft')
+      assert(opened.length === 0, 'viewing a draft never opens a browser')
+      click('.publication button')
+      assert(opened.length === 1 && opened[0] === 'https://github.com/example/app/pull/37', 'construct a canonical URL only on click')
+      window.orca.shell = undefined
+      click('#refresh')
+      await tick()
+      assert($('.pr-address').textContent === opened[0], 'offer a selectable address on hosts without a browser action')
+      fits()
+      for (const invalid of [null, { ...publication, head_sha: 'b'.repeat(40) }, { ...publication, repository: '../outside' }]) {
+        live = { ...live, revision: live.revision + 1, publication: invalid }
+        click('#refresh')
+        await tick()
+        assert(!$('.publication') && !$('.summary .draft_pr'), 'a missing or mismatched record cannot prove publication')
+        assert($('[data-id="PUBLISH"] .stage-status').textContent === 'Unconfirmed', 'an unconfirmed publish never looks passed')
+      }
+    }
+  </script>
+  <script type="module">
+    // Static imports participate in page load. A dynamic import can lose
+    // the race to Chrome's virtual clock before the first assertion runs.
+    import './panel.mjs'
+    try {
+      await window.checkPanel()
+      parent.document.body.dataset.result = 'pass'
+    } catch (error) { parent.document.body.dataset.result = error.message }
   </script>
 HTML
 
@@ -274,18 +338,14 @@ Dir.mktmpdir("giraffe-panel") do |dir|
   page = File.join(dir, "panel/index.html")
   File.write(page, File.read(page).sub(%r{<script type="module".*?</script>}) { check })
   wrapper = File.join(dir, "test.html")
-  File.write(wrapper, <<~HTML)
-    <!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>
-    <script>
-      setTimeout(() => document.body.dataset.result =
-        document.querySelector('iframe').contentDocument.body.dataset.result || 'no response', 3000)
-    </script>
-  HTML
+  # The panel reports directly when its last assertion settles. Sampling it
+  # on a timer in the parent can miss a late module import in the frame.
+  File.write(wrapper, '<!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>')
   flags = %W[--headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
-             --allow-file-access-from-files --virtual-time-budget=3500 --dump-dom]
+             --allow-file-access-from-files --virtual-time-budget=6000 --dump-dom]
   dom, errors, status = Open3.capture3(ScreenFit.chrome, *flags, "file://#{wrapper}")
   abort("Chrome failed: #{errors}") unless status.success?
   result = dom[/<body data-result="(.*?)">/, 1]
-  abort("Orca panel check failed: #{result || dom}") unless result == "pass"
-  puts "ok: 270px Orca sidebar supports inspection, Workflow Studio, preview, launch, retry, answers, approval, resume and cancellation"
+  abort("Orca panel check failed: #{result || 'no response from the frame'}") unless result == "pass"
+  puts "ok: 270px Orca sidebar supports inspection, Studio, preview, launch, retry, answers, approval, resume, cancellation and draft PRs"
 end

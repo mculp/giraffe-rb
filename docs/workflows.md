@@ -41,6 +41,12 @@ verification ends **only after a successful Verify**. CI Watch, Review App and
 other post-publication stages are outside these workflows. A draft can still
 need those checks. The original default graph shows them separately.
 
+Keep feature acceptance criteria in the issue. Choose **Draft PR** as the
+workflow ending and set `pr_base` in the project configuration. If the issue
+requires an existing PR as proof that the feature works, Verify can stop
+before Publish has a chance to create it. Check the recorded PR and its head
+commit after Publish.
+
 ## Configure nodes
 
 Select a core step to inspect its dependencies and authority. Model-backed

@@ -49,7 +49,7 @@ h1 { margin: 6px 0 8px; font-size: clamp(16px, 5vw, 20px); line-height: 1.28; fo
 .badge:before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50% }
 .muted, .blocked, .retired, .superseded, .previous, .cancelled { color: var(--dim) }
 .active, .running, .runnable, .queued, .draft_pr { color: var(--blue) }
-.waiting_for_answers, .paused { color: var(--gold) }
+.waiting_for_answers, .paused, .simulated, .unconfirmed { color: var(--gold) }
 .failed, .invalidated { color: var(--red) }
 .completed, .current, .done { color: var(--green) }
 nav { gap: clamp(12px, 6vw, 30px); padding: 0 var(--pad); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 3; background: var(--bg) }
@@ -59,6 +59,11 @@ nav button[aria-pressed=true]:after { content: ""; position: absolute; bottom: -
 .count { padding: 0 5px; font-size: 10px; line-height: 16px; background: var(--hover); border-radius: 5px; font-weight: 500; color: var(--dim) }
 .notice, .question { margin: 12px var(--pad) 3px; padding: 10px 12px; background: color-mix(in srgb, var(--gold) 6%, var(--bg)); border-radius: 7px; font-size: 12px; border: 1px solid color-mix(in srgb, var(--gold) 22%, var(--bg)) }
 .summary .notice { margin: 12px 0 2px }
+.notice.publication { background: color-mix(in srgb, var(--blue) 6%, var(--bg)); border-color: color-mix(in srgb, var(--blue) 22%, var(--bg)) }
+.pr-link { display: flex; gap: 5px; align-items: center; color: var(--blue); font-weight: 600; max-width: 100%; overflow-wrap: anywhere }
+.pr-link:hover { text-decoration: underline }
+.pr-address { display: block; user-select: all }
+.publication .muted { margin-top: 2px; font-size: 11px }
 .notice.failed { border-color: color-mix(in srgb, var(--red) 35%, var(--bg)); background: color-mix(in srgb, var(--red) 6%, var(--bg)) }
 .question strong { color: var(--gold) }
 .question p { margin: 3px 0 5px }

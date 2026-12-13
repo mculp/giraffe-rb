@@ -6,6 +6,18 @@ Check the target, commit, budget and where the run stops.
 **Start run** launches a separate Giraffe process and opens its workflow.
 Only the harness can choose the next step, execute checks or publish a draft PR.
 
+## Verify the result
+
+**Verified** means the workflow stopped locally. **Draft PR** shows the
+repository and PR number recorded at Publish for the displayed commit.
+Select that reference to open GitHub and check the current head and draft
+state. Orca may ask for confirmation before opening the browser. If the host
+cannot open the link, the panel shows a selectable address instead.
+
+**Unconfirmed** means the panel has no matching publication record for this
+candidate. Check the journal before retrying. **Simulated** appears on a
+sample Publish in Preview. Samples never create a branch or a pull request.
+
 ![The sample review shows the target, commit, budget and runner before launch](orca-launch.png)
 
 ## Try it offline
@@ -21,6 +33,8 @@ node scripts/orca_preview.mjs > .giraffe/Giraffe-preview.html
 In **Preview**, try **New run → Workflow Studio**. Open the workflow list, pick
 **Storefront release** and inspect the human approval before Publish.
 Choose **Use for new run → Review run → Open sample run** with `DEMO-42`.
+Open **Activity** to see the sample run stop at the approval. A custom preview
+uses fictional timestamps and stops at the first question or approval.
 Changes made to preview workflows last only until the panel reloads.
 You can also inspect `DEMO-41` and `DEMO-39` from the list icon. Samples never
 call Linear, start a process or spend budget. Use **View local runs** from the
@@ -141,9 +155,13 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
   A draft PR still has follow-up gates. **Evidence** shows
   hashes, origins and which candidate each record covers. The panel omits
   artifact bodies, saved answers, prompt inputs and screenshots.
-- **Activity** keeps the latest 100 execution events. The budget includes
-  outstanding reservations. Local reads normally refresh every 4.5 seconds
-  while inspecting runs. A failed read keeps the last snapshot visible.
+- **Activity** shows the latest 100 numbered coordinator events alongside
+  attempts on added steps. Check, review and decision rows have timestamps
+  and attempt numbers when available. Older attempts without a time appear
+  last. Superseded decisions remain visible as history.
+- The budget includes outstanding reservations. Local reads normally refresh
+  every 4.5 seconds while inspecting runs. A failed read keeps the last
+  snapshot visible.
 
 ## Troubleshooting and tests
 
@@ -163,6 +181,7 @@ tests/controller_test.sh
 tests/observer_test.sh
 tests/control_test.sh
 tests/workflows_test.sh
+tests/workflow_activity_test.sh
 tests/orca_test.sh
 tests/orca_panel_test.sh
 bundle exec sandi
