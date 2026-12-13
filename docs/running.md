@@ -177,8 +177,8 @@ Completed commits carry a run/attempt/unit trailer so a restart can recover a co
 its checkpoint. A lost model result retains its full budget reservation. A known successful or failed
 structured result records its reported cost. A malformed response or lost process retains the
 reservation conservatively. An invalid output, or one the contracts refuse, such as a plan or a mutation
-patch, stays billed and pauses the run; `resume` asks again with the refusal in the prompt. No automatic
-invalid-output retry is currently attempted. Outputs of finished attempts leave the state, whose cap is 1 MB;
+patch, stays billed and is asked for once more with the refusal in the prompt before pausing; both calls count
+against the budgets, and a second refusal pauses the run so `resume` can ask again with the latest refusal. Outputs of finished attempts leave the state, whose cap is 1 MB;
 a single attempt's outputs past that are refused the same way. A diff past 2 MB reaches a model as a summary of
 changed files, which it can read for itself.
 

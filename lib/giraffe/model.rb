@@ -40,11 +40,14 @@ module Giraffe
     end
 
     # Returns the output, or with a block, what the block returns after saving or refusing it. A refused
-    # output stays billed but is dropped, so resuming asks again and says why instead of replaying it.
+    # output from a fresh call is asked for once more with the refusal reason before pausing; a kept
+    # output that fails validation is refused without paying again.
     def call(request, &accept)
       key = request.key(@git.head(request.cwd), @run.state["answers"])
-      output = @ledger.output(key) || paid_call(request, key)
-      deliver(output, request, key, &accept)
+      kept = @ledger.output(key)
+      return deliver(kept, request, key, &accept) if kept
+
+      ask_with_retry(request, key, &accept)
     end
 
     def begin_attempt(attempt, options = {})
@@ -92,6 +95,18 @@ module Giraffe
       return @git.unchanged!(request.cwd, before) unless request.writable
       return if before.slice(*IDENTITY) == @git.fingerprint(request.cwd).slice(*IDENTITY)
       raise Error, "writer changed repository identity or committed outside the harness"
+    end
+
+    def ask_with_retry(request, key, &accept)
+      output = paid_call(request, key)
+      deliver_or_retry(output, request, key, &accept)
+    end
+
+    def deliver_or_retry(output, request, key, &accept)
+      deliver(output, request, key, &accept)
+    rescue InvalidOutput, PrGraph::ContentError
+      @run.check_cancelled!
+      deliver(paid_call(request, key), request, key, &accept)
     end
 
     def deliver(output, request, key)

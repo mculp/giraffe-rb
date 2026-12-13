@@ -105,4 +105,37 @@ class ModelRunnerTest < Minitest::Test
     argv = command.requests.last.first
     assert_equal "opus", argv[argv.index("--model") + 1]
   end
+
+  def test_a_refused_output_retries_once_with_the_refusal_reason_and_respects_budget_and_cancellation
+    fixed = REVIEW.merge("summary" => "Fixed")
+    runner = Giraffe::Runners::Scripted.new({"review" => [{"output" => REVIEW, "cost_usd" => 0.4}, {"output" => fixed, "cost_usd" => 0.6}]})
+    run = start
+    calls = 0
+    result = Giraffe::Model.new(run, runner, git: StillGit.new).call(asked("review")) do |output|
+      calls += 1
+      raise Giraffe::InvalidOutput, "need concrete ref" if calls == 1
+      output
+    end
+    assert_equal fixed, result
+    assert_equal 2, runner.calls.length
+    assert_equal "need concrete ref", JSON.parse(runner.calls.last[:prompt].lines.last)["previous_output_refused_because"]
+    assert_in_delta 1.0, Giraffe::CallLedger.new(run).spent, 0.0001
+
+    exhausted_runner = Giraffe::Runners::Scripted.new({"review" => [{"output" => REVIEW, "cost_usd" => 0.5}, fixed]})
+    exhausted_model = Giraffe::Model.new(start(run_budget_usd: 0.5), exhausted_runner, git: StillGit.new)
+    error = assert_raises(Giraffe::Error) { exhausted_model.call(asked("review")) { raise Giraffe::InvalidOutput, "bad output" } }
+    assert_match(/budget exhausted/, error.message)
+    assert_equal 1, exhausted_runner.calls.length
+
+    cancelled_run = start
+    cancelled_runner = Giraffe::Runners::Scripted.new({"review" => [{"output" => REVIEW, "cost_usd" => 0.2}, fixed]})
+    cancelled_model = Giraffe::Model.new(cancelled_run, cancelled_runner, git: StillGit.new)
+    assert_raises(Giraffe::Cancelled) do
+      cancelled_model.call(asked("review")) do
+        cancelled_run.cancel
+        raise Giraffe::InvalidOutput, "bad output"
+      end
+    end
+    assert_equal 1, cancelled_runner.calls.length
+  end
 end
