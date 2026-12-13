@@ -1,0 +1,103 @@
+import { isAbsolute } from 'node:path'
+import { execute, failure, issueFromOrca } from './bridge.mjs'
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+const identifier = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
+const methods = ['observe', 'review', 'start', 'answer', 'resume', 'cancel', 'sync']
+
+function only(input, keys) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+    Object.keys(input).some(key => !keys.includes(key))) throw new Error('Unexpected field')
+}
+
+function validId(id) {
+  if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid ID')
+}
+
+// Strict argv for Phase 1's optional read-only runs directory.
+export function argumentsFor(input) {
+  only(input, ['id', 'after'])
+  const { id, after } = input
+  if (id === undefined && after === undefined) return []
+  validId(id)
+  if (after === undefined) return [id]
+  if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid cursor')
+  return [id, '--after', String(after)]
+}
+
+function ticketReference(input) {
+  if (typeof input !== 'string' || input.length > 1024) throw new Error('Invalid ticket')
+  const value = input.trim()
+  if (identifier.test(value.toUpperCase())) return { reference: value.toUpperCase(), key: value.toUpperCase() }
+  const match = value.match(/^https:\/\/linear\.app\/([a-z0-9_-]+)\/issue\/([a-z][a-z0-9_]*-[1-9][0-9]*)(?:[/?#]\S*)?$/i)
+  if (!match) throw new Error('Invalid Linear link')
+  const key = match[2].toUpperCase()
+  return { reference: 'https://linear.app/' + match[1] + '/issue/' + key, key }
+}
+
+function validate(action, input) {
+  if (action === 'observe') return { args: argumentsFor(input) }
+  if (action === 'review' || action === 'start') {
+    only(input, action === 'review' ? ['issue'] : ['issue', 'request_id', 'fingerprint'])
+    if (action === 'start') {
+      validId(input.request_id)
+      if (typeof input.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(input.fingerprint)) throw new Error('Missing review')
+    }
+    return ticketReference(input.issue)
+  }
+  const fields = ['id', 'revision', 'request_id']
+  only(input, action === 'answer' ? [...fields, 'question_id', 'answer'] : fields)
+  validId(input.id)
+  validId(input.request_id)
+  if (!Number.isSafeInteger(input.revision) || input.revision <= 0) throw new Error('Invalid revision')
+  if (action === 'answer' && (typeof input.question_id !== 'string' || !input.question_id ||
+      typeof input.answer !== 'string' || !input.answer.trim() || Buffer.byteLength(input.answer) > 16384)) {
+    throw new Error('Invalid answer')
+  }
+  return {}
+}
+
+function checked(result, query) {
+  if (result?.error) return result
+  if (query.action === 'observe') {
+    if (result?.schema_version !== 1 || !Array.isArray(result.runs) || result.run?.run_id !== query.id) return failure('version')
+    return result
+  }
+  if (query.action === 'review') {
+    if (!result?.project || result.ticket?.id !== query.ticket.id || !uuid.test(result.request_id) ||
+        !/^[0-9a-f]{64}$/.test(result.fingerprint)) return failure('version')
+    return result
+  }
+  if (result?.status !== 'accepted' || !uuid.test(result.run_id) || (query.id && result.run_id !== query.id) ||
+      result.request_id !== query.request_id) return failure('unknown')
+  return { status: 'accepted', run_id: result.run_id, request_id: result.request_id }
+}
+
+async function handle(settings, action, input, signal, lookup) {
+  const { args, reference, key } = validate(action, input)
+  const paths = await settings.get()
+  const { giraffePath, configPath, runsDir, rubyPath } = paths
+  if (!giraffePath || !(configPath || runsDir)) return action === 'observe' ? { setup: true } : failure('configuration')
+  if (![giraffePath, configPath || runsDir, rubyPath || giraffePath].every(isAbsolute)) return failure('configuration')
+  if (action !== 'observe' && !configPath) return failure('configuration')
+
+  const query = { action, ...input }
+  if (reference) {
+    delete query.issue
+    // A changed ticket is rejected when the controller checks the review fingerprint.
+    try { query.ticket = await lookup(reference, action === 'review' ? signal : undefined) }
+    catch { return failure('linear') }
+    if (query.ticket?.id !== key) return failure('ticket')
+  }
+  return checked(await execute(paths, query, args, signal), query)
+}
+
+export function register(orca, lookup) {
+  for (const action of methods) {
+    orca.panels.handle('runs.' + action, (input, { signal }) => handle(orca.settings, action, input, signal, lookup))
+  }
+}
+
+export default function activate(orca) {
+  register(orca, issueFromOrca)
+}

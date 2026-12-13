@@ -1,0 +1,61 @@
+// Self-contained, fictional records. No preview request reaches the worker.
+const stages = ['TRIAGE', 'WORKTREE', 'INVESTIGATE', 'REPRODUCE', 'PLAN', 'BUILD', 'VERIFY', 'PUBLISH']
+const later = ['CI-WATCH', 'BOT-FEEDBACK', 'VALIDATE', 'REVIEW-APP', 'DESC-SYNC', 'SELF-REVIEW', 'DONE']
+const depends = [[], [0], [0], [2, 1], [2, 3], [4, 1], [5], [6], [7], [7], [7], [7], [7], [6], [7, 8, 9, 12]]
+const families = [['triage_brief'], ['worktree_manifest'], ['investigation_report'], ['repro_report'],
+  ['implementation_plan', 'test_plan'], ['build_manifest', 'self_review'], ['verification'], ['publish_manifest']]
+
+function example(number, title, status) {
+  const run_id = 'preview-' + number
+  const candidate = '5c27af1e46382ef019b5ac8f681d16ad830da944'
+  const draft = status === 'draft_pr'
+  const waiting = status === 'waiting_for_answers'
+  const events = []
+  const event = (e, fields) => {
+    const seq = events.length + 1
+    const ts = new Date(Date.UTC(2026, 10, number - 28, 16, 27, seq * 35)).toISOString()
+    events.push({ e, seq, ts, ...fields })
+    return seq
+  }
+  event('run_start')
+  const nodes = [...stages, ...later].map((id, i) => {
+    const complete = i < (draft ? 8 : waiting ? 6 : 5)
+    const open = !draft && i === (waiting ? 6 : 5)
+    const state = id === 'SELF-REVIEW' ? 'retired' : complete ? 'completed' : open ? status : draft && i < 13 ? 'runnable' : 'blocked'
+    const dependencies = depends[i].map(n => [...stages, ...later][n])
+    const attempts = []
+    const artifacts = []
+    if (complete || open) {
+      const attempt_id = run_id + '-' + i
+      const fields = { node: id, attempt_id, iteration: 1 }
+      const start_seq = event('node', { ...fields, phase: 'start' })
+      if (complete && id === 'VERIFY') event('outcome', { attempt_id, kind: 'verify', pass: true })
+      if (complete && id === 'PUBLISH') event('publish', { pr: 82, candidate_sha: candidate })
+      const done_seq = complete ? event('node', { ...fields, phase: 'done' }) : undefined
+      attempts.push({ attempt_id, iteration: 1, start_seq, done_seq, state: complete ? 'closed' : 'open', result: complete ? 'completed' : null })
+      if (complete) families[i].forEach((family, j) => artifacts.push({
+        family, attempt_id, status: 'current', artifact_id: attempt_id + '-' + j, candidate_sha: i >= 5 ? candidate : null,
+        content_sha256: (number.toString(16) + i + j + 'a70b68eeaa55').repeat(4),
+        perspective: family === 'self_review' ? 'independent_review' : i === 6 ? 'automated_check' : 'author',
+        covered_outcomes: i >= 5 ? ['outcome:visible', 'constraint:layout'] : []
+      }))
+    }
+    return { id, status: state, dependencies, attempts, artifacts,
+      blocked_reasons: state === 'blocked' ? ['Waiting for ' + dependencies.join(', ')] : [] }
+  })
+  return {
+    run_id, status, terminal: false, ticket: { id: 'DEMO-' + number, title }, steps: stages, nodes,
+    events, revision: 76, cursor: events.length, next_cursor: events.length, after: 0,
+    budget_usd: 25, charged_usd: draft ? 10.28 : 7.84, reserved_usd: 0, candidate_sha: draft || waiting ? candidate : null,
+    created_at: events[0].ts, storage: { mode: 'local' },
+    error: !draft && !waiting ? 'The review reached its fix limit. Inspect the worktree before resuming.' : null,
+    questions: waiting ? [{ role: 'verify', id: 'preview-question', attempt_id: run_id + '-6',
+      text: 'On the smallest supported screen, can you still see the total when the cart has a long item name?' }] : []
+  }
+}
+
+export const samples = [
+  example(42, 'Keep the cart total visible on small screens', 'waiting_for_answers'),
+  example(41, 'Restore the last selected delivery address', 'draft_pr'),
+  example(39, 'Preserve filter choices when changing pages', 'paused')
+]
