@@ -24,4 +24,6 @@ export GIRAFFE_TEST_BIN="$PWD/bin/giraffe"
 GIRAFFE_TEST_RUBY="$(ruby -rrbconfig -e 'print RbConfig.ruby')"
 export GIRAFFE_TEST_RUBY
 "$orca_bin" plugin check plugins/giraffe --json
-"$orca_bin" plugin test plugins/giraffe --json
+# Desktop workers may start with the C locale. Exercise Unicode round trips
+# in the controller and in the separate writer it starts.
+LC_ALL=C LANG=C "$orca_bin" plugin test plugins/giraffe --json

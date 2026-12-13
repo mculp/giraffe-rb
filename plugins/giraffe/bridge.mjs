@@ -35,6 +35,11 @@ export const failure = code => ({ code, error: messages[code] })
 function environment(ruby, keys) {
   const allow = ['HOME', 'USER', 'TMPDIR', 'LANG', 'LC_ALL', ...keys]
   const env = Object.fromEntries(allow.filter(k => process.env[k]).map(k => [k, process.env[k]]))
+  // GUI launches can inherit no locale, leaving Ruby's journal reader in US-ASCII.
+  // The detached writer must inherit the same UTF-8 locale as the controller.
+  if (!/utf-?8$/i.test(env.LC_ALL || env.LANG || '')) {
+    env.LC_ALL = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8'
+  }
   const paths = [ruby && dirname(ruby), ...(process.env.PATH || '/usr/bin:/bin').split(delimiter),
     '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin'), '/Applications/Orca.app/Contents/Resources/bin']
   env.PATH = [...new Set(paths.filter(p => p && isAbsolute(p)))].join(delimiter)

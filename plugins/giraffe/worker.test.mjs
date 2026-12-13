@@ -101,7 +101,7 @@ test('the frame cannot supply a command, file, ticket body or invalid revision',
 if (process.env.GIRAFFE_TEST_CONFIG) {
   test('review, start, answer, resume and cancel through the worker and detached controller', async () => {
     const settings = { configPath: process.env.GIRAFFE_TEST_CONFIG, giraffePath: process.env.GIRAFFE_TEST_BIN, rubyPath: process.env.GIRAFFE_TEST_RUBY }
-    let title = 'Run a scripted workflow'
+    let title = 'Inspect Orca’s workflow — 日本語'
     const refs = []
     const lookup = async ref => {
       refs.push(ref)
@@ -138,7 +138,8 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     assert.deepEqual(await send('start', launch), accepted)
     assert.equal((await send('observe', {})).runs.length, before.runs.length + 1)
     const first = await parked(accepted.run_id)
-    const answer = { ...change(first), question_id: first.questions[0].id, answer: 'Hello there' }
+    assert.equal(first.ticket.title, title)
+    const answer = { ...change(first), question_id: first.questions[0].id, answer: 'こんにちは 👋' }
     const replied = await send('answer', answer)
     assert.equal(replied.status, 'accepted')
     assert.deepEqual(await send('answer', answer), replied)
