@@ -8,8 +8,9 @@ module Giraffe
   # Proves mutations of one candidate. Every run gets its own checkout, so nothing a run leaves behind reaches the
   # next, and a spec counts as catching a mutation only when the same command passed without it.
   class MutationRunner
-    def initialize(git:, checks:, worktree:, candidate:, production: PrGraph::SpecAuditContract.method(:production_source?))
-      @git, @checks, @worktree, @candidate, @production = git, checks, worktree, candidate, production
+    def initialize(git:, checks:, worktree:, candidate:, production: nil)
+      @git, @checks, @worktree, @candidate = git, checks, worktree, candidate
+      @production = production || ->(path) { PrGraph::SpecAuditContract.production_source?(path, root: @worktree) }
       @passed = {}
     end
 

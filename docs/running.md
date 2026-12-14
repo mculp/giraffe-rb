@@ -187,7 +187,7 @@ and independent review within the configured round limit. A red edge from VERIFY
 fix batch carrying the failed verification, not a replay of the plan. If that batch changes nothing, the run asks a person instead of paying to repeat the same red, and the answer reaches the next audit, so what anything the harness cannot run printed on that candidate can count as evidence. VERIFY runs checks and [screen checks](#screen-checks) again, refuses any
 candidate/worktree mutation, and audits acceptance criteria without giving the auditor the plan.
 Unmet or unverifiable criteria cannot publish. Changed specs require mutations of existing production
-source or view files, never data or config files such as YAML, or scripts with no extension; the harness runs each spec unmutated and then mutated in disposable candidate worktrees and
+source or view files, never data or config files such as YAML, or extensionless files outside tracked bin/ or exe/ executables; the harness runs each spec unmutated and then mutated in disposable candidate worktrees and
 records the command result in the verification artifact. A spec that fails unmutated sends VERIFY red.
 For reproduced bugs, it executes the new regression spec on the base and candidate, requiring red then
 green; a candidate without that spec goes red too, and one a `.gitignore` would hide is refused when

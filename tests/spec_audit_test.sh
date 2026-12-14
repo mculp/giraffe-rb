@@ -114,6 +114,56 @@ Dir.mktmpdir do |repo|
 end
 TESTS << "the CLI lists changed spec files and checks an audit outside any run"
 
+Dir.mktmpdir do |repo|
+  git = ->(*args) { Open3.capture2e("git", "-C", repo, *args).tap { |out, st| raise out unless st.success? }.first.strip }
+  write_file = lambda do |path, body, track: true|
+    full = File.join(repo, path)
+    FileUtils.mkdir_p(File.dirname(full))
+    File.binwrite(full, body)
+    git.call("add", path) if track
+  end
+  git.call("init", "-q")
+
+  accepted = {
+    "bin/giraffe" => "#!/usr/bin/env ruby\nputs 'ok'\n",
+    "exe/cli" => "#!/usr/bin/env -S ruby -w\nputs 'ok'\n",
+    "bin/deploy" => "#!/bin/sh -eu\necho ok\n",
+    "bin/build" => "#!/usr/bin/env bash\necho ok\n",
+    "exe/worker" => "#!/usr/bin/env python3\nprint('ok')\n",
+    "bin/script" => "#!/usr/bin/python3.12\nprint('ok')\n",
+    "exe/bridge" => "#!/usr/bin/env node\nconsole.log('ok')\n"
+  }
+  accepted.each { |path, body| write_file.call(path, body) }
+
+  rejected = {
+    "bin/data" => "plain text without shebang\n",
+    "bin/perltool" => "#!/usr/bin/env perl\nprint \"ok\";\n",
+    "bin/rubyish" => "#!/usr/bin/env ruby-custom\nputs 'ok'\n",
+    "bin/config.yml" => "#!/usr/bin/env ruby\nkey: value\n",
+    "bin/.hidden" => "#!/usr/bin/env ruby\nputs 'ok'\n",
+    "bin/tests/runner" => "#!/usr/bin/env ruby\nputs 'ok'\n",
+    "tests/x_test.rb" => "#!/usr/bin/env ruby\n",
+    ".github/workflows/test.yml" => "name: ci\n",
+    "scripts/tool" => "#!/usr/bin/env ruby\nputs 'ok'\n"
+  }
+  rejected.each { |path, body| write_file.call(path, body) }
+  write_file.call("bin/untracked", "#!/usr/bin/env ruby\nputs 'untracked'\n", track: false)
+  File.symlink(File.join(repo, "bin/giraffe"), File.join(repo, "bin/link"))
+  git.call("add", "bin/link")
+  git.call("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "executables")
+
+  raise "bin/giraffe must still be false without root" if PrGraph::SpecAuditContract.production_source?("bin/giraffe")
+
+  accepted.each_key do |path|
+    raise "expected #{path} to be accepted as production source" unless PrGraph::SpecAuditContract.production_source?(path, root: repo)
+  end
+
+  (rejected.keys + %w[bin/untracked bin/link]).each do |path|
+    raise "expected #{path} to be rejected as production source" if PrGraph::SpecAuditContract.production_source?(path, root: repo)
+  end
+end
+TESTS << "tracked bin/ and exe/ executables with recognized shebangs count as production source while data, symlinks, hidden, test and untracked files stay refused"
+
 TESTS.each_with_index { |name, index| puts "ok #{index + 1}: #{name}" }
 puts "#{TESTS.size} spec audit tests passed"
 RUBY

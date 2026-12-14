@@ -1501,6 +1501,43 @@ class HarnessTest < Minitest::Test
     assert_empty checks.runs
   end
 
+  def test_mutation_runner_accepts_tracked_extensionless_executables_in_bin_and_exe
+    assert PrGraph::SpecAuditContract.production_source?("bin/giraffe", root: ROOT)
+
+    {
+      "bin/giraffe" => "#!/usr/bin/env ruby\nputs 'base'\n",
+      "exe/helper" => "#!/bin/sh\necho base\n",
+      "bin/data" => "plain text\n",
+      "tests/x_test.rb" => "# test\n",
+      ".github/workflows/test.yml" => "name: ci\n"
+    }.each do |rel, body|
+      full = File.join(@repo, rel)
+      FileUtils.mkdir_p(File.dirname(full))
+      File.write(full, body)
+    end
+    @git.commit(@repo, "add executables and non-production files")
+    File.write(File.join(@repo, "bin/scratch"), "#!/usr/bin/env ruby\nputs 'x'\n")
+
+    checks = ScriptedChecks.new(0, 1, 1)
+    runner = mutation_runner(checks)
+    bin_patch = "diff --git a/bin/giraffe b/bin/giraffe\n--- a/bin/giraffe\n+++ b/bin/giraffe\n@@ -1,2 +1,2 @@\n #!/usr/bin/env ruby\n-puts 'base'\n+puts 'mutated'\n"
+    exe_patch = "diff --git a/exe/helper b/exe/helper\n--- a/exe/helper\n+++ b/exe/helper\n@@ -1,2 +1,2 @@\n #!/bin/sh\n-echo base\n+echo mutated\n"
+    assert_equal 1, runner.prove(bin_patch, ["spec-a"])["exit_code"]
+    assert_equal 1, runner.prove(exe_patch, ["spec-a"])["exit_code"]
+
+    refused_patches = [
+      ["tests/x_test.rb", "diff --git a/tests/x_test.rb b/tests/x_test.rb\n--- a/tests/x_test.rb\n+++ b/tests/x_test.rb\n@@ -1 +1 @@\n-# test\n+# mutated test\n"],
+      [".github/workflows/test.yml", "diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml\n--- a/.github/workflows/test.yml\n+++ b/.github/workflows/test.yml\n@@ -1 +1 @@\n-name: ci\n+name: mutated\n"],
+      ["bin/data", "diff --git a/bin/data b/bin/data\n--- a/bin/data\n+++ b/bin/data\n@@ -1 +1 @@\n-plain text\n+changed text\n"],
+      ["bin/data", "diff --git a/bin/data b/bin/data\n--- a/bin/data\n+++ b/bin/data\n@@ -1 +1,2 @@\n+#!/usr/bin/env ruby\n plain text\n"],
+      ["bin/scratch", "diff --git a/bin/scratch b/bin/scratch\n--- a/bin/scratch\n+++ b/bin/scratch\n@@ -1,2 +1,2 @@\n #!/usr/bin/env ruby\n-puts 'x'\n+puts 'y'\n"]
+    ]
+    refused_patches.each do |path, patch|
+      error = assert_raises(Giraffe::InvalidOutput) { runner.prove(patch, ["spec-a"]) }
+      assert_match(/existing production source only: #{Regexp.escape(path)}/, error.message)
+    end
+  end
+
   def test_ignored_files_a_checkout_hook_provides_stay_available_to_specs
     File.write(File.join(@repo, ".gitignore"), "generated/\n")
     hook = File.join(@repo, ".git/hooks/post-checkout")

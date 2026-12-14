@@ -40,14 +40,42 @@ module PrGraph
       (\A|/)config/environments/test\.rb\z |
       (\A|/)(jest|vitest|karma|mocha|cypress|playwright)\.config\.[cm]?[jt]s\z | \A[^/]+\.config\.[cm]?[jt]s\z
     }x
+    EXECUTABLE_PATH = %r{\A(?:bin|exe)/(?:.+/)?[^/.]+\z}
+    SHEBANG = /\A#!\s*(?:\/\S+\/env(?:\s+-\S+)*\s+|\/\S+\/)(?:ruby|sh|bash|python(?:\d+(?:\.\d+)*)?|node)(?:\s|\z)/
 
     def self.spec_path?(path)
       SPEC_PATH.match?(path)
     end
 
     # Whether a mutation here changes what the product does, rather than how it is tested or configured.
-    def self.production_source?(path)
-      SOURCE_FILE.match?(path) && !HIDDEN_PATH.match?(path) && !TEST_CODE.match?(path) && !spec_path?(path)
+    def self.production_source?(path, root: nil)
+      return false if HIDDEN_PATH.match?(path) || TEST_CODE.match?(path) || spec_path?(path)
+
+      SOURCE_FILE.match?(path) || tracked_executable?(path, root)
+    end
+
+    def self.tracked_executable?(path, root)
+      return false unless root && EXECUTABLE_PATH.match?(path)
+
+      regular_file_in_root?(path, root) && tracked_file?(path, root) && recognized_shebang?(File.join(root, path))
+    end
+
+    def self.regular_file_in_root?(path, root)
+      base = File.realpath(root)
+      expanded = File.expand_path(path, base)
+      File.lstat(expanded).file? && File.realpath(expanded).start_with?("#{base}/") && !path.split("/").include?("..")
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      false
+    end
+
+    def self.tracked_file?(path, root)
+      _, _, status = Open3.capture3("git", "-C", root, "ls-files", "--error-unmatch", "--", path)
+      status.success?
+    end
+
+    def self.recognized_shebang?(full_path)
+      first_line = File.open(full_path, "rb") { |file| file.gets("\n", 256) }.to_s.scrub
+      SHEBANG.match?(first_line)
     end
 
     # Spec files the candidate adds or changes since the base.
