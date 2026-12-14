@@ -503,9 +503,9 @@ class HarnessTest < Minitest::Test
   def test_invalid_model_output_cannot_advance
     run = start
     invalid = {"output" => {"questions" => [], "summary" => "thin"}, "cost_usd" => 0.12}
-    assert_raises(Giraffe::InvalidOutput) { execute(run, {"triage" => [invalid]}) }
+    assert_raises(Giraffe::InvalidOutput) { execute(run, {"triage" => [invalid, invalid]}) }
     assert_equal ["TRIAGE"], run.coordinator.snapshot["attempts"].values.map { |row| row["node"] }
-    assert_equal 0.12, spent(run), "an invalid result still costs what it reported"
+    assert_equal 0.24, spent(run), "both refused calls still cost what they reported"
     assert_empty @github.calls
   end
 
@@ -1097,21 +1097,18 @@ class HarnessTest < Minitest::Test
     JSON.parse(File.read(File.join(run.directory, record["content_ref"])))
   end
 
-  # A refused output pauses the run, stays billed and is not replayed: resuming asks again and says why.
+  # A refused output stays billed, is asked again once with the refusal reason, and succeeds without pausing.
   def assert_resume_asks_again(role, data, refused, reason, **overrides)
     data[role] = [{"output" => refused, "cost_usd" => 0.25}, data.fetch(role).first]
     runner = Giraffe::Runners::Scripted.new(data)
     run = data.key?("reproduce") ? start_bug(**overrides) : start(**overrides)
-    error = assert_raises(Giraffe::InvalidOutput, PrGraph::ContractError) { execute(run, runner) }
-    assert_match(reason, error.message)
-    assert_equal "paused", run.state["status"]
-    assert_equal 0.25, spent(run)
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
+    assert_equal 0.25, spent(run)
     asked = runner.calls.select { |call| call[:step] == role }
     assert_equal 2, asked.length
     assert_nil refusal_in(asked.first)
-    assert_equal error.message, refusal_in(asked.last)
+    assert_match(reason, refusal_in(asked.last))
     run
   end
 
@@ -1122,17 +1119,26 @@ class HarnessTest < Minitest::Test
     assert_resume_asks_again("spec_audit", data, refused, reason)
   end
 
-  # Each refused output pauses the run and the next resume asks again, until the good one is accepted.
+  # Each invocation retries a refusal once, so two refusals pause on the second reason and an odd final refusal
+  # retries straight into the accepted output on resume.
   def assert_refused_in_turn(role, data, refusals)
     good = data.fetch(role).first
     data[role] = refusals.map { |output, _reason| {"output" => output, "cost_usd" => 0.25} } << good
     runner = Giraffe::Runners::Scripted.new(data)
     run = start_bug
-    refusals.each do |_output, reason|
-      assert_match(reason, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
+    refusals.each_slice(2) do |pair|
+      if pair.size == 2
+        assert_match(pair.last.last, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
+      else
+        execute(run, runner)
+      end
     end
-    execute(run, runner)
+    execute(run, runner) unless run.state["status"] == "draft_pr"
     assert_equal "draft_pr", run.state["status"]
+    asked = runner.calls.select { |call| call[:step] == role }
+    assert_equal refusals.size + 1, asked.length
+    assert_nil refusal_in(asked.first)
+    refusals.each_with_index { |(_output, reason), idx| assert_match(reason, refusal_in(asked[idx + 1])) }
   end
 
   def test_regression_spec_that_cannot_be_a_file_the_candidate_commits_is_refused
@@ -1180,6 +1186,7 @@ class HarnessTest < Minitest::Test
     end
     audit = data["spec_audit"][0]
     audit["specs"].unshift(audit["specs"][0].merge("ref" => "test/linked_test.rb:1"))
+    data["spec_audit"] = [audit, copy(audit)]
     error = assert_raises(Giraffe::InvalidOutput) { execute(start_bug, data) }
     assert_equal "proof file is missing or a symlink: test/linked_test.rb", error.message
   end
@@ -1326,13 +1333,14 @@ class HarnessTest < Minitest::Test
   def test_a_reproduced_defect_is_reported_and_the_probe_that_showed_it_is_kept_where_a_resume_finds_it
     data = bug_script
     reproduced = data["reproduce"][0]
-    data["reproduce"].unshift(reproduced.merge("source" => "# a probe that does not show it\n#{reproduced['source']}", "expected_exit" => 7))
+    bad = reproduced.merge("source" => "# a probe that does not show it\n#{reproduced['source']}", "expected_exit" => 7)
+    data["reproduce"] = [bad, copy(bad), reproduced]
     data["build"] = [Giraffe::Error.new("stopped at BUILD")]
     runner = Giraffe::Runners::Scripted.new(data)
     run = start_bug
     probe = File.join(run.directory, "probe/probe.rb")
     assert_match(/could not reproduce/, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
-    assert_equal data["reproduce"][0]["source"], File.read(probe)
+    assert_equal bad["source"], File.read(probe)
     assert_equal "stopped at BUILD", assert_raises(Giraffe::Error) { execute(run, runner) }.message
     assert_equal reproduced["source"], File.read(probe), "the probe written again replaces the one before"
     assert_equal [0o700, 0o600], [File.dirname(probe), probe].map { |path| File.stat(path).mode & 0o777 }
@@ -1341,7 +1349,7 @@ class HarnessTest < Minitest::Test
       "status" => "reproduced", "base_sha" => run.state.dig("runtime", "base_sha"), "rerun" => "test/greeting_test.rb",
       "evidence" => [{"command" => "ruby stored-probe.rb", "excerpt" => "wrong greeting\n"}]), kept_artifact(run, "repro_report")
     assert_equal [{"ticket" => ticket, "investigation" => kept_artifact(run, "investigation_report"), "outcomes" => clauses,
-                   "base_sha" => run.state.dig("runtime", "base_sha")}] * 2, inputs_of_calls_to("reproduce")
+                   "base_sha" => run.state.dig("runtime", "base_sha")}] * 3, inputs_of_calls_to("reproduce")
   end
 
   # Stops the process the way a kill would, as the node's attempt is about to end.
@@ -1622,7 +1630,7 @@ class HarnessTest < Minitest::Test
     data["triage"] = [{"output" => thin, "cost_usd" => 0.25}, {"output" => thin, "cost_usd" => 0.05}, triage]
     runner = Giraffe::Runners::Scripted.new(data)
     run = start(run_budget_usd: 0.3005)
-    2.times { assert_raises(Giraffe::InvalidOutput) { execute(run, runner) } }
+    assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }
     assert_in_delta 0.0505, runner.calls.last[:budget_usd], 0.0001
     assert_match(/budget exhausted/, assert_raises(Giraffe::Error) { execute(run, runner) }.message)
     assert_equal 2, runner.calls.length
@@ -2337,9 +2345,10 @@ class HarnessTest < Minitest::Test
     data["spec_audit"] = [{"output" => refused, "cost_usd" => 0.25}, audit_of("test/x_test.rb:1")]
     runner = Giraffe::Runners::Scripted.new(data)
     run = start_with_spec
-    assert_match(/changed nothing/, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
+    assert_equal 2, calls_to("spec_audit").length
+    assert_match(/changed nothing/, refusal_in(calls_to("spec_audit").last))
   end
 
   def test_build_cannot_edit_the_hooks_a_checkout_will_run
@@ -3044,5 +3053,51 @@ class HarnessTest < Minitest::Test
     assert_nil ledger.output("kept")
     assert_equal "bad token [REDACTED]", ledger.refusal("refused")
     assert_equal 1.0, ledger.entries[reservation]["charge"], "what was spent stays"
+  end
+
+  def test_first_reproduce_refusal_retries_once_and_reaches_plan_without_resume
+    data = bug_script
+    reproduced = data["reproduce"][0]
+    data["reproduce"] = [
+      {"output" => reproduced.merge("regression_spec" => "run ruby test/greeting_test.rb to verify"), "cost_usd" => 0.15},
+      {"output" => reproduced, "cost_usd" => 0.20}
+    ]
+    runner = Giraffe::Runners::Scripted.new(data)
+    run = start_bug(run_budget_usd: 2.0)
+    execute(run, runner)
+    assert_equal "draft_pr", run.state["status"]
+    repro_calls = calls_to("reproduce")
+    assert_equal 2, repro_calls.length
+    assert_equal 1, calls_to("plan").length
+    assert_nil refusal_in(repro_calls[0])
+    assert_match(/regression_spec must be a file path/, refusal_in(repro_calls[1]))
+    assert_in_delta 1.85, repro_calls[1][:budget_usd], 0.0001
+    assert_in_delta 0.35, spent(run), 0.0001
+  end
+
+  def test_two_refusals_in_a_row_pause_with_the_second_reason_and_resume_carries_it
+    data = bug_script
+    reproduced = data["reproduce"][0]
+    data["reproduce"] = [
+      {"output" => reproduced.merge("regression_spec" => "a b"), "cost_usd" => 0.15},
+      {"output" => reproduced.merge("expected_exit" => 7), "cost_usd" => 0.20},
+      {"output" => reproduced, "cost_usd" => 0.10}
+    ]
+    runner = Giraffe::Runners::Scripted.new(data)
+    run = start_bug(run_budget_usd: 2.0)
+    error = assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }
+    assert_match(/could not reproduce/, error.message)
+    assert_equal "paused", run.state["status"]
+    assert_match(/could not reproduce/, run.state["error"])
+    assert_equal 2, calls_to("reproduce").length
+    assert_match(/not a command or filter/, refusal_in(calls_to("reproduce")[1]))
+    assert_in_delta 0.35, spent(run), 0.0001
+
+    execute(Giraffe::Run.load(run.path), runner)
+    repro_calls = calls_to("reproduce")
+    assert_equal 3, repro_calls.length
+    assert_match(/could not reproduce/, refusal_in(repro_calls[2]))
+    assert_equal "draft_pr", Giraffe::Run.load(run.path).state["status"]
+    assert_in_delta 0.45, spent(Giraffe::Run.load(run.path)), 0.0001
   end
 end
