@@ -503,9 +503,9 @@ class HarnessTest < Minitest::Test
   def test_invalid_model_output_cannot_advance
     run = start
     invalid = {"output" => {"questions" => [], "summary" => "thin"}, "cost_usd" => 0.12}
-    assert_raises(Giraffe::InvalidOutput) { execute(run, {"triage" => [invalid]}) }
+    assert_raises(Giraffe::InvalidOutput) { execute(run, {"triage" => [invalid, invalid]}) }
     assert_equal ["TRIAGE"], run.coordinator.snapshot["attempts"].values.map { |row| row["node"] }
-    assert_equal 0.12, spent(run), "an invalid result still costs what it reported"
+    assert_equal 0.24, spent(run), "both refused calls still cost what they reported"
     assert_empty @github.calls
   end
 
@@ -1097,21 +1097,18 @@ class HarnessTest < Minitest::Test
     JSON.parse(File.read(File.join(run.directory, record["content_ref"])))
   end
 
-  # A refused output pauses the run, stays billed and is not replayed: resuming asks again and says why.
+  # A refused output stays billed, is asked again once with the refusal reason, and succeeds without pausing.
   def assert_resume_asks_again(role, data, refused, reason, **overrides)
     data[role] = [{"output" => refused, "cost_usd" => 0.25}, data.fetch(role).first]
     runner = Giraffe::Runners::Scripted.new(data)
     run = data.key?("reproduce") ? start_bug(**overrides) : start(**overrides)
-    error = assert_raises(Giraffe::InvalidOutput, PrGraph::ContractError) { execute(run, runner) }
-    assert_match(reason, error.message)
-    assert_equal "paused", run.state["status"]
-    assert_equal 0.25, spent(run)
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
+    assert_equal 0.25, spent(run)
     asked = runner.calls.select { |call| call[:step] == role }
     assert_equal 2, asked.length
     assert_nil refusal_in(asked.first)
-    assert_equal error.message, refusal_in(asked.last)
+    assert_match(reason, refusal_in(asked.last))
     run
   end
 
@@ -1122,17 +1119,26 @@ class HarnessTest < Minitest::Test
     assert_resume_asks_again("spec_audit", data, refused, reason)
   end
 
-  # Each refused output pauses the run and the next resume asks again, until the good one is accepted.
+  # Each invocation retries a refusal once, so two refusals pause on the second reason and an odd final refusal
+  # retries straight into the accepted output on resume.
   def assert_refused_in_turn(role, data, refusals)
     good = data.fetch(role).first
     data[role] = refusals.map { |output, _reason| {"output" => output, "cost_usd" => 0.25} } << good
     runner = Giraffe::Runners::Scripted.new(data)
     run = start_bug
-    refusals.each do |_output, reason|
-      assert_match(reason, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
+    refusals.each_slice(2) do |pair|
+      if pair.size == 2
+        assert_match(pair.last.last, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
+      else
+        execute(run, runner)
+      end
     end
-    execute(run, runner)
+    execute(run, runner) unless run.state["status"] == "draft_pr"
     assert_equal "draft_pr", run.state["status"]
+    asked = runner.calls.select { |call| call[:step] == role }
+    assert_equal refusals.size + 1, asked.length
+    assert_nil refusal_in(asked.first)
+    refusals.each_with_index { |(_output, reason), idx| assert_match(reason, refusal_in(asked[idx + 1])) }
   end
 
   def test_regression_spec_that_cannot_be_a_file_the_candidate_commits_is_refused
@@ -1180,6 +1186,7 @@ class HarnessTest < Minitest::Test
     end
     audit = data["spec_audit"][0]
     audit["specs"].unshift(audit["specs"][0].merge("ref" => "test/linked_test.rb:1"))
+    data["spec_audit"] = [audit, copy(audit)]
     error = assert_raises(Giraffe::InvalidOutput) { execute(start_bug, data) }
     assert_equal "proof file is missing or a symlink: test/linked_test.rb", error.message
   end
@@ -1326,13 +1333,14 @@ class HarnessTest < Minitest::Test
   def test_a_reproduced_defect_is_reported_and_the_probe_that_showed_it_is_kept_where_a_resume_finds_it
     data = bug_script
     reproduced = data["reproduce"][0]
-    data["reproduce"].unshift(reproduced.merge("source" => "# a probe that does not show it\n#{reproduced['source']}", "expected_exit" => 7))
+    bad = reproduced.merge("source" => "# a probe that does not show it\n#{reproduced['source']}", "expected_exit" => 7)
+    data["reproduce"] = [bad, copy(bad), reproduced]
     data["build"] = [Giraffe::Error.new("stopped at BUILD")]
     runner = Giraffe::Runners::Scripted.new(data)
     run = start_bug
     probe = File.join(run.directory, "probe/probe.rb")
     assert_match(/could not reproduce/, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
-    assert_equal data["reproduce"][0]["source"], File.read(probe)
+    assert_equal bad["source"], File.read(probe)
     assert_equal "stopped at BUILD", assert_raises(Giraffe::Error) { execute(run, runner) }.message
     assert_equal reproduced["source"], File.read(probe), "the probe written again replaces the one before"
     assert_equal [0o700, 0o600], [File.dirname(probe), probe].map { |path| File.stat(path).mode & 0o777 }
@@ -1341,7 +1349,7 @@ class HarnessTest < Minitest::Test
       "status" => "reproduced", "base_sha" => run.state.dig("runtime", "base_sha"), "rerun" => "test/greeting_test.rb",
       "evidence" => [{"command" => "ruby stored-probe.rb", "excerpt" => "wrong greeting\n"}]), kept_artifact(run, "repro_report")
     assert_equal [{"ticket" => ticket, "investigation" => kept_artifact(run, "investigation_report"), "outcomes" => clauses,
-                   "base_sha" => run.state.dig("runtime", "base_sha")}] * 2, inputs_of_calls_to("reproduce")
+                   "base_sha" => run.state.dig("runtime", "base_sha")}] * 3, inputs_of_calls_to("reproduce")
   end
 
   # Stops the process the way a kill would, as the node's attempt is about to end.
@@ -1501,6 +1509,43 @@ class HarnessTest < Minitest::Test
     assert_empty checks.runs
   end
 
+  def test_mutation_runner_accepts_tracked_extensionless_executables_in_bin_and_exe
+    assert PrGraph::SpecAuditContract.production_source?("bin/giraffe", root: ROOT)
+
+    {
+      "bin/giraffe" => "#!/usr/bin/env ruby\nputs 'base'\n",
+      "exe/helper" => "#!/bin/sh\necho base\n",
+      "bin/data" => "plain text\n",
+      "tests/x_test.rb" => "# test\n",
+      ".github/workflows/test.yml" => "name: ci\n"
+    }.each do |rel, body|
+      full = File.join(@repo, rel)
+      FileUtils.mkdir_p(File.dirname(full))
+      File.write(full, body)
+    end
+    @git.commit(@repo, "add executables and non-production files")
+    File.write(File.join(@repo, "bin/scratch"), "#!/usr/bin/env ruby\nputs 'x'\n")
+
+    checks = ScriptedChecks.new(0, 1, 1)
+    runner = mutation_runner(checks)
+    bin_patch = "diff --git a/bin/giraffe b/bin/giraffe\n--- a/bin/giraffe\n+++ b/bin/giraffe\n@@ -1,2 +1,2 @@\n #!/usr/bin/env ruby\n-puts 'base'\n+puts 'mutated'\n"
+    exe_patch = "diff --git a/exe/helper b/exe/helper\n--- a/exe/helper\n+++ b/exe/helper\n@@ -1,2 +1,2 @@\n #!/bin/sh\n-echo base\n+echo mutated\n"
+    assert_equal 1, runner.prove(bin_patch, ["spec-a"])["exit_code"]
+    assert_equal 1, runner.prove(exe_patch, ["spec-a"])["exit_code"]
+
+    refused_patches = [
+      ["tests/x_test.rb", "diff --git a/tests/x_test.rb b/tests/x_test.rb\n--- a/tests/x_test.rb\n+++ b/tests/x_test.rb\n@@ -1 +1 @@\n-# test\n+# mutated test\n"],
+      [".github/workflows/test.yml", "diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml\n--- a/.github/workflows/test.yml\n+++ b/.github/workflows/test.yml\n@@ -1 +1 @@\n-name: ci\n+name: mutated\n"],
+      ["bin/data", "diff --git a/bin/data b/bin/data\n--- a/bin/data\n+++ b/bin/data\n@@ -1 +1 @@\n-plain text\n+changed text\n"],
+      ["bin/data", "diff --git a/bin/data b/bin/data\n--- a/bin/data\n+++ b/bin/data\n@@ -1 +1,2 @@\n+#!/usr/bin/env ruby\n plain text\n"],
+      ["bin/scratch", "diff --git a/bin/scratch b/bin/scratch\n--- a/bin/scratch\n+++ b/bin/scratch\n@@ -1,2 +1,2 @@\n #!/usr/bin/env ruby\n-puts 'x'\n+puts 'y'\n"]
+    ]
+    refused_patches.each do |path, patch|
+      error = assert_raises(Giraffe::InvalidOutput) { runner.prove(patch, ["spec-a"]) }
+      assert_match(/existing production source only: #{Regexp.escape(path)}/, error.message)
+    end
+  end
+
   def test_ignored_files_a_checkout_hook_provides_stay_available_to_specs
     File.write(File.join(@repo, ".gitignore"), "generated/\n")
     hook = File.join(@repo, ".git/hooks/post-checkout")
@@ -1585,7 +1630,7 @@ class HarnessTest < Minitest::Test
     data["triage"] = [{"output" => thin, "cost_usd" => 0.25}, {"output" => thin, "cost_usd" => 0.05}, triage]
     runner = Giraffe::Runners::Scripted.new(data)
     run = start(run_budget_usd: 0.3005)
-    2.times { assert_raises(Giraffe::InvalidOutput) { execute(run, runner) } }
+    assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }
     assert_in_delta 0.0505, runner.calls.last[:budget_usd], 0.0001
     assert_match(/budget exhausted/, assert_raises(Giraffe::Error) { execute(run, runner) }.message)
     assert_equal 2, runner.calls.length
@@ -1674,22 +1719,155 @@ class HarnessTest < Minitest::Test
     assert_equal "draft_pr", run.state["status"]
   end
 
-  def test_red_an_answer_does_not_settle_reaches_the_recurrence_stop
+  def distinct_edits_script(count, audit_rows: nil)
     data = script
-    data["audit"] = [unverifiable_audit(data)] * 6
-    data["review"] *= 6
-    data["build"] += Array.new(5) { {"output" => {"questions" => [], "summary" => "Nothing to change"}} }
+    data["build"] += (1..count).map { |n| edit("Attempt #{n}", "puts 'fixed v#{n}'\n") }
+    data["review"] *= (count + 1)
+    data["audit"] = audit_rows || ([unverifiable_audit(data)] * (count + 1))
+    data
+  end
+
+  def test_same_verify_cause_without_human_answer_reaches_recurrence_stop
+    data = distinct_edits_script(4)
     runner = Giraffe::Runners::Scripted.new(data)
     run = start
-    3.times do
-      execute(run, runner)
-      run.answer(run.state["questions"].first["id"], "I cannot tell either")
-    end
     error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(run, runner) }
-    assert_match(/recurring failure.*verification.*remain unverifiable/, error.message)
+    assert_match(/recurring failure.*verification:ac_audit:.*remain unverifiable/, error.message)
     assert_equal "paused", run.state["status"]
-    assert run.coordinator.snapshot.dig("failure_queue", "stopped")
+    snapshot = run.coordinator.snapshot
+    assert snapshot.dig("failure_queue", "stopped")
+    stop_id = snapshot.dig("failure_queue", "active_stops").first.fetch("stop_id")
+    question = run.state["questions"].first
+    assert_equal stop_id, question["id"]
+    assert_equal "recurrence_stop", question["kind"]
     assert_empty @github.calls
+  end
+
+  def test_distinct_verify_causes_do_not_add_up_to_a_recurrence_stop
+    data = copy(bug_script)
+    bad = copy(data["spec_audit"][0]).tap { |row| row["specs"][0]["classes"] = ["restates_literal"] }
+    other_class = copy(data["spec_audit"][0]).tap { |row| row["specs"][0]["classes"] = ["mocks_subject"] }
+    unmet_other_clause = copy(data["audit"][0]).tap { |row| row["clauses"][1] = {"clause_id" => clauses[1], "verdict" => "unverifiable", "reason" => "Cannot check input"} }
+    data["build"] += (1..4).map do |n|
+      {"output" => {"questions" => [], "summary" => "Fix #{n}"}, "writes" => {"test/greeting_test.rb" => %(# try #{n}\n) + data["build"][0]["writes"]["test/greeting_test.rb"]}}
+    end
+    data["review"] *= 5
+    data["audit"] = [data["audit"][0], data["audit"][0], unverifiable_audit(data), unmet_other_clause, data["audit"][0]]
+    data["spec_audit"] = [bad, other_class] + ([data["spec_audit"][0]] * 3)
+    run = start_bug
+    execute(run, data)
+    assert_equal "draft_pr", run.state["status"]
+    queue = run.coordinator.snapshot.fetch("failure_queue")
+    refute queue["stopped"]
+    assert_empty queue["stops"]
+    assert_equal 4, queue["findings"].map { |finding| finding["failure_id"] }.uniq.length
+  end
+
+  def test_verify_failure_identity_stabilizes_noise_and_distinguishes_causes
+    klass = Giraffe::Steps::Verify::FailureIdentity
+    base = klass.for("reason" => "spec /tmp/giraffe-proof-111/tree/spec.rb fails from a clean checkout with no mutation applied (exit 1): 0x1a sha #{'a' * 40} #{'11111111-1111-4111-8111-111111111111'} 0.25s --seed 12")
+    same = klass.for("reason" => "spec /tmp/giraffe-proof-222/tree/spec.rb fails from a clean checkout with no mutation applied (exit 1): 0x2b sha #{'b' * 40} #{'22222222-2222-4222-8222-222222222222'} 1.40s --seed 99")
+    assert_equal base, same
+    assert_match PrGraph::FailureLog::ID, base
+    check_a = klass.for("reason" => "Executable verification failed", "checks" => [{"command" => ["test"], "exit_code" => 1, "excerpt" => "Failure in test_alpha"}])
+    check_b = klass.for("reason" => "Executable verification failed", "checks" => [{"command" => ["test"], "exit_code" => 1, "excerpt" => "Failure in test_beta"}])
+    refute_equal check_a, check_b
+    spec_pass = klass.for("reason" => "spec_audit flagged", "spec_audit" => {"specs" => [{"ref" => "a_test.rb:4", "classes" => [], "mutation" => {"result" => "pass"}}]})
+    spec_same = klass.for("reason" => "spec_audit flagged", "spec_audit" => {"specs" => [{"ref" => "a_test.rb:4", "classes" => ["passes_without_change"], "mutation" => {"result" => "pass"}}]})
+    spec_diff = klass.for("reason" => "spec_audit flagged", "spec_audit" => {"specs" => [{"ref" => "a_test.rb:9", "classes" => ["mocks_subject"], "mutation" => {"result" => "fail"}}]})
+    assert_equal spec_pass, spec_same
+    refute_equal spec_pass, spec_diff
+    screen_a = klass.for("reason" => "Screens look broken: hud.png: cut off", "screens" => [{"name" => "hud.png", "verdict" => "broken", "note" => "text cut"}])
+    screen_b = klass.for("reason" => "Screens look broken: menu.png: cut off", "screens" => [{"name" => "menu.png", "verdict" => "broken", "note" => "text cut"}])
+    refute_equal screen_a, screen_b
+  end
+
+  def test_human_answer_resets_recurrence_count
+    data = script
+    data["audit"] = ([unverifiable_audit(data)] * 4) + [data["audit"][0]]
+    data["review"] *= 5
+    data["build"] += Array.new(4) { {"output" => {"questions" => [], "summary" => "Nothing to change"}} }
+    runner = Giraffe::Runners::Scripted.new(data)
+    run = start
+    4.times do
+      execute(run, runner)
+      assert_equal "waiting_for_answers", run.state["status"]
+      run.answer(run.state["questions"].first["id"], "Please keep verifying")
+    end
+    execute(run, runner)
+    assert_equal "draft_pr", run.state["status"]
+    refute run.coordinator.snapshot.dig("failure_queue", "stopped")
+
+    batch_data = distinct_edits_script(6)
+    batch_data["build"][3] = {"output" => {"questions" => ["Need direction on clause 1"]}}
+    batch_data["build"].insert(4, edit("Attempt 3 after answer", "puts 'fixed after answer 1'\n"))
+    batch_runner = Giraffe::Runners::Scripted.new(batch_data)
+    second_run = start
+    execute(second_run, batch_runner)
+    assert_equal "waiting_for_answers", second_run.state["status"]
+    assert_equal 2, second_run.coordinator.snapshot.dig("failure_queue", "processed").length
+    second_run.answer(second_run.state["questions"].first["id"], "Try adjusting clause 1 wording")
+    assert_equal 2, second_run.coordinator.snapshot.dig("failure_queue", "cleared_batch_ids").length
+    error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(second_run, batch_runner) }
+    assert_match(/recurring failure/, error.message)
+    assert_equal 5, second_run.coordinator.snapshot.dig("failure_queue", "processed").length
+  end
+
+  def test_cli_answer_lifts_recurrence_stop_durably_and_second_stop_tracks_only_active_stop
+    require_relative "../lib/giraffe/control"
+    db_path = sqlite_path
+    cfg = config(store: "mirrored", backend: "sqlite", database: db_path)
+    run = Giraffe::Run.start(cfg, ticket)
+    data = distinct_edits_script(8)
+    green_audit = copy(script["audit"][0])
+    data["audit"] = ([unverifiable_audit(data)] * 4) + [green_audit]
+    runner = Giraffe::Runners::Scripted.new(data)
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(run, runner) }
+
+    stop_id = cli("status", run.path).dig("questions", 0, "id")
+    commands = Giraffe::Control::RunCommands.new(cfg)
+    assert_equal %w[sync cancel answer], commands.available(run.reload!, Giraffe::GraphView.new(run).snapshot)
+
+    failures_file = Giraffe::LocalStore.sibling(run.path, ".failures.jsonl")
+    before_failures = File.binread(failures_file)
+    assert_raises(Giraffe::UnstorableContent) { run.answer(stop_id, "ghp_#{'a' * 36}") }
+    assert_equal before_failures, File.binread(failures_file)
+
+    cli("answer", run.path, stop_id, "Verify the greeting directly against app.rb")
+    run.reload!
+    assert_nil run.state["error"]
+    assert_empty run.state["questions"]
+    assert_equal %w[sync cancel resume], commands.available(run, Giraffe::GraphView.new(run).snapshot)
+    queue = Giraffe::Run.load(run.path).coordinator.snapshot.fetch("failure_queue")
+    refute queue["stopped"]
+    assert_empty queue["active_stops"]
+    assert_equal [stop_id], queue["resumes"].first.fetch("lifted_stop_ids")
+    assert_equal 3, queue["cleared_batch_ids"].length
+
+    restored = cli("restore", run.id, "--database", db_path, "--ticket", ticket["id"], "--destination", File.join(@tmp, "restored-lift"))
+    restored_queue = Giraffe::Run.load(restored["path"]).coordinator.snapshot.fetch("failure_queue")
+    refute restored_queue["stopped"]
+    assert_equal queue["resumes"], restored_queue["resumes"]
+
+    execute(run, runner)
+    assert_equal "draft_pr", run.state["status"]
+    build_prompts = runner.calls.select { |call| call[:step] == "build" }.map { |call| call[:prompt] }
+    assert_includes build_prompts.last, "Verify the greeting directly against app.rb"
+
+    # Answering by raw stop_id also lifts a stop when state["questions"] is empty and allows a later independent stop.
+    bare_run = start
+    bare_runner = Giraffe::Runners::Scripted.new(distinct_edits_script(8))
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(bare_run, bare_runner) }
+    first_stop = bare_run.coordinator.snapshot.dig("failure_queue", "active_stops").first.fetch("stop_id")
+    bare_run.update(questions: [])
+    bare_run.answer(first_stop, "Try a different fix")
+    refute bare_run.coordinator.snapshot.dig("failure_queue", "stopped")
+    second_error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(bare_run, bare_runner) }
+    assert_match(/recurring failure/, second_error.message)
+    after_second = bare_run.coordinator.snapshot.fetch("failure_queue")
+    assert_equal 2, after_second["stops"].length
+    assert_equal 1, after_second["active_stops"].length
+    refute_equal first_stop, after_second["active_stops"].first.fetch("stop_id")
   end
 
   # A screen check that draws the named pictures, the way a browser suite's --shots does.
@@ -2300,9 +2478,10 @@ class HarnessTest < Minitest::Test
     data["spec_audit"] = [{"output" => refused, "cost_usd" => 0.25}, audit_of("test/x_test.rb:1")]
     runner = Giraffe::Runners::Scripted.new(data)
     run = start_with_spec
-    assert_match(/changed nothing/, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
+    assert_equal 2, calls_to("spec_audit").length
+    assert_match(/changed nothing/, refusal_in(calls_to("spec_audit").last))
   end
 
   def test_build_cannot_edit_the_hooks_a_checkout_will_run
@@ -2682,6 +2861,69 @@ class HarnessTest < Minitest::Test
     assert_equal ["author", candidate, candidate, clauses], build_record(run, "build_manifest").values_at("perspective", "candidate_sha", "input_sha", "covered_outcomes")
   end
 
+  def test_build_review_and_repair_keep_early_failure_evidence_past_the_excerpt_limit
+    check_script = <<~'RUBY'
+      exit 0 if File.read("app.rb").include?("fixed")
+      gh_secret = "ghp_" + ("a" * 36)
+      lin_secret = "lin_api_" + ("b" * 32)
+      puts "== tests/harness_test.sh"
+      puts "  1) Failure:"
+      puts "HarnessTest#test_commit_subject_numbers_review_fix [tests/harness_test.rb:2625]:"
+      puts "Expected: \"Fix review 1 (token #{gh_secret})\""
+      puts "  Actual: \"Fix review 0\""
+      puts ""
+      puts "120 runs, 400 assertions, 1 failures, 0 errors, 0 skips"
+      puts "== tests/failure_queue_test.sh"
+      puts "ok 1 - fails closed"
+      puts "12 runs, 18 assertions, 0 failures, 0 errors, 0 skips"
+      300.times { |i| puts "ok #{i + 1} - passing café line #{i + 1} " + ("." * 45) }
+      puts "late secret #{lin_secret}"
+      warn "FAILED: tests/harness_test.sh"
+      exit 2
+    RUBY
+
+    check_path = File.join(@tmp, "check.rb")
+    File.write(check_path, check_script)
+
+    data = script
+    data["build"][0]["writes"] = {"app.rb" => "puts 'wrong'\n"}
+    data["build"] << edit("Make greeting say fixed", "puts 'fixed'\n")
+    data["review"] = [{"questions" => [], "summary" => "Check failed", "findings" => []},
+                      {"questions" => [], "summary" => "Checks pass", "findings" => []}]
+
+    run = start(checks: [[RbConfig.ruby, check_path]])
+    execute(run, data)
+    assert_equal "draft_pr", run.state["status"]
+
+    review_call = calls_to("review").first
+    repair_call = calls_to("build")[1]
+    refute review_call[:writable]
+    assert repair_call[:writable]
+    refute repair_call.key?(:profile)
+
+    [build_inputs(review_call).fetch("checks").first, build_inputs(repair_call).fetch("failed_checks").first].each do |check|
+      excerpt = check.fetch("excerpt")
+      assert_equal 2, check["exit_code"]
+      assert_operator excerpt.bytesize, :<=, Giraffe::Checks::EXCERPT_LIMIT
+      assert excerpt.valid_encoding?
+      assert JSON.generate(check)
+      assert_includes excerpt, "HarnessTest#test_commit_subject_numbers_review_fix"
+      assert_includes excerpt, "tests/harness_test.rb:2625"
+      assert_includes excerpt, "Expected:"
+      assert_includes excerpt, "Actual:"
+      assert_includes excerpt, "Fix review 0"
+      assert_includes excerpt, "FAILED: tests/harness_test.sh"
+      assert_includes excerpt, "[REDACTED]"
+      refute_includes excerpt, "ghp_"
+      refute_includes excerpt, "lin_api_"
+      refute_includes excerpt, "a" * 36
+      refute_includes excerpt, "b" * 32
+    end
+
+    refute_includes File.read(build_content_path(run, "build_manifest")), "ghp_"
+    refute_includes File.read(build_content_path(run, "build_manifest")), "lin_api_"
+  end
+
   def test_build_gives_up_when_its_fixes_run_out_of_rounds_and_a_fix_that_changed_nothing_is_not_reviewed
     data = script
     blocking = {"id" => "greeting", "severity" => "blocking", "file" => "app.rb", "reason" => "Adjust the greeting"}
@@ -2944,5 +3186,51 @@ class HarnessTest < Minitest::Test
     assert_nil ledger.output("kept")
     assert_equal "bad token [REDACTED]", ledger.refusal("refused")
     assert_equal 1.0, ledger.entries[reservation]["charge"], "what was spent stays"
+  end
+
+  def test_first_reproduce_refusal_retries_once_and_reaches_plan_without_resume
+    data = bug_script
+    reproduced = data["reproduce"][0]
+    data["reproduce"] = [
+      {"output" => reproduced.merge("regression_spec" => "run ruby test/greeting_test.rb to verify"), "cost_usd" => 0.15},
+      {"output" => reproduced, "cost_usd" => 0.20}
+    ]
+    runner = Giraffe::Runners::Scripted.new(data)
+    run = start_bug(run_budget_usd: 2.0)
+    execute(run, runner)
+    assert_equal "draft_pr", run.state["status"]
+    repro_calls = calls_to("reproduce")
+    assert_equal 2, repro_calls.length
+    assert_equal 1, calls_to("plan").length
+    assert_nil refusal_in(repro_calls[0])
+    assert_match(/regression_spec must be a file path/, refusal_in(repro_calls[1]))
+    assert_in_delta 1.85, repro_calls[1][:budget_usd], 0.0001
+    assert_in_delta 0.35, spent(run), 0.0001
+  end
+
+  def test_two_refusals_in_a_row_pause_with_the_second_reason_and_resume_carries_it
+    data = bug_script
+    reproduced = data["reproduce"][0]
+    data["reproduce"] = [
+      {"output" => reproduced.merge("regression_spec" => "a b"), "cost_usd" => 0.15},
+      {"output" => reproduced.merge("expected_exit" => 7), "cost_usd" => 0.20},
+      {"output" => reproduced, "cost_usd" => 0.10}
+    ]
+    runner = Giraffe::Runners::Scripted.new(data)
+    run = start_bug(run_budget_usd: 2.0)
+    error = assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }
+    assert_match(/could not reproduce/, error.message)
+    assert_equal "paused", run.state["status"]
+    assert_match(/could not reproduce/, run.state["error"])
+    assert_equal 2, calls_to("reproduce").length
+    assert_match(/not a command or filter/, refusal_in(calls_to("reproduce")[1]))
+    assert_in_delta 0.35, spent(run), 0.0001
+
+    execute(Giraffe::Run.load(run.path), runner)
+    repro_calls = calls_to("reproduce")
+    assert_equal 3, repro_calls.length
+    assert_match(/could not reproduce/, refusal_in(repro_calls[2]))
+    assert_equal "draft_pr", Giraffe::Run.load(run.path).state["status"]
+    assert_in_delta 0.45, spent(Giraffe::Run.load(run.path)), 0.0001
   end
 end

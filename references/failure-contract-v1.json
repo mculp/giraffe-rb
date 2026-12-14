@@ -27,6 +27,15 @@
         "batch_ids",
         "reason"
       ]
+    },
+    "resume": {
+      "required": [
+        "resume_id",
+        "question_id",
+        "lifted_stop_ids",
+        "cleared_batch_ids",
+        "reason"
+      ]
     }
   }
 }

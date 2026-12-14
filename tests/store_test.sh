@@ -664,4 +664,58 @@ ruby "$RECORD" --events "$RECORDED" --context "$CONTEXT" > "$OUT" || fail "the r
 check 'doc["failed"].nil? && doc["committed"] == 1' "the run record should commit its event log into a context the store has declared its kinds in" < "$OUT"
 ok "leaves the finished-run record's kinds alone"
 
+# A stop and resume event mirror through Temper shapes and hydrate with the same failure ledger state.
+reset
+drive '
+  store, run = Fixture.record_run(ARGV[0])
+  failures_path = run["path"].sub(/\.jsonl\z/, ".failures.jsonl")
+  finding = store.failure_log.validate_file!(failures_path, execution_events: store.event_log.validate_file!(run["path"])).fetch("findings").first
+  batches = 3.times.map { SecureRandom.uuid }
+  stopped = store.failure_log.record(
+    failures_path,
+    execution_path: run["path"],
+    run_id: run["run_id"],
+    session: run["session"],
+    finding: {
+      "failure_id" => finding.fetch("failure_id"),
+      "source_node" => "WORKTREE",
+      "source_attempt_id" => run.fetch("worktree"),
+      "candidate_sha" => Fixture::SHA,
+      "revision" => "r2",
+      "reason" => "still failing",
+      "artifact_ids" => finding.fetch("artifact_ids")
+    },
+    stop_history: {"batch_ids" => batches}
+  )
+  stop_id = stopped.fetch("stop").fetch("stop_id")
+  store.failure_log.record_resume(
+    failures_path,
+    execution_path: run["path"],
+    resume: {
+      "run_id" => run["run_id"],
+      "session" => run["session"],
+      "question_id" => stop_id,
+      "lifted_stop_ids" => [stop_id],
+      "cleared_batch_ids" => batches,
+      "reason" => "operator guidance provided"
+    }
+  )
+  target = File.join(ARGV[1], File.basename(run["path"]))
+  Fixture.store(run["run_id"]).hydrate(target)
+  local = Fixture.snapshot(run["path"])
+  back = Fixture.snapshot(target)
+  projection = PrGraph::FailureLog.new.validate_file!(target.sub(/\.jsonl\z/, ".failures.jsonl"), execution_events: Fixture.jsonl(target))
+  puts JSON.generate(
+    "same" => local["failures"] == back["failures"],
+    "count" => back["failures"].length,
+    "events" => back["failures"].map { |row| row["e"] },
+    "stopped" => projection.fetch("stopped"),
+    "resumes" => projection.fetch("resumes").length
+  )
+' "$WRITER" "$READER" > "$OUT" || fail "stored stop and resume failure events should mirror and hydrate"
+check 'doc["same"] && doc["count"] == 4 && doc["events"] == %w[finding finding stop resume]' \
+  "failure finding, stop, and resume events should mirror under enforcing shapes and hydrate identically" < "$OUT"
+check '!doc["stopped"] && doc["resumes"] == 1' "hydrated failure log should keep the stop lifted" < "$OUT"
+ok "mirrors and hydrates failure stop and resume events under enforcing shapes"
+
 echo "1..${tests}"

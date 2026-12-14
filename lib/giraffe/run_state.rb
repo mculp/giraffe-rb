@@ -21,17 +21,27 @@ module Giraffe
       raise Error, "workflow changed between revisions" unless rows.all? { |r| r.dig("config", "workflow_snapshot") == snapshot }
     end
 
-    def self.answer(state, id, text)
-      question = state.fetch("questions").find { |row| row["id"] == id }
+    def self.answer(state, id, text, stops: [])
+      question = question_for(state, id, stops)
       raise Error, "no open question #{id}" unless question
       raise Error, "a human approval needs explicit approval" if question["kind"] == "approval"
       raise Error, "an answer cannot be empty" if text.to_s.strip.empty?
       save_answer(state, question, text)
     end
 
+    def self.question_for(state, id, stops)
+      state.fetch("questions").find { |row| row["id"] == id } || stop_question(stops, id)
+    end
+
+    def self.stop_question(stops, id)
+      stop = stops.find { |row| row["stop_id"] == id }
+      stop && {"id" => stop.fetch("stop_id"), "text" => stop.fetch("reason"), "kind" => "recurrence_stop"}
+    end
+
     def self.save_answer(state, question, text)
       answers = state["answers"].merge(question["id"] => {"question" => question["text"], "answer" => text})
-      {answers: answers, questions: state["questions"] - [question], status: "paused"}
+      changes = {answers: answers, questions: state["questions"] - [question], status: "paused"}
+      question["kind"] == "recurrence_stop" ? changes.merge(error: nil) : changes
     end
 
     # A reopened workflow gate gets a fresh attempt ID. Preserve its history,

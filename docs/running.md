@@ -177,8 +177,8 @@ Completed commits carry a run/attempt/unit trailer so a restart can recover a co
 its checkpoint. A lost model result retains its full budget reservation. A known successful or failed
 structured result records its reported cost. A malformed response or lost process retains the
 reservation conservatively. An invalid output, or one the contracts refuse, such as a plan or a mutation
-patch, stays billed and pauses the run; `resume` asks again with the refusal in the prompt. No automatic
-invalid-output retry is currently attempted. Outputs of finished attempts leave the state, whose cap is 1 MB;
+patch, stays billed and is asked for once more with the refusal in the prompt before pausing; both calls count
+against the budgets, and a second refusal pauses the run so `resume` can ask again with the latest refusal. Outputs of finished attempts leave the state, whose cap is 1 MB;
 a single attempt's outputs past that are refused the same way. A diff past 2 MB reaches a model as a summary of
 changed files, which it can read for itself.
 
@@ -187,12 +187,15 @@ and independent review within the configured round limit. A red edge from VERIFY
 fix batch carrying the failed verification, not a replay of the plan. If that batch changes nothing, the run asks a person instead of paying to repeat the same red, and the answer reaches the next audit, so what anything the harness cannot run printed on that candidate can count as evidence. VERIFY runs checks and [screen checks](#screen-checks) again, refuses any
 candidate/worktree mutation, and audits acceptance criteria without giving the auditor the plan.
 Unmet or unverifiable criteria cannot publish. Changed specs require mutations of existing production
-source or view files, never data or config files such as YAML, or scripts with no extension; the harness runs each spec unmutated and then mutated in disposable candidate worktrees and
+source or view files, never data or config files such as YAML, or extensionless files outside tracked bin/ or exe/ executables; the harness runs each spec unmutated and then mutated in disposable candidate worktrees and
 records the command result in the verification artifact. A spec that fails unmutated sends VERIFY red.
 For reproduced bugs, it executes the new regression spec on the base and candidate, requiring red then
 green; a candidate without that spec goes red too, and one a `.gitignore` would hide is refused when
 reproducing. A spec a clean checkout cannot run, for want of dependencies only the worktree has, also goes red;
-BUILD can ask a question about that, and if it recurs the stop message carries the reason. A regression spec that loads a file only the candidate adds is red on the base for that
+BUILD can ask a question about that, and if the same verification failure cause recurs across three consecutive
+repair cycles without human intervention, the stop message carries the reason. Answering via `bin/giraffe answer`
+resets the recurrence streak and can answer a recorded recurrence stop directly to lift it in the failure ledger
+so `bin/giraffe resume` can continue with the answer in hand. A regression spec that loads a file only the candidate adds is red on the base for that
 reason alone, which the harness cannot tell from the bug being red. Those proofs are executable evidence,
 while the model still judges their meaning and quality.
 
