@@ -2797,11 +2797,11 @@ class HarnessTest < Minitest::Test
   # What the model was told: the last line of a prompt is the JSON of everything that is not instructions.
   def build_inputs(call) = JSON.parse(call[:prompt].lines.last).fetch("inputs")
 
-  def test_build_commits_each_unit_in_plan_order_under_the_ticket_title_with_its_trailer_and_its_autocorrection
+  def test_build_commits_each_unit_in_plan_order_with_a_subject_from_its_summary_the_ticket_in_the_body_its_trailer_and_its_autocorrection
     data = script
     units = data["plan"][0]["implementation_plan"]["steps"]
     units.push(units[0].merge("id" => "second"), units[0].merge("id" => "third"))
-    data["build"].push({"output" => {"questions" => [], "summary" => "Nothing for this unit"}}, edit("The third unit", "puts 'fixed'\nputs 'third'\n"))
+    data["build"].push({"output" => {"questions" => [], "summary" => "Nothing for this unit"}}, edit("Add the third unit", "puts 'fixed'\nputs 'third'\n"))
     autocorrect = [RbConfig.ruby, "-e", "text = File.read('app.rb'); File.write('app.rb', text + \"# autocorrected\\n\") unless text.include?('autocorrected')"]
     run = start(lint: [autocorrect])
     execute(run, data)
@@ -2809,8 +2809,9 @@ class HarnessTest < Minitest::Test
     tree, attempt = build_worktree(run), build_attempt(run)
     commits = @git.call(tree, "log", "--reverse", "--format=%H", "#{run.state.dig('runtime', 'base_sha')}..HEAD").lines.map(&:strip)
     assert_equal 2, commits.length, "a unit with nothing to change makes no commit"
-    assert_equal ["Show the requested greeting\n\nGiraffe-Unit: build:#{attempt}:greeting", "Show the requested greeting\n\nGiraffe-Unit: build:#{attempt}:third"],
-                 commits.map { |sha| @git.call(tree, "log", "-1", "--format=%B", sha) }
+    note = "Ticket: #{ticket['id']} - #{ticket['title']}"
+    assert_equal ["Update greeting\n\n#{note}\n\nGiraffe-Unit: build:#{attempt}:greeting", "Add the third unit\n\n#{note}\n\nGiraffe-Unit: build:#{attempt}:third"],
+                 commits.map { |sha| @git.call(tree, "log", "-1", "--format=%B", sha).strip }
     assert_equal({"build:#{attempt}:greeting" => commits[0], "build:#{attempt}:second" => commits[0], "build:#{attempt}:third" => commits[1]},
                  run.state.dig("runtime", "build_commits"))
     assert_equal "puts 'fixed'\n# autocorrected", @git.call(tree, "show", "#{commits[0]}:app.rb"), "what autocorrect changed is in the commit"
@@ -2819,6 +2820,85 @@ class HarnessTest < Minitest::Test
     assert_equal %w[ticket assignment test_plan reproduction], writes.first.keys
     assert_equal build_content(run, "test_plan"), writes.first["test_plan"]
     assert_nil writes.first["reproduction"]
+  end
+
+  def build_subjects(run)
+    @git.call(build_worktree(run), "log", "--reverse", "--format=%s", "#{run.state.dig('runtime', 'base_sha')}..HEAD").lines.map(&:strip)
+  end
+
+  def blocking_finding = {"id" => "greeting", "severity" => "blocking", "file" => "app.rb", "reason" => "Adjust the greeting"}
+
+  # A plan unit, a review fix and a verification fix, each reporting what it did.
+  def three_round_script(plan:, review_fix:, verification_fix:)
+    data = script
+    data["build"] = [edit(plan, "puts 'wrong'\n"), edit(review_fix, "puts 'fixed'\n"), edit(verification_fix, "puts 'fixed'\n# adjusted\n")]
+    none = {"questions" => [], "summary" => "Nothing left", "findings" => []}
+    data["review"] = [{"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]}, none, none]
+    unmet = copy(data["audit"][0])
+    unmet["clauses"][0] = {"clause_id" => clauses[0], "verdict" => "unmet", "reason" => "Greeting needs another adjustment"}
+    data["audit"] = [unmet, data["audit"][0]]
+    data
+  end
+
+  def test_build_commit_subjects_of_a_multi_round_run_differ_and_each_reflects_its_summary
+    summaries = ["Move sandbox skip into setup", "Move restore flag check into Run.restore", "Make the greeting say fixed"]
+    run = start
+    execute(run, three_round_script(plan: summaries[0], review_fix: summaries[1], verification_fix: summaries[2]))
+    assert_equal "draft_pr", run.state["status"]
+    subjects = build_subjects(run)
+    assert_equal summaries, subjects
+    assert_equal subjects.uniq, subjects
+    assert subjects.none? { |subject| subject == ticket["title"] }, subjects.inspect
+    assert subjects.all? { |subject| subject.length <= 72 }, subjects.inspect
+    tree = build_worktree(run)
+    first, second = run.coordinator.snapshot["attempts"].select { |_id, row| row["node"] == "BUILD" }.keys
+    bodies = @git.call(tree, "log", "--reverse", "--format=%B%x00", "#{run.state.dig('runtime', 'base_sha')}..HEAD").split("\0").map(&:strip)
+    keys = ["build:#{first}:greeting", "build:#{first}:fix-0", "build:#{second}:verification-fix"]
+    bodies.zip(summaries, keys).each do |body, summary, key|
+      assert_equal "#{summary}\n\nTicket: #{ticket['id']} - #{ticket['title']}\n\nGiraffe-Unit: #{key}", body
+    end
+  end
+
+  def test_build_commit_subject_is_cut_at_a_word_boundary_within_the_limit
+    long = "Move the sandbox skip into setup so that every restore path sees the same flag before it runs"
+    data = script
+    data["build"][0]["output"]["summary"] = long
+    run = start
+    execute(run, data)
+    subject = build_subjects(run).first
+    assert_operator subject.length, :<=, 72
+    assert_operator subject.length, :>, 40
+    assert long.start_with?(subject), subject
+    assert_equal " ", long[subject.length], "cut between words"
+  end
+
+  def test_build_commit_subjects_fall_back_to_what_each_round_was_for_when_the_summary_is_blank
+    run = start
+    execute(run, three_round_script(plan: "  \n ", review_fix: " ", verification_fix: "\t"))
+    assert_equal "draft_pr", run.state["status"]
+    assert_equal ["Change greeting and preserve input behavior", "Fix review findings (round 1)", "Fix verification failures"], build_subjects(run)
+  end
+
+  def test_build_commit_subject_puts_a_past_tense_summary_in_the_imperative
+    batch = Giraffe::Steps::Build::Batch.allocate
+    {"Added a check" => "Add a check", "Moved the flag" => "Move the flag", "Updated greeting" => "Update greeting",
+     "Fixed the bug" => "Fix the bug", "Changed it" => "Change it", "Dropped rows" => "Drop rows", "Made it so" => "Make it so",
+     "Renamed x" => "Rename x", "Embed the flag" => "Embed the flag", "Speed up boot" => "Speed up boot", "Cached rows" => "Cached rows",
+     "Proceed with it" => "Proceed with it", "Reused code" => "Reused code", "Add a check" => "Add a check"}.each do |given, wanted|
+      assert_equal wanted, batch.send(:imperative, given)
+    end
+  end
+
+  def test_build_commit_subjects_stay_distinct_when_two_rounds_report_the_same_summary
+    data = script
+    data["build"] = [edit("Make it say fixed", "puts 'wrong'\n"), edit("Make it say fixed", "puts 'fixed'\n")]
+    data["review"].unshift({"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]})
+    run = start
+    execute(run, data)
+    subjects = build_subjects(run)
+    assert_equal 2, subjects.length
+    assert_equal subjects.uniq, subjects
+    assert subjects.all? { |subject| subject.start_with?("Make it say fixed") && subject.length <= 72 }, subjects.inspect
   end
 
   def test_build_tells_the_writer_the_reproduction_it_is_to_fix
