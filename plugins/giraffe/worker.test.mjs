@@ -31,6 +31,20 @@ test('a panel timeout cannot kill a mirror catch-up after a local write', () => 
   }
   assert.deepEqual(controllerOptions('start', signal), { timeout: 60000 })
   assert.deepEqual(controllerOptions('observe', signal), { timeout: 12000, signal })
+  assert.deepEqual(controllerOptions('artifact', signal), { timeout: 12000, signal })
+})
+
+test('an artifact read accepts only two IDs', async () => {
+  const instance = await mountWorker(worker, { host: mockHost() })
+  const request = input => instance.request('runs.artifact', input)
+  const valid = { id, artifact_id: randomUUID() }
+  for (const bad of [{ id }, { ...valid, id: '../other' }, { ...valid, artifact_id: '--help' },
+    { ...valid, artifact_id: [id] }, { ...valid, path: '/tmp/blob' }, { ...valid, action: 'resume' },
+    { ...valid, url: 'https://example.com' }, { ...valid, command: 'cat' }]) {
+    await assert.rejects(request(bad))
+  }
+  assert.equal((await request(valid)).code, 'configuration')
+  await instance.deactivate()
 })
 
 test('the frame can request only an index, an ID, and a safe cursor', () => {
@@ -99,6 +113,16 @@ if (process.env.GIRAFFE_TEST_ROOT) {
     assert.equal(run.status, 'waiting_for_answers')
     assert.equal(run.questions[0].text, 'Which greeting?')
     assert.equal(run.nodes.find(n => n.id === 'PUBLISH').status, 'blocked')
+    const [brief] = run.nodes.find(n => n.id === 'TRIAGE').artifacts
+    assert.ok(!JSON.stringify(run).includes('Greeting for 日本語'))
+    const request = { id, artifact_id: brief.artifact_id }
+    const record = await instance.request('runs.artifact', request)
+    assert.equal(record.content_sha256, brief.content_sha256)
+    assert.equal(record.content.summary, 'Greeting for 日本語')
+    assert.ok(record.limited && !record.content.ticket.description && !record.content_ref)
+    const missing = await instance.request('runs.artifact', { id, artifact_id: randomUUID() })
+    assert.equal(missing.code, 'artifact_unavailable')
+    assert.ok(missing.error && !JSON.stringify(missing).includes(settings.runsDir))
     const latest = await instance.request('runs.observe', { id, after: run.next_cursor })
     assert.deepEqual(latest.run.events, [])
     assert.equal((await instance.request('runs.cancel', { id, revision: run.revision, request_id: randomUUID() })).code, 'configuration')
@@ -165,6 +189,12 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     assert.equal((await send('observe', {})).runs.length, before.runs.length + 1)
     const first = await parked(accepted.run_id)
     assert.equal(first.ticket.title, title)
+    const [brief] = first.nodes.find(n => n.id === 'TRIAGE').artifacts
+    const record = await send('artifact', { id: first.run_id, artifact_id: brief.artifact_id })
+    assert.equal(record.content.ticket.title, title)
+    assert.ok(!JSON.stringify(record).includes('Private ticket'))
+    assert.equal((await send('artifact', { id: randomUUID(), artifact_id: brief.artifact_id })).code, 'artifact_unavailable')
+    assert.equal((await observe(first.run_id)).revision, first.revision)
     const answer = { ...change(first), question_id: first.questions[0].id, answer: 'こんにちは 👋' }
     const replied = await send('answer', answer)
     assert.equal(replied.status, 'accepted')

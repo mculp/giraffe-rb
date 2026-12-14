@@ -65,6 +65,15 @@ class ControlTest < Minitest::Test
     end
   end
 
+  def test_artifact_lookup_cannot_override_the_configured_directory
+    request = {action: "artifact", id: SecureRandom.uuid, artifact_id: SecureRandom.uuid}
+    rejected(/invalid/, **request.merge(path: @dir))
+    rejected(/invalid/, **request.except(:id))
+    rejected(/artifact_unavailable/, **request)
+    rejected(/artifact_unavailable/, **request.merge(artifact_id: "../outside"))
+    refute File.exist?(@root)
+  end
+
   def test_review_is_private_and_bound_to_the_ticket_config_and_commit
     plan = review
     assert_equal @ticket.slice("id", "title"), plan["ticket"]

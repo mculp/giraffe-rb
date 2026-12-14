@@ -25,6 +25,9 @@ const messages = {
   version: 'Unexpected response. Check your Giraffe version.',
   large: 'This run is too large for the panel. Use giraffe graph in a terminal.',
   read: 'Cannot read this run. Refresh or choose another run.',
+  artifact_unavailable: 'The local copy is missing or could not be verified. Refresh the run and try again.',
+  artifact_private: 'This artifact contains private or unsupported content. Only its metadata is available.',
+  artifact_large: 'This artifact is too large to preview safely.',
   timeout: 'Giraffe took too long to respond. Refresh to retry.'
 }
 
@@ -86,7 +89,7 @@ function refusal(error, fallback) {
   return failure(fallback)
 }
 
-const reading = action => ['observe', 'review', 'workflows', 'validate_workflow'].includes(action)
+const reading = action => ['observe', 'artifact', 'review', 'workflows', 'validate_workflow'].includes(action)
 
 export function controllerOptions(action, signal) {
   if (reading(action)) return { signal, timeout: 12000 }
@@ -98,9 +101,8 @@ export function controllerOptions(action, signal) {
 
 export async function execute(paths, query, args, signal) {
   const { giraffePath: cli, rubyPath: ruby, configPath: config, runsDir: root } = paths
-  const read = query.action === 'observe'
   const checking = reading(query.action)
-  const argv = config ? ['control', '--config', config] : ['observe', ...args, '--runs-dir', root]
+  const argv = config ? ['control', '--config', config] : [query.action, ...args, '--runs-dir', root]
   if (ruby) argv.unshift(cli)
   const credentials = ['SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN']
   const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...(checking || query.action === 'save_workflow' ? [] : credentials)])
@@ -111,6 +113,7 @@ export async function execute(paths, query, args, signal) {
     if (Buffer.byteLength(JSON.stringify(result)) > 950000) return failure('large')
     return result
   } catch (error) {
-    return refusal(error, !checking ? 'unknown' : read && query.id ? 'read' : 'configuration')
+    if (query.action === 'artifact') return refusal(error, 'artifact_unavailable')
+    return refusal(error, !checking ? 'unknown' : query.action === 'observe' && query.id ? 'read' : 'configuration')
   }
 }

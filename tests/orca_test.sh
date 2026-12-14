@@ -16,7 +16,17 @@ cat > "$work/config.json" <<'JSON'
 {"repo":"app","base":"main","github_repo":"example/app","store":"local","runner":"scripted","script":"script.json","checks":[["true"]],"spec_command":["ruby","{spec}"]}
 JSON
 echo '{"id":"DEMO-1","title":"Show a greeting","description":"Hello."}' > "$work/ticket.json"
-echo '{"triage":[{"questions":["Which greeting?"]},{"questions":["What language?"]}]}' > "$work/script.json"
+# Park with a real artifact in the journal for both read-only and configured workers.
+echo '{
+  "triage": [{"questions":[],"summary":"Greeting for 日本語","ui":false,"bug":false,"outcome_register":{
+    "why":"People need the requested greeting.",
+    "actors":[{"id":"actor:user","situation":"A person reading a greeting."}],
+    "positive_postconditions":[{"id":"outcome:greeting","statement":"Show the requested greeting."}],
+    "negative_face":[{"id":"constraint:input","statement":"Keep inputs readable."}],
+    "declared_gaps":[]
+  }}],
+  "investigate": [{"questions":["Which greeting?"]},{"questions":["What language?"]}]
+}' > "$work/script.json"
 ruby bin/giraffe start --config "$work/config.json" --ticket-file "$work/ticket.json" >/dev/null
 export GIRAFFE_TEST_ROOT="$work/.giraffe/runs"
 export GIRAFFE_TEST_CONFIG="$work/config.json"

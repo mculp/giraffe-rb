@@ -27,12 +27,18 @@ module Giraffe
     def call(input)
       raise Refusal, "invalid" unless input.is_a?(Hash)
       return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
-      return observe(input) if input["action"] == "observe"
+      return inspect_run(input) if %w[observe artifact].include?(input["action"])
       return Review.new(@config, input).call if %w[review start].include?(input["action"])
       RunCommands.new(@config).change(input)
     end
 
     private
+
+    def inspect_run(input)
+      return observe(input) if input["action"] == "observe"
+      raise Refusal, "invalid" unless input.keys.sort == %w[action artifact_id id]
+      Observer::Artifact.new(@config["runs_dir"]).read(input["id"], input["artifact_id"])
+    end
 
     def workflows(input)
       library = Workflows::Library.new(@config)

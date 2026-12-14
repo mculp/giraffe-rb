@@ -12,6 +12,7 @@ module Giraffe
   class Cli
     include CliHelp
     MUTATIONS = %w[resume harness answer approve cancel sync].freeze
+    INSPECTIONS = %w[observe artifact].freeze
     FLAGS = %w[config ticket-file context database ticket destination request-id runs-dir workflow].freeze
 
     def initialize(args)
@@ -32,7 +33,7 @@ module Giraffe
     def failure(error)
       return {"code" => "workflow", "error" => error.message} if error.is_a?(Workflows::Invalid)
       return {"code" => "workflow_conflict"} if error.is_a?(Workflows::Conflict)
-      return {"code" => error.message} if error.is_a?(Control::Refusal)
+      return {"code" => error.message} if error.is_a?(Control::Refusal) || error.is_a?(Observer::Artifact::Unavailable)
       {"path" => (@run || @controller&.run)&.path, "error" => error.message}.compact
     end
 
@@ -54,7 +55,7 @@ module Giraffe
 
     def validate
       start_flags
-      raise Error, "--runs-dir requires observe" if @options[:runs_dir] && @command != "observe"
+      raise Error, "--runs-dir requires observe or artifact" if @options[:runs_dir] && !INSPECTIONS.include?(@command)
       return if MUTATIONS.include?(@command) || @command == "start"
       raise Error, "request flags require a write command" if @options[:request_id] || @options[:expected_revision]
     end
@@ -74,7 +75,7 @@ module Giraffe
       return Control.read(@options[:config], $stdin) if @command == "control"
       return start if @command == "start"
       return restore if @command == "restore"
-      return observe if @command == "observe"
+      return inspect_directory if INSPECTIONS.include?(@command)
       existing
     end
 
@@ -86,11 +87,17 @@ module Giraffe
       config.data.slice("repo", "base", "checks", "screen_checks").merge("status" => "dry_run", "ticket" => ticket["id"], "steps" => config["workflow_snapshot"]["steps"])
     end
 
-    def observe
+    def inspect_directory
       directory = @options.fetch(:runs_dir) { raise Error, "--runs-dir is required" }
+      return artifact(directory) if @command == "artifact"
       raise Error, "expected one run ID" if @args.size > 1
       raise Error, "--after requires a run ID" if @args.empty? && @options[:after]
       Observer.new(directory).read(@args.first, after: @options[:after])
+    end
+
+    def artifact(directory)
+      raise Error, "expected a run ID and artifact ID" unless @args.size == 2 && @options.keys == [:runs_dir]
+      Observer::Artifact.new(directory).read(*@args)
     end
 
     def existing

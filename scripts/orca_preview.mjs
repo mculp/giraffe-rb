@@ -15,7 +15,8 @@ for (const name of readdirSync(panel).filter(n => n.endsWith('.mjs')).sort()) {
 
 const frame = 'body {max-width:410px;margin:0 auto;border-inline:1px solid var(--line);min-height:100vh}'
 const page = read('index.html')
-  .replace('<link rel="stylesheet" href="./panel.css">', () => '<style>' + read('panel.css') + frame + '</style>')
+  .replaceAll(/<link rel="stylesheet" href="\.\/([\w-]+\.css)">/g, (_, name) => '<style>' + read(name) + '</style>')
+  .replace('</head>', '<style>' + frame + '</style></head>')
   .replace('<script type="module" src="./panel.mjs"></script>', () =>
     '<script type="importmap">' + JSON.stringify({ imports }) + '</script>\n' +
     '<script type="module">import "giraffe/panel.mjs"</script>')
