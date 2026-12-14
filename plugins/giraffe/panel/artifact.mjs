@@ -2,7 +2,7 @@ import { button, el, icon, short } from './view.mjs'
 import { evidenceState, names, title } from './model.mjs'
 
 const labels = {
-  ac_audit: 'Acceptance criteria', clauses: 'Acceptance criteria', missed: 'Additional criteria',
+  ac_audit: 'Acceptance criteria', unmet_rulings: 'Unmet criteria', clauses: 'Acceptance criteria', missed: 'Additional criteria',
   spec_audit: 'Test audit', specs: 'Tests', mutation_proofs: 'Mutation checks',
   base_sha: 'Base commit', candidate_sha: 'Candidate', content_sha256: 'SHA-256',
   ui: 'UI change', is_draft: 'Draft', clause_id: 'Criterion', outcome_id: 'Outcome',
@@ -65,13 +65,18 @@ function verification(content) {
     const criteria = reason.match(/^ac_audit found unmet criteria: (.+)$/)
     items.push(criteria ? field('unmet_criteria', criteria[1].split('; ').join(', ')) : field('reason', reason))
   }
-  // Keep unmet criteria together at the top. JSON retains the recorded order.
+  // Keep unmet criteria from both regular and additional rulings open at the top. JSON retains the recorded arrays.
   const audit = { ...ac_audit }
-  if (audit.clauses) {
-    const rank = clause => clause.verdict === 'unmet' ? 0 : 1
-    audit.clauses = [...audit.clauses].sort((a, b) => rank(a) - rank(b))
+  const isUnmet = ruling => ruling?.verdict === 'unmet'
+  const clauses = Array.isArray(audit.clauses) ? audit.clauses : []
+  const missed = Array.isArray(audit.missed) ? audit.missed : []
+  const unmet = [...clauses.filter(isUnmet), ...missed.filter(isUnmet)]
+  if (unmet.length) {
+    audit.clauses = clauses.filter(ruling => !isUnmet(ruling))
+    audit.missed = missed.filter(ruling => !isUnmet(ruling))
   }
-  return [...items, ...fields({ ...audit, ...rest }, true)]
+  const ordered = unmet.length ? { unmet_rulings: unmet, ...audit, ...rest } : { ...audit, ...rest }
+  return [...items, ...fields(ordered, true)]
 }
 
 function readable({ family, content }) {

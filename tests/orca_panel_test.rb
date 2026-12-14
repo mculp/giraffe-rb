@@ -241,14 +241,16 @@ check = <<~'HTML'
       const writes = []
       let changed = true
       let live = { ...run, ticket, run_id: launched, actions: ['answer', 'cancel'], revision: 10 }
+      let auditContent = {
+        failures: 1, reason: 'ac_audit found unmet criteria: P2; P3',
+        ac_audit: { clauses: [{ clause_id: 'P1', verdict: 'met' }, { clause_id: 'P2', verdict: 'unmet' },
+          { clause_id: 'P3', verdict: 'unmet' }] }
+      }
       window.orca.plugin.request = async (name, payload) => {
         if (name === 'runs.observe') return { runs: [rows[0], live], project, run: payload.id === launched ? live : null }
         if (name === 'runs.artifact') {
           const [item] = live.nodes.find(n => n.id === 'VERIFY').artifacts
-          return { ...item, run_id: live.run_id, content_bytes: 1200, limited: false, content: {
-            failures: 1, reason: 'ac_audit found unmet criteria: P2; P3',
-            ac_audit: { clauses: [{ clause_id: 'P1', verdict: 'met' }, { clause_id: 'P2', verdict: 'unmet' },
-              { clause_id: 'P3', verdict: 'unmet' }] } } }
+          return { ...item, run_id: live.run_id, content_bytes: 1200, limited: false, content: auditContent }
         }
         if (name === 'runs.review') return { ticket, project, fingerprint: 'abc', request_id: 'request-1', base_sha: 'a1234567' }
         writes.push({ name, payload })
@@ -378,6 +380,22 @@ check = <<~'HTML'
       assert($('.reader-item').textContent.includes('P2'), 'show unmet criteria first')
       click('dialog [data-action="json"]')
       assert(JSON.parse($('.reader-page pre').textContent).ac_audit.clauses[0].clause_id === 'P1', 'retain original clause order')
+      await closeReader()
+      auditContent = {
+        failures: 1, reason: 'ac_audit found unmet criteria: Preserve saved preference',
+        ac_audit: {
+          clauses: [{ clause_id: 'P1', verdict: 'met' }],
+          missed: [{ criterion: 'Preserve saved preference', source: 'ticket', verdict: 'unmet', reason: 'Reset on reload' }]
+        }
+      }
+      click('.view-artifact')
+      await tick()
+      assert($('.reader-section[open]').textContent.includes('Preserve saved preference') &&
+        $('.reader-section[open]').textContent.includes('Reset on reload'), 'surface unmet additional criteria open at the top')
+      click('dialog [data-action="json"]')
+      const missedJson = JSON.parse($('.reader-page pre').textContent)
+      assert(missedJson.ac_audit.clauses[0].clause_id === 'P1' &&
+        missedJson.ac_audit.missed[0].criterion === 'Preserve saved preference', 'keep recorded clauses and missed arrays in JSON')
       await closeReader()
       click('[data-value="Activity"]')
       assert($('.activity').textContent.includes('Draft PR #37 published'), 'a matching event identifies the actual draft')

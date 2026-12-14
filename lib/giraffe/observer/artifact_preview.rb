@@ -23,7 +23,7 @@ module Giraffe
         "test_plan" => {coverage: [{outcome_id: :text, status: :text, planned_node: :text, strategy: :text, reason: :text}]},
         "worktree_manifest" => {branch: :text, base_sha: :sha},
         "repro_report" => {status: :text, reason: :text, base_sha: :sha, expected: :text, observed: :text,
-                           code_path: [:text], clause_ids: [:text], rerun: :text},
+                           steps: [:text], code_path: [:text], clause_ids: [:text], rerun: :text},
         "build_manifest" => {candidate_sha: :sha, base_sha: :sha, steps: [:text], checks: [CHECK]},
         "verification" => {
           candidate_sha: :sha, failures: :integer, reason: :check_reason, checks: [CHECK],
@@ -45,6 +45,8 @@ module Giraffe
       PREVIEW_LIMITS = [[2048, 24], [1024, 12], [512, 6], [256, 3], [128, 1]].freeze
       ABSOLUTE_PATH = %r{(?:\A|[^\p{Alnum}_./+<-])(?:file:|(?:[A-Z]:|~)?[/\\])[^\s`'")\]>]}i
       SCREEN_FAILURE = "A screen check failed"
+      BASELINE_FAILURE = "An unmutated spec failed from a clean checkout"
+      BASELINE_PATTERN = / fails from a clean checkout with no mutation applied \(exit -?\d+\):/
 
       def self.supports?(family) = SHAPES.key?(family)
 
@@ -100,6 +102,7 @@ module Giraffe
 
       def check_reason(value)
         return SCREEN_FAILURE if value.is_a?(String) && value.start_with?("#{SCREEN_FAILURE}:")
+        return BASELINE_FAILURE if value.is_a?(String) && BASELINE_PATTERN.match?(value)
         text(value)
       end
 

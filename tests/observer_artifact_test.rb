@@ -211,6 +211,15 @@ class ObserverArtifactTest < Minitest::Test
     assert_equal [{"ref" => "spec/view_spec.rb:4"}], content.dig("ac_audit", "clauses", 1, "evidence")
     assert_equal "pass", content.dig("regression", "candidate", "result")
     refute_match(/private|operator_reply|excerpt|command|settings/, JSON.generate(content))
+
+    baseline = @journal.add("VERIFY", "verification", {
+      "candidate_sha" => SHA, "failures" => 1,
+      "reason" => "ruby spec/private_spec.rb fails from a clean checkout with no mutation applied (exit 1): #{PRIVATE}"
+    })
+    baseline_result = read(baseline)
+    assert baseline_result.fetch("limited")
+    assert_equal "An unmutated spec failed from a clean checkout", baseline_result.dig("content", "reason")
+    refute_match(/private|spec\/private_spec\.rb/, JSON.generate(baseline_result))
   end
 
   def test_keeps_useful_content_from_each_harness_family
@@ -220,7 +229,7 @@ class ObserverArtifactTest < Minitest::Test
       ["PLAN", "implementation_plan", {"steps" => [{"intent" => "Read one record", "classification" => "EXTEND", "prompt" => PRIVATE}]}, ["steps", 0, "intent"], "Read one record"],
       ["PLAN", "test_plan", {"coverage" => [{"outcome_id" => "O-1", "status" => "planned", "strategy" => "Compare recorded results"}]}, ["coverage", 0, "strategy"], "Compare recorded results"],
       ["WORKTREE", "worktree_manifest", {"branch" => "codex/example", "base_sha" => SHA, "path" => "/opt/private"}, ["branch"], "codex/example"],
-      ["REPRODUCE", "repro_report", {"status" => "reproduced", "observed" => "Run selects older data", "evidence" => [{"excerpt" => PRIVATE}]}, ["status"], "reproduced"],
+      ["REPRODUCE", "repro_report", {"status" => "reproduced", "steps" => ["Open the second run", "Reload the page"], "observed" => "Run selects older data", "evidence" => [{"excerpt" => PRIVATE}]}, ["steps", 0], "Open the second run"],
       ["BUILD", "build_manifest", {"steps" => ["S-1"], "checks" => [{"exit_code" => 0, "excerpt" => PRIVATE}]}, ["checks", 0, "exit_code"], 0],
       ["VERIFY", "verification", {"checks" => [{"exit_code" => 0}]}, ["checks", 0, "exit_code"], 0],
       ["BUILD", "self_review", {"reviews" => [{"findings" => [{"severity" => "nit", "reason" => "Tighten the label", "file" => "app/view.rb"}]}]}, ["reviews", 0, "findings", 0, "reason"], "Tighten the label"],
