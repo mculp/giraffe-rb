@@ -1719,22 +1719,155 @@ class HarnessTest < Minitest::Test
     assert_equal "draft_pr", run.state["status"]
   end
 
-  def test_red_an_answer_does_not_settle_reaches_the_recurrence_stop
+  def distinct_edits_script(count, audit_rows: nil)
     data = script
-    data["audit"] = [unverifiable_audit(data)] * 6
-    data["review"] *= 6
-    data["build"] += Array.new(5) { {"output" => {"questions" => [], "summary" => "Nothing to change"}} }
+    data["build"] += (1..count).map { |n| edit("Attempt #{n}", "puts 'fixed v#{n}'\n") }
+    data["review"] *= (count + 1)
+    data["audit"] = audit_rows || ([unverifiable_audit(data)] * (count + 1))
+    data
+  end
+
+  def test_same_verify_cause_without_human_answer_reaches_recurrence_stop
+    data = distinct_edits_script(4)
     runner = Giraffe::Runners::Scripted.new(data)
     run = start
-    3.times do
-      execute(run, runner)
-      run.answer(run.state["questions"].first["id"], "I cannot tell either")
-    end
     error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(run, runner) }
-    assert_match(/recurring failure.*verification.*remain unverifiable/, error.message)
+    assert_match(/recurring failure.*verification:ac_audit:.*remain unverifiable/, error.message)
     assert_equal "paused", run.state["status"]
-    assert run.coordinator.snapshot.dig("failure_queue", "stopped")
+    snapshot = run.coordinator.snapshot
+    assert snapshot.dig("failure_queue", "stopped")
+    stop_id = snapshot.dig("failure_queue", "active_stops").first.fetch("stop_id")
+    question = run.state["questions"].first
+    assert_equal stop_id, question["id"]
+    assert_equal "recurrence_stop", question["kind"]
     assert_empty @github.calls
+  end
+
+  def test_distinct_verify_causes_do_not_add_up_to_a_recurrence_stop
+    data = copy(bug_script)
+    bad = copy(data["spec_audit"][0]).tap { |row| row["specs"][0]["classes"] = ["restates_literal"] }
+    other_class = copy(data["spec_audit"][0]).tap { |row| row["specs"][0]["classes"] = ["mocks_subject"] }
+    unmet_other_clause = copy(data["audit"][0]).tap { |row| row["clauses"][1] = {"clause_id" => clauses[1], "verdict" => "unverifiable", "reason" => "Cannot check input"} }
+    data["build"] += (1..4).map do |n|
+      {"output" => {"questions" => [], "summary" => "Fix #{n}"}, "writes" => {"test/greeting_test.rb" => %(# try #{n}\n) + data["build"][0]["writes"]["test/greeting_test.rb"]}}
+    end
+    data["review"] *= 5
+    data["audit"] = [data["audit"][0], data["audit"][0], unverifiable_audit(data), unmet_other_clause, data["audit"][0]]
+    data["spec_audit"] = [bad, other_class] + ([data["spec_audit"][0]] * 3)
+    run = start_bug
+    execute(run, data)
+    assert_equal "draft_pr", run.state["status"]
+    queue = run.coordinator.snapshot.fetch("failure_queue")
+    refute queue["stopped"]
+    assert_empty queue["stops"]
+    assert_equal 4, queue["findings"].map { |finding| finding["failure_id"] }.uniq.length
+  end
+
+  def test_verify_failure_identity_stabilizes_noise_and_distinguishes_causes
+    klass = Giraffe::Steps::Verify::FailureIdentity
+    base = klass.for("reason" => "spec /tmp/giraffe-proof-111/tree/spec.rb fails from a clean checkout with no mutation applied (exit 1): 0x1a sha #{'a' * 40} #{'11111111-1111-4111-8111-111111111111'} 0.25s --seed 12")
+    same = klass.for("reason" => "spec /tmp/giraffe-proof-222/tree/spec.rb fails from a clean checkout with no mutation applied (exit 1): 0x2b sha #{'b' * 40} #{'22222222-2222-4222-8222-222222222222'} 1.40s --seed 99")
+    assert_equal base, same
+    assert_match PrGraph::FailureLog::ID, base
+    check_a = klass.for("reason" => "Executable verification failed", "checks" => [{"command" => ["test"], "exit_code" => 1, "excerpt" => "Failure in test_alpha"}])
+    check_b = klass.for("reason" => "Executable verification failed", "checks" => [{"command" => ["test"], "exit_code" => 1, "excerpt" => "Failure in test_beta"}])
+    refute_equal check_a, check_b
+    spec_pass = klass.for("reason" => "spec_audit flagged", "spec_audit" => {"specs" => [{"ref" => "a_test.rb:4", "classes" => [], "mutation" => {"result" => "pass"}}]})
+    spec_same = klass.for("reason" => "spec_audit flagged", "spec_audit" => {"specs" => [{"ref" => "a_test.rb:4", "classes" => ["passes_without_change"], "mutation" => {"result" => "pass"}}]})
+    spec_diff = klass.for("reason" => "spec_audit flagged", "spec_audit" => {"specs" => [{"ref" => "a_test.rb:9", "classes" => ["mocks_subject"], "mutation" => {"result" => "fail"}}]})
+    assert_equal spec_pass, spec_same
+    refute_equal spec_pass, spec_diff
+    screen_a = klass.for("reason" => "Screens look broken: hud.png: cut off", "screens" => [{"name" => "hud.png", "verdict" => "broken", "note" => "text cut"}])
+    screen_b = klass.for("reason" => "Screens look broken: menu.png: cut off", "screens" => [{"name" => "menu.png", "verdict" => "broken", "note" => "text cut"}])
+    refute_equal screen_a, screen_b
+  end
+
+  def test_human_answer_resets_recurrence_count
+    data = script
+    data["audit"] = ([unverifiable_audit(data)] * 4) + [data["audit"][0]]
+    data["review"] *= 5
+    data["build"] += Array.new(4) { {"output" => {"questions" => [], "summary" => "Nothing to change"}} }
+    runner = Giraffe::Runners::Scripted.new(data)
+    run = start
+    4.times do
+      execute(run, runner)
+      assert_equal "waiting_for_answers", run.state["status"]
+      run.answer(run.state["questions"].first["id"], "Please keep verifying")
+    end
+    execute(run, runner)
+    assert_equal "draft_pr", run.state["status"]
+    refute run.coordinator.snapshot.dig("failure_queue", "stopped")
+
+    batch_data = distinct_edits_script(6)
+    batch_data["build"][3] = {"output" => {"questions" => ["Need direction on clause 1"]}}
+    batch_data["build"].insert(4, edit("Attempt 3 after answer", "puts 'fixed after answer 1'\n"))
+    batch_runner = Giraffe::Runners::Scripted.new(batch_data)
+    second_run = start
+    execute(second_run, batch_runner)
+    assert_equal "waiting_for_answers", second_run.state["status"]
+    assert_equal 2, second_run.coordinator.snapshot.dig("failure_queue", "processed").length
+    second_run.answer(second_run.state["questions"].first["id"], "Try adjusting clause 1 wording")
+    assert_equal 2, second_run.coordinator.snapshot.dig("failure_queue", "cleared_batch_ids").length
+    error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(second_run, batch_runner) }
+    assert_match(/recurring failure/, error.message)
+    assert_equal 5, second_run.coordinator.snapshot.dig("failure_queue", "processed").length
+  end
+
+  def test_cli_answer_lifts_recurrence_stop_durably_and_second_stop_tracks_only_active_stop
+    require_relative "../lib/giraffe/control"
+    db_path = sqlite_path
+    cfg = config(store: "mirrored", backend: "sqlite", database: db_path)
+    run = Giraffe::Run.start(cfg, ticket)
+    data = distinct_edits_script(8)
+    green_audit = copy(script["audit"][0])
+    data["audit"] = ([unverifiable_audit(data)] * 4) + [green_audit]
+    runner = Giraffe::Runners::Scripted.new(data)
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(run, runner) }
+
+    stop_id = cli("status", run.path).dig("questions", 0, "id")
+    commands = Giraffe::Control::RunCommands.new(cfg)
+    assert_equal %w[sync cancel answer], commands.available(run.reload!, Giraffe::GraphView.new(run).snapshot)
+
+    failures_file = Giraffe::LocalStore.sibling(run.path, ".failures.jsonl")
+    before_failures = File.binread(failures_file)
+    assert_raises(Giraffe::UnstorableContent) { run.answer(stop_id, "ghp_#{'a' * 36}") }
+    assert_equal before_failures, File.binread(failures_file)
+
+    cli("answer", run.path, stop_id, "Verify the greeting directly against app.rb")
+    run.reload!
+    assert_nil run.state["error"]
+    assert_empty run.state["questions"]
+    assert_equal %w[sync cancel resume], commands.available(run, Giraffe::GraphView.new(run).snapshot)
+    queue = Giraffe::Run.load(run.path).coordinator.snapshot.fetch("failure_queue")
+    refute queue["stopped"]
+    assert_empty queue["active_stops"]
+    assert_equal [stop_id], queue["resumes"].first.fetch("lifted_stop_ids")
+    assert_equal 3, queue["cleared_batch_ids"].length
+
+    restored = cli("restore", run.id, "--database", db_path, "--ticket", ticket["id"], "--destination", File.join(@tmp, "restored-lift"))
+    restored_queue = Giraffe::Run.load(restored["path"]).coordinator.snapshot.fetch("failure_queue")
+    refute restored_queue["stopped"]
+    assert_equal queue["resumes"], restored_queue["resumes"]
+
+    execute(run, runner)
+    assert_equal "draft_pr", run.state["status"]
+    build_prompts = runner.calls.select { |call| call[:step] == "build" }.map { |call| call[:prompt] }
+    assert_includes build_prompts.last, "Verify the greeting directly against app.rb"
+
+    # Answering by raw stop_id also lifts a stop when state["questions"] is empty and allows a later independent stop.
+    bare_run = start
+    bare_runner = Giraffe::Runners::Scripted.new(distinct_edits_script(8))
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(bare_run, bare_runner) }
+    first_stop = bare_run.coordinator.snapshot.dig("failure_queue", "active_stops").first.fetch("stop_id")
+    bare_run.update(questions: [])
+    bare_run.answer(first_stop, "Try a different fix")
+    refute bare_run.coordinator.snapshot.dig("failure_queue", "stopped")
+    second_error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(bare_run, bare_runner) }
+    assert_match(/recurring failure/, second_error.message)
+    after_second = bare_run.coordinator.snapshot.fetch("failure_queue")
+    assert_equal 2, after_second["stops"].length
+    assert_equal 1, after_second["active_stops"].length
+    refute_equal first_stop, after_second["active_stops"].first.fetch("stop_id")
   end
 
   # A screen check that draws the named pictures, the way a browser suite's --shots does.

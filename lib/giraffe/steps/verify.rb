@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../safe_path"
+require_relative "verify/failure_identity"
 require_relative "verify/mutation_proofs"
 require_relative "verify/spec_audit"
 require_relative "verify/spec_command"
@@ -33,7 +34,7 @@ module Giraffe
           # Without the raw proofs: their outcomes are in spec_audit, and a proof per example can outgrow the state.
           checkpoint("verification_feedback", content.except("mutation_proofs").merge("answers_seen" => RunState.repair_input_count(@run.state)))
           # Per attempt: a fix batch can leave the candidate alone, and that red still counts toward the recurrence stop.
-          @run.coordinator.fail(@node, @attempt, reason: content.fetch("reason"), failure_id: "verification", revision: "#{content.fetch('candidate_sha')}:#{@attempt}")
+          @run.coordinator.fail(@node, @attempt, reason: content.fetch("reason"), failure_id: FailureIdentity.for(content), revision: "#{content.fetch('candidate_sha')}:#{@attempt}")
         else
           finish
         end

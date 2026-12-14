@@ -69,7 +69,7 @@ module Giraffe
 
     def record_stop(error)
       return @run.update(status: "cancelled", error: error.message) if error.is_a?(Cancelled)
-      @run.update(status: "paused", error: PrGraph::ContentScan.redact(error.message))
+      @run.update(status: "paused", **RunAnswer.stop_fields(@run, error))
       @run.sync
       raise error
     end
