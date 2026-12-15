@@ -2,6 +2,7 @@
 
 require_relative "controller/background"
 require_relative "controller/request"
+require_relative "resume_recovery"
 require_relative "workflows/approval"
 
 module Giraffe
@@ -14,6 +15,7 @@ module Giraffe
       @background = options[:background]
       @request_id = options[:request_id] || (SecureRandom.uuid if @background)
       @revision = options[:expected_revision]
+      @recovery = ResumeRecovery.options(options)
     end
 
     def start(config, ticket)
@@ -26,13 +28,24 @@ module Giraffe
 
     def change(run, command, args, &admit)
       @run = run
-      request = Request.new(run.directory, @request_id, [run.id, command, args, @revision, @background])
-      request.once(run.id) { apply(command, args, &admit) }
+      request = Request.new(run.directory, @request_id, fingerprint(command, args))
+      request.once(run.id, admit: -> { admissible! }) { apply(command, args, &admit) }
       @run.reload!
       result if @background
     end
 
     private
+
+    # Only the stateless check runs here; recovery options are part of what a retried request must repeat.
+    def fingerprint(command, args)
+      ResumeRecovery.check!(command, @recovery)
+      [@run.id, command, args, @revision, @background, *[@recovery].reject(&:empty?)]
+    end
+
+    # State-dependent validation, run only for a new request (a replay returns the saved result instead).
+    def admissible!
+      ResumeRecovery.new(@run, @recovery).validate! if @recovery.any?
+    end
 
     def create(config, ticket, run_id)
       @run = Run.start(config, ticket, id: run_id, deferred: @background)
@@ -67,8 +80,21 @@ module Giraffe
     end
 
     def execute(initial: false)
-      return Harness.new(@run).run(expected_revision: @revision) unless @background
-      Background.launch(@run, @revision, initial: initial)
+      return Harness.new(@run).run(expected_revision: @revision, &recovery) unless @background
+      Background.launch(@run, handed_revision, initial: initial)
+    end
+
+    # Recorded under the writer lock, before the harness runs. A background launch records first, then hands over the new revision.
+    def recovery
+      recovering = ResumeRecovery.new(@run, @recovery)
+      return unless recovering.pending?
+      -> { recovering.call }
+    end
+
+    def handed_revision
+      return @revision unless recovery
+      @run.lock(expected_revision: @revision) { recovery.call }
+      @run.state.fetch("revision")
     end
 
     def result

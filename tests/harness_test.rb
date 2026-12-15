@@ -10,6 +10,8 @@ require "etc"
 require "open3"
 require_relative "../lib/giraffe/harness"
 require_relative "../lib/giraffe/graph_view"
+require_relative "../lib/giraffe/resume_recovery"
+require_relative "../lib/giraffe/controller"
 require_relative "fixtures/screens/fit_check"
 
 # A Temper retry that reaches the real `sleep` fails the test instead of waiting [1, 5, 25] seconds: a test that retries
@@ -3032,6 +3034,55 @@ class HarnessTest < Minitest::Test
     assert subjects.all? { |subject| subject.start_with?("Make it say fixed") && subject.length <= 72 }, subjects.inspect
   end
 
+  def test_build_commit_subjects_handle_long_plan_step_ids_when_summaries_repeat
+    long_id = "preserve-session-cookies-when-restoring-expired-mobile-authentication-state"
+    data = script
+    units = data["plan"][0]["implementation_plan"]["steps"]
+    units.push(units[0].merge("id" => long_id))
+    data["build"] = [edit("Update session restoration", "puts 'fixed'\n"), edit("Update session restoration", "puts 'fixed'\n# step 2\n")]
+    run = start
+    execute(run, data)
+    assert_equal "draft_pr", run.state["status"]
+    subjects = build_subjects(run)
+    assert_equal 2, subjects.length
+    assert_equal subjects.uniq, subjects
+    assert subjects.all? { |subject| subject.start_with?("Update session restoration") && subject.length <= 72 }, subjects.inspect
+    tree = build_worktree(run)
+    assert_equal "", @git.call(tree, "status", "--porcelain")
+    body = @git.call(tree, "log", "-1", "--format=%B")
+    assert_includes body, "Giraffe-Unit: build:#{build_attempt(run)}:#{long_id}"
+  end
+
+  def test_repeated_verification_fixes_with_the_same_summary_get_distinct_subjects
+    data = script
+    data["build"] = [
+      edit("Initial greeting change", "puts 'fixed'\n"),
+      edit("Fix validation", "puts 'fixed'\n# fix 1\n"),
+      edit("Fix validation", "puts 'fixed'\n# fix 2\n"),
+      edit("Fix validation", "puts 'fixed'\n# fix 3\n")
+    ]
+    data["review"] = Array.new(4) { {"questions" => [], "summary" => "No blocking findings", "findings" => []} }
+    unmet = ->(failed_indices, reason) do
+      audit = copy(data["audit"][0])
+      failed_indices.each { |index| audit["clauses"][index] = {"clause_id" => clauses[index], "verdict" => "unmet", "reason" => reason} }
+      audit
+    end
+    data["audit"] = [
+      unmet[[0], "First validation gap"],
+      unmet[[1], "Second validation gap"],
+      unmet[[0, 1], "Third validation gap"],
+      data["audit"][0]
+    ]
+    run = start
+    execute(run, data)
+    assert_equal "draft_pr", run.state["status"]
+    subjects = build_subjects(run)
+    assert_equal 4, subjects.length
+    assert_equal subjects.uniq, subjects
+    assert_equal ["Fix validation", "Fix validation (verification-fix)", "Fix validation (verification-fix #2)"], subjects[1..3]
+    assert subjects.all? { |subject| subject.length <= 72 }, subjects.inspect
+  end
+
   def test_build_tells_the_writer_the_reproduction_it_is_to_fix
     data = bug_script
     run = start_bug
@@ -3319,6 +3370,526 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(script)
     assert_raises(Crash) { execute(run, runner) }
     [Giraffe::Run.load(run.path), runner, failing, rewriting]
+  end
+
+  # A BUILD whose first writer call edits a tracked file, adds an untracked one, and then stops as `how` says.
+  def build_paused_with_edits(how, mode: nil, edit: true)
+    stopping = lambda do |request|
+      if edit
+        File.write(File.join(request[:cwd], "app.rb"), "puts 'partial'\n")
+        File.write(File.join(request[:cwd], "notes.txt"), "half done\n")
+      end
+      raise Giraffe::MaxTurns, "error_max_turns" if how == :max_turns
+      {"output" => {"questions" => ["Which greeting exactly?"]}}
+    end
+    data = script.merge("build" => [stopping, script["build"].first])
+    run = start
+    run.checkpoint("build_recovery", {"mode" => mode}) if mode
+    runner = Giraffe::Runners::Scripted.new(data)
+    if how == :max_turns
+      assert_raises(Giraffe::MaxTurns) { execute(run, runner) }
+    else
+      execute(run, runner)
+      run.answer(run.state["questions"].first["id"], "Use fixed")
+    end
+    [Giraffe::Run.load(run.path), runner]
+  end
+
+  def test_questions_after_edits_resume_keeping_them_and_tell_the_writer
+    resumed, runner = build_paused_with_edits(:questions)
+    tree = build_worktree(resumed)
+    entry = resumed.state.dig("runtime", "interruptions").values.first
+    assert_equal ["open", "questions", ["app.rb"], ["notes.txt"]], entry.values_at("status", "reason", "modified", "untracked")
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    writer = runner.calls.select { |call| call[:step] == "build" }.last
+    assert_includes writer[:prompt], "interrupted_edits"
+    assert_includes writer[:prompt], "notes.txt"
+    assert_equal "resolved", resumed.state.dig("runtime", "interruptions").values.first["status"]
+    assert_equal "kept", resumed.state.dig("runtime", "interruptions").values.first["action"]
+    assert_equal "", @git.call(tree, "status", "--porcelain")
+  end
+
+  def test_max_turns_after_edits_resume_proceeds
+    resumed, runner = build_paused_with_edits(:max_turns)
+    assert_equal "max_turns", resumed.state.dig("runtime", "interruptions").values.first["reason"]
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+  end
+
+  def test_discard_resets_tracked_changes_removes_untracked_files_and_records_it
+    resumed, runner = build_paused_with_edits(:questions, mode: "discard")
+    tree = build_worktree(resumed)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    entry = resumed.state.dig("runtime", "interruptions").values.first
+    assert_equal ["resolved", "discarded"], entry.values_at("status", "action")
+    refute File.exist?(File.join(tree, "notes.txt"))
+    refute_includes runner.calls.select { |call| call[:step] == "build" }.last[:prompt], "interrupted_edits"
+  end
+
+  def test_a_dirty_tree_with_a_different_head_than_the_interruption_is_refused
+    resumed, runner = build_paused_with_edits(:questions)
+    tree = build_worktree(resumed)
+    key = resumed.state.dig("runtime", "interruptions").keys.first
+    resumed.checkpoint_entry("interruptions", key, resumed.state.dig("runtime", "interruptions", key).merge("head" => "0" * 40))
+    error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(resumed.path), runner) }
+    assert_equal "worktree is dirty; inspect or restore interrupted work before resuming: #{tree}", error.message
+  end
+
+  def recover(run, **options) = Giraffe::ResumeRecovery.new(run, options).call
+  def dirty_refusal(tree) = "worktree is dirty; inspect or restore interrupted work before resuming: #{tree}"
+
+  def test_extra_turns_after_max_turns_grant_a_larger_limit_under_a_new_call_key_without_touching_earlier_calls
+    resumed, runner = build_paused_with_edits(:max_turns)
+    before = JSON.parse(JSON.generate(resumed.state.dig("runtime", "calls")))
+    pinned = Integer(resumed.config["max_turns"])
+    recover(resumed, extra_turns: 5)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    writers = runner.calls.select { |call| call[:step] == "build" }
+    refute writers.first.key?(:max_turns), "the first call ran on the pinned limit"
+    assert_equal pinned + 5, writers.last[:max_turns]
+    assert_equal pinned, Integer(resumed.config["max_turns"])
+    after = resumed.state.dig("runtime", "calls")
+    assert_operator after.length, :>, before.length
+    before.each { |key, entry| assert_equal JSON.generate(entry), JSON.generate(after[key]), "call #{key} was changed" }
+    grant = resumed.state.dig("runtime", "turn_grants").values.first
+    assert_equal 5, grant["amount"]
+  end
+
+  def test_keeping_and_discarding_together_is_refused
+    resumed, = build_paused_with_edits(:questions)
+    error = assert_raises(Giraffe::Error) { recover(resumed, keep_edits: true, discard_edits: true) }
+    assert_equal "--keep-edits and --discard-edits cannot be used together", error.message
+    assert_equal "open", resumed.state.dig("runtime", "interruptions").values.first["status"]
+  end
+
+  def test_an_explicit_discard_resets_tracked_files_and_removes_untracked_ones_before_the_writer_runs
+    resumed, runner = build_paused_with_edits(:questions)
+    tree = build_worktree(resumed)
+    seen = nil
+    fixing = lambda do |request|
+      seen = [File.read(File.join(request[:cwd], "app.rb")), File.exist?(File.join(request[:cwd], "notes.txt"))]
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'fixed'\n")
+      {"questions" => [], "summary" => "Updated greeting"}
+    end
+    data = script.merge("build" => [fixing])
+    recover(resumed, discard_edits: true)
+    execute(resumed, data)
+    assert_equal ["puts 'base'\n", false], seen
+    entry = resumed.state.dig("runtime", "interruptions").values.first
+    assert_equal ["resolved", "discarded"], entry.values_at("status", "action")
+    assert_equal ["discard"], resumed.state.dig("runtime", "build_recovery", "history").map { |item| item["mode"] }
+    assert_equal "", @git.call(tree, "status", "--porcelain")
+    refute_includes runner.calls.select { |call| call[:step] == "build" }.last[:prompt], "interrupted_edits"
+  end
+
+  def test_a_dirty_tree_with_no_interruption_record_is_still_refused
+    resumed, runner = build_paused_with_edits(:questions)
+    tree = build_worktree(resumed)
+    resumed.checkpoint("interruptions", {})
+    error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(resumed.path), runner) }
+    assert_equal dirty_refusal(tree), error.message
+    assert_equal "puts 'partial'\n", File.read(File.join(tree, "app.rb"))
+  end
+
+  def test_a_plain_error_after_edits_is_still_refused_on_resume_even_when_discard_is_asked
+    run = start
+    data = script
+    data["build"] = [lambda { |request| File.write(File.join(request[:cwd], "notes.txt"), "x"); raise Giraffe::Error, "writer crashed" }]
+    assert_raises(Giraffe::Error) { execute(run, data) }
+    resumed = Giraffe::Run.load(run.path)
+    assert_empty resumed.state.dig("runtime", "interruptions").to_h
+    recover(resumed, discard_edits: true)
+    error = assert_raises(Giraffe::Error) { execute(resumed) }
+    assert_equal dirty_refusal(build_worktree(resumed)), error.message
+    assert File.exist?(File.join(build_worktree(resumed), "notes.txt"))
+  end
+
+  def test_discarding_leaves_an_earlier_unit_s_committed_work_alone
+    data = script
+    units = data["plan"][0]["implementation_plan"]["steps"]
+    units.push(units[0].merge("id" => "second"))
+    parking = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'partial'\n")
+      File.write(File.join(request[:cwd], "notes.txt"), "half done\n")
+      {"output" => {"questions" => ["Which greeting exactly?"]}}
+    end
+    data["build"] = [{"output" => {"questions" => [], "summary" => "First unit"}, "writes" => {"earlier.txt" => "committed\n"}}, parking,
+                     {"output" => {"questions" => [], "summary" => "Second unit"}, "writes" => {"app.rb" => "puts 'fixed'\n"}}]
+    run = start
+    execute(run, data)
+    run.answer(run.state["questions"].first["id"], "Use fixed")
+    resumed = Giraffe::Run.load(run.path)
+    tree = build_worktree(resumed)
+    committed = @git.head(tree)
+    recover(resumed, discard_edits: true)
+    execute(resumed, @runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_equal "committed\n", File.read(File.join(tree, "earlier.txt"))
+    assert_includes @git.call(tree, "log", "--format=%H"), committed
+    refute File.exist?(File.join(tree, "notes.txt"))
+  end
+
+  def test_invalid_extra_turns_are_rejected_without_recording_anything
+    resumed, = build_paused_with_edits(:max_turns)
+    room = Giraffe::ResumeRecovery::MAX_TURNS - Integer(resumed.config["max_turns"])
+    [0, -3, 1.5, "4", room + 1].each do |amount|
+      assert_raises(Giraffe::Error, "#{amount.inspect} should be refused") { recover(resumed, extra_turns: amount) }
+    end
+    assert_nil resumed.state.dig("runtime", "turn_grants")
+    recover(resumed, extra_turns: room)
+    assert_equal room, resumed.state.dig("runtime", "turn_grants").values.first["amount"]
+  end
+
+  # `giraffe resume` as the command line runs it: the controller wraps the harness and hands it the recovery as its ready callback.
+  def resume_through_controller(run, runner, **options)
+    harness, github = Giraffe::Harness, @github
+    original = harness.method(:new)
+    harness.define_singleton_method(:new) { |target, **kwargs| original.call(target, runner: runner, github: github, **kwargs) }
+    Giraffe::Controller.new(options).change(run, "resume", [])
+  ensure
+    harness.singleton_class.send(:remove_method, :new)
+  end
+
+  def build_calls(runner) = runner.calls.select { |call| call[:step] == "build" }
+
+  def test_a_plain_resume_through_the_controller_after_questions_with_edits_keeps_them
+    resumed, runner = build_paused_with_edits(:questions)
+    resume_through_controller(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_includes build_calls(runner).last[:prompt], "interrupted_edits"
+    assert_equal ["resolved", "kept"], resumed.state.dig("runtime", "interruptions").values.first.values_at("status", "action")
+  end
+
+  def test_extra_turns_through_the_controller_after_max_turns_with_a_clean_tree
+    resumed, runner = build_paused_with_edits(:max_turns, edit: false)
+    entry = resumed.state.dig("runtime", "interruptions").values.first
+    assert_equal ["open", "max_turns", [], []], entry.values_at("status", "reason", "modified", "untracked")
+    resume_through_controller(resumed, runner, extra_turns: 7)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_equal Integer(resumed.config["max_turns"]) + 7, build_calls(runner).last[:max_turns]
+    grant = resumed.state.dig("runtime", "turn_grants").values.first
+    assert_equal [7], grant["grants"].map { |item| item["amount"] }
+    assert grant["grants"].first["resume"]
+  end
+
+  def test_extra_turns_through_the_controller_after_max_turns_with_edits_keep_them
+    resumed, runner = build_paused_with_edits(:max_turns)
+    resume_through_controller(resumed, runner, keep_edits: true, extra_turns: 5)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_includes build_calls(runner).last[:prompt], "notes.txt"
+    assert_equal Integer(resumed.config["max_turns"]) + 5, build_calls(runner).last[:max_turns]
+  end
+
+  def test_discard_through_the_controller_removes_the_edits_and_records_the_resume
+    resumed, runner = build_paused_with_edits(:max_turns)
+    resume_through_controller(resumed, runner, discard_edits: true)
+    assert_equal "draft_pr", resumed.state["status"]
+    refute File.exist?(File.join(build_worktree(resumed), "notes.txt"))
+    assert_equal ["resolved", "discarded"], resumed.state.dig("runtime", "interruptions").values.first.values_at("status", "action")
+    assert_equal ["discard"], resumed.state.dig("runtime", "build_recovery", "history").map { |item| item["mode"] }
+  end
+
+  def test_a_plain_resume_after_an_earlier_discard_goes_back_to_keeping_edits
+    resumed, runner = build_paused_with_edits(:questions)
+    recover(resumed, discard_edits: true)
+    assert_equal "discard", resumed.state.dig("runtime", "build_recovery", "mode")
+    resume_through_controller(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_includes build_calls(runner).last[:prompt], "interrupted_edits"
+    assert_equal ["resolved", "kept"], resumed.state.dig("runtime", "interruptions").values.first.values_at("status", "action")
+    assert_equal ["discard", "keep"], resumed.state.dig("runtime", "build_recovery", "history").map { |item| item["mode"] }
+  end
+
+  def test_the_controller_refuses_bad_recovery_requests_before_recording_anything
+    resumed, = build_paused_with_edits(:questions)
+    revision = resumed.state["revision"]
+    [[{keep_edits: true, discard_edits: true}, "resume"], [{extra_turns: 5}, "resume"], [{extra_turns: 0}, "resume"],
+     [{extra_turns: 500}, "resume"], [{discard_edits: true}, "cancel"]].each do |options, command|
+      assert_raises(Giraffe::Error, options.inspect) { Giraffe::Controller.new(options).change(resumed, command, []) }
+    end
+    assert_equal revision, resumed.state["revision"]
+    assert_nil resumed.state.dig("runtime", "build_recovery")
+  end
+
+  def test_extra_turns_need_a_unit_that_stopped_on_max_turns
+    resumed, = build_paused_with_edits(:questions)
+    error = assert_raises(Giraffe::Error) { recover(resumed, extra_turns: 5) }
+    assert_equal "--extra-turns requires a unit paused on max_turns", error.message
+  end
+
+  def test_unexpected_manual_edits_outside_interruption_are_refused_on_keep_and_discard
+    File.write(File.join(@repo, "other.rb"), "puts 'other'\n")
+    @git.commit(@repo, "add other")
+    @git.call(@repo, "push", "origin", "main")
+    resumed, runner = build_paused_with_edits(:questions)
+    tree = build_worktree(resumed)
+    File.write(File.join(tree, "manual.txt"), "handwritten\n")
+    File.write(File.join(tree, "other.rb"), "puts 'manual'\n")
+
+    keep_error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(resumed.path), runner) }
+    assert_includes keep_error.message, dirty_refusal(tree)
+    assert_includes keep_error.message, "manual.txt"
+    assert_includes keep_error.message, "other.rb"
+    assert_equal "handwritten\n", File.read(File.join(tree, "manual.txt"))
+    assert_equal "puts 'manual'\n", File.read(File.join(tree, "other.rb"))
+    assert_equal "open", Giraffe::Run.load(resumed.path).state.dig("runtime", "interruptions").values.first["status"]
+
+    resumed = Giraffe::Run.load(resumed.path)
+    recover(resumed, discard_edits: true)
+    discard_error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(resumed.path), runner) }
+    assert_includes discard_error.message, dirty_refusal(tree)
+    assert_includes discard_error.message, "manual.txt"
+    assert_includes discard_error.message, "other.rb"
+    assert_equal "handwritten\n", File.read(File.join(tree, "manual.txt"))
+    assert_equal "puts 'manual'\n", File.read(File.join(tree, "other.rb"))
+    assert_equal "puts 'partial'\n", File.read(File.join(tree, "app.rb"))
+    assert File.exist?(File.join(tree, "notes.txt"))
+    assert_equal "open", Giraffe::Run.load(resumed.path).state.dig("runtime", "interruptions").values.first["status"]
+
+    File.delete(File.join(tree, "manual.txt"))
+    @git.call(tree, "checkout", "--", "other.rb")
+    execute(Giraffe::Run.load(resumed.path), runner)
+    assert_equal "draft_pr", Giraffe::Run.load(resumed.path).state["status"]
+    refute File.exist?(File.join(tree, "notes.txt"))
+  end
+
+  def test_clean_max_turns_pause_refuses_unexpected_manual_edits_on_resume
+    resumed, runner = build_paused_with_edits(:max_turns, edit: false)
+    tree = build_worktree(resumed)
+    File.write(File.join(tree, "manual.txt"), "do not touch\n")
+
+    keep_error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(resumed.path), runner) }
+    assert_includes keep_error.message, dirty_refusal(tree)
+    assert_includes keep_error.message, "manual.txt"
+    assert_equal "do not touch\n", File.read(File.join(tree, "manual.txt"))
+
+    resumed = Giraffe::Run.load(resumed.path)
+    recover(resumed, discard_edits: true)
+    discard_error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(resumed.path), runner) }
+    assert_includes discard_error.message, dirty_refusal(tree)
+    assert_includes discard_error.message, "manual.txt"
+    assert_equal "do not touch\n", File.read(File.join(tree, "manual.txt"))
+  end
+
+  def test_discard_reverts_only_recorded_paths_including_staged_edits_without_touching_ignored_files
+    File.write(File.join(@repo, ".gitignore"), "*.log\n")
+    @git.commit(@repo, "ignore logs")
+    @git.call(@repo, "push", "origin", "main")
+    stopping = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'partial'\n")
+      File.write(File.join(request[:cwd], "staged.txt"), "staged new file\n")
+      @git.call(request[:cwd], "add", "app.rb", "staged.txt")
+      FileUtils.mkdir_p(File.join(request[:cwd], "scratch"))
+      File.write(File.join(request[:cwd], "scratch/notes.txt"), "half done\n")
+      {"output" => {"questions" => ["Which greeting exactly?"]}}
+    end
+    data = script.merge("build" => [stopping, script["build"].first])
+    run = start
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    run.answer(run.state["questions"].first["id"], "Use fixed")
+    resumed = Giraffe::Run.load(run.path)
+    tree = build_worktree(resumed)
+    File.write(File.join(tree, "local.log"), "keep ignored file\n")
+
+    recover(resumed, discard_edits: true)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    refute File.exist?(File.join(tree, "staged.txt"))
+    refute File.exist?(File.join(tree, "scratch/notes.txt"))
+    refute Dir.exist?(File.join(tree, "scratch"))
+    assert_equal "keep ignored file\n", File.read(File.join(tree, "local.log"))
+  end
+
+  def test_discard_restores_staged_renames_without_running_checkout_hooks
+    marker = File.join(@tmp, "post-checkout-ran")
+    hook = File.join(@repo, ".git/hooks/post-checkout")
+    File.write(hook, "#!/bin/sh\necho ran > #{marker}\n")
+    File.chmod(0o755, hook)
+    stopping = lambda do |request|
+      @git.call(request[:cwd], "mv", "app.rb", "renamed.rb")
+      {"output" => {"questions" => ["Keep the new name?"]}}
+    end
+    data = script.merge("build" => [stopping, script["build"].first])
+    run = start
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    FileUtils.rm_f(marker)
+    run.answer(run.state["questions"].first["id"], "Revert it")
+    resumed = Giraffe::Run.load(run.path)
+    tree = build_worktree(resumed)
+    entry = resumed.state.dig("runtime", "interruptions").values.first
+    assert_equal %w[app.rb renamed.rb], entry["modified"].sort
+    assert_empty entry["untracked"]
+
+    recover(resumed, discard_edits: true)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    refute File.exist?(marker), "discard must not run repository checkout hooks"
+    refute File.exist?(File.join(tree, "renamed.rb"))
+    assert_equal "puts 'fixed'\n", File.read(File.join(tree, "app.rb"))
+    assert_equal "", @git.call(tree, "status", "--porcelain")
+  end
+
+  def test_kept_review_fix_resumes_the_writer_even_when_partial_edits_already_pass_checks
+    stopping_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'fixed'\n")
+      {"output" => {"questions" => ["Should we also log the greeting?"]}}
+    end
+    finishing_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'fixed'\n# confirmed\n")
+      {"questions" => [], "summary" => "Finish greeting fix"}
+    end
+    data = script
+    data["build"] = [edit("Initial draft", "puts 'wrong'\n"), stopping_fix, finishing_fix]
+    data["review"] = Array.new(2) { {"questions" => [], "summary" => "No blocking findings", "findings" => []} }
+    run = start
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    assert_equal "waiting_for_answers", run.state["status"]
+    run.answer(run.state["questions"].first["id"], "No extra log")
+
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    writers = build_calls(runner)
+    assert_equal 3, writers.length, "the interrupted review fix must return to the writer before Rounds re-checks"
+    assert_includes writers.last[:prompt], "interrupted_edits"
+    assert_includes writers.last[:prompt], "failed_checks"
+    tree = build_worktree(resumed)
+    assert_equal "", @git.call(tree, "status", "--porcelain")
+    assert_equal "puts 'fixed'\n# confirmed\n", File.read(File.join(tree, "app.rb"))
+    assert_equal ["resolved", "kept"], resumed.state.dig("runtime", "interruptions").values.first.values_at("status", "action")
+  end
+
+  def test_resumed_final_review_fix_reviews_once_and_stops_at_the_limit_when_still_blocking
+    stopping_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'partial'\n")
+      {"output" => {"questions" => ["How should the greeting read?"]}}
+    end
+    finishing_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'fixed'\n# fix 0\n")
+      {"questions" => [], "summary" => "Fix greeting"}
+    end
+    data = script
+    blocked = {"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]}
+    data["build"] = [edit("Initial draft", "puts 'wrong'\n"), stopping_fix, finishing_fix]
+    data["review"] = [blocked.dup, blocked.dup]
+    run = start(max_fix_rounds: 1)
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    assert_equal "waiting_for_answers", run.state["status"]
+    run.answer(run.state["questions"].first["id"], "Use fixed")
+
+    resumed = Giraffe::Run.load(run.path)
+    error = assert_raises(Giraffe::Error) { execute(resumed, runner) }
+    assert_equal "BUILD reached its fix-round limit; the writer remains open for inspection", error.message
+    assert_equal 2, calls_to("review").length, "final fix is reviewed once per GIR-78"
+    assert_equal 3, build_calls(runner).length, "no extra fix round runs after the final fix fails review"
+    attempt = build_attempt(resumed)
+    commits = Giraffe::Run.load(run.path).state.dig("runtime", "build_commits")
+    assert_includes commits.keys, "build:#{attempt}:fix-0"
+    refute_includes commits.keys, "build:#{attempt}:fix-1"
+    tree = build_worktree(resumed)
+    assert_equal "", @git.call(tree, "status", "--porcelain")
+    assert_equal ["resolved", "kept"], resumed.state.dig("runtime", "interruptions").values.first.values_at("status", "action")
+  end
+
+  def test_resumed_final_review_fix_that_passes_final_review_completes_build_with_full_history
+    stopping_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'partial'\n")
+      {"output" => {"questions" => ["How should the greeting read?"]}}
+    end
+    finishing_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'fixed'\n")
+      {"questions" => [], "summary" => "Fix greeting"}
+    end
+    data = script
+    data["build"] = [edit("Initial draft", "puts 'wrong'\n"), stopping_fix, finishing_fix]
+    data["review"] = [{"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]},
+                      {"questions" => [], "summary" => "No blocking findings", "findings" => []}]
+    run = start(max_fix_rounds: 1)
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    assert_equal "waiting_for_answers", run.state["status"]
+    run.answer(run.state["questions"].first["id"], "Use fixed")
+
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_equal 2, calls_to("review").length
+    assert_equal ["Needs a fix", "No blocking findings"], build_content(resumed, "self_review")["reviews"].map { |r| r["summary"] }
+    assert_equal "", @git.call(build_worktree(resumed), "status", "--porcelain")
+  end
+
+  def test_resumed_final_review_fix_with_no_net_changes_stops_without_a_new_review
+    stopping_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'fixed'\n# temp\n")
+      {"output" => {"questions" => ["Should we change it?"]}}
+    end
+    unchanged_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'fixed'\n")
+      {"questions" => [], "summary" => "No net change"}
+    end
+    data = script
+    data["build"] = [edit("Initial draft", "puts 'fixed'\n"), stopping_fix, unchanged_fix]
+    data["review"] = [{"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]},
+                      {"questions" => [], "summary" => "Missed blocker", "findings" => []}]
+    run = start(max_fix_rounds: 1)
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    assert_equal "waiting_for_answers", run.state["status"]
+    run.answer(run.state["questions"].first["id"], "Leave it alone")
+
+    resumed = Giraffe::Run.load(run.path)
+    error = assert_raises(Giraffe::Error) { execute(resumed, runner) }
+    assert_equal "BUILD reached its fix-round limit; the writer remains open for inspection", error.message
+    assert_equal 1, calls_to("review").length, "an unchanged final candidate must not be reviewed again"
+    assert_equal "", @git.call(build_worktree(resumed), "status", "--porcelain")
+  end
+
+  def test_final_review_question_after_resumed_fix_does_not_unlock_an_extra_fix_round
+    stopping_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'partial'\n")
+      {"output" => {"questions" => ["How should the greeting read?"]}}
+    end
+    finishing_fix = lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'fixed'\n# fix 0\n")
+      {"questions" => [], "summary" => "Fix greeting"}
+    end
+    data = script
+    blocked = {"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]}
+    question = {"questions" => ["Is the comment intentional?"]}
+    clean = {"questions" => [], "summary" => "No blocking findings", "findings" => []}
+    data["build"] = [edit("Initial draft", "puts 'wrong'\n"), stopping_fix, finishing_fix, edit("Extra fix", "puts 'fixed'\n# fix 1\n")]
+    data["review"] = [blocked.dup, question, blocked.dup, clean]
+    run = start(max_fix_rounds: 1)
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    run.answer(run.state["questions"].first["id"], "Use fixed")
+
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner)
+    assert_equal "waiting_for_answers", resumed.state["status"]
+    refute_nil resumed.state.dig("runtime", "pending_final_review")
+    resumed.answer(resumed.state["questions"].first["id"], "Yes")
+
+    after_question = Giraffe::Run.load(run.path)
+    error = assert_raises(Giraffe::Error) { execute(after_question, runner) }
+    assert_equal "BUILD reached its fix-round limit; the writer remains open for inspection", error.message
+    assert_nil after_question.state.dig("runtime", "pending_final_review")
+    attempt = build_attempt(after_question)
+    commits = after_question.state.dig("runtime", "build_commits")
+    assert_includes commits.keys, "build:#{attempt}:fix-0"
+    refute_includes commits.keys, "build:#{attempt}:fix-1", "answering a final review question must not unlock fix-1"
+
+    extra_round = Giraffe::Run.load(run.path)
+    execute(extra_round, runner)
+    assert_equal "draft_pr", extra_round.state["status"]
+    assert_includes extra_round.state.dig("runtime", "build_commits").keys, "build:#{attempt}:fix-1"
   end
 
   def test_build_resumes_a_saved_review_only_onto_the_same_candidate_in_a_clean_tree_that_still_passes

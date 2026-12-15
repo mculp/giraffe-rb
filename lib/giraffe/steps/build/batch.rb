@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../protected_paths"
+require_relative "recovery"
 
 module Giraffe
   module Steps
@@ -10,10 +11,9 @@ module Giraffe
       # before it could be checkpointed, is taken up rather than written twice.
       class Batch
         SUBJECT_LIMIT = 72
+        TAG_LIMIT = 24
 
-        def initialize(context, unit, assignment)
-          @context, @unit, @assignment = context, unit, assignment
-        end
+        def initialize(context, unit, assignment) = (@context, @unit, @assignment = context, unit, assignment)
 
         def call
           return if recorded?
@@ -39,9 +39,7 @@ module Giraffe
           candidates.select { |sha| exact_trailer?(sha) }
         end
 
-        def exact_trailer?(sha)
-          git.call(worktree, "log", "-1", "--format=%(trailers:key=Giraffe-Unit,valueonly)", sha).lines.map(&:strip).include?(key)
-        end
+        def exact_trailer?(sha) = git.call(worktree, "log", "-1", "--format=%(trailers:key=Giraffe-Unit,valueonly)", sha).lines.map(&:strip).include?(key)
 
         def adopt(commits)
           raise Error, "ambiguous recovered BUILD commit" unless commits.one?
@@ -49,14 +47,21 @@ module Giraffe
         end
 
         def write
-          git.clean!(worktree)
-          output = ask_the_writer
+          kept = recovery.call(key)
+          output = recovery.capture(key, assignment: review_fix_assignment) { ask_the_writer(kept) }
           autocorrect
           record(commit(output))
+          recovery.resolve_kept(key)
         end
 
-        def ask_the_writer
+        def recovery = Recovery.new(context)
+        def review_fix_assignment
+          @assignment if @unit.match?(/\Afix-\d+\z/) && @assignment.key?("findings") && @assignment.key?("failed_checks")
+        end
+
+        def ask_the_writer(kept = nil)
           inputs = @assignment.merge("test_plan" => context.artifact("test_plan"), "reproduction" => context.runtime["reproduction"])
+          inputs = inputs.merge("interrupted_edits" => recovery.kept_edits(kept)) if kept
           context.ask("build", inputs, writable: true, unit: @unit)
         end
 
@@ -78,10 +83,20 @@ module Giraffe
         # rounds that report the same thing can still be told apart.
         def subject(output)
           text = summary_line(output.is_a?(Hash) ? output["summary"] : nil) || fallback
-          return shorten(text, SUBJECT_LIMIT) unless taken.include?(shorten(text, SUBJECT_LIMIT))
-          suffix = " (#{@unit})"
-          shorten(text, SUBJECT_LIMIT - suffix.length) + suffix
+          existing = taken
+          candidate = shorten(text, SUBJECT_LIMIT)
+          existing.include?(candidate) ? unique_subject(text, existing) : candidate
         end
+
+        def unique_subject(text, existing)
+          candidate = suffixed(text, " (#{unit_tag})")
+          return candidate unless existing.include?(candidate)
+          (2..).lazy.map { |n| suffixed(text, " (#{unit_tag} ##{n})") }.find { |alt| !existing.include?(alt) }
+        end
+
+        def unit_tag = @unit.to_s[0, TAG_LIMIT].sub(/[-_\s]+\z/, "").then { |part| part.empty? ? "unit" : part }
+
+        def suffixed(text, suffix) = "#{shorten(text, [SUBJECT_LIMIT - suffix.length, 1].max)}#{suffix}"
 
         def taken = git.call(worktree, "log", "--format=%s", "#{context.base_sha}..HEAD").lines.map(&:strip)
 

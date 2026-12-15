@@ -138,6 +138,20 @@ class RunnerTest < Minitest::Test
     assert_equal "7", value_after("--max-turns", settings: settings)
   end
 
+  def test_a_task_turn_limit_overrides_the_config_without_changing_it_and_is_capped
+    settings = config.merge("max_turns" => 7)
+    turns = lambda do |limit|
+      task = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: schema, cwd: "/work", budget_usd: 1, max_turns: limit)
+      argv = Giraffe::Runners::ClaudeArgv.new(settings, task).to_a
+      argv[argv.index("--max-turns") + 1]
+    end
+    assert_equal "20", turns.call(20)
+    assert_equal "200", turns.call(500)
+    assert_equal "7", turns.call(nil)
+    assert_equal 7, settings["max_turns"]
+    refute Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: schema, cwd: "/work", budget_usd: 1).to_h.key?(:max_turns)
+  end
+
   def test_the_child_runs_in_the_calls_directory_on_stdin_with_only_model_authentication
     with_env(PARENT_ENV) { call(success) }
     inherited = {"PATH" => "/usr/bin", "HOME" => "/home/giraffe", "TMPDIR" => "/tmp/giraffe", "LANG" => "en_US.UTF-8", "LC_ALL" => "en_US.UTF-8",
@@ -230,6 +244,11 @@ class RunnerTest < Minitest::Test
   def test_a_failure_that_reported_nothing_spent_nothing
     error = assert_raises(Giraffe::Error) { call({"type" => "result", "subtype" => "error_during_execution"}) }
     assert_equal({"cost_usd" => 0.0, "turns" => 0}, error.usage)
+  end
+
+  def test_only_a_turn_limit_stop_raises_the_max_turns_error
+    assert_raises(Giraffe::MaxTurns) { call(success.merge("subtype" => "error_max_turns")) }
+    assert_equal Giraffe::Error, assert_raises(Giraffe::Error) { call({"type" => "result", "subtype" => "error_during_execution"}) }.class
   end
 
   def test_the_reason_falls_back_from_the_result_to_the_subtype_to_the_exit_status

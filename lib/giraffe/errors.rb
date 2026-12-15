@@ -13,6 +13,8 @@ module Giraffe
   class CommandLimit < Error; end
   # A spec that fails with no mutation applied, which is the candidate's fault rather than the auditor's.
   class BaselineFailed < Error; end
+  # A model call that stopped because it used its whole turn budget.
+  class MaxTurns < Error; end
   class Parked < Error; end
   class Cancelled < Error; end
   class RunLocked < Error; end

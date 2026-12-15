@@ -48,8 +48,8 @@ module Giraffe
     def flags(opts)
       opts.banner = USAGE
       FLAGS.each { |key| opts.on("--#{key} VALUE") { |v| @options[key.tr("-", "_").to_sym] = v } }
-      %w[dry-run background].each { |key| opts.on("--#{key}") { @options[key.tr("-", "_").to_sym] = true } }
-      %w[after expected-revision].each { |key| opts.on("--#{key} N", Integer) { |v| @options[key.tr("-", "_").to_sym] = v } }
+      %w[dry-run background keep-edits discard-edits].each { |key| opts.on("--#{key}") { @options[key.tr("-", "_").to_sym] = true } }
+      %w[after expected-revision extra-turns].each { |key| opts.on("--#{key} N", Integer) { |v| @options[key.tr("-", "_").to_sym] = v } }
       opts.on("-h", "--help") { help }
     end
 
@@ -64,6 +64,7 @@ module Giraffe
       raise Error, "--workflow requires start" if @options[:workflow] && @command != "start"
       raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume].include?(@command)
       raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
+      ResumeRecovery.check!(@command, @options)
     end
 
     def help(code = 0)
