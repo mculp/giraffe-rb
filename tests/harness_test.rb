@@ -12,8 +12,36 @@ require_relative "../lib/giraffe/harness"
 require_relative "../lib/giraffe/graph_view"
 require_relative "fixtures/screens/fit_check"
 
+# A Temper retry that reaches the real `sleep` fails the test instead of waiting [1, 5, 25] seconds: a test that retries
+# injects `sleeper:` and asserts the delays it recorded.
+module NoRealTemperSleep
+  private
+
+  def sleep(delay) = raise("a real Temper retry sleep of #{delay}s ran in a test; inject sleeper:")
+end
+Giraffe::Backends::Temper.prepend(NoRealTemperSleep)
+
 class HarnessTest < Minitest::Test
   ROOT = File.expand_path("..", __dir__)
+
+  # tests/harness_test.sh runs several processes, each with GIRAFFE_TEST_SHARD=<index>/<count>; unset runs every test.
+  def self.shard_methods(methods, spec = ENV.fetch("GIRAFFE_TEST_SHARD", "0/1"))
+    match = /\A(\d+)\/(\d+)\z/.match(spec.to_s)
+    raise ArgumentError, "invalid GIRAFFE_TEST_SHARD=#{spec.inspect}; expected <index>/<count> with 0 <= index < count" unless match
+
+    index, count = match.captures.map(&:to_i)
+    raise ArgumentError, "invalid GIRAFFE_TEST_SHARD=#{spec.inspect}; expected 0 <= index < count" unless count.positive? && index < count
+
+    return methods if count == 1
+
+    positions = methods.sort.each_with_index.to_h
+    methods.select { |name| positions.fetch(name) % count == index }
+  end
+
+  def self.runnable_methods
+    shard_methods(super)
+  end
+
   class FakeGitHub
     attr_reader :calls
     def initialize = @calls = []
@@ -118,8 +146,10 @@ class HarnessTest < Minitest::Test
 
   # The run's copy in Temper, read the way a restore reads it.
   def remote_of(run)
-    backend = Giraffe::Backends.reader({"context" => "+test/runs"}, run_id: run.id, ticket: ticket["id"])
-    PrGraph::Store.new(backend: backend, run_id: run.id)
+    @remote_waits = []
+    @remote_backend = Giraffe::Backends.reader({"context" => "+test/runs"}, run_id: run.id, ticket: ticket["id"],
+                                                                            sleeper: ->(delay) { @remote_waits << delay })
+    PrGraph::Store.new(backend: @remote_backend, run_id: run.id)
   end
 
   def start(**overrides) = Giraffe::Run.start(config(**overrides), ticket)
@@ -833,9 +863,15 @@ class HarnessTest < Minitest::Test
   def test_a_home_answers_the_settings_its_backend_reader_is_built_from
     context = Giraffe::Backends::Home.from(context: "+test/runs").settings
     assert_equal({"backend" => "temper", "context" => "+test/runs"}, context)
-    temper = Giraffe::Backends.reader(context, run_id: SecureRandom.uuid, ticket: ticket["id"])
+    waits = []
+    temper = Giraffe::Backends.reader(context, run_id: SecureRandom.uuid, ticket: ticket["id"],
+                                               sleeper: ->(delay) { waits << delay })
     assert_instance_of Giraffe::Backends::Temper, temper
     assert_equal "+test/runs", temper.to_s
+    ENV["FAKE_TEMPER_FAIL"] = "resource list"
+    assert_raises(PrGraph::Store::Error) { temper.holds_run? }
+    assert_equal [1, 5, 25], waits
+    ENV.delete("FAKE_TEMPER_FAIL")
     database = Giraffe::Backends::Home.from(database: "data/runs.sqlite3").settings
     assert_equal %w[backend database], database.keys
     assert_equal "sqlite", database["backend"]
@@ -935,15 +971,14 @@ class HarnessTest < Minitest::Test
 
   def test_a_mirror_never_waits_on_a_retry_but_a_reader_does
     ENV["FAKE_TEMPER_FAIL"] = "resource list"
-    waited = {}
-    [:mirror, :reader].each do |role|
-      backend = Giraffe::Backends.public_send(role, {"context" => "+test/runs"}, run_id: SecureRandom.uuid, ticket: ticket["id"])
-      waited[role] = []
-      backend.define_singleton_method(:sleep) { |seconds| waited[role] << seconds }
-      assert_raises(PrGraph::Store::Error) { backend.holds_run? }
-    end
-    assert_empty waited[:mirror]
-    refute_empty waited[:reader]
+    waited = {mirror: [], reader: []}
+    mirror = Giraffe::Backends.mirror({"context" => "+test/runs"}, run_id: SecureRandom.uuid, ticket: ticket["id"])
+    mirror.instance_variable_set(:@sleeper, ->(delay) { waited[:mirror] << delay })
+    reader = Giraffe::Backends.reader({"context" => "+test/runs"}, run_id: SecureRandom.uuid, ticket: ticket["id"],
+                                                                    sleeper: ->(delay) { waited[:reader] << delay })
+    [mirror, reader].each { |backend| assert_raises(PrGraph::Store::Error) { backend.holds_run? } }
+    assert_equal [], waited[:mirror]
+    assert_equal [1, 5, 25], waited[:reader]
   end
 
   def test_backend_defaults_to_temper_and_nothing_else_is_accepted
@@ -1031,6 +1066,9 @@ class HarnessTest < Minitest::Test
     run = start(store: "mirrored")
     assert_equal "run_start", run.events.first["e"]
     refute run.sync["synced"]
+    remote_of(run)
+    assert_raises(PrGraph::Store::Error) { @remote_backend.holds_run? }
+    assert_equal [1, 5, 25], @remote_waits
     ENV.delete("FAKE_TEMPER_FAIL")
     assert run.sync["synced"]
     assert run.sync["synced"]
@@ -2159,7 +2197,10 @@ class HarnessTest < Minitest::Test
       result
     end
     id = SecureRandom.uuid
-    Giraffe::Backends::Temper.new(context: "+test/runs", run_id: id, ticket: ticket["id"], cli: cli, versioned: true).open!
+    backend = Giraffe::Backends::Temper.new(context: "+test/runs", run_id: id, ticket: ticket["id"], cli: cli,
+                                            versioned: true, sleeper: ->(_delay) {})
+    backend.define_singleton_method(:sleep) { |_delay| flunk "a real sleep ran despite the injected sleeper" }
+    backend.open!
     rows = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))["rows"]
     assert_equal 1, rows.count { |row| row.dig("open_meta", "giraffe_run_id") == id }
   end
@@ -3312,5 +3353,29 @@ class HarnessTest < Minitest::Test
     assert_match(/could not reproduce/, refusal_in(repro_calls[2]))
     assert_equal "draft_pr", Giraffe::Run.load(run.path).state["status"]
     assert_in_delta 0.45, spent(Giraffe::Run.load(run.path)), 0.0001
+  end
+
+  def test_harness_test_sharding_partitions_methods_preserves_order_and_rejects_invalid_specs
+    ENV.delete("GIRAFFE_TEST_SHARD")
+    all = HarnessTest.runnable_methods
+    refute_equal all.sort, all, "unsharded HarnessTest must keep Minitest's seeded random order"
+
+    [1, 2, 3, 4, 5, 7, 8].each do |count|
+      shards = (0...count).map do |index|
+        ENV["GIRAFFE_TEST_SHARD"] = "#{index}/#{count}"
+        HarnessTest.runnable_methods
+      end
+      assert_equal all.size, shards.sum(&:size), "shard count #{count} must cover every test exactly once"
+      assert_equal all.sort, shards.flatten.sort, "shard count #{count} must form a disjoint partition"
+      shards.each do |shard|
+        assert_equal all.select { |name| shard.include?(name) }, shard, "each shard must preserve Minitest's random order"
+      end
+      assert_equal count, shards.uniq.size if count <= all.size
+    end
+
+    %w[4/4 5/4 -1/4 0/0 0/-1 1 0/4/1 a/4 0/b].push("").each do |bad|
+      ENV["GIRAFFE_TEST_SHARD"] = bad
+      assert_raises(ArgumentError, "expected #{bad.inspect} to be rejected") { HarnessTest.runnable_methods }
+    end
   end
 end

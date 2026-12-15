@@ -23,8 +23,8 @@ module Giraffe
     end
 
     # What a restore reads a run back from.
-    def self.reader(settings, run_id:, ticket:)
-      named(settings).reader(settings, run_id: run_id, ticket: ticket)
+    def self.reader(settings, run_id:, ticket:, sleeper: nil)
+      named(settings).reader(settings, run_id: run_id, ticket: ticket, sleeper: sleeper)
     end
 
     # `settings` is a configuration, or the one a run kept when it started: that may predate `backend`, and
