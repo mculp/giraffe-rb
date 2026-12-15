@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "build/batch"
+require_relative "build/recovery"
 require_relative "build/rounds"
 require_relative "build/still_red"
 
@@ -11,7 +12,7 @@ module Giraffe
     class Build
       def call(context)
         @context = context
-        git.clean!(worktree)
+        Recovery.new(context).call
         saved = context.attempted_artifact("self_review")
         saved ? resume(saved) : build
       end
@@ -27,7 +28,65 @@ module Giraffe
         plan = context.artifact("implementation_plan")
         units = plan.fetch("steps")
         write_batches(plan, units)
-        conclude(Rounds.new(context, plan).call, units)
+        conclude(finish_interrupted_fix(plan) || pending_final_review(plan) || Rounds.new(context, plan).call, units)
+      end
+
+      def finish_interrupted_fix(plan)
+        unit, assignment = Recovery.new(context).interrupted_fix
+        return unless unit
+        before = git.head(worktree)
+        Batch.new(context, unit, assignment).call
+        exhausted_fix(plan, before) if review_fixes_done(plan) >= context.run.config["max_fix_rounds"]
+      end
+
+      # When the resumed fix exhausted max_fix_rounds, stop immediately if HEAD did not change; otherwise review once.
+      def exhausted_fix(plan, before)
+        raise Error, "BUILD reached its fix-round limit; the writer remains open for inspection" if git.head(worktree) == before
+        index = next_review_offset
+        context.run.checkpoint("pending_final_review", {"attempt" => context.attempt, "head" => git.head(worktree), "index" => index})
+        run_final_review(plan, index)
+      end
+
+      def pending_final_review(plan)
+        pending = context.runtime["pending_final_review"]
+        return unless pending && pending["attempt"] == context.attempt && pending["head"] == git.head(worktree)
+        run_final_review(plan, pending["index"])
+      end
+
+      def run_final_review(plan, index)
+        reviewed = examine_candidate(plan, index)
+        context.run.checkpoint("pending_final_review", nil)
+        return reviewed if reviewed.passes?
+        raise Error, "BUILD reached its fix-round limit; the writer remains open for inspection"
+      end
+
+      def examine_candidate(plan, index)
+        head, checks = git.head(worktree), context.read_only_checks
+        inputs = {"plan" => plan, "diff" => git.diff(worktree, context.base_sha), "checks" => checks}
+        result = context.ask("review", inputs, unit: "review-#{index}")
+        Reviewed.new(head, checks, completed_reviews(result))
+      end
+
+      def completed_reviews(latest)
+        kept = context.runtime.fetch("calls", {}).values.filter_map { |entry| review_output(entry) }
+        kept.empty? ? [latest] : kept
+      end
+
+      def review_output(entry)
+        return unless entry["role"] == "review" && entry["attempt"] == context.attempt
+        output = entry["output"]
+        output if output && output.fetch("questions", []).empty?
+      end
+
+      def review_fixes_done(plan)
+        pattern = /\Abuild:#{Regexp.escape(context.attempt.to_s)}:fix-(\d+)\z/
+        plan_keys = context.runtime["verification_feedback"] ? [] : plan.fetch("steps", []).map { |step| "build:#{context.attempt}:#{step['id']}" }
+        (context.runtime.fetch("build_commits", {}).keys.grep(pattern) - plan_keys).size
+      end
+
+      def next_review_offset
+        prefix = /\Abuild:#{Regexp.escape(context.attempt.to_s)}:fix-(\d+)/
+        context.runtime.fetch("build_commits", {}).keys.filter_map { |key| key[prefix, 1]&.to_i }.max&.+(1) || 0
       end
 
       def write_batches(plan, units)

@@ -2,6 +2,7 @@
 
 require "digest"
 require "json"
+require_relative "build_interruptions"
 require_relative "call_ledger"
 require_relative "schema"
 require_relative "git"
@@ -15,6 +16,7 @@ module Giraffe
     ROOT = File.expand_path("../..", __dir__)
     # What a writer may not change, unlike its working tree.
     IDENTITY = %w[head branch common_git_dir origin push_origin].freeze
+    MAX_TURNS = 200
 
     # One question for a model: which role, in which attempt and unit of work, about what, and where it may look.
     Request = Data.define(:role, :attempt, :unit, :inputs, :cwd, :writable) do
@@ -22,7 +24,11 @@ module Giraffe
       def instructions = File.read(File.join(ROOT, "prompts", "#{role}.md"))
 
       # An answer stands for this question, on this commit, given what people have answered so far.
-      def key(head, answers) = Digest::SHA256.hexdigest(JSON.generate([role, attempt, unit, head, answers]))
+      # A granted turn budget makes a fresh key, so a resumed writer never replays the call that ran out of turns.
+      def key(head, answers, grant = nil) = Digest::SHA256.hexdigest(JSON.generate([role, attempt, unit, head, answers, *grant&.then { |turns| [{"extra_turns" => turns}] }]))
+
+      # The batch a writable unit belongs to, as recorded in run state.
+      def batch_key = "#{role}:#{attempt}:#{unit}"
 
       def for_runner(prompt, budget)
         Runners::Task.new(step: role, prompt: prompt, schema: schema, cwd: cwd, writable: writable, budget_usd: budget)
@@ -43,7 +49,7 @@ module Giraffe
     # output from a fresh call is asked for once more with the refusal reason before pausing; a kept
     # output that fails validation is refused without paying again.
     def call(request, &accept)
-      key = request.key(@git.head(request.cwd), @run.state["answers"])
+      key = request.key(@git.head(request.cwd), @run.state["answers"], granted_turns(request))
       kept = @ledger.output(key)
       return deliver(kept, request, key, &accept) if kept
 
@@ -73,9 +79,19 @@ module Giraffe
     def paid_call(request, key)
       limit = budget
       task = request.for_runner(prompt(request, @ledger.refusal(key)), limit).with(model: @options&.dig("model"))
+      task = task.with(max_turns: effective_turns(granted_turns(request))) if granted_turns(request)
       result = guarded(request) { billed(key, request.role, limit) { @runner.call(task) } }
       result.fetch("output")
     end
+
+    # Extra turns recorded for this writable unit, read from run state; the pinned config and earlier calls stay as they were.
+    def granted_turns(request)
+      return unless request.writable
+      grant = @run.state.dig("runtime", BuildInterruptions::TURN_GRANTS, request.batch_key)
+      grant&.fetch("amount")
+    end
+
+    def effective_turns(extra) = [Integer(@run.config["max_turns"]) + extra, MAX_TURNS].min
 
     def guarded(request)
       before = @git.fingerprint(request.cwd)

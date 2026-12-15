@@ -10,6 +10,8 @@ module Giraffe
       # The API refuses a oneOf at the top of a tool's schema, and every role's schema is one. So the shape travels
       # one level down and comes back the same way; Model still validates what is inside.
       ENVELOPE = "output"
+      # The most turns any one call may be given, however many were granted.
+      MAX_TURNS = 200
       # No shell, remote connector, subagent or publishing tools in any model call, unless its task's profile names
       # them. A profile can open shell commands by prefix and subagents, and nothing else on DENIED.
       READING = %w[Read Grep Glob].freeze
@@ -30,7 +32,7 @@ module Giraffe
       def to_a
         [@config["claude_bin"], "-p", "--output-format", "json", "--json-schema", JSON.generate(enveloped), *ISOLATION,
          "--tools", tools.join(","), "--allowedTools", *allowed, *denied, *STATELESS,
-         "--max-turns", @config["max_turns"].to_s, "--max-budget-usd", @task.budget_usd.to_s, "--model", model, *effort]
+         "--max-turns", max_turns.to_s, "--max-budget-usd", @task.budget_usd.to_s, "--model", model, *effort]
       end
 
       private
@@ -43,6 +45,8 @@ module Giraffe
       def opened = [*("Bash" if profile.shell?), *("Agent" if profile.subagents?)]
       def effort = profile.effort ? ["--effort", profile.effort] : []
       def profile = @task.profile
+      # The task's turn limit wins over the pinned config, which is never changed; no call exceeds the cap.
+      def max_turns = [Integer(@task.max_turns || @config["max_turns"]), MAX_TURNS].min
       def model = @task.model || (@config["models"] || {}).fetch(@task.step, @config["model"])
     end
   end

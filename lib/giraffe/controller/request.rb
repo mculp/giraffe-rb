@@ -19,12 +19,24 @@ module Giraffe
       @digest = Digest::SHA256.hexdigest(JSON.generate(payload))
     end
 
-    def once(run_id)
-      return yield(run_id) unless id
-      locked { |file| file.size.zero? ? claim(file, run_id) { yield(run_id) } : replay(file) }
+    # `admit` checks state-dependent preconditions for a new request only, after any replay check and before the claim,
+    # so a refusal neither blocks a replay nor burns the request id.
+    def once(run_id, admit: nil)
+      return admitted(admit) { yield(run_id) } unless id
+      locked { |file| fresh_or_replay(file, run_id, admit) { yield(run_id) } }
     end
 
     private
+
+    def admitted(admit)
+      admit&.call
+      yield
+    end
+
+    def fresh_or_replay(file, run_id, admit, &block)
+      return replay(file) unless file.size.zero?
+      admitted(admit) { claim(file, run_id, &block) }
+    end
 
     def ensure_directory
       dir = File.dirname(@file)

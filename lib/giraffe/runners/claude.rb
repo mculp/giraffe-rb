@@ -55,7 +55,8 @@ module Giraffe
 
       def failure(step, result, doc)
         reason = doc["result"] || doc["subtype"] || result["status"]
-        Error.new("Claude #{step} did not return a successful structured result: #{Command.tail(reason.to_s)}")
+        kind = doc["subtype"] == "error_max_turns" ? MaxTurns : Error
+        kind.new("Claude #{step} did not return a successful structured result: #{Command.tail(reason.to_s)}")
       end
 
       def check_version!(cwd)

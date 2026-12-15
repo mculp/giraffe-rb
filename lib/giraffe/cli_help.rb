@@ -4,7 +4,7 @@ module Giraffe
   module CliHelp
     USAGE = <<~TEXT.freeze
       Usage: giraffe start TICKET --config FILE [--workflow ID] [--ticket-file FILE] [--dry-run | --background]
-             giraffe resume RUN.jsonl [--background]
+             giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N]
              giraffe status|graph|events|harness|sync|cancel RUN.jsonl
              giraffe answer RUN.jsonl QUESTION_ID ANSWER
              giraffe approve RUN.jsonl APPROVAL_ID
@@ -14,6 +14,8 @@ module Giraffe
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
       Use --request-id ID on start, resume, harness, answer, approve, cancel or sync for safe retries.
+      A BUILD batch paused with edits keeps them on resume (--keep-edits, the default); --discard-edits removes them.
+      --extra-turns N adds N turns to a unit that stopped on max_turns; pinned turns plus N may not exceed 200.
       Use --expected-revision N on changes to an existing run to reject stale commands.
     TEXT
   end
