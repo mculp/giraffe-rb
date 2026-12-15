@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require_relative "run"
 require_relative "node_view"
+require_relative "graph_rollup"
 require_relative "workflows/projection"
 require_relative "workflows/contract"
 
@@ -11,17 +12,24 @@ module Giraffe
   # Public read model for a future HTTP/SSE frontend. The graph definition is separate from run
   # progress and from the append-only evidence; clients never need paths to private prompt files.
   class GraphView
-    def initialize(run)
-      @run = run
+    def initialize(run, child_snapshot: nil, current_project: nil, child_loader: nil)
+      @run, @current_project, @child_loader = run, current_project, child_loader
+      @child_snapshot = child_snapshot || ->(child) { GraphView.new(child).snapshot(rollup: false) }
     end
 
-    def snapshot(view = @run.coordinator.read_view)
-      definition = definition_of(@run.graph, @run.coordinator.policy)
-      result = position(view, definition).merge(projected(view, definition)).merge(controls)
-      graph = Workflows::Projection.new(@run, view).apply(result)
-      confirmed = confirm_publication(graph, view).merge("pr_mismatch" => latest_mismatch(graph["candidate_sha"]))
-      confirmed.merge("nodes" => confirmed.fetch("nodes").map { |row| scoped(row) })
+    def snapshot(view = @run.coordinator.read_view, rollup: true)
+      own = build_own(view)
+      return own unless rollup && GraphRollup.applies?(@run)
+      own.merge(GraphRollup.new(@run, own, @child_snapshot, child_loader: @child_loader, current_project: @current_project).call)
     end
+
+    def build_own(view)
+      definition = definition_of(@run.graph, @run.coordinator.policy)
+      graph = Workflows::Projection.new(@run, view).apply(position(view, definition).merge(projected(view, definition)).merge(controls))
+      confirmed = confirm_publication(graph, view).merge("pr_mismatch" => latest_mismatch(graph["candidate_sha"]))
+      confirmed.merge("nodes" => confirmed.fetch("nodes").map { |row| scoped(row) }).merge(@run.state.slice("kind", "parent_run_id").compact)
+    end
+    private :build_own
 
     def events(after: 0)
       raise Error, "event cursor must be a nonnegative integer" unless after.is_a?(Integer) && after >= 0
@@ -129,9 +137,7 @@ module Giraffe
       ["out_of_scope", "finish at #{finish == 'PUBLISH' ? 'draft' : finish.downcase}: this run ends before #{row['id']}"]
     end
 
-    def outside?(row, finish)
-      !row["kind"] && !Workflows::Contract.stages(finish).include?(row["id"])
-    end
+    def outside?(row, finish) = !row["kind"] && !Workflows::Contract.stages(finish).include?(row["id"])
 
     # A conditional gate the run decided not to start for this candidate is shown as skipped, with the rule and the
     # reason, so that it reads differently from a node that completed and from one outside the run's scope.

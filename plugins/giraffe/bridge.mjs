@@ -5,6 +5,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 const messages = {
   workflow: 'Check the workflow definition and try again.',
   workflow_conflict: 'The workflow library changed. Reload the latest version before saving.',
+  project_unschedulable: 'This project has missing links or circular blockers. Fix them in Linear before launching.',
   configuration: 'Set absolute paths to Giraffe and a valid configuration in Settings → Plugins → Giraffe.',
   executable: 'Check the executable paths, permissions and Ruby version in Giraffe settings.',
   linear: 'Could not read that issue. Check the identifier and your Linear connection in Orca.',
@@ -70,6 +71,62 @@ export async function issueFromOrca(reference, signal) {
   const { issue, meta } = reply.result ?? {}
   if (!reply.ok || !issue?.identifier || !issue.title || meta?.partial) throw new Error('linear')
   return { id: issue.identifier, title: issue.title, description: issue.description ?? '', url: issue.url }
+}
+
+function projectMatch(project, reference, slug) {
+  const url = String(project?.url || '').toLowerCase()
+  const target = reference.toLowerCase()
+  return url === target || url.endsWith('/project/' + slug.toLowerCase()) || String(project?.id || '').toLowerCase() === slug.toLowerCase()
+}
+
+function relationBlockers(identifier, relations = []) {
+  const out = []
+  for (const rel of relations) {
+    const type = String(rel?.type || '').toLowerCase()
+    const other = rel?.relatedIssue?.identifier ?? rel?.issue?.identifier ?? rel?.identifier ?? null
+    if (type === 'blocks') out.push({ blocker: identifier, blocked: other })
+    else if (type === 'blocked_by' || type === 'blockedby') out.push({ blocker: other, blocked: identifier })
+  }
+  return out
+}
+
+export async function projectFromOrca(reference, signal) {
+  const env = environment(null, ['ORCA_USER_DATA_PATH'])
+  const slug = reference.split('/project/')[1]?.split(/[/?#]/)[0] || reference
+  const listed = await invoke('orca', ['linear', 'project', 'list', '--environment', 'local', '--json'], env, { signal, timeout: 30000 })
+  const project = (listed.result?.projects || []).find(item => projectMatch(item, reference, slug))
+  if (!listed.ok || !project?.id) throw new Error('linear')
+  const rawIssues = []
+  let cursor = null
+  for (let page = 0; page < 50; page++) {
+    const args = ['linear', 'list-issues', '--project', project.id, '--environment', 'local', '--json', ...(cursor ? ['--cursor', cursor] : [])]
+    const reply = await invoke('orca', args, env, { signal, timeout: 30000 })
+    if (!reply.ok || reply.result?.meta?.partial) throw new Error('linear')
+    rawIssues.push(...(reply.result?.issues || []))
+    cursor = reply.result?.meta?.hasMore ? reply.result?.meta?.nextCursor : null
+    if (!cursor) break
+  }
+  const milestones = new Map()
+  const issues = []
+  const blockers = []
+  for (const item of rawIssues) {
+    const detail = await invoke('orca', ['linear', 'issue', item.identifier, '--relations', '--environment', 'local', '--json'], env, { signal, timeout: 30000 })
+    const full = detail.ok ? (detail.result?.issue || item) : item
+    const ms = full.projectMilestone || item.projectMilestone || null
+    if (ms?.id) {
+      if (!milestones.has(ms.id)) milestones.set(ms.id, { id: ms.id, name: ms.name || ms.id, issue_ids: [] })
+      milestones.get(ms.id).issue_ids.push(item.identifier)
+    }
+    issues.push({ id: item.identifier, title: item.title, url: item.url, milestone_id: ms?.id || null })
+    blockers.push(...relationBlockers(item.identifier, full.relations || detail.result?.relations || []))
+  }
+  const deduped = [...new Map(blockers.map(e => [e.blocker + '->' + e.blocked, e])).values()]
+  return {
+    project: { id: project.id, name: project.name, url: project.url },
+    milestones: [...milestones.values()],
+    unassigned_issue_ids: issues.filter(i => !i.milestone_id).map(i => i.id),
+    issues, blockers: deduped
+  }
 }
 
 // Never forward stdout diagnostics, the command line, host paths or stderr.

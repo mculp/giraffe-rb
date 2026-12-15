@@ -4,6 +4,9 @@ module Giraffe
   module CliHelp
     USAGE = <<~TEXT.freeze
       Usage: giraffe start TICKET --config FILE [--workflow ID] [--ticket-file FILE] [--dry-run | --background]
+             giraffe project_preview PROJECT_ID --config FILE [--project-file FILE]
+             giraffe project_start PROJECT_ID --config FILE [--project-file FILE] [--workflow ID] [--background]
+             giraffe project_tick RUN.jsonl
              giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N]
              giraffe status|graph|events|harness|sync|cancel RUN.jsonl
              giraffe answer RUN.jsonl QUESTION_ID ANSWER

@@ -69,11 +69,108 @@ function example(number, title, status) {
   }
 }
 
+const sampleApprovalIssue = (() => {
+  const base = example(42, 'Keep the cart total visible on small screens', 'waiting_for_answers')
+  const candidate = base.candidate_sha
+  const gateId = 'w-human-approval-before-publish'
+  const gate = {
+    id: gateId, kind: 'approval', name: 'Human approval before Publish', status: 'waiting_for_answers',
+    run_state: 'running', reason: 'waiting for approval of candidate ' + candidate.slice(0, 12),
+    dependencies: ['VERIFY'], candidate_sha: candidate, blocked_reasons: [], artifacts: [],
+    attempts: [{ attempt_id: 'preview-42-gate', iteration: 1, state: 'waiting_for_answers', started_at: '2026-11-14T16:31:00.000Z' }]
+  }
+  const verifyIndex = base.nodes.findIndex(n => n.id === 'VERIFY')
+  const nodes = base.nodes.map(n => {
+    if (n.id === 'VERIFY') return { ...n, status: 'completed', run_state: 'completed', reason: 'result recorded' }
+    if (n.id === 'PUBLISH') return { ...n, dependencies: [gateId], blocked_reasons: ['Waiting for Human approval before Publish'] }
+    return n
+  })
+  nodes.splice(verifyIndex + 1, 0, gate)
+  return {
+    ...base,
+    run_id: 'preview-issue-42',
+    kind: 'issue',
+    parent_run_id: 'preview-ms-1',
+    steps: [...stages.slice(0, 7), gateId, 'PUBLISH'],
+    nodes,
+    questions: [{
+      id: 'workflow-approval-42', kind: 'approval', role: 'Human approval before Publish',
+      node_id: gateId, candidate_sha: candidate,
+      diff_summary: '4 files changed, 142 insertions(+), 18 deletions(-)',
+      verification_sha256: '42a70b68eeaa5542a70b68eeaa5542a70b68eeaa5542a70b68eeaa5542a70b68',
+      text: 'Approve verified candidate ' + candidate.slice(0, 12) + ' before opening a draft PR.'
+    }]
+  }
+})()
+
+const sampleProjectRuns = (() => {
+  const created = '2026-11-14T16:20:00.000Z'
+  const candidate = sampleApprovalIssue.candidate_sha
+  const attentionItem = {
+    kind: 'approval', count: 1,
+    reason: 'waiting for approval of candidate ' + candidate.slice(0, 12),
+    run_id: 'preview-issue-42', ticket: 'DEMO-42',
+    target: { run_ids: ['preview-proj', 'preview-ms-1', 'preview-issue-42'], node_id: 'w-human-approval-before-publish' }
+  }
+  const parkedItem = {
+    kind: 'parked', count: 1,
+    reason: 'The review reached its fix limit. Inspect the worktree before resuming.',
+    run_id: 'preview-39', ticket: 'DEMO-39',
+    target: { run_ids: ['preview-proj', 'preview-ms-2', 'preview-39'], node_id: null }
+  }
+  const baseRun = (id, kind, ticket, extra) => ({
+    run_id: id, kind, status: 'running', terminal: false, ticket, steps: [], nodes: [],
+    events: [{ e: 'run_start', seq: 1, ts: created }], revision: 4, cursor: 1, next_cursor: 1, after: 0,
+    budget_usd: 25, charged_usd: 7.84, reserved_usd: 0, candidate_sha: null, created_at: created,
+    storage: { mode: 'local' }, error: null, questions: [], ...extra
+  })
+  const ms1 = baseRun('preview-ms-1', 'milestone', { id: 'MS-1', title: 'Checkout & Approval Gates' }, {
+    parent_run_id: 'preview-proj',
+    children: [
+      { node: 'DEMO-42', title: 'Keep the cart total visible on small screens', child_run_id: 'preview-issue-42',
+        kind: 'issue', run_state: 'waiting_for_answers', progress: { completed: 7, total: 9 }, outcome: ['verified'], waiting_on: null, needs_attention: 1 },
+      { node: 'DEMO-41', title: 'Restore the last selected delivery address', child_run_id: 'preview-41',
+        kind: 'issue', run_state: 'running', progress: { completed: 8, total: 14 }, outcome: ['verified', 'draft_pr'], waiting_on: null, needs_attention: 0 }
+    ],
+    needs_attention: { count: 1, summary: ['1 issue needs approval'], items: [{ ...attentionItem, target: { run_ids: ['preview-ms-1', 'preview-issue-42'], node_id: 'w-human-approval-before-publish' } }] }
+  })
+  const ms2 = baseRun('preview-ms-2', 'milestone', { id: 'MS-2', title: 'Rollout & Telemetry' }, {
+    parent_run_id: 'preview-proj',
+    children: [
+      { node: 'DEMO-39', title: 'Preserve filter choices when changing pages', child_run_id: 'preview-39',
+        kind: 'issue', run_state: 'parked', progress: { completed: 5, total: 8 }, outcome: ['parked'], waiting_on: null, needs_attention: 1 },
+      { node: 'DEMO-44', title: 'Ship checkout metrics dashboard', child_run_id: null,
+        kind: 'issue', run_state: 'not_started', progress: null, outcome: null, waiting_on: 'DEMO-42 (requires merged)', needs_attention: 0 }
+    ],
+    needs_attention: { count: 1, summary: ['1 issue is parked'], items: [{ ...parkedItem, target: { run_ids: ['preview-ms-2', 'preview-39'], node_id: null } }] }
+  })
+  const project = baseRun('preview-proj', 'project', { id: 'DEMO-PROJ', title: 'Storefront Q1 Launch' }, {
+    children: [
+      { node: 'MS-1', title: 'Checkout & Approval Gates', child_run_id: 'preview-ms-1', kind: 'milestone',
+        run_state: 'waiting_for_answers', progress: { completed: 0, total: 2 }, outcome: null, waiting_on: null, needs_attention: 1 },
+      { node: 'MS-2', title: 'Rollout & Telemetry', child_run_id: 'preview-ms-2', kind: 'milestone',
+        run_state: 'parked', progress: { completed: 0, total: 2 }, outcome: null, waiting_on: null, needs_attention: 1 }
+    ],
+    needs_attention: { count: 2, summary: ['1 issue needs approval', '1 issue is parked'], items: [attentionItem, parkedItem] }
+  })
+  return { project, ms1, ms2, issue42: sampleApprovalIssue }
+})()
+
 export const samples = [
   example(42, 'Keep the cart total visible on small screens', 'waiting_for_answers'),
   example(41, 'Restore the last selected delivery address', 'draft_pr'),
-  example(39, 'Preserve filter choices when changing pages', 'paused')
+  example(39, 'Preserve filter choices when changing pages', 'paused'),
+  sampleProjectRuns.project
 ]
+
+const sampleIndex = new Map([
+  ...samples.map(r => [r.run_id, r]),
+  [sampleProjectRuns.ms1.run_id, sampleProjectRuns.ms1],
+  [sampleProjectRuns.ms2.run_id, sampleProjectRuns.ms2],
+  [sampleProjectRuns.issue42.run_id, sampleProjectRuns.issue42]
+])
+
+export const sampleById = id => sampleIndex.get(id) || null
 
 // Build a fictional history for the selected plan. Only core events get
 // sequence numbers. A person-dependent step stops the example before a decision.

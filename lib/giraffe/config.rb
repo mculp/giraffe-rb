@@ -16,7 +16,8 @@ module Giraffe
       "store" => "mirrored", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "screen_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
-      "max_fix_rounds" => 3, "instructions" => [], "skills" => {}, "dry_run" => false
+      "max_fix_rounds" => 3, "instructions" => [], "skills" => {}, "dry_run" => false,
+      "max_active_milestones" => 2, "max_active_issues" => 2, "per_milestone_cap" => nil
     }.freeze
     attr_reader :data
 
@@ -81,6 +82,11 @@ module Giraffe
       end
       %w[max_turns max_fix_rounds].each do |key|
         raise Error, "#{key} must be a positive integer" unless data[key].is_a?(Integer) && data[key].positive?
+      end
+      # Runs started before project limits existed have none, and stay readable.
+      %w[max_active_milestones max_active_issues per_milestone_cap].each do |key|
+        value = data[key]
+        raise Error, "#{key} must be a positive integer#{' or null' if key == 'per_milestone_cap'}" unless (value.nil? && (key == "per_milestone_cap" || !data.key?(key))) || (value.is_a?(Integer) && value.positive?)
       end
       raise Error, "runner must be claude or scripted" unless %w[claude scripted].include?(data["runner"])
       %w[dry_run sandbox_checks].each { |key| raise Error, "#{key} must be boolean" unless [true, false].include?(data[key]) }

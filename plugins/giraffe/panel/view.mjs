@@ -1,6 +1,8 @@
 import { buildReview, describe, draftFor, evidenceState, groups, loops, names, stateOf, states, timeline, title } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 import { canEdit, connection, editView } from './gate.mjs'
+import { breadcrumb, childrenView } from './project-view.mjs'
+import { isParent } from './project-model.mjs'
 
 const paths = {
   studio: 'M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v6a3 3 0 0 0 3 3H14M14 6h7m-3.5-3.5v7',
@@ -473,8 +475,10 @@ export function inspect(state) {
     btn.setAttribute('aria-pressed', String(tab === name))
     nav.append(btn)
   }
-  const body = tab === 'Workflow' ? workflow(display) : tab === 'Evidence' ? evidence(state) : activity(display)
-  const root = el('article', '', summary(display), nav, body, footer(run))
+  const body = tab === 'Workflow' ? (isParent(run) ? el('div', 'workflow', childrenView(run, state)) : workflow(display)) :
+    tab === 'Evidence' ? evidence(state) : activity(display)
+  const arrived = state.arrival ? el('div', 'notice arrival', el('strong', '', 'Opened from the project'), el('p', 'reason', state.arrival)) : null
+  const root = el('article', '', breadcrumb(state.trail || []), summary(display), arrived, nav, body, footer(run))
   const meter = root.querySelector('meter')
   meter.max = run.budget_usd
   meter.value = run.charged_usd

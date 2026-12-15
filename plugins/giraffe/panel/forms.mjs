@@ -2,6 +2,8 @@ import { button, el, icon, money, short } from './view.mjs'
 import { evidenceState, names, title } from './model.mjs'
 import { choices, endings, uuid } from './studio-model.mjs'
 import { select } from './studio-fields.mjs'
+import { previewView } from './project-view.mjs'
+import { analyzePreview } from './project-model.mjs'
 
 const demo = { github_repo: 'example/storefront', base: 'origin/main', pr_base: 'main',
   runner: 'claude', model: 'sonnet', run_budget_usd: 25, store: 'local', backend: 'local', destination: 'This machine', checks: 2 }
@@ -65,9 +67,9 @@ function input(form, answer) {
   field.maxLength = note ? 4096 : answer ? 16384 : 1024
   field.disabled = !!form.busy
   field.readOnly = !!(form.pending || form.blocked)
-  field.placeholder = note ? 'What should change? (optional)' : answer ? 'Write your answer…' : 'GIR-123 or a Linear link'
+  field.placeholder = note ? 'What should change? (optional)' : answer ? 'Write your answer…' : 'GIR-123, issue link or project link'
   if (!answer) field.spellcheck = false
-  const caption = el('label', 'caption', note ? 'Note for the next attempt' : answer ? 'Your answer' : 'Linear issue')
+  const caption = el('label', 'caption', note ? 'Note for the next attempt' : answer ? 'Your answer' : 'Linear issue or project')
   caption.htmlFor = field.id
   return el('div', 'input-group', caption, el('div', answer ? '' : 'with-icon', answer ? null : icon('issue'), field))
 }
@@ -143,6 +145,7 @@ function launch(form, state) {
       el('strong', '', review.ticket.title)))
   } else section.append(input(form, false))
   if (!review && project.workflows) section.append(chooser(form))
+  if (review?.project_graph) section.append(previewView(review.project_graph))
   if (review?.workflow) section.append(overview(review.workflow))
   const selected = review?.workflow || form.workflow
   section.append(target(project, review?.base_sha, selected))
@@ -225,7 +228,8 @@ export function formView(state) {
   const next = el('button', 'primary' + (form.action === 'cancel' ? ' destructive' : ''),
     form.busy ? busy : text, form.busy ? null : icon(form.action === 'review' ? 'next' : form.action === 'cancel' ? 'close' : 'check'))
   next.type = 'submit'
-  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) ||
+  const unschedulable = form.action === 'start' && form.plan?.project_graph && !analyzePreview(form.plan.project_graph).launchable
+  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) || !!unschedulable ||
     (root.querySelector('#entry') && form.action !== 'request_changes' && !form.text.trim())
   root.append(next)
   if (form.action === 'approve' && !form.busy && !form.pending) root.append(button('secondary decline', 'decline', '', 'Request changes'))

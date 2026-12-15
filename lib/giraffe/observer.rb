@@ -30,7 +30,7 @@ module Giraffe
     private
 
     def details_for(catalog, id, after)
-      @run = catalog.open(id)
+      @catalog, @run = catalog, catalog.open(id)
       data = snapshot(after)
       catalog.rows.find { |row| row["run_id"] == id }.merge!(data.slice("status", "revision"))
       yield(@run, data) if block_given?
@@ -39,9 +39,16 @@ module Giraffe
 
     def snapshot(after)
       view, checks = verified_view
-      graph = GraphView.new(@run).snapshot(view)
+      graph = GraphView.new(@run, child_loader: method(:open_child)).snapshot(view)
       link_attempts(graph.fetch("nodes"), view.fetch("state"), checks)
       selected(graph).merge(activity(view["state"].fetch("events"), after)).merge(details, "publication" => view["publication"])
+    end
+
+    def open_child(_parent, id)
+      return nil unless id
+      @catalog.open(id)
+    rescue Error
+      nil
     end
 
     def verified_view
@@ -76,9 +83,12 @@ module Giraffe
       item["preview_available"] = item.dig("integrity", "state") == "verified" && ArtifactPreview.supports?(item["family"])
     end
 
+    HIERARCHY_FIELDS = %w[kind parent_run_id children needs_attention pinned_snapshot drift].freeze
+
     def selected(graph)
       public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error", "pr_mismatch")
-      base = public.merge("storage" => StorageSummary.new(graph["storage"], @run.state["config"]).to_h, "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
+      extra = graph.slice(*HIERARCHY_FIELDS).compact
+      base = public.merge(extra, "storage" => StorageSummary.new(graph["storage"], @run.state["config"]).to_h, "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
                           "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY), "questions" => graph["questions"].map { |q| q.slice(*QUESTION_FIELDS) })
       @run.workflow ? base.merge("workflow_revision_id" => @run.workflow_revision_id) : base
     end

@@ -241,5 +241,40 @@ bin/giraffe start ENG-123 --config target.json --workflow my-local-copy --dry-ru
 
 Every run pins the effective graph, ancestors, configuration and approved base.
 A changed definition after review requires a fresh review. Editing a saved
-template affects future launches. In-flight graph changes and nested
-project or milestone runs are separate work.
+template affects future launches. In-flight graph changes are separate work.
+
+## Project and milestone runs
+
+A Linear project runs as a hierarchy: a project run starts milestone runs, and
+each milestone run starts issue runs. Every level is its own Giraffe run with
+its own run ID. The parent records each child's run ID, launch request ID and
+outcomes before it starts the child, so a restart, reconnect or expanded graph
+never starts a second child. Orca only displays the hierarchy. Opening a level
+reads it and never launches or reopens work.
+
+**Preview.** Before launch, the preview lists milestones, issues and blockers.
+Milestone membership and blockers are separate: a milestone alone never blocks
+an issue. Only explicit `blocks` and `blockedBy` relations count. A blocker
+outside the project or an unresolved reference is a missing link, and a
+circular chain is a cycle. Either one makes the project unschedulable and
+nothing starts.
+
+**Per-edge outcomes.** Each blocker edge names the outcome the blocking issue
+must reach: `verified`, `draft_pr`, `delivered`, `merged` or `approved`. The
+default is `merged`. A published draft PR (`draft_pr`) never satisfies
+`delivered` or `merged`. Only work that depends on an unfinished, parked or
+failed item waits, and the view names what it waits on.
+
+**Caps.** `max_active_milestones` (default 2) limits running milestone runs.
+`max_active_issues` (default 2) limits running issue runs across the project.
+`per_milestone_cap` (default none) limits running issues in one milestone and
+never exceeds the global cap.
+
+**Pinned snapshot.** At launch the reviewed project graph is pinned on the
+project run with a SHA-256 fingerprint, as `Control::Review` does for a single
+run. It is written once, and a second pin is refused. If Linear changes later
+(new blockers, removed issues, moved milestones), the run keeps using the
+pinned graph. The project snapshot reports the change as `drift`, and the panel
+shows it as information. Drift is read-only: it never alters the running
+project, the scheduler or any child. To use the changed graph, review and
+launch a new project run.

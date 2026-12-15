@@ -69,7 +69,7 @@ module Giraffe
         ticket = state.fetch("ticket").slice("id", "title")
         fields = [ticket["id"], ticket["title"], state["created_at"], state["status"]]
         raise Error unless fields.all?(String) && state["revision"].is_a?(Integer)
-        state.slice("run_id", "created_at", "status", "revision").merge("ticket" => ticket)
+        state.slice("run_id", "created_at", "status", "revision", "kind", "parent_run_id").compact.merge("ticket" => ticket)
       end
 
       def journals?(dir) = %w[run.state.jsonl run.jsonl].all? { |name| regular?(File.join(dir, name)) }

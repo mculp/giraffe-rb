@@ -7,13 +7,14 @@ require_relative "tickets"
 require_relative "graph_view"
 require_relative "observer"
 require_relative "control"
+require_relative "project/cli"
 
 module Giraffe
   class Cli
     include CliHelp
     MUTATIONS = %w[resume harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
     INSPECTIONS = %w[observe artifact].freeze
-    FLAGS = %w[config ticket-file context database ticket destination request-id runs-dir workflow actor].freeze
+    FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor].freeze
 
     def initialize(args)
       @command = args.shift
@@ -61,29 +62,27 @@ module Giraffe
     def validate
       start_flags
       raise Error, "--runs-dir requires observe or artifact" if @options[:runs_dir] && !INSPECTIONS.include?(@command)
-      return if MUTATIONS.include?(@command) || @command == "start"
+      return if MUTATIONS.include?(@command) || %w[start project_start project_tick].include?(@command)
       raise Error, "request flags require a write command" if @options[:request_id] || @options[:expected_revision]
     end
 
     def start_flags
-      raise Error, "--workflow requires start" if @options[:workflow] && @command != "start"
-      raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume].include?(@command)
+      raise Error, "--workflow requires start" if @options[:workflow] && !%w[start project_start].include?(@command)
+      raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume project_start].include?(@command)
       raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
       ResumeRecovery.check!(@command, @options)
     end
 
-    def help(code = 0)
-      puts @parser
-      exit code
-    end
+    def help(code = 0) = (puts(@parser); exit(code))
 
     def dispatch
       return Control.read(@options[:config], $stdin) if @command == "control"
+      return Project::Cli.new(@command, @args, @options).call if Project::Cli::COMMANDS.include?(@command)
       return start if @command == "start"
-      return restore if @command == "restore"
-      return inspect_directory if INSPECTIONS.include?(@command)
-      existing
+      @command == "restore" ? restore : dispatch_existing
     end
+
+    def dispatch_existing = INSPECTIONS.include?(@command) ? inspect_directory : existing
 
     def start
       config = Config.load(@options[:config], overrides: @options[:dry_run] ? {"dry_run" => true} : {})

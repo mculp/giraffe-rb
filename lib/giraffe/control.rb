@@ -3,6 +3,7 @@
 require_relative "controller"
 require_relative "observer"
 require_relative "control/review"
+require_relative "control/project_review"
 require_relative "control/run_commands"
 
 module Giraffe
@@ -28,11 +29,23 @@ module Giraffe
       raise Refusal, "invalid" unless input.is_a?(Hash)
       return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
       return inspect_run(input) if %w[observe artifact].include?(input["action"])
-      return Review.new(@config, input).call if %w[review start].include?(input["action"])
+      return project_action(input) if %w[review start project_tick].include?(input["action"])
       RunCommands.new(@config).change(input)
     end
 
     private
+
+    def project_action(input)
+      return project_tick(input) if input["action"] == "project_tick"
+      input.key?("project") ? ProjectReview.new(@config, input).call : Review.new(@config, input).call
+    end
+
+    def project_tick(input)
+      raise Refusal, "invalid" unless input.keys.sort == %w[action id] && PrGraph::EventLog::UUID.match?(input["id"].to_s)
+      run = Run.load(File.join(@config["runs_dir"], input["id"], "run.jsonl"))
+      run.check_writable!
+      Project::Driver.new(run).tick
+    end
 
     def inspect_run(input)
       return observe(input) if input["action"] == "observe"

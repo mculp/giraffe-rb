@@ -1,0 +1,68 @@
+# frozen_string_literal: true
+
+require "json"
+require_relative "../config"
+require_relative "../tickets/https"
+require_relative "../tickets/linear"
+require_relative "driver"
+require_relative "pinned_snapshot"
+require_relative "preview"
+
+module Giraffe
+  module Project
+    # CLI entry helpers for project_preview, project_start and project_tick.
+    class Cli
+      COMMANDS = %w[project_preview project_start project_tick].freeze
+
+      def initialize(command, args, options)
+        @command, @args, @options = command, args, options
+      end
+
+      def call
+        return tick if @command == "project_tick"
+        @command == "project_preview" ? preview : start
+      end
+
+      private
+
+      def preview = Preview.build(load_project)
+
+      def start
+        graph = preview
+        raise Error, "project graph is not schedulable" unless graph["schedulable"]
+        run = create_project_run(graph)
+        result = Driver.new(run).tick
+        {"path" => run.path, "run_id" => run.id, "status" => run.reload!.state["status"], "tick" => result}
+      end
+
+      def create_project_run(graph)
+        run = Run.start(load_config, ticket_for(graph), deferred: true, kind: "project")
+        PinnedSnapshot.pin(run, graph)
+        run
+      end
+
+      def tick
+        run = Run.load(@args.shift || raise(Error, "run path is required"))
+        run.check_writable!
+        Driver.new(run).tick
+      end
+
+      def load_config
+        config = Config.load(@options[:config])
+        config.pinned(Workflows::Library.new(config).resolve(@options[:workflow]))
+      end
+
+      def load_project
+        return JSON.parse(File.read(@options[:project_file])) if @options[:project_file]
+        id = @args.shift || raise(Error, "project ID or --project-file is required")
+        Tickets::LinearProject.new(id, http: Tickets::Https.new, env: ENV).fetch
+      end
+
+      def ticket_for(graph)
+        meta = graph["project"].is_a?(Hash) ? graph["project"] : {}
+        {"id" => (meta["id"] || "PROJECT").to_s, "title" => (meta["name"] || "Project").to_s,
+         "description" => "Linear project #{meta['name']}", "url" => meta["url"]}.compact
+      end
+    end
+  end
+end
