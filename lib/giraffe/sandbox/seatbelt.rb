@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "etc"
 require "rbconfig"
 require "tmpdir"
 require_relative "../errors"
@@ -13,6 +14,8 @@ module Giraffe
     # are then, and nothing about the machine is remembered between commands.
     class Seatbelt
       NOT_MACOS = "sandboxed checks currently require macOS; use an isolated test host and explicitly set sandbox_checks=false elsewhere"
+      # macOS's _CS_DARWIN_USER_TEMP_DIR, which Ruby's Etc does not name.
+      CS_DARWIN_USER_TEMP_DIR = 65537
       # Everything is allowed but what the rules after these take away, and a later rule beats an earlier one.
       PREAMBLE = ["(version 1)", "(allow default)"].freeze
       # How a process reaches the keychain, which no file rule covers.
@@ -28,7 +31,26 @@ module Giraffe
         ["sandbox-exec", "-p", profile(cwd, network), *argv]
       end
 
+      # `resolver` is a callable returning the per-user temporary directory or nil; tests inject one.
+      def initialize(resolver = nil)
+        @resolver = resolver || method(:resolve_darwin_temp)
+      end
+
       private
+
+      # BSD mktemp targets this directory whatever TMPDIR says. Asked afresh for every profile, never remembered.
+      def darwin_temp
+        path = @resolver.call
+        path && File.directory?(path) ? File.realpath(path) : nil
+      end
+
+      def resolve_darwin_temp
+        return nil unless Etc.respond_to?(:confstr)
+        path = Etc.confstr(CS_DARWIN_USER_TEMP_DIR)
+        path.to_s.empty? || !File.directory?(path) ? nil : File.realpath(path)
+      rescue SystemCallError
+        nil
+      end
 
       def macos? = RbConfig::CONFIG["host_os"].include?("darwin")
 
@@ -36,7 +58,7 @@ module Giraffe
       def profile(cwd, network)
         checkout = File.realpath(cwd)
         # Lint and builds need to write in the checkout and the temporary directories, and tools write to the devices.
-        writable = [checkout, File.realpath(Dir.tmpdir), "/private/tmp", "/dev"]
+        writable = [checkout, File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
         home = File.realpath(Dir.home)
         # The credentials come after the network's rules, so they stay out of whatever those leave readable.
         [*PREAMBLE, *network_rules(network, home, checkout), *write_rules(writable), *credential_rules(home), *keychain_rules].join("\n")

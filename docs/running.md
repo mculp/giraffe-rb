@@ -96,7 +96,8 @@ state and prompts as `[REDACTED]`.
 
 On macOS, checks default to a filesystem/network sandbox with controller credentials removed from
 the environment. It permits writes in the worktree and temporary directories, so lint and builds can
-work. This is not a multi-tenant isolation boundary. On Linux, use a disposable isolated execution
+work. That includes macOS's per-user temporary directory (`_CS_DARWIN_USER_TEMP_DIR`), because BSD
+`mktemp` writes there regardless of `TMPDIR`. This is not a multi-tenant isolation boundary. On Linux, use a disposable isolated execution
 host and explicitly configure `"sandbox_checks": false`; a Linux sandbox backend is not implemented.
 Repositories needing databases or external services need an execution environment that provides them.
 The current macOS profile denies network access, including network-based database connections.

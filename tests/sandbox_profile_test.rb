@@ -31,8 +31,8 @@ class SandboxProfileTest < Minitest::Test
     @root = File.realpath(Dir.mktmpdir("giraffe-sandbox-profile-"))
     @old_env, @old_os = ENV.to_h, RbConfig::CONFIG["host_os"]
     RbConfig::CONFIG["host_os"] = "darwin24"
-    @home, @tmp, @checkout = %w[home tmp checkout].map { |name| File.join(@root, name) }
-    [@home, @tmp, @checkout].each { |dir| FileUtils.mkdir_p(dir) }
+    @home, @tmp, @checkout, @darwin_tmp = %w[home tmp checkout darwin_tmp].map { |name| File.join(@root, name) }
+    [@home, @tmp, @checkout, @darwin_tmp].each { |dir| FileUtils.mkdir_p(dir) }
     ENV["HOME"], ENV["TMPDIR"], ENV["PATH"] = @home, @tmp, "/usr/bin"
     @command = RecordingCommand.new
   end
@@ -43,7 +43,7 @@ class SandboxProfileTest < Minitest::Test
     FileUtils.remove_entry(@root)
   end
 
-  def checks(**config) = Giraffe::Checks.new({"sandbox_checks" => true, "checks" => [%w[true]], "check_timeout" => 30}.merge(config.transform_keys(&:to_s)), command: @command)
+  def checks(**config) = Giraffe::Checks.new({"sandbox_checks" => true, "checks" => [%w[true]], "check_timeout" => 30}.merge(config.transform_keys(&:to_s)), command: @command, sandbox: Giraffe::Sandbox::Seatbelt.new(-> { @darwin_tmp }))
   def execute(*commands, cwd: @checkout, network: false, **config) = checks(**config).run(cwd, commands, network: network)
   def ran = @command.requests.map(&:first)
 
@@ -51,13 +51,13 @@ class SandboxProfileTest < Minitest::Test
 
   # No network, and writes only in the checkout and the temporary directories. The rules against credentials and the
   # keychain come last, because a later rule beats an earlier one.
-  def closed_profile(home: @home, checkout: @checkout, tmp: @tmp)
+  def closed_profile(home: @home, checkout: @checkout, tmp: @tmp, darwin: @darwin_tmp)
     <<~PROFILE.chomp
       (version 1)
       (allow default)
       (deny network*)
       (deny file-write*)
-      (allow file-write* (subpath "#{checkout}") (subpath "#{tmp}") (subpath "/private/tmp") (subpath "/dev"))
+      (allow file-write* #{subpaths([checkout, tmp, *darwin, "/private/tmp", "/dev"])})
       (deny file-read* #{subpaths(CREDENTIALS.map { |path| "#{home}/#{path}" })})
       (deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd"))
     PROFILE
@@ -72,10 +72,78 @@ class SandboxProfileTest < Minitest::Test
       (allow file-read-metadata)
       (allow file-read* #{subpaths(readable)})
       (deny file-write*)
-      (allow file-write* (subpath "#{checkout}") (subpath "#{tmp}") (subpath "/private/tmp") (subpath "/dev"))
+      (allow file-write* #{subpaths([checkout, tmp, @darwin_tmp, "/private/tmp", "/dev"])})
       (deny file-read* #{subpaths(CREDENTIALS.map { |path| "#{home}/#{path}" })})
       (deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd"))
     PROFILE
+  end
+
+  def profile_with(resolver) = Giraffe::Sandbox::Seatbelt.new(resolver).wrap(%w[true], cwd: @checkout)[2]
+  def writable_line(profile) = profile.lines.map(&:chomp).find { |line| line.start_with?("(allow file-write*") }
+
+  def test_the_per_user_temporary_directory_follows_the_default_one
+    assert_equal %((allow file-write* #{subpaths([@checkout, @tmp, @darwin_tmp, "/private/tmp", "/dev"])})), writable_line(profile_with(-> { @darwin_tmp }))
+  end
+
+  def test_an_unresolvable_missing_or_non_directory_per_user_directory_adds_nothing
+    file = File.join(@root, "file")
+    File.write(file, "")
+    [nil, File.join(@root, "missing"), file].each do |result|
+      assert_equal %((allow file-write* #{subpaths([@checkout, @tmp, "/private/tmp", "/dev"])})), writable_line(profile_with(-> { result }))
+    end
+  end
+
+  def test_a_linked_per_user_directory_is_named_as_it_really_is
+    link = File.join(@root, "link")
+    File.symlink(@darwin_tmp, link)
+    assert_includes writable_line(profile_with(-> { link })), %((subpath "#{@darwin_tmp}"))
+    refute_includes writable_line(profile_with(-> { link })), link
+  end
+
+  def test_a_per_user_directory_that_is_already_writable_is_listed_once
+    assert_equal %((allow file-write* #{subpaths([@checkout, @tmp, "/private/tmp", "/dev"])})), writable_line(profile_with(-> { @tmp }))
+  end
+
+  def test_the_resolver_is_asked_for_every_profile
+    answers = [nil, @darwin_tmp]
+    sandbox = Giraffe::Sandbox::Seatbelt.new(-> { answers.shift })
+    first, second = 2.times.map { sandbox.wrap(%w[true], cwd: @checkout)[2] }
+    refute_includes first, @darwin_tmp
+    assert_includes second, @darwin_tmp
+  end
+
+  def test_a_per_user_directory_that_is_the_private_tmp_is_listed_once
+    assert_equal %((allow file-write* #{subpaths([@checkout, @tmp, "/private/tmp", "/dev"])})), writable_line(profile_with(-> { "/private/tmp" }))
+  end
+
+  def test_the_default_resolver_asks_confstr_for_the_per_user_directory
+    original = Etc.respond_to?(:confstr) ? Etc.method(:confstr) : nil
+    asked = []
+    answer = @darwin_tmp
+    begin
+      Etc.define_singleton_method(:confstr) { |name| asked << name; answer }
+      line = writable_line(Giraffe::Sandbox::Seatbelt.new.wrap(%w[true], cwd: @checkout)[2])
+      assert_equal %((allow file-write* #{subpaths([@checkout, @tmp, @darwin_tmp, "/private/tmp", "/dev"])})), line
+      assert_equal [65537], asked
+    ensure
+      Etc.singleton_class.send(:remove_method, :confstr) if Etc.singleton_class.method_defined?(:confstr, false)
+      Etc.define_singleton_method(:confstr, original) if original
+    end
+  end
+
+  def test_the_default_resolver_adds_nothing_when_confstr_is_missing_or_fails
+    plain = %((allow file-write* #{subpaths([@checkout, @tmp, "/private/tmp", "/dev"])}))
+    original = Etc.respond_to?(:confstr) ? Etc.method(:confstr) : nil
+    begin
+      Etc.singleton_class.send(:remove_method, :confstr) if original && Etc.singleton_class.method_defined?(:confstr, false)
+      Etc.define_singleton_method(:confstr) { |_name| raise Errno::EINVAL }
+      assert_equal plain, writable_line(Giraffe::Sandbox::Seatbelt.new.wrap(%w[true], cwd: @checkout)[2])
+      Etc.define_singleton_method(:confstr) { |_name| "" }
+      assert_equal plain, writable_line(Giraffe::Sandbox::Seatbelt.new.wrap(%w[true], cwd: @checkout)[2])
+    ensure
+      Etc.singleton_class.send(:remove_method, :confstr) if Etc.singleton_class.method_defined?(:confstr, false)
+      Etc.define_singleton_method(:confstr, original) if original
+    end
   end
 
   def beside_the_checkout(home: @home, checkout: @checkout) = [checkout, "#{home}/.gitconfig", "#{home}/.config/git"]
