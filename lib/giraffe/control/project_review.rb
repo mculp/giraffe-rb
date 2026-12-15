@@ -35,7 +35,13 @@ module Giraffe
         raise Refusal, "ticket" if raw.dig("project", "id").to_s.strip.empty? || raw.dig("project", "name").to_s.strip.empty?
         validate_issues!(raw["issues"])
         raise Refusal, "sensitive" if PrGraph::ContentScan.violation(raw, JSON.generate(raw))
-        Project::Preview.build(raw)
+        build_fitted_preview(raw)
+      end
+
+      def build_fitted_preview(raw)
+        preview = Project::Preview.build(raw)
+        raise Refusal, "ticket" unless Project::PinnedSnapshot.fits?(preview)
+        preview
       end
 
       MAX_ISSUES = 200

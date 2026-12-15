@@ -13,7 +13,7 @@ module Giraffe
     class Refusal < Error; end
 
     MAX_BYTES = 512 * 1024
-    MAX_PROJECT_BYTES = 8 * 1024 * 1024
+    MAX_PROJECT_BYTES = 1_000_000
 
     def self.read(path, input)
       raise Refusal, "configuration" unless path

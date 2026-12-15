@@ -11,6 +11,10 @@ module Giraffe
     # is refused. Drift compares the pin with current Linear data and is purely informational.
     class PinnedSnapshot
       KEY = "project_snapshot"
+      # Leaves >= 250 KiB headroom inside ContentScan::MAX_BYTES (1 MB) for config, children and runtime growth.
+      MAX_GRAPH_BYTES = 750_000
+
+      def self.fits?(graph) = JSON.generate(canonical(graph)).bytesize <= MAX_GRAPH_BYTES
 
       def self.canonical(graph)
         graph = graph.is_a?(Hash) ? graph : {}
@@ -28,8 +32,8 @@ module Giraffe
         raise Error, "only a project run pins a project snapshot" unless run.state["kind"] == "project"
         raise Error, "project snapshot is already pinned" if run.state[KEY]
         canonical = canonical(graph)
-        record = {"graph" => canonical, "fingerprint" => fingerprint(canonical)}
-        record.tap { run.update(KEY => record) }
+        raise Error, "project snapshot exceeds #{MAX_GRAPH_BYTES} bytes" if JSON.generate(canonical).bytesize > MAX_GRAPH_BYTES
+        {"graph" => canonical, "fingerprint" => fingerprint(canonical)}.tap { |record| run.update(KEY => record) }
       end
 
       def self.read(run)
