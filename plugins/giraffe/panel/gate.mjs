@@ -10,7 +10,7 @@ const PATH = ['Build', 'Verify', 'Human Approval', 'Publish']
 // The connection into Publish is offered only while Publish can still be gated.
 export function canEdit(state) {
   const { run } = state
-  if (!run || state.error || !run.steps?.includes('PUBLISH')) return false
+  if (!run || state.error || run.inspection?.read_only || !run.steps?.includes('PUBLISH')) return false
   const publish = run.nodes?.find(n => n.id === 'PUBLISH')
   if (!publish || publish.attempts.length || publish.status === 'completed') return false
   const gate = id => run.nodes.find(n => n.id === id)?.kind === 'approval'

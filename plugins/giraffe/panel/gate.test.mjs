@@ -32,6 +32,7 @@ test('refusals, including too late, carry their reason and no protection', () =>
 
 test('the connection is offered only while Publish can still be gated', () => {
   assert.equal(canEdit({ run: run() }), true)
+  assert.equal(canEdit({ run: run({ inspection: { read_only: true } }) }), false)
   assert.equal(canEdit({ run: run(), error: 'x' }), false)
   assert.equal(canEdit({ run: run({ actions: [] }) }), false)
   const started = run({ nodes: [node('PUBLISH', { attempts: [{}] })] })

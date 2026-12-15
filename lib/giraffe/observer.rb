@@ -78,10 +78,8 @@ module Giraffe
 
     def selected(graph)
       public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error", "pr_mismatch")
-      base = public.merge("storage" => StorageSummary.new(graph["storage"], @run.state["config"]).to_h,
-                          "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
-                          "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY),
-                          "questions" => graph["questions"].map { |q| q.slice(*QUESTION_FIELDS) })
+      base = public.merge("storage" => StorageSummary.new(graph["storage"], @run.state["config"]).to_h, "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
+                          "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY), "questions" => graph["questions"].map { |q| q.slice(*QUESTION_FIELDS) })
       @run.workflow ? base.merge("workflow_revision_id" => @run.workflow_revision_id) : base
     end
 

@@ -28,7 +28,8 @@ module Giraffe
 
       def attempt
         previous = @progress.current(@node)
-        return previous if previous && !%w[failed changes_requested].include?(previous["status"])
+        raise Invalid, "Changes were requested for this candidate. Repair and re-verify before publishing." if previous&.dig("status") == "changes_requested"
+        return previous if previous && previous["status"] != "failed"
         last = @run.state.dig("runtime", "workflow_progress", @node["id"])
         fresh(last ? last.fetch("history", []) + [last.except("history")] : [])
       end

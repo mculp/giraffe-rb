@@ -98,7 +98,7 @@ module Giraffe
         return input.values_at("question_id", "note").compact if command == "request_changes"
         return [] unless EDITS.include?(command)
         return ["text", input["text"]] if input["text"]
-        input.values_at("node_type", "before").compact
+        input.values_at("node_type", "before")
       end
 
       # Edits are validated by Workflows::Edit under the coordinator lock, so

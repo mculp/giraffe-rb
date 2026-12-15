@@ -2,6 +2,7 @@
 
 require "digest"
 require_relative "errors"
+require_relative "run_state"
 require_relative "store"
 require_relative "sync_failure"
 require_relative "mirror_scrub"
@@ -106,7 +107,9 @@ module Giraffe
         rows.each { |row| commit_row(kind, row) unless held_rows.include?(row) }
       end
       checkpoint = {"logs" => logs.transform_values(&:length), "manifests" => manifests.transform_values { |text| Digest::SHA256.hexdigest(text) }}
-      scrubbed = MirrorScrub.state(state)
+      chain = workflow_chain_at(state)
+      checkpoint["workflow_chain"] = chain if chain.size > 1
+      scrubbed = MirrorScrub.state(state).except("workflow_revision")
       remote_state = scrubbed.merge("runtime" => scrubbed.fetch("runtime").merge("sync_checkpoint" => checkpoint))
       unless MirrorScrub.equivalent_checkpoint?(remote.read_records(PrGraph::Shapes::HARNESS), remote_state)
         remote.commit(kind: PrGraph::Shapes::HARNESS, content: remote_state, precedence: state.fetch("revision"), correlation: run_id)
@@ -137,6 +140,16 @@ module Giraffe
       content = yield(file.each_line.map { |line| JSON.parse(line) })
       write_row(file, content) if content
       content
+    end
+
+    # Build the workflow chain from the exact journal prefix up to `state`'s revision so a concurrent
+    # live edit landing during mirror uploads never mismatches the checkpoint snapshot.
+    def workflow_chain_at(state)
+      rows = read_states.select { |row| row.fetch("revision") <= state.fetch("revision") }
+      chain = RunState.workflow_chain(rows)
+      ok = chain.last["snapshot"] == state.dig("config", "workflow_snapshot") && chain.last["revision"] == state["workflow_revision"]
+      raise Error, "checkpoint workflow chain does not match synced state" unless ok
+      chain
     end
 
     def write_row(file, content)

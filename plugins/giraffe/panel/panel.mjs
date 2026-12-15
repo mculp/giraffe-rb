@@ -359,7 +359,8 @@ $('content').onclick = event => {
   if (action === 'back') return back()
   if (action === 'decline') {
     const { form } = state
-    state.form = { ...form, action: 'request_changes', text: '', error: null }
+    if (!form || form.pending || form.busy) return
+    state.form = { ...form, action: 'request_changes', text: '', error: null, pending: null }
     return draw()
   }
   if (action.startsWith('edit-')) return editStep(action, value)

@@ -260,6 +260,7 @@ check = <<~'HTML'
       const ticket = { id: 'DEMO-99', title: 'Check the launch screen' }
       const writes = []
       let changed = true
+      let dropApprove = false
       let live = { ...run, ticket, run_id: launched, actions: ['answer', 'cancel'], revision: 10 }
       let auditContent = {
         failures: 1, reason: 'ac_audit found unmet criteria: P2; P3',
@@ -275,6 +276,7 @@ check = <<~'HTML'
         if (name === 'runs.review') return { ticket, project, fingerprint: 'abc', request_id: 'request-1', base_sha: 'a1234567' }
         writes.push({ name, payload })
         if (name === 'runs.start' && writes.length === 1) throw new Error('lost reply')
+        if (name === 'runs.approve' && dropApprove) { dropApprove = false; throw new Error('lost reply') }
         if (name === 'runs.answer') {
           if (changed) {
             changed = false
@@ -355,10 +357,17 @@ check = <<~'HTML'
       assert(Math.abs(declineBox.left - approveBox.left) < 1 && Math.abs(declineBox.width - approveBox.width) < 1,
         'request changes aligns cleanly with approve at 270px')
       assert(writes.at(-1).name === 'runs.cancel', 'approval needs confirmation')
+      // Losing an approval reply must keep retry mode and hide Request changes until resolved.
+      dropApprove = true
+      click('[type=submit]')
+      await tick()
+      assert($('.controls').textContent.includes('Retry request') && !$('.decline'),
+        'hide Request changes while an approval reply is unconfirmed')
       click('[type=submit]')
       await tick()
       const last = writes.at(-1)
       assert(last.name === 'runs.approve' && last.payload.question_id === q.id && last.payload.revision === 30, 'explicit decision')
+      assert(last.payload.request_id === writes.at(-2).payload.request_id, 'retry reuses the pending approval request_id')
       assert(!('answer' in last.payload), 'approval cannot send answer text')
       fits()
 

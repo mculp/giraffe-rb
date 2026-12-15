@@ -38,6 +38,40 @@ module Giraffe
 
     def self.workflow_chain(rows) = WorkflowChain.build(rows)
 
+    # Reconstructs and validates the state journal rows to write on restore.
+    def self.restore_rows(state)
+      chain = state.dig("runtime", "sync_checkpoint", "workflow_chain")
+      rows = chain.is_a?(Array) && chain.size > 1 ? chain_rows(state, chain) : [state]
+      latest(rows, state.fetch("run_id"))
+      rows
+    end
+
+    def self.chain_rows(state, chain)
+      raise Error, "invalid checkpoint workflow chain" unless state.fetch("revision") >= chain.size
+      earlier = chain[0...-1].each_with_index.map { |entry, i| restored_step(state, entry, i + 1) }
+      earlier + [state.merge("workflow_revision" => chain.last["revision"])]
+    end
+
+    def self.restored_step(state, entry, revision)
+      base = state.except("workflow_revision").merge("revision" => revision, "config" => state["config"].merge("workflow_snapshot" => entry["snapshot"]))
+      entry["revision"] ? base.merge("workflow_revision" => entry["revision"]) : base
+    end
+
+    # Continues from the workflow revision in force so a harness save never overwrites a live edit.
+    def self.next_row(proposed, rows, run_id, current_workflow)
+      return proposed.merge("revision" => proposed.fetch("revision") + 1) if rows.empty?
+      latest = latest(rows, run_id)
+      adopt_workflow_edit(proposed, latest, current_workflow).merge("revision" => latest.fetch("revision") + 1)
+    end
+
+    def self.adopt_workflow_edit(proposed, latest, current_workflow)
+      snapshot = latest.dig("config", "workflow_snapshot")
+      stale = proposed.dig("config", "workflow_snapshot") == current_workflow
+      row = snapshot && stale ? proposed.merge("config" => proposed["config"].merge("workflow_snapshot" => snapshot)) : proposed
+      return row unless stale
+      latest["workflow_revision"] ? row.merge("workflow_revision" => latest["workflow_revision"]) : row.except("workflow_revision")
+    end
+
     def self.answer(state, id, text, stops: [])
       question = question_for(state, id, stops)
       raise Error, "no open question #{id}" unless question

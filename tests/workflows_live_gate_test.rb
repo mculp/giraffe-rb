@@ -74,7 +74,7 @@ class WorkflowsLiveGateTest < Minitest::Test
       "checks" => [[RbConfig.ruby, "-e", "abort 'wrong greeting' unless File.read('app.rb').include?('fixed')"]],
       "spec_command" => [RbConfig.ruby, "{spec}"], "runner" => "scripted", "context" => "+test/runs",
       "workflow" => workflow
-    ).merge(overrides))
+    ).merge(overrides).compact)
   end
 
   def ticket = {"id" => "DEMO-1", "title" => "Show the requested greeting", "description" => "Show fixed and preserve existing inputs."}
@@ -446,9 +446,70 @@ class WorkflowsLiveGateTest < Minitest::Test
     assert_equal "changes_requested", gate_node["status"]
     assert_equal %w[changes_requested ChangesRequested operator Reword\ the\ greeting],
                  gate_node["attempts"].last.values_at("state", "result", "actor", "note")
-    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("PUBLISH", worktree: worktree(run)) }
-    assert_empty publish_attempts(run)
+    # Resuming without a fresh repair/verification must not reopen approval on the declined candidate.
+    err = assert_raises(Invalid) { execute(reload(run), script) }
+    assert_match(/Repair and re-verify/, err.message)
+    refreshed = reload(run)
+    assert_equal "paused", refreshed.state["status"]
+    assert_empty refreshed.state["questions"]
+    assert_equal 1, progress(refreshed)["iteration"]
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { refreshed.coordinator.start("PUBLISH", worktree: worktree(refreshed)) }
+    assert_empty publish_attempts(refreshed)
     assert_empty @github.calls
+  end
+
+  def test_catalog_nodes_via_control_honors_standalone_before_stage
+    run = waiting_run
+    commands = Giraffe::Control::RunCommands.new(config)
+    result = commands.change({"action" => "catalog_nodes", "id" => run.id, "revision" => run.state["revision"],
+                              "request_id" => SecureRandom.uuid, "before" => "VERIFY"})
+    assert_equal "catalog", result["status"]
+    approval = result["nodes"].find { |n| n["kind"] == "approval" }
+    refute approval["available"], "VERIFY already ran, so standalone before: VERIFY must report unavailable"
+    assert_match(/Verify.*too late/i, approval["reason"])
+  end
+
+  def test_temper_and_sqlite_sync_and_restore_preserve_live_gate_read_only
+    db = File.join(@tmp, "mirror.sqlite")
+    [
+      [{store: "mirrored", backend: "temper"}, {context: "+test/runs"}, "restored-temper"],
+      [{store: "mirrored", backend: "sqlite", database: db, context: nil}, {database: db}, "restored-sqlite"]
+    ].each do |mirror, where, folder|
+      run = waiting_run(**mirror)
+      edit(run, "confirm_edit", %w[approval PUBLISH], "gate-sync-#{folder}", expected_revision: 1)
+      run = reload(run)
+      sync = run.sync
+      assert sync["synced"], "#{folder} sync failed: #{sync.inspect}"
+      runs_root = File.join(@tmp, folder)
+      dest = File.join(runs_root, run.id)
+      restored_path, restored_state = Giraffe::Run.restore(run.id, where: where, ticket: ticket["id"], destination: dest)
+      assert_equal 2, restored_state.dig("workflow_revision", "id")
+      restored = Giraffe::Run.load(restored_path)
+      assert Giraffe::Run.inspected?(restored_path)
+      assert gated?(restored)
+      assert_equal 2, restored.workflow_revision_id
+      observed = Giraffe::Observer.new(runs_root).read(run.id).fetch("run")
+      assert_equal 2, observed["workflow_revision_id"]
+      assert_equal true, observed.dig("inspection", "read_only")
+      assert observed["nodes"].any? { |n| n["id"] == GATE && n["kind"] == "approval" }
+      assert_raises(Giraffe::Error) { edit(restored, "confirm_edit", %w[approval PUBLISH], "blocked-#{folder}") }
+    end
+  end
+
+  def test_live_edit_during_sync_does_not_corrupt_earlier_checkpoint
+    run = waiting_run(store: "mirrored", backend: "temper")
+    earlier = run.state
+    edit(run, "confirm_edit", %w[approval PUBLISH], "gate-during-sync", expected_revision: 1)
+    assert_operator reload(run).state["revision"], :>, earlier["revision"]
+    # Syncing the state captured before the edit must pair it with its own revision prefix, never the newer gate.
+    sync = run.store.sync(earlier)
+    assert sync["synced"], "sync failed: #{sync.inspect}"
+    dest = File.join(@tmp, "restored-earlier")
+    restored_path, = Giraffe::Run.restore(run.id, where: {context: "+test/runs"}, ticket: ticket["id"], destination: dest)
+    restored = Giraffe::Run.load(restored_path)
+    assert_equal earlier["revision"], restored.state["revision"]
+    assert_equal 1, restored.workflow_revision_id
+    refute gated?(restored)
   end
 
   # ---- invalid transitions and the race with Publish ----

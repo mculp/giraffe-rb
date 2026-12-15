@@ -45,13 +45,15 @@ module Giraffe
       remote = PrGraph::Store.new(backend: Backends.reader(home.settings, run_id: id, ticket: ticket), run_id: id)
       state = remote.latest_checkpoint || raise(Error, "no fully synced checkpoint")
       raise Error, "checkpoint identity mismatch" unless state["run_id"] == id && home.named_by?(state["config"])
+      rows = RunState.restore_rows(state)
       FileUtils.mkdir_p(destination, mode: 0o700)
       path = File.join(destination, "run.jsonl")
       remote.hydrate(path)
       mark_inspected(path)
       # The state came from the backend, so there is nothing to mirror back.
-      LocalStore.new(path: path, run_id: id).append_state(state)
-      [path, state]
+      local = LocalStore.new(path: path, run_id: id)
+      rows.each { |row| local.append_state(row) }
+      [path, rows.last]
     end
 
     # A restored run is marked as inspected evidence: the machine that restored it may not have the repository or
@@ -109,7 +111,7 @@ module Giraffe
     # workflow edit (which appends under the same lock) cannot land between them.
     def save!(proposed = state)
       check_writable!
-      @state = store.append_state_after_read { |rows| next_row(proposed, rows) }
+      @state = store.append_state_after_read { |rows| RunState.next_row(proposed, rows, store.run_id, workflow) }
       @config = nil
       @state
     end
@@ -119,27 +121,6 @@ module Giraffe
       check_cancelled!
       raise Error, "restored run is read-only and cannot be resumed here"
     end
-
-    # The first save of a run has no journal rows yet, so it starts from the proposed state itself.
-    def next_row(proposed, rows)
-      return proposed.merge("revision" => proposed.fetch("revision") + 1) if rows.empty?
-      latest = RunState.latest(rows, store.run_id)
-      adopt_workflow_edit(proposed, latest).merge("revision" => latest.fetch("revision") + 1)
-    end
-    private :next_row
-
-    # A workflow edit is appended by the controller while this harness holds the writer lock.
-    # Continue from the workflow revision in force instead of writing a stale snapshot over it.
-    def adopt_workflow_edit(proposed, latest)
-      snapshot = latest.dig("config", "workflow_snapshot")
-      # Only a copy that still holds the pin it loaded is stale; any other pin is a tamper and must reach the chain check.
-      stale = proposed.dig("config", "workflow_snapshot") == workflow
-      row = snapshot && stale ? proposed.merge("config" => proposed["config"].merge("workflow_snapshot" => snapshot)) : proposed
-      return row unless stale
-      latest["workflow_revision"] ? row.merge("workflow_revision" => latest["workflow_revision"]) : row.except("workflow_revision")
-    end
-    private :adopt_workflow_edit
->>>>>>> 2bc9055 (Insert a Human Approval gate before Publish on an active run (GIR-47))
 
     def update(**fields) = save!(state.merge(fields.transform_keys(&:to_s)))
 

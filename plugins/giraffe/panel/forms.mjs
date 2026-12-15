@@ -228,7 +228,7 @@ export function formView(state) {
   next.disabled = !!form.busy || !!(form.plan?.project.dry_run) ||
     (root.querySelector('#entry') && form.action !== 'request_changes' && !form.text.trim())
   root.append(next)
-  if (form.action === 'approve' && !form.busy) root.append(button('secondary decline', 'decline', '', 'Request changes'))
+  if (form.action === 'approve' && !form.busy && !form.pending) root.append(button('secondary decline', 'decline', '', 'Request changes'))
   if (form.pending && !form.busy) root.append(button('back', 'return', '', 'Check local runs'))
   if (!state.run && !state.browse && form.action === 'review' && !form.busy) {
     root.append(button('examples', 'switch', '', 'Explore sample runs', icon('arrow')))
