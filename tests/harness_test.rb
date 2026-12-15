@@ -1271,6 +1271,50 @@ class HarnessTest < Minitest::Test
     refute File.exist?(File.join(destination, "run.jsonl"))
   end
 
+  def test_upgrading_a_pre_scrub_mirror_reconciles_legacy_manifests_and_checkpoints
+    run = start(store: "mirrored")
+    execute(run)
+    assert run.sync["synced"]
+
+    # Simulate a pre-PR mirror that stored unsanitized coordinator manifests and an unsanitized checkpoint.
+    raw_manifests = Dir.glob(Giraffe::LocalStore.sibling(run.path, ".coordinator/*.json")).sort
+                       .to_h { |file| [File.basename(file), File.read(file)] }
+    assert raw_manifests.values.any? { |text| text.include?(run.directory) }, "local coordinator leases hold real worktree paths"
+    data = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))
+    data["artifacts"].each do |entry|
+      if entry["content"].is_a?(Hash) && raw_manifests.key?(entry["content"]["name"])
+        entry["content"]["text"] = raw_manifests.fetch(entry["content"]["name"])
+      elsif entry["content"].is_a?(Hash) && entry["content"]["run_id"] == run.id && entry["content"].dig("runtime", "sync_checkpoint")
+        checkpoint = entry["content"]["runtime"]["sync_checkpoint"].merge("manifests" => raw_manifests.transform_values { |t| Digest::SHA256.hexdigest(t) })
+        entry["content"] = run.state.merge("runtime" => run.state.fetch("runtime").merge("sync_checkpoint" => checkpoint))
+      end
+    end
+    File.write(ENV["FAKE_TEMPER_CONTEXT"], JSON.generate(data))
+    before_checkpoints = remote_of(run).read_records(PrGraph::Shapes::HARNESS).length
+
+    # Retrying sync at the same revision accepts legacy records without appending a competing checkpoint.
+    assert run.sync["synced"]
+    assert_equal before_checkpoints, remote_of(run).read_records(PrGraph::Shapes::HARNESS).length
+
+    # Advancing the run publishes a new checkpoint referencing the legacy remote manifest digests and restores cleanly.
+    run.update(status: "paused")
+    assert run.sync["synced"]
+    assert_equal before_checkpoints + 1, remote_of(run).read_records(PrGraph::Shapes::HARNESS).length
+    restored = cli("restore", run.id, "--context", "+test/runs", "--ticket", ticket["id"], "--destination", File.join(@tmp, "upgraded", run.id))
+    assert_equal "restored", restored["status"]
+    assert_equal run.state["revision"], restored["revision"]
+
+    # A remote manifest altered in a non-path field is still rejected as a conflict.
+    data = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))
+    lease_entry = data["artifacts"].find { |entry| entry["content"].is_a?(Hash) && entry["content"]["name"]&.end_with?(".lease.json") }
+    tampered = JSON.parse(lease_entry["content"]["text"]).merge("authority" => "tampered")
+    lease_entry["content"]["text"] = "#{JSON.pretty_generate(tampered)}\n"
+    File.write(ENV["FAKE_TEMPER_CONTEXT"], JSON.generate(data))
+    conflict = run.sync
+    refute conflict["synced"]
+    assert_match(/different coordinator manifest/, conflict["error"])
+  end
+
   def test_verifier_that_changes_tracked_file_cannot_publish
     checks = Object.new
     calls = 0

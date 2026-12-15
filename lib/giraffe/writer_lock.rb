@@ -12,6 +12,7 @@ module Giraffe
     end
 
     def synchronize(revision, &action)
+      @run.check_writable!
       exclusive(revision, &action)
     ensure
       settle if @claimed && requested?
@@ -20,6 +21,7 @@ module Giraffe
     def requested? = File.exist?(@marker) && !published?
 
     def cancel(revision)
+      @run.check_writable!
       request(revision)
       settle
     end

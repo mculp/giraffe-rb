@@ -105,10 +105,16 @@ module Giraffe
     def workflow = state.dig("config", "workflow_snapshot")
 
     def save!(proposed = state)
-      raise Error, "restored run is read-only and cannot be resumed here" if Run.inspected?(path)
+      check_writable!
       next_state = proposed.merge("revision" => state.fetch("revision") + 1)
       store.append_state(next_state)
       @state = next_state
+    end
+
+    def check_writable!
+      return unless Run.inspected?(path)
+      check_cancelled!
+      raise Error, "restored run is read-only and cannot be resumed here"
     end
 
     def update(**fields) = save!(state.merge(fields.transform_keys(&:to_s)))

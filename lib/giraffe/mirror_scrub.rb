@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require_relative "errors"
 
 module Giraffe
   # Scrubs host-specific absolute paths from coordinator manifests and harness state before remote mirroring,
@@ -38,6 +39,21 @@ module Giraffe
       return data unless feedback.is_a?(Hash) && feedback["screenshots"].is_a?(Array)
       shots = feedback["screenshots"].map { |shot| shot.is_a?(Hash) ? shot.except("path") : shot }
       data.merge("verification_feedback" => feedback.merge("screenshots" => shots))
+    end
+
+    # Accepts an exact match or a single pre-upgrade legacy remote manifest whose scrubbed form matches,
+    # keeping its actual remote bytes so checkpoint manifest digests match on restore.
+    def reconcile_manifest(held, name, scrubbed, backend)
+      unique = held.select { |row| row["name"] == name }.map { |row| row["text"] }.uniq
+      return nil if unique.empty?
+      return unique.first if unique.one? && (unique.first == scrubbed || manifest(unique.first) == scrubbed)
+      raise Error, "#{backend} has a different coordinator manifest #{name}"
+    end
+
+    # Avoids appending a competing checkpoint body at the same revision for a pre-upgrade legacy checkpoint.
+    def equivalent_checkpoint?(held, remote_state)
+      revision = remote_state.fetch("revision")
+      held.any? { |row| row == remote_state || (row["revision"] == revision && state(row) == remote_state) }
     end
 
     def scrub_fingerprint(fp)

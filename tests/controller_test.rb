@@ -6,6 +6,7 @@ require "tmpdir"
 require "timeout"
 require_relative "../lib/giraffe/controller"
 require_relative "../lib/giraffe/graph_view"
+require_relative "../lib/giraffe/observer"
 
 class ControllerTest < Minitest::Test
   CLI = File.expand_path("../bin/giraffe", __dir__)
@@ -180,6 +181,40 @@ class ControllerTest < Minitest::Test
     assert_equal "cancelled", cli("cancel", run.path)["status"]
     restored = cli("restore", run.id, "--database", database, "--ticket", "DEMO-17", "--destination", File.join(@dir, "restored"))
     assert_equal "cancelled", cli("status", restored["path"])["status"]
+  end
+
+  def test_direct_cli_mutations_against_a_restored_run_fail_without_creating_files
+    database = File.join(@dir, "runs.sqlite3")
+    File.write(@config, JSON.generate(@settings.merge(store: "mirrored", backend: "sqlite", database: database)))
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)))
+    Giraffe::Harness.new(run).run
+    assert_equal "waiting_for_answers", run.state["status"]
+    assert run.sync["synced"]
+
+    restored_root = File.join(@dir, "inspected-runs")
+    dest = File.join(restored_root, run.id)
+    restored = cli("restore", run.id, "--database", database, "--ticket", "DEMO-17", "--destination", dest)
+    before = Dir.glob(File.join(dest, "**", "*"), File::FNM_DOTMATCH)
+                .reject { |p| %w[. ..].include?(File.basename(p)) }
+                .sort.to_h { |p| [p, File.file?(p) ? File.binread(p) : :dir] }
+
+    question_id = run.state["questions"].first["id"]
+    [
+      ["cancel", restored["path"]],
+      ["answer", restored["path"], question_id, "Hello"],
+      ["resume", restored["path"]],
+      ["sync", restored["path"]]
+    ].each do |argv|
+      assert_match(/read-only/, rejected(*argv))
+    end
+
+    after = Dir.glob(File.join(dest, "**", "*"), File::FNM_DOTMATCH)
+               .reject { |p| %w[. ..].include?(File.basename(p)) }
+               .sort.to_h { |p| [p, File.file?(p) ? File.binread(p) : :dir] }
+    assert_equal before, after, "rejected CLI mutations must create no lock, receipt, or cancellation marker"
+    observed = Giraffe::Observer.new(restored_root).read(run.id).fetch("run")
+    assert_equal false, observed["cancel_requested"]
+    assert_equal 1, observed["questions"].length
   end
 
   def test_unclaimed_job_is_paused_and_an_interrupted_request_cannot_create_another

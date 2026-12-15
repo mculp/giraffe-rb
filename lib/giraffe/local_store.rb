@@ -95,12 +95,13 @@ module Giraffe
           remote.commit_evidence(row, bytes)
         end
       end
-      manifests = Dir.glob(sibling(".coordinator/*.json")).sort.to_h { |file| [File.basename(file), MirrorScrub.manifest(File.read(file))] }
       held = remote.read_records(PrGraph::Shapes::MANIFEST)
-      manifests.each do |name, text|
-        next if held.include?({"name" => name, "text" => text})
-        raise Error, "#{@backend} has a different coordinator manifest #{name}" if held.any? { |row| row["name"] == name }
-        remote.commit_manifest(name, text)
+      manifests = Dir.glob(sibling(".coordinator/*.json")).sort.to_h do |file|
+        name = File.basename(file)
+        scrubbed = MirrorScrub.manifest(File.read(file))
+        existing = MirrorScrub.reconcile_manifest(held, name, scrubbed, @backend)
+        remote.commit_manifest(name, scrubbed) unless existing
+        [name, existing || scrubbed]
       end
       logs.each do |kind, rows|
         held_rows = remote.read_records(kind).flat_map { |row| row.fetch("events") }.uniq
@@ -110,7 +111,7 @@ module Giraffe
       checkpoint = {"logs" => logs.transform_values(&:length), "manifests" => manifests.transform_values { |text| Digest::SHA256.hexdigest(text) }}
       scrubbed = MirrorScrub.state(state)
       remote_state = scrubbed.merge("runtime" => scrubbed.fetch("runtime").merge("sync_checkpoint" => checkpoint))
-      unless remote.read_records(PrGraph::Shapes::HARNESS).include?(remote_state)
+      unless MirrorScrub.equivalent_checkpoint?(remote.read_records(PrGraph::Shapes::HARNESS), remote_state)
         remote.commit(kind: PrGraph::Shapes::HARNESS, content: remote_state, precedence: state.fetch("revision"), correlation: run_id)
       end
       write_sync_status({"mode" => "mirrored", "synced" => true, "revision" => state["revision"], "event_seq" => logs[PrGraph::Shapes::EVENT_LOG].length})

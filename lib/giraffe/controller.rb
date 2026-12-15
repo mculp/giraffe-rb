@@ -27,7 +27,7 @@ module Giraffe
     end
 
     def change(run, command, args, &admit)
-      @run = run
+      (@run = run).check_writable!
       request = Request.new(run.directory, @request_id, fingerprint(command, args))
       request.once(run.id, admit: -> { admissible! }) { apply(command, args, &admit) }
       @run.reload!
