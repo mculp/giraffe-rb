@@ -24,16 +24,18 @@ module Giraffe
 
       # A restore's one read of a run. No running harness waits on it, so it keeps the usual retries, and it
       # creates nothing, so the run's own record decides which kinds it reads.
-      def self.reader(settings, run_id:, ticket:)
-        new(context: settings["context"], run_id: run_id, ticket: ticket)
+      # `sleeper` is a test seam: production passes none and so waits for real.
+      def self.reader(settings, run_id:, ticket:, sleeper: nil)
+        new(context: settings["context"], run_id: run_id, ticket: ticket, sleeper: sleeper)
       end
 
-      def initialize(context:, run_id:, ticket:, cli: PrGraph::TemperCli.new, backoff: [1, 5, 25], versioned: false)
+      def initialize(context:, run_id:, ticket:, cli: PrGraph::TemperCli.new, backoff: [1, 5, 25], versioned: false, sleeper: nil)
         @context = context
         @run_id = run_id
         @ticket = ticket
         @cli = cli
         @backoff = backoff
+        @sleeper = sleeper
         @versioned = versioned
       end
 
@@ -137,7 +139,7 @@ module Giraffe
           raise Error, "temper #{args.first(2).join(' ')} failed after #{attempts} attempts: #{e.message}" unless delay
 
           attempts += 1
-          sleep(delay)
+          (@sleeper ? @sleeper.call(delay) : sleep(delay))
           retry
         end
       end

@@ -1,20 +1,165 @@
 #!/usr/bin/env bash
-# Runs every test: the scripts' shell tests and the eval graders' unit tests.
+# Runs every test: the scripts' shell tests, every tests/*_test.rb no shell test already runs, and the eval
+# graders' unit tests. Suites run in up to GIRAFFE_TEST_JOBS parallel workers (default 4; 1 is serial); each suite's
+# output is buffered under TMPDIR and printed in discovery order. Compatible with macOS system Bash 3.2.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+shopt -s nullglob
+
+jobs="${GIRAFFE_TEST_JOBS:-4}"
+case "$jobs" in '' | *[!0-9]* | 0) jobs=1 ;; esac
+export GIRAFFE_TEST_JOBS="$jobs"
+
+# The tests/*_test.rb paths the shell tests already invoke, one per line, so none runs twice.
+wrapped=""
+for script in tests/*_test.sh; do
+  wrapped="$wrapped
+$(grep -hoE 'ruby tests/[A-Za-z0-9_]+_test\.rb' "$script" | sed 's/^ruby //')"
+done
+
+# Suites as "runner file" entries, in the order their output is printed.
+suites=()
+for test in tests/*_test.sh; do
+  suites+=("bash $test")
+done
+for test in tests/*_test.rb; do
+  if printf '%s\n' "$wrapped" | grep -qxF "$test"; then
+    continue
+  fi
+  suites+=("ruby $test")
+done
+discovered=${#suites[@]}
+for test in evals/grade_test.py evals/build/grade_test.py; do
+  suites+=("python3 $test")
+done
+total=${#suites[@]}
+
+workers="$jobs"
+if [ "$workers" -gt "$total" ]; then
+  workers="$total"
+fi
+
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/bin_test.XXXXXX")"
+slot_pids=()
+slot_idx=()
+rcs=()
+s=0
+while [ "$s" -lt "$workers" ]; do
+  slot_pids[$s]=""
+  slot_idx[$s]=""
+  s=$((s + 1))
+done
+active_count=0
+
+child_pids() { # parent_pid
+  ps -eo pid=,ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'
+}
+
+cleanup() {
+  trap - EXIT INT TERM
+  local s pid gpid live="" grandchildren=""
+  s=0
+  while [ "$s" -lt "$workers" ]; do
+    pid="${slot_pids[$s]:-}"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      live="$live $pid"
+      grandchildren="$grandchildren $(child_pids "$pid")"
+    fi
+    s=$((s + 1))
+  done
+  for pid in $live; do
+    kill -TERM "$pid" 2>/dev/null
+  done
+  for pid in $live; do
+    wait "$pid" 2>/dev/null
+  done
+  for gpid in $grandchildren; do
+    kill -TERM "$gpid" 2>/dev/null
+  done
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+reap_slot() { # slot
+  local s="$1" rc
+  if wait "${slot_pids[$s]}" 2>/dev/null; then
+    rc=0
+  else
+    rc=$?
+  fi
+  rcs[${slot_idx[$s]}]="$rc"
+  slot_pids[$s]=""
+  slot_idx[$s]=""
+  active_count=$((active_count - 1))
+}
+
+wait_for_slot() {
+  if [ "$workers" -eq 1 ]; then
+    reap_slot 0
+    return
+  fi
+  local s
+  while [ "$active_count" -ge "$workers" ]; do
+    s=0
+    while [ "$s" -lt "$workers" ]; do
+      if [ -n "${slot_pids[$s]}" ] && ! kill -0 "${slot_pids[$s]}" 2>/dev/null; then
+        reap_slot "$s"
+      fi
+      s=$((s + 1))
+    done
+    if [ "$active_count" -ge "$workers" ]; then
+      sleep 0.05
+    fi
+  done
+}
+
+# Bounded work-queue pool (no `wait -n` in Bash 3.2): poll live PIDs so a slow suite never stalls free slots.
+i=0
+while [ "$i" -lt "$total" ]; do
+  if [ "$active_count" -ge "$workers" ]; then
+    wait_for_slot
+  fi
+  free_slot=0
+  while [ "$free_slot" -lt "$workers" ] && [ -n "${slot_pids[$free_slot]}" ]; do
+    free_slot=$((free_slot + 1))
+  done
+  # shellcheck disable=SC2086
+  set -- ${suites[$i]}
+  "$1" "$2" >"$tmp/$i.out" 2>&1 &
+  slot_pids[$free_slot]="$!"
+  slot_idx[$free_slot]="$i"
+  active_count=$((active_count + 1))
+  i=$((i + 1))
+done
+s=0
+while [ "$s" -lt "$workers" ]; do
+  if [ -n "${slot_pids[$s]}" ]; then
+    reap_slot "$s"
+  fi
+  s=$((s + 1))
+done
 
 failed=()
-for test in tests/*_test.sh; do
-  echo "== $test"
-  bash "$test" || failed+=("$test")
-done
-for test in evals/grade_test.py evals/build/grade_test.py; do
-  echo "== $test"
-  python3 "$test" || failed+=("$test")
+i=0
+while [ "$i" -lt "$total" ]; do
+  # shellcheck disable=SC2086
+  set -- ${suites[$i]}
+  echo "== $2"
+  cat "$tmp/$i.out"
+  if [ "${rcs[$i]:-1}" -ne 0 ]; then failed+=("$2"); fi
+  i=$((i + 1))
 done
 
 if [ "${#failed[@]}" -gt 0 ]; then
   printf 'FAILED: %s\n' "${failed[@]}" >&2
+  echo "Ran $total suites; ${#failed[@]} failed." >&2
   exit 1
 fi
+if [ "$discovered" -eq 0 ]; then
+  echo "No tests discovered." >&2
+  exit 1
+fi
+echo "Ran $total suites in ${SECONDS}s."
 echo "All tests passed."

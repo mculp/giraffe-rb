@@ -29,7 +29,9 @@ module Giraffe
       end
 
       # A restore's one read of a run. It creates nothing: a mistyped path must fail, not become an empty database.
-      def self.reader(settings, run_id:, ticket:)
+      # `sleeper` is accepted and ignored: SQLite has no retry backoff to inject into.
+      def self.reader(settings, run_id:, ticket:, sleeper: nil)
+        _ = sleeper
         new(path: settings.fetch("database"), run_id: run_id, ticket: ticket, creating: false)
       end
 
