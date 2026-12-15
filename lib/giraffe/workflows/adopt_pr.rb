@@ -22,7 +22,13 @@ module Giraffe
         return unless adopted?(context.run.workflow)
         base, head = commits!(context.run.state["ticket"])
         verify_commits!(context, base, head)
-        context.git.diff(context.worktree, base)
+        read_diff(context, base, head)
+      end
+
+      def self.read_diff(context, base, head)
+        context.git.text_diff(context.worktree, base, head)
+      rescue CommandLimit => error
+        raise Error, "Adopt PR diff is incomplete and cannot be reviewed: #{error.message}"
       end
 
       def self.commits!(ticket)

@@ -62,6 +62,9 @@ module Giraffe
       "This diff is too large to include. Read the changed files:\n" + run_git(repo, "diff", "--stat", "#{base}...HEAD", "--", timeout: 120)
     end
 
+    # Strict text diff for PR review: omits binary payloads and raises CommandLimit rather than falling back to stats.
+    def text_diff(repo, base, head = "HEAD") = run_git(repo, "diff", "#{base}...#{head}", "--", timeout: 120, limit: Command::LIMIT)
+
     # All or nothing: a patch that does not apply raises and leaves the tree alone.
     def apply(repo, patch) = run_patch(repo, patch)
 
