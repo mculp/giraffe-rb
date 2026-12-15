@@ -2857,13 +2857,13 @@ class HarnessTest < Minitest::Test
 
   def test_feedback_to_build_leaves_out_the_raw_mutation_proofs
     data = bug_script
-    first = copy(data["audit"][0])
-    first["clauses"][0] = {"clause_id" => clauses[0], "verdict" => "unmet", "reason" => "Greeting needs another adjustment"}
-    data["audit"] = [first, data["audit"][0]]
-    fixed = data["build"][0]["writes"].fetch("app.rb")
-    data["build"] << {"output" => {"questions" => [], "summary" => "Addressed acceptance finding"}, "writes" => {"app.rb" => "#{fixed.chomp}\n# adjusted\n"}}
-    data["review"] << data["review"][0]
-    data["spec_audit"] << data["spec_audit"][0]
+    # A surviving mutation sends VERIFY red after the spec audit ran, which an unmet acceptance clause no longer does.
+    pinning = data["build"][0]["writes"]["test/greeting_test.rb"]
+    data["build"][0]["writes"]["test/other_test.rb"] = "exit 0\n"
+    with_fix_rounds(data, 1, "test/other_test.rb" => pinning)
+    both = copy(data["spec_audit"][0])
+    both["specs"] << both["specs"][0].merge("ref" => "test/other_test.rb:1")
+    data["spec_audit"] = [both, both]
     run = start_bug
     execute(run, data)
     assert_equal "draft_pr", run.state["status"]

@@ -1,0 +1,23 @@
+# frozen_string_literal: true
+
+module Giraffe
+  module Steps
+    module Verify
+      # Why the acceptance audit alone rules a candidate out, or nil. Unmet and unverifiable clauses are red
+      # whatever the spec audit says, so VERIFY skips that cost.
+      class AcAuditRejection
+        def initialize(contract, clause_ids)
+          @contract = contract
+          @clause_ids = clause_ids
+        end
+
+        def call(content, candidate)
+          @contract.validate!(content, clause_ids: @clause_ids, candidate_sha: candidate)
+          "Acceptance criteria remain unverifiable" if content.dig("ac_audit", "clauses").any? { |row| row["verdict"] == "unverifiable" }
+        rescue PrGraph::AcAuditContract::AuditError => error
+          error.message
+        end
+      end
+    end
+  end
+end
