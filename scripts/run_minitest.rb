@@ -1,36 +1,46 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require "prism"
+
 # Runs one Minitest file, narrowed to the test method enclosing a line when the argument names one.
 #
 # Usage: run_minitest.rb path[:line]
 # A missing, non-numeric or out-of-test line runs the whole file, so a run never silently executes zero tests.
 module RunMinitest
-  TEST_DEF = /\A([ \t]*)def[ \t]+(test_[A-Za-z0-9_]+)(?:\([ \t]*\))?[ \t]*(?:#.*)?\r?\n?\z/
-  ANY_DEF = /\A\s*def\s/
+  CONTAINERS = [Prism::ProgramNode, Prism::StatementsNode, Prism::ModuleNode, Prism::ClassNode].freeze
 
-  # The Minitest name of the test whose body holds the 1-based line, or nil.
-  def self.test_name(lines, line)
-    return nil unless line&.between?(1, lines.size)
+  # The Minitest name of the test whose syntax node holds the 1-based line, or nil.
+  def self.test_name(source, line)
+    return nil unless line&.positive?
 
-    start = (line - 1).downto(0).find { |index| lines[index].match?(ANY_DEF) }
-    start && enclosing_test(lines, start, line)
+    parsed = Prism.parse(source)
+    enclosing_test(parsed.value, line) if parsed.success?
   end
 
-  def self.enclosing_test(lines, start, line)
-    match = TEST_DEF.match(lines[start])
-    return nil unless match
+  def self.enclosing_test(node, line)
+    return nil unless node && contains_line?(node, line)
+    return runnable_test_name(node) if node.is_a?(Prism::DefNode)
+    return nil unless CONTAINERS.any? { |type| node.is_a?(type) }
 
-    closing = /\A#{match[1]}end\b/
-    return nil if lines[(start + 1)...line].any? { |text| text.match?(closing) }
+    node.compact_child_nodes.lazy.filter_map { |child| enclosing_test(child, line) }.first
+  end
 
-    match[2]
+  def self.contains_line?(node, line)
+    line.between?(node.location.start_line, node.location.end_line)
+  end
+
+  def self.runnable_test_name(node)
+    return nil if node.receiver || node.parameters
+
+    name = node.name.to_s
+    name if name.start_with?("test_") && !name.end_with?("=")
   end
 
   def self.command(argument)
     path, line = argument.split(":", 2)
     number = Integer(line, 10, exception: false) if line
-    name = test_name(File.readlines(path), number)
+    name = number && test_name(File.read(path), number)
     name ? ["ruby", path, "-n", name] : ["ruby", path]
   end
 end
