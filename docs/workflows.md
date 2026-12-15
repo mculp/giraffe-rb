@@ -80,6 +80,9 @@ Publish invalidates the earlier head's results, which show as stale and cannot
 satisfy Done. Post-publication steps then run again on the new head. History is
 append-only.
 
+If GitHub publishes new CI results or bot feedback while the run is finishing,
+Done asks the runner to refresh the affected gate on the same candidate.
+
 After an interruption, resume reads the PR back with no effects, then repeats
 only the saved command. A rerun or replay cannot duplicate a deployment, a
 reply or a PR description edit. Bot Feedback judges automated comments against
@@ -94,7 +97,9 @@ For deployment, it prints a JSON object with the deployment details and optional
 `scenarios` with `name`, `status` (`passed` or `failed`) and an optional `reason`.
 A nonzero deployment exit or a failed scenario returns to Build. If
 `review_app_seed` is set, Review App asks for `yes` with the exact script bytes
-and SHA-256 before deploying or seeding that candidate.
+and SHA-256 before deploying or seeding that candidate. Deployment and seeding
+run with the same environment allowlist as repository checks, plus their
+Giraffe deployment variables.
 Giraffe saves its intent before a deployment (or seed) and its result after, so
 a process that dies in between runs the command again with the same key. The
 command must answer a key it has seen with the deployment it already made

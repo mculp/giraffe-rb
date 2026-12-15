@@ -41,6 +41,7 @@ module Giraffe
     # without authority. Either leaves the node failed; any other result leaves it completed.
     def closed_status(current)
       result = @progress.state.dig("manifests", current["attempt_id"], "result", "state")
+      return "blocked" if result == "deferred"
       %w[failed mutation_violation].include?(result) ? "failed" : "completed"
     end
 
@@ -54,10 +55,14 @@ module Giraffe
     # stays in the history, but is never offered as evidence for the current head.
     def artifacts
       current = @progress.projection["current_candidate"]
-      @progress.state["artifacts"].select { |artifact| artifact["node"] == @name }.map do |artifact|
-        stale = STALE_STATUSES.include?(artifact["status"]) || (artifact["candidate_sha"] && current && artifact["candidate_sha"] != current)
-        artifact.slice(*ARTIFACT_FIELDS).merge("stale" => stale ? true : false)
-      end
+      @progress.state["artifacts"].select { |artifact| artifact["node"] == @name }.map { |artifact| artifact_view(artifact, current) }
+    end
+
+    def artifact_view(artifact, current)
+      status = @progress.state.dig("manifests", artifact["attempt_id"], "result", "state") == "deferred" ? "invalidated" : artifact["status"]
+      candidate = artifact["candidate_sha"]
+      stale = STALE_STATUSES.include?(status) || !!(candidate && current && candidate != current)
+      artifact.slice(*ARTIFACT_FIELDS).merge("status" => status, "stale" => stale)
     end
 
     def blocked_reasons = @progress.projection["blocked"][@name] || []

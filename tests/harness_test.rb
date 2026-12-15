@@ -245,6 +245,24 @@ class HarnessTest < Minitest::Test
     refute run.cancel_requested?
   end
 
+  def test_a_pre_delivery_workflow_pin_can_resume_through_its_original_ending
+    settings = config(workflow: {"finish" => "PLAN"})
+    previous_signature = "9415ed914ccb923b0ed53843ac01e56d6a247df46779e2a6a4f28751b003703b"
+    pin = settings.pinned["workflow_snapshot"].except("digest").merge("contract" => previous_signature)
+    pin["digest"] = Giraffe::Workflows::Contract.digest(pin)
+    run = Giraffe::Run.start(settings.pinned(pin), ticket)
+    data = script
+    data["triage"].unshift("questions" => ["Which greeting?"])
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    run.answer(run.state["questions"].first["id"], "Keep it friendly")
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner)
+    assert_equal "planned", resumed.state["status"]
+    assert_equal previous_signature, resumed.workflow["contract"]
+    assert_empty @github.calls
+  end
+
   def test_workflow_replays_question_check_and_review_then_stops_at_verify
     nodes = [workflow_node("question", "BUILD", prompt: "Preferred greeting?"),
              workflow_node("review", "VERIFY", prompt: "Verify localization", after: ["w-check"]),
@@ -2899,6 +2917,12 @@ class HarnessTest < Minitest::Test
   def test_a_red_ci_result_goes_back_to_build_with_the_failing_check_as_evidence
     @github, feedback = PostGitHub.new, CleanFeedback.new
     @github.ci = ["failed"]
+    @github.define_singleton_method(:reconcile_ci) do |**args|
+      result = super(**args)
+      old = result["checks"].first.merge("logical_id" => "check:github:rerun", "run_id" => "check-run:2")
+      new = old.merge("state" => "passed", "run_id" => "check-run:3", "attempt" => 2, "supersedes_run_id" => "check-run:2")
+      result.merge("checks" => result["checks"] + [old, new], "authoritative_run_ids" => %w[check-run:1 check-run:3])
+    end
     run = start(workflow: {"finish" => "DONE"})
     # The script holds no second BUILD, so the run stops there, after the red edge was taken.
     assert_raises(StandardError) { execute(run, post_publication_script, feedback: feedback) }
@@ -2912,6 +2936,18 @@ class HarnessTest < Minitest::Test
     assert_equal ["CI failed: check:github:ci", snapshot.dig("failure_queue", "findings", 0, "failure_id")],
                  edge.values_at("reason", "finding_id")
     assert_empty @github.edits, "nothing after a red CI result was done"
+  end
+
+  def test_orca_activity_shows_proof_failure_metadata_without_the_command_output
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    proof = [RbConfig.ruby, "-e", "warn 'private output from the proof command'; exit 9"]
+    run = start(workflow: {"finish" => "DONE"}, proof_command: proof)
+    assert_raises(Giraffe::Error) { execute(run, post_publication_script, feedback: feedback) }
+    raw = run.events.find { |event| event["e"] == "edge" && event["from"] == "VALIDATE" }
+    assert_includes raw.fetch("reason"), "private output from the proof command"
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    edge = observed["events"].find { |event| event["e"] == "edge" && event["from"] == "VALIDATE" }
+    assert_equal ["The proof command failed (exit 9)", raw["finding_id"]], edge.values_at("reason", "finding_id")
   end
 
   def test_a_pull_request_that_is_not_the_candidate_stops_a_step_before_any_outside_action
@@ -2991,12 +3027,14 @@ class HarnessTest < Minitest::Test
   def test_red_ci_returns_to_build_and_a_green_result_on_the_new_head_completes_with_the_old_results_stale
     @github, feedback = PostGitHub.new, CleanFeedback.new
     @github.ci = %w[failed passed]
-    run = start(workflow: {"finish" => "DONE"})
+    gate = workflow_node("check", "BUILD", check: "Before Build")
+    run = start(workflow: {"finish" => "DONE", "nodes" => [gate]}, workflow_checks: {"Before Build" => ["true"]})
     execute(run, red_then_green_script, feedback: feedback)
     assert_equal "delivered", run.state["status"]
     snapshot = run.coordinator.snapshot
     builds = snapshot["attempts"].values.select { |attempt| attempt["node"] == "BUILD" }
     assert_equal 2, builds.length, "the red result reopened BUILD"
+    assert_equal %w[superseded completed], graph_row(run, "w-check")["attempts"].map { |attempt| attempt["state"] }
     watches = snapshot["attempts"].values.select { |attempt| attempt["node"] == "CI-WATCH" }
     assert_equal ["failed", "completed"], watches.sort_by { |attempt| attempt["start_seq"] }.map { |attempt| snapshot.dig("manifests", attempt["attempt_id"], "result", "state") }
     assert_equal 2, @github.ci_asked.uniq.length, "CI was read for the old head and then for the new one"
@@ -3011,6 +3049,38 @@ class HarnessTest < Minitest::Test
     assert_equal new_head, done["candidate_sha"]
     assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.verify_done(old_head) }
     assert_equal 1, @github.edits.length, "the description was edited once, for the head that reached it"
+  end
+
+  def test_done_releases_an_open_attempt_and_refreshes_ci_after_a_green_rerun
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    @github.define_singleton_method(:reconcile_ci) do |**args|
+      result = super(**args)
+      next result if ci_asked.length < 4
+      first = result.fetch("checks").first
+      rerun = first.merge("run_id" => "check-run:2", "attempt" => 2, "revision" => "b" * 64, "supersedes_run_id" => first["run_id"])
+      result.merge("checks" => [first, rerun], "authoritative_run_ids" => [rerun["run_id"]])
+    end
+    run = start(workflow: {"finish" => "DONE"})
+    run.store.event_log.define_singleton_method(:emit) do |path, payload:, **options|
+      raise Crash if payload["label"] == "Delivery gate changed"
+      super(path, payload: payload, **options)
+    end
+    assert_raises(Crash) { execute(run, post_publication_script, feedback: feedback) }
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, {}, feedback: feedback)
+    assert_equal "delivered", resumed.state["status"]
+    assert_equal ["check-run:2"], kept_artifact(resumed, "ci_result")["authoritative_run_ids"]
+    assert_equal %w[deferred completed], completed_states(resumed, "DONE")
+    assert_equal %w[completed completed], completed_states(resumed, "CI-WATCH")
+    assert_equal [true, false], graph_row(resumed, "DONE")["artifacts"].map { |artifact| artifact["stale"] }
+    assert_equal 1, resumed.events.count { |event| event["e"] == "done" }
+  end
+
+  def completed_states(run, node)
+    snapshot = run.coordinator.snapshot
+    snapshot["attempts"].values.filter_map do |attempt|
+      snapshot.dig("manifests", attempt["attempt_id"], "result", "state") if attempt["node"] == node
+    end
   end
 
   def test_a_replay_after_an_interrupted_step_repeats_no_outside_effect_and_only_appends_history
@@ -3111,6 +3181,27 @@ class HarnessTest < Minitest::Test
     end
   end
 
+  class LateFeedbackTransport < FeedbackTransport
+    def response(endpoint, args, current)
+      return [[]] if endpoint.include?("/reviews?")
+      return super unless endpoint.include?("/issues/12/comments?")
+      @reads = @reads.to_i + 1
+      @reads == 1 ? [[]] : [[comment("late-comment", 1, "Analysis completed.")]]
+    end
+  end
+
+  def test_done_refreshes_feedback_when_a_bot_posts_after_the_first_read
+    @github = PostGitHub.new
+    feedback = PrGraph::GitHubFeedback.new(runner: LateFeedbackTransport.new(@github))
+    run = start(workflow: {"finish" => "DONE"})
+    data = post_publication_script.merge("bot_feedback" => [{"questions" => [], "decision" => "not_actionable", "reason" => "A status notification"}])
+    execute(run, data, feedback: feedback)
+    assert_equal "delivered", run.state["status"]
+    assert_equal [["issue_comment:late-comment", "not_actionable"]], kept_artifact(run, "bot_feedback")["ledger"].map { |entry| entry.values_at("feedback_id", "decision") }
+    assert_equal %w[completed completed], completed_states(run, "BOT-FEEDBACK")
+    assert_equal ["completed"], completed_states(run, "DONE")
+  end
+
   def test_a_reply_to_fixed_automated_feedback_is_made_once_across_an_interruption
     @github = PostGitHub.new
     transport = FeedbackTransport.new(@github)
@@ -3173,6 +3264,24 @@ class HarnessTest < Minitest::Test
     [run, runner]
   end
 
+  def test_orca_can_answer_verify_after_a_post_publication_repair_changes_the_head
+    require_relative "../lib/giraffe/control"
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    @github.ci = %w[failed passed]
+    run, runner = ui_delivery_runner(red_then_green_script, nil, feedback)
+    execute(run, runner, feedback: feedback)
+    control = Giraffe::Control.new(run.config)
+    observed = control.call("action" => "observe", "id" => run.id).fetch("run")
+    assert_equal "waiting_for_answers", observed["status"]
+    assert_includes observed["actions"], "answer"
+    assert_nil observed["publication"]
+    assert_equal "pending", observed["nodes"].find { |node| node["id"] == "PUBLISH" }["run_state"]
+    control.call("action" => "answer", "id" => run.id, "question_id" => observed["questions"].first.fetch("id"),
+                 "revision" => observed["revision"], "request_id" => SecureRandom.uuid, "answer" => "The layout fits.")
+    execute(run, runner, feedback: feedback)
+    assert_equal "delivered", run.state["status"]
+  end
+
   def test_a_deployment_survives_a_crash_before_it_is_recorded_without_a_second_one
     @github, feedback, review_app = PostGitHub.new, CleanFeedback.new, KeyedReviewApp.new
     run, runner = ui_delivery_runner(post_publication_script, review_app, feedback)
@@ -3224,7 +3333,9 @@ class HarnessTest < Minitest::Test
     bytes = "# approved seed\r\nputs 'seeded'\n"
     data["build"][0]["writes"]["seed.rb"] = bytes
     log = File.join(@tmp, "seeding.jsonl")
+    ENV["LINEAR_API_KEY"] = "controller-environment-sentinel"
     command = [RbConfig.ruby, "-rjson", "-e", <<~RUBY, log]
+      abort "controller environment was inherited" if ENV.key?("LINEAR_API_KEY")
       if ENV.fetch("GIRAFFE_ACTION") == "deploy"
         File.binwrite("seed.rb", "# changed after approval\n")
         puts JSON.generate(url: "https://review.example.test", scenarios: [{name: "checkout", status: "passed"}])

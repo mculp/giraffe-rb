@@ -52,9 +52,14 @@ module Giraffe
       def conclude(manifest)
         context.fire_wake(manifest.fetch("wake_id"), "ci")
         return context.finish if manifest.fetch("overall") == "passed"
-        failing = manifest.fetch("checks").select { |check| %w[failed cancelled].include?(check["state"]) }
+        failing = failed_checks(manifest)
         checks = failing.map { |check| check.slice("logical_id", "state", "details_url") }
         fail_red("CI failed: #{failing.map { |check| check['logical_id'] }.sort.join(', ')}", failing.map { |check| check.values_at("logical_id", "state") }.sort, evidence: checks)
+      end
+
+      def failed_checks(manifest)
+        current = manifest.fetch("authoritative_run_ids")
+        manifest.fetch("checks").select { |check| current.include?(check["run_id"]) && %w[failed cancelled].include?(check["state"]) }
       end
     end
   end

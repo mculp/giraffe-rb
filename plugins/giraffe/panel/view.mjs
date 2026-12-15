@@ -179,7 +179,8 @@ function summary({ run, preview, error, draft }) {
 
 function facts(artifact, state) {
   const reader = state.preview ? el('p', 'muted', 'Sample metadata only') :
-    button('compact view-artifact', 'artifact', artifact.artifact_id, icon('file'), 'View artifact', icon('next'))
+    artifact.preview_available === false ? null :
+      button('compact view-artifact', 'artifact', artifact.artifact_id, icon('file'), 'View artifact', icon('next'))
   const fields = [reader, label('Giraffe ID', artifact.artifact_id), label('Perspective', title(artifact.perspective))]
   if (artifact.attempt_id) fields.push(label('Attempt', artifact.attempt_id))
   if (artifact.candidate_sha) fields.push(label('Commit', artifact.candidate_sha))

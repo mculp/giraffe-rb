@@ -88,21 +88,25 @@ module Giraffe
 
     def run_workflow
       loop do
-        projection = replayed_projection
-        return @schedule.finish if @schedule.finished?(projection)
-        perform_next(projection)
+        return @schedule.finish if advance == :finished
       end
     end
 
-    def perform_next(projection)
-      attempt = @schedule.next_attempt(projection)
+    def advance
+      projection = replayed_projection
+      return :finished if @schedule.finished?(projection)
+      perform_attempt(@schedule.next_attempt(projection))
+    rescue PrGraph::Coordinator::DeliveryGateChanged => error
+      perform_attempt(@schedule.refresh_delivery(error.gate))
+    end
+
+    def perform_attempt(attempt)
       return unless attempt
       perform(attempt.fetch("node"), attempt.fetch("attempt_id"))
       checkpoint("last_step", attempt.fetch("node"))
       @run.sync
     end
 
-    def state = @run.coordinator.snapshot
     def checkpoint(key, value) = @run.checkpoint(key, value)
     def worktree = File.join(@run.directory, "worktree")
 
@@ -119,12 +123,10 @@ module Giraffe
 
     # What the mixins call. The step that is running has its context answer them.
     def ac_audit_contract = @context.ac_audit_contract
-    def spec_audit_contract = @context.spec_audit_contract
     def runtime = @context.runtime
     def base_sha = @context.base_sha
     def clause_ids = @context.clause_ids
     def artifact(family) = @context.artifact(family)
-    def artifact_record(family) = @context.artifact_record(family)
     def attempted_artifact(family) = @context.attempted_artifact(family)
     def ask_a_person(id, text) = @context.ask_a_person(id, text)
     def read_only_checks(...) = @context.read_only_checks(...)

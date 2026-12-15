@@ -16,7 +16,7 @@ module Giraffe
     end
 
     def deploy_review_app(worktree:, candidate_sha:, pr_number:, idempotency_key:)
-      result = @command.capture(@argv, cwd: worktree, env: environment("deploy", candidate_sha, pr_number, idempotency_key))
+      result = @command.capture(@argv, cwd: worktree, clean_env: true, env: environment("deploy", candidate_sha, pr_number, idempotency_key))
       deployment(result).merge("candidate_sha" => candidate_sha)
     end
 
@@ -26,7 +26,8 @@ module Giraffe
     def seed_review_app(deployment:, script_sha256:, script_path:, **run)
       raise Error, "the approved seed script changed before it was run" unless File.file?(script_path) && Digest::SHA256.file(script_path).hexdigest == script_sha256
       env = environment("seed", run[:candidate_sha], run[:pr_number], run[:idempotency_key])
-      @command.run!(@argv, cwd: run[:worktree], env: env.merge("GIRAFFE_SEED_SHA256" => script_sha256, "GIRAFFE_SEED_FILE" => script_path, "GIRAFFE_DEPLOYMENT" => JSON.generate(deployment)))
+      @command.run!(@argv, cwd: run[:worktree], clean_env: true,
+                    env: env.merge("GIRAFFE_SEED_SHA256" => script_sha256, "GIRAFFE_SEED_FILE" => script_path, "GIRAFFE_DEPLOYMENT" => JSON.generate(deployment)))
       {"script_sha256" => script_sha256, "candidate_sha" => run[:candidate_sha], "seeded" => true}
     end
 
@@ -47,7 +48,8 @@ module Giraffe
     end
 
     def environment(action, candidate_sha, pr_number, key)
-      {"GIRAFFE_ACTION" => action, "GIRAFFE_CANDIDATE_SHA" => candidate_sha, "GIRAFFE_PR_NUMBER" => pr_number.to_s, "GIRAFFE_IDEMPOTENCY_KEY" => key}
+      ENV.slice(*Command::PROJECT_ENV).merge("GIRAFFE_ACTION" => action, "GIRAFFE_CANDIDATE_SHA" => candidate_sha,
+                                           "GIRAFFE_PR_NUMBER" => pr_number.to_s, "GIRAFFE_IDEMPOTENCY_KEY" => key)
     end
   end
 end

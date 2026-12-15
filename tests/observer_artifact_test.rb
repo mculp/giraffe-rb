@@ -14,6 +14,7 @@ class ObserverArtifactTest < Minitest::Test
   # worktree or opening a configured backend.
   class Journal
     attr_reader :id, :directory
+    WAKE_KINDS = {"ci_result" => "ci", "bot_feedback" => "bot", "browser_review" => "review_app"}.freeze
 
     def initialize(root)
       @id = SecureRandom.uuid
@@ -32,8 +33,9 @@ class ObserverArtifactTest < Minitest::Test
       iteration = @iterations[node] += 1
       event = {"e" => "node", "node" => node, "attempt_id" => attempt, "iteration" => iteration}
       emit(event.merge("phase" => "start"))
+      wake = register_wake(node, attempt, WAKE_KINDS[family]) if WAKE_KINDS.key?(family)
       record = @log.store(@artifacts, **identity, execution_path: @path,
-                          metadata: metadata(node, family, attempt, content_type),
+                          metadata: metadata(node, family, attempt, content_type).merge("wake_id" => wake),
                           content: content.is_a?(String) ? content : JSON.generate(content))
       emit(event.merge("phase" => "done"))
       record
@@ -52,6 +54,14 @@ class ObserverArtifactTest < Minitest::Test
     def identity = {run_id: id, session: "giraffe-#{id}"}
 
     def emit(payload) = @events.emit(@path, **identity, payload: payload)
+
+    def register_wake(node, attempt, kind)
+      wake = SecureRandom.uuid
+      %w[registered armed fired].each do |state|
+        emit("e" => "wake", "node" => node, "attempt_id" => attempt, "kind" => kind, "wake_id" => wake, "state" => state)
+      end
+      wake
+    end
 
     def write_state
       state = {"version" => 1, "run_id" => id, "session" => identity.fetch(:session), "status" => "paused",
@@ -117,6 +127,27 @@ class ObserverArtifactTest < Minitest::Test
     after = Dir.glob(File.join(@root, "**", "*")).to_h { |path| [path, [File.size(path), File.mtime(path)]] }
     assert_equal before, after
     refute File.exist?(File.join(@journal.directory, "absent.sqlite"))
+  end
+
+  def test_delivery_artifact_previews_show_gate_evidence_and_withhold_raw_content
+    shapes = [
+      ["CI-WATCH", "ci_result", {"overall" => "passed", "checks" => [{"state" => "passed"}]},
+       {"checks" => [{"state" => "passed", "details_url" => PRIVATE}]}],
+      ["BOT-FEEDBACK", "bot_feedback", {"overall" => "clean", "feedback" => [{"kind" => "review"}]},
+       {"feedback" => [{"kind" => "review", "body" => PRIVATE}]}],
+      ["VALIDATE", "validation", {"exit_code" => 0}, {"excerpt" => PRIVATE, "command" => [PRIVATE]}],
+      ["REVIEW-APP", "browser_review", {"seed_manifest" => {"script_sha256" => "a" * 64}},
+       {"deployment" => {"url" => PRIVATE}}],
+      ["DESC-SYNC", "description", {"edited" => false, "body_sha256" => "b" * 64}, {"body" => PRIVATE}],
+      ["DONE", "done_manifest", {"gates" => [{"node" => "CI-WATCH", "status" => "completed"}]},
+       {"outcome_coverage" => {"private_context" => PRIVATE}}]
+    ]
+    shapes.each do |node, family, allowed, hidden|
+      source = allowed.merge(hidden).merge("candidate_sha" => SHA)
+      preview = read(@journal.add(node, family, source))
+      assert_equal allowed.merge("candidate_sha" => SHA), preview.fetch("content"), family
+      assert preview["limited"], family
+    end
   end
 
   def test_requires_exact_ids_and_run_membership_even_if_blob_exists_in_both
@@ -250,7 +281,7 @@ class ObserverArtifactTest < Minitest::Test
     end
     row = @journal.add("BUILD", "self_review", {"reviews" => [{"summary" => "Text"}]}, content_type: "text/plain")
     refusal("artifact_unavailable") { read(row) }
-    refusal("artifact_unavailable") { read(@journal.add("DESC-SYNC", "description", {"summary" => "Other family"})) }
+    refusal("artifact_private") { read(@journal.add("DESC-SYNC", "description", {"summary" => "Not a description preview field"})) }
     refusal("artifact_private") { read(@journal.add("BUILD", "self_review", {"operator_reply" => PRIVATE})) }
   end
 

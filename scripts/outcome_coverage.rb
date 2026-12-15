@@ -259,7 +259,7 @@ module PrGraph
     def validate_terminal_results!(manifests, attempts:, clauses:, projection:, planned_uncovered:)
       manifests.each do |attempt_id, manifest|
         result = manifest["result"]
-        next unless result && result["node"] == "DONE"
+        next unless result && result["node"] == "DONE" && result["state"] != "deferred"
 
         disposition = result["outcome_disposition"]
         error!("DONE result #{attempt_id} is missing terminal outcome disposition") unless disposition

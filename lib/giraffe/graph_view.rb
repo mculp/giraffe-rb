@@ -36,10 +36,17 @@ module Giraffe
     # disagree. Keep that history, but never award Publish on a status alone.
     def confirm_publication(graph, view)
       completed = graph.fetch("nodes").find { |row| row["id"] == "PUBLISH" && row["status"] == "completed" }
-      return graph if completed && view["publication"]
+      return graph if completed && (view["publication"] || pending_republication?(graph, completed))
       return graph unless completed || graph["status"] == "draft_pr"
       completed["status"] = "unconfirmed" if completed
       graph.merge("status" => "unconfirmed", "commands" => [])
+    end
+
+    def pending_republication?(graph, row)
+      return false if graph["status"] == "draft_pr" || !graph["candidate_sha"]
+      manifests = row["artifacts"].select { |artifact| artifact["family"] == "publish_manifest" }
+      return false if manifests.empty? || manifests.any? { |artifact| artifact["candidate_sha"] == graph["candidate_sha"] }
+      row.merge!("status" => "blocked", "blocked_reasons" => ["waiting to publish the repaired candidate"])
     end
 
     # The details of a pull request that was not the one and the head the run expected, recorded before the step that

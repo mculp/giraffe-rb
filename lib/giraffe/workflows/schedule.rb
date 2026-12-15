@@ -31,6 +31,14 @@ module Giraffe
         projection["open_attempts"].find { |row| @stages.include?(row["node"]) } || start_next(projection)
       end
 
+      def refresh_delivery(gate)
+        coordinator = @run.coordinator
+        attempt = coordinator.resume(offline: true).fetch("open_attempts").find { |row| row["node"] == "DONE" }
+        coordinator.defer_delivery("DONE", attempt.fetch("attempt_id"), gate: gate) if attempt
+        return if prepare(gate)
+        coordinator.start(gate, worktree: File.join(@run.directory, "worktree"), refresh: true)
+      end
+
       private
 
       # A draft alone never completes the delivery graph; DONE itself must have completed.

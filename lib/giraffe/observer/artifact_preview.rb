@@ -10,6 +10,7 @@ module Giraffe
       RULING = {clause_id: :text, criterion: :text, source: :text, verdict: :text, reason: :text, evidence: [EVIDENCE]}.freeze
       INVESTIGATION = {summary: :text, findings: [{ref: :text, claim: :text}]}.freeze
       REGRESSION_RESULT = {sha: :sha, result: :text, exit_code: :integer}.freeze
+      DELIVERY = {candidate_sha: :sha, pr_number: :integer, observed_at: :text, status: :text}.freeze
       SHAPES = {
         "triage_brief" => {
           summary: :text, ui: :boolean, bug: :boolean, ticket: {id: :text, title: :text},
@@ -38,11 +39,21 @@ module Giraffe
                                                          findings: [{id: :text, severity: :text, file: :text, reason: :text}]}]},
         "publish_manifest" => {action: :text, observed_at: :text, repository: {name_with_owner: :text},
                                pull_request: {number: :integer, state: :text, is_draft: :boolean, base_ref: :text,
-                                              head_ref: :text, head_sha: :sha, updated_at: :text}}
+                                              head_ref: :text, head_sha: :sha, updated_at: :text}},
+        "ci_result" => DELIVERY.merge(overall: :text, authoritative_run_ids: [:text],
+                                      checks: [{logical_id: :text, run_id: :text, attempt: :integer, state: :text, terminal: :boolean}]),
+        "bot_feedback" => DELIVERY.merge(overall: :text, feedback: [{feedback_id: :text, kind: :text, resolution_state: :text}],
+                                         ledger: [{feedback_id: :text, decision: :text, candidate_sha: :sha, processed_at: :text}]),
+        "validation" => DELIVERY.merge(exit_code: :integer),
+        "browser_review" => DELIVERY.merge(scenarios: [{name: :text, status: :text}],
+                                           seed_manifest: {seeded: :boolean, script_sha256: :digest}),
+        "description" => DELIVERY.merge(diff_sha256: :digest, body_sha256: :digest, edited: :boolean),
+        "done_manifest" => DELIVERY.merge(gates: [{node: :text, status: :text}], skipped_gates: [{node: :text, reason: :text, rule: :text}])
       }.freeze
 
       MAX_PREVIEW_BYTES = 60 * 1024
       PREVIEW_LIMITS = [[2048, 24], [1024, 12], [512, 6], [256, 3], [128, 1]].freeze
+      DIGEST_PATTERNS = {sha: PrGraph::EventLog::GIT_SHA, digest: /\A[0-9a-f]{64}\z/}.freeze
       ABSOLUTE_PATH = %r{(?:\A|[^\p{Alnum}_./+<-])(?:file:|(?:[A-Z]:|~)?[/\\])[^\s`'")\]>]}i
       SCREEN_FAILURE = "A screen check failed"
       BASELINE_FAILURE = "An unmutated spec failed from a clean checkout"
@@ -55,20 +66,17 @@ module Giraffe
       end
 
       def content
-        PREVIEW_LIMITS.each do |text_bytes, items|
-          preview = project_with_limits(text_bytes, items)
-          return preview if JSON.pretty_generate(preview).bytesize <= MAX_PREVIEW_BYTES
-        end
-        nil
+        PREVIEW_LIMITS.lazy.filter_map { |limits| preview_at(limits) }.first
       end
 
       def limited?(content) = content != @source
 
       private
 
-      def project_with_limits(text_bytes, items)
-        @text_bytes, @items = text_bytes, items
-        object(@shape, @source)
+      def preview_at(limits)
+        @text_bytes, @items = limits
+        preview = object(@shape, @source)
+        preview if JSON.pretty_generate(preview).bytesize <= MAX_PREVIEW_BYTES
       end
 
       def object(shape, value)
@@ -95,7 +103,7 @@ module Giraffe
       def scalar(kind, value)
         return value if kind == :integer && value.is_a?(Integer) && value.bit_length <= 53
         return value if kind == :boolean && (value == true || value == false)
-        return value if kind == :sha && value.is_a?(String) && PrGraph::EventLog::GIT_SHA.match?(value)
+        return value if value.is_a?(String) && DIGEST_PATTERNS[kind]&.match?(value)
         return text(value) if kind == :text
         check_reason(value) if kind == :check_reason
       end

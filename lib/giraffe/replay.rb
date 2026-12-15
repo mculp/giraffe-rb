@@ -15,7 +15,7 @@ module Giraffe
     def call(result)
       arguments = result.fetch("retry")
       return replay_publish(result) if result["node"] == "PUBLISH" && arguments["command"] == "complete"
-      confirm_post_publication(result) if POST_PUBLICATION.include?(result["node"])
+      confirm_post_publication(result) if POST_PUBLICATION.include?(result["node"]) && arguments["command"] != "defer_delivery"
       options = arguments.except("command").transform_keys(&:to_sym)
       @run.coordinator.public_send(arguments.fetch("command"), result.fetch("node"), result.fetch("attempt_id"), **options)
     end

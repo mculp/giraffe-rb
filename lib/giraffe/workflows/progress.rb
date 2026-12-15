@@ -48,7 +48,7 @@ module Giraffe
       end
 
       def assert_ready!(stage)
-        raise Invalid, "This engine cannot execute the pinned workflow." unless @plan["contract"] == Contract::SIGNATURE
+        raise Invalid, "This engine cannot execute the pinned workflow." unless Contract.compatible?(@plan)
         raise Invalid, "The workflow ends before #{stage}." unless @plan["steps"].include?(stage)
         gate = pending(stage)
         raise Invalid, "#{stage} requires #{gate['name']}." if gate
@@ -56,10 +56,9 @@ module Giraffe
 
       private
 
-      # A repair consumes feedback from a failed Verify, even when Plan
-      # and Worktree have not changed. A passing Verify adds no repair edge.
+      # Each repair needs fresh gates before Build, even with the same Plan and Worktree.
       def last_repair
-        edge = @graph.fetch("edges", []).reverse_each.find { |row| row["from"] == "VERIFY" && row["to"] == "BUILD" }
+        edge = @graph.fetch("edges", []).reverse_each.find { |row| row["to"] == "BUILD" && (row["from"] == "VERIFY" || row["finding_id"]) }
         edge&.fetch("from_attempt_id")
       end
 
