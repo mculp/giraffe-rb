@@ -26,12 +26,14 @@ test('a preview resolves newer parents before their children and refuses a broke
 
 test('a panel timeout cannot kill a mirror catch-up after a local write', () => {
   const signal = new AbortController().signal
-  for (const action of ['sync', 'approve', 'answer', 'cancel']) {
+  for (const action of ['sync', 'approve', 'request_changes', 'answer', 'cancel']) {
     assert.deepEqual(controllerOptions(action, signal), { timeout: 0 })
   }
   assert.deepEqual(controllerOptions('start', signal), { timeout: 60000 })
-  assert.deepEqual(controllerOptions('observe', signal), { timeout: 12000, signal })
-  assert.deepEqual(controllerOptions('artifact', signal), { timeout: 12000, signal })
+  assert.deepEqual(controllerOptions('confirm_edit', signal), { timeout: 60000 })
+  for (const action of ['observe', 'artifact', 'catalog_nodes', 'propose_edit']) {
+    assert.deepEqual(controllerOptions(action, signal), { timeout: 12000, signal })
+  }
 })
 
 test('an artifact read accepts only two IDs', async () => {
@@ -262,6 +264,10 @@ test('workflow authoring never accepts executable content or client paths', asyn
   await assert.rejects(send('save_workflow', { template }))
   await assert.rejects(send('review', { workflow_id: '../other', issue: 'GIR-1' }))
   await assert.rejects(send('approve', { id, request_id: randomUUID(), revision: 1, question_id: 'text' }))
+  await assert.rejects(send('request_changes', { id, request_id: randomUUID(), revision: 1, question_id: 'text' }))
+  await assert.rejects(send('confirm_edit', { id, request_id: randomUUID(), revision: 1, graph: {} }))
+  await assert.rejects(send('propose_edit', { id, request_id: randomUUID(), revision: 1, text: 'x', before: 'PUBLISH' }))
+  await assert.rejects(send('confirm_edit', { id, request_id: randomUUID(), revision: 1, node_type: 'approval', before: 'PUBLISH', expected_revision: 0 }))
   assert.equal((await send('workflows', {})).code, 'configuration')
   await instance.deactivate()
 })
@@ -335,6 +341,57 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     assert.equal(run.status, 'paused')
     assert.ok(run.actions.includes('resume'))
     assert.equal((await send('cancel', change())).status, 'accepted')
+    await instance.deactivate()
+  })
+
+  test('live catalog_nodes, propose_edit and confirm_edit round trip without request_id collision and enforce expected_revision', async () => {
+    const settings = { configPath: process.env.GIRAFFE_TEST_CONFIG, giraffePath: process.env.GIRAFFE_TEST_BIN, rubyPath: process.env.GIRAFFE_TEST_RUBY }
+    const lookup = async () => ({ id: 'DEMO-47', title: 'Gate before Publish', description: 'Private' })
+    const instance = await mountWorker({ default: orca => worker.register(orca, lookup) }, { host: mockHost({ settings }) })
+    const send = (action, data) => instance.request('runs.' + action, data)
+    const plan = await send('review', { issue: 'DEMO-47' })
+    const started = await send('start', { issue: 'DEMO-47', request_id: plan.request_id, fingerprint: plan.fingerprint })
+    const read = async () => (await send('observe', { id: started.run_id })).run
+    let run = await read()
+    for (let i = 0; i < 30 && !run.actions.includes('answer'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      run = await read()
+    }
+    assert.equal(run.workflow_revision_id, 1)
+    const catalog = await send('catalog_nodes', { id: run.run_id, revision: run.revision, request_id: randomUUID(), before: 'PUBLISH' })
+    assert.equal(catalog.status, 'catalog')
+    assert.equal(catalog.nodes.find(n => n.kind === 'approval').available, true)
+    const proposed = await send('propose_edit', { id: run.run_id, revision: run.revision, request_id: randomUUID(),
+      node_type: 'approval', before: 'PUBLISH', expected_revision: run.workflow_revision_id })
+    assert.equal(proposed.status, 'proposed')
+    assert.equal(proposed.enforced, false)
+    assert.equal(proposed.expected_revision, 1)
+    const staleProposal = await send('propose_edit', { id: run.run_id, revision: run.revision, request_id: randomUUID(),
+      node_type: 'approval', before: 'PUBLISH', expected_revision: 9 })
+    assert.equal(staleProposal.code, 'workflow_conflict')
+    assert.match(staleProposal.error, /workflow changed/i)
+    const confirmId = randomUUID()
+    const accepted = await send('confirm_edit', { id: run.run_id, revision: run.revision, request_id: confirmId,
+      node_type: 'approval', before: 'PUBLISH', expected_revision: proposed.expected_revision })
+    assert.equal(accepted.status, 'accepted')
+    assert.equal(accepted.enforced, true)
+    assert.equal(accepted.revision, 2)
+    // Retrying confirm_edit with the same request_id replays cleanly.
+    const replayed = await send('confirm_edit', { id: run.run_id, revision: run.revision, request_id: confirmId,
+      node_type: 'approval', before: 'PUBLISH', expected_revision: proposed.expected_revision })
+    assert.equal(replayed.status, 'accepted')
+    assert.equal(replayed.enforced, true)
+    assert.equal(replayed.replayed, true)
+    // A new request with stale expected_revision: 1 fails cleanly with workflow_conflict without mutating the graph.
+    const staleConfirm = await send('confirm_edit', { id: run.run_id, revision: run.revision, request_id: randomUUID(),
+      node_type: 'approval', before: 'PUBLISH', expected_revision: 1 })
+    assert.equal(staleConfirm.code, 'workflow_conflict')
+    assert.match(staleConfirm.error, /workflow changed/i)
+    run = await read()
+    assert.equal(run.workflow_revision_id, 2)
+    assert.ok(run.steps.includes('w-human-approval-before-publish'))
+    assert.equal(run.nodes.filter(n => n.kind === 'approval').length, 1)
+    assert.equal((await send('cancel', { id: run.run_id, revision: run.revision, request_id: randomUUID() })).status, 'accepted')
     await instance.deactivate()
   })
 }

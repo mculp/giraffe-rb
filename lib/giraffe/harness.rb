@@ -136,7 +136,7 @@ module Giraffe
 
     # The graph after finishing any result a crash left half recorded.
     def replayed_projection
-      @run.check_cancelled!
+      @run.reload!.check_cancelled!
       projection = replay_pending(@run.coordinator.resume(offline: true))
       projection["open_attempts"].empty? ? @run.coordinator.check(offline: true) : projection
     end

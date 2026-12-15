@@ -11,9 +11,9 @@ require_relative "control"
 module Giraffe
   class Cli
     include CliHelp
-    MUTATIONS = %w[resume harness answer approve cancel sync].freeze
+    MUTATIONS = %w[resume harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
     INSPECTIONS = %w[observe artifact].freeze
-    FLAGS = %w[config ticket-file context database ticket destination request-id runs-dir workflow].freeze
+    FLAGS = %w[config ticket-file context database ticket destination request-id runs-dir workflow actor].freeze
 
     def initialize(args)
       @command = args.shift
@@ -32,9 +32,14 @@ module Giraffe
 
     def failure(error)
       return {"code" => "workflow", "error" => error.message} if error.is_a?(Workflows::Invalid)
-      return {"code" => "workflow_conflict"} if error.is_a?(Workflows::Conflict)
+      return conflict_failure(error) if error.is_a?(Workflows::Conflict)
       return {"code" => error.message} if error.is_a?(Control::Refusal) || error.is_a?(Observer::Artifact::Unavailable)
       {"path" => (@run || @controller&.run)&.path, "error" => error.message}.compact
+    end
+
+    def conflict_failure(error)
+      message = error.message unless error.message == error.class.name
+      {"code" => "workflow_conflict", "error" => message}.compact
     end
 
     def parse

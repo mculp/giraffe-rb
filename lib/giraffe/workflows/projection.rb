@@ -22,14 +22,17 @@ module Giraffe
 
       private
 
+      def workflow_revision_id = @state.dig("workflow_revision", "id") || 1
+
       def customized? = @plan["id"] != "default" || @plan["nodes"].any? || @plan["finish"] != "DONE" || @plan["settings"].any?
       def summary = @plan.slice(*SUMMARY)
 
       def project(snapshot)
         definition = definition_for(snapshot.fetch("definition"))
         rows = @plan["steps"].map { |id| @extra.key?(id) ? added(@extra[id]) : core(id) }
-        snapshot.merge("nodes" => rows + unscheduled, "workflow" => summary, "definition" => definition,
-                       "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)), "commands" => snapshot["commands"] | ["approve"])
+        snapshot.merge("nodes" => rows + unscheduled, "workflow" => summary, "workflow_revision_id" => workflow_revision_id,
+                       "definition" => definition, "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)),
+                       "commands" => snapshot["commands"] | ["approve"])
       end
 
       def unscheduled = @core.except(*@plan["steps"]).values
@@ -64,13 +67,14 @@ module Giraffe
 
       def reasons(node, record, status)
         return [record["result"]] if status == "failed"
+        return [record["note"] || "Changes requested"] if status == "changes_requested"
         return [] unless status == "blocked"
         parents = @plan["dependencies"][node["id"]].map { |id| @extra.dig(id, "name") || id }
         parents.empty? ? [] : ["Waiting for #{parents.join(' + ')}"]
       end
 
       def recorded_status(record)
-        return record["status"] if %w[completed failed].include?(record["status"])
+        return record["status"] if %w[completed failed changes_requested].include?(record["status"])
         return @state["status"] if %w[cancelled paused waiting_for_answers].include?(@state["status"])
         "active"
       end

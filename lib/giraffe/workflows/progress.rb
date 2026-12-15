@@ -7,7 +7,7 @@ module Giraffe
     # Use the candidate and the actual prerequisite attempts, not a display
     # label or the journal cursor. Repairing a build invalidates its old gates.
     class Progress
-      ATTEMPT_KEYS = %w[attempt_id iteration result candidate_sha approved_at started_at finished_at evidence_sha256].freeze
+      ATTEMPT_KEYS = %w[attempt_id iteration result candidate_sha approved_at actor request_id note started_at finished_at evidence_sha256].freeze
       def initialize(state, graph)
         @plan = state.dig("config", "workflow_snapshot")
         @records = state.dig("runtime", "workflow_progress") || {}
@@ -24,8 +24,12 @@ module Giraffe
         attempts = Contract::DEPENDENCIES.fetch(stage).map { |name| last_completed(name) }
         repair = last_repair if stage == "BUILD"
         attempts << repair if repair
-        Contract.digest([@plan["digest"], node.fetch("id"), attempts, commit(node)])
+        Contract.digest([base_digest, node.fetch("id"), attempts, commit(node)])
       end
+
+      # An inserted gate changes the plan's own digest. Existing nodes stay
+      # bound to the pinned base, so earlier attempts and evidence remain valid.
+      def base_digest = @plan["base_digest"] || @plan["digest"]
 
       def commit(node) = %w[VERIFY PUBLISH].include?(node["before"]) ? candidate : nil
 

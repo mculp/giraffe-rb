@@ -177,10 +177,20 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
 - **Answer** saves one response. Leave out credentials. Answer every open
   question, then select **Resume** and confirm to continue. Saving an answer
   alone cannot spend model budget. The form holds your draft while open.
-- **Review approval** shows the request, pinned workflow version and candidate
-  commit when applicable. **Approve step** records your decision. **Resume**
-  is a separate action. To decline, leave the run waiting or cancel it.
-  Editing a template only affects future runs.
+- **Review approval** shows the exact verified commit, the diff summary and
+  verification digest/evidence the controller recorded (missing items are said to be
+  missing). **Approve step** records your decision for that candidate and gate.
+  **Request changes** records `ChangesRequested` with an optional note and keeps
+  publication blocked. **Resume** is a separate action. Editing a template only
+  affects future runs.
+- **Add a step before Publish** (the dashed connection above Publish, shown
+  while Publish has not started) lists every node type with what it requires,
+  what it can do and, when unavailable, why. Choose Human Approval, or type
+  “Add a Human Approval gate before Publish”. Both routes show the same path
+  through `Human Approval → Publish`, labelled **Proposed (not
+  enforced)**. Only after you confirm and the engine records the revision does
+  the panel show **Accepted (enforced)**. If Publish already started, the panel
+  says it is **too late**, no gate was added and the run is not protected.
 - **Cancel run** asks for confirmation and stops an active writer at its next
   safe point. Cancellation keeps the journal and worktree. A cancelled run
   cannot resume. Publication cannot be undone from the panel.

@@ -27,7 +27,10 @@ Authentication, authorization, streaming transport and remote-reader indexing re
 [Workflow Studio](workflows.md) edits templates through separate local commands.
 Each new run pins a versioned snapshot with its resolved steps, directed dependencies,
 ancestor revisions, check and model configuration digest, and coordinator contract
-signature. A stored run cannot change templates, so `graph_editing` stays false.
+signature. A stored run never changes its template or other runs. The one change it
+accepts is a controller-validated insertion of a node into that run's own graph
+(see [per-run revisions](#per-run-workflow-revisions)). `graph_editing` stays false
+because a client still cannot supply a graph, only ask for a validated insertion.
 Older runs retain their original coordinator behavior. A changed contract prevents
 execution of an incompatible snapshot until a compatible engine is available.
 
@@ -39,6 +42,43 @@ carry their own IDs and results in the state journal. They can change the metada
 revision without changing the coordinator event cursor. Attempts for earlier inputs
 are marked `superseded`. An added node can block a coordinator lease. Only the
 coordinator can accept the evidence for a core stage.
+
+## Per-run workflow revisions
+
+The pinned snapshot is revision 1 of `run.state.jsonl`. Each accepted edit appends a
+state row carrying a `workflow_revision` record (`id`, `parent_revision_id`, `actor`,
+`request_id`, `run_id`, `insertion_point`) and the updated `workflow_snapshot`. Earlier
+rows are never rewritten, so replaying the journal reproduces the workflow in force at each
+step. `RunState` validates the linked chain and admission reads the active revision.
+Completed attempts and still-valid verification evidence are untouched, and the shared
+template and other runs never change.
+
+An edit has two states. A **proposed** edit is a dry run: `enforced` is false and it must
+never be shown as protection. An **accepted** edit is committed and enforced at Publish
+admission immediately. Confirmation holds the coordinator lock (the one Publish admission
+holds across workflow checks and lease creation) and the state journal lock, but not the
+harness lock, so a gate can be added while Build or Verify is running. If a Publish attempt
+is open or closed, or a publish event exists, the edit is refused as **too late** and the
+graph stays unchanged. Every refusal leaves the graph unchanged and explains why.
+
+The harness saves state while an edit lands, so both append under the state journal's
+exclusive lock, with the read of the latest row and the append in one critical section. A
+harness save continues from the workflow revision in force and never writes a stale snapshot
+over an accepted edit. A live edit is not compared with the journal revision, which the
+harness advances on every save. It is checked against `workflow_revision_id` via
+`expected_revision` instead (returning `workflow_conflict` if stale), and a retried
+confirmation returns the original result, still marked enforced.
+
+`catalog_nodes` lists every node type (approval, question, review, check) with what it
+requires, what it can do and, for the current run, whether it is available and why not.
+Only Human Approval before Publish is executable in a live run. `propose_edit` and
+`confirm_edit` take `node_type` and `before`, or one `text` sentence such as “Add a Human
+Approval gate before Publish”; both routes parse to the same payload and use the same
+validator. Read-only `catalog_nodes` and `propose_edit` never write request receipts.
+`request_changes` records `ChangesRequested` with the actor, request ID and an
+optional note, leaves publication blocked and the run paused. Only an explicit `approve`
+grants approval, never an answer, comment, model output or resume, and an approval is
+bound to the candidate commit and gate.
 
 ## Local observer
 
@@ -100,6 +140,10 @@ the local observer and refuses all other operations.
 | `runs.start` | Same `issue` and `workflow_id`, `fingerprint`, `request_id` from review | Accepted background run |
 | `runs.answer` | `id`, `revision`, `request_id`, `question_id`, `answer` | Saved answer of up to 16 KiB |
 | `runs.approve` | `id`, `revision`, `request_id`, `question_id` | Explicit approval for the current inputs, followed by a paused run |
+| `runs.request_changes` | `id`, `revision`, `request_id`, `question_id`, optional `note` | Records `ChangesRequested`; publication stays blocked and the run paused |
+| `runs.catalog_nodes` | `id`, `revision`, `request_id`, optional `before` | Node types with requirements, abilities and availability reasons |
+| `runs.propose_edit` | `id`, `revision`, `request_id`, `node_type` and `before`, or `text`, optional `expected_revision` | Dry-run proposal (`status: "proposed"`, `enforced: false`) with the affected path |
+| `runs.confirm_edit` | Same as `propose_edit` (with its own retry-stable `request_id`) | Appends a revision (`status: "accepted"`, `enforced: true`), or a refusal such as too late |
 | `runs.resume` | `id`, `revision`, `request_id` | Accepted background writer |
 | `runs.cancel` | `id`, `revision`, `request_id` | Recorded cancellation request |
 | `runs.sync` | `id`, `revision`, `request_id` | Explicit mirror sync |
@@ -108,12 +152,16 @@ The worker supplies `action` without the `runs.` prefix. On review and start it
 resolves the issue via Orca and replaces `issue` with a `ticket` containing
 `id`, `title`, `description` and optional `url`. Ticket bodies and answers go
 over stdin. The panel cannot supply a ticket body, executable, config, path,
-shell command or graph transition.
+shell command or arbitrary graph. It can ask only for a validated insertion
+(`propose_edit`, `confirm_edit`); the controller decides.
 
 Review binds the request ID, resolved workflow digest, configuration, ticket and base SHA.
 Start recomputes it, rejects changes, and pins that SHA before starting the
 writer. The digest detects stale input. It provides no authentication.
-Each accepted run command returns `status: "accepted"`, `run_id` and `request_id`.
+Each accepted run command returns `status: "accepted"`, `run_id` and `request_id`;
+edit commands instead return `catalog`, `proposed`, `accepted` or `changes_requested`.
+The CLI accepts the same commands (`catalog_nodes`, `propose_edit`, `confirm_edit`,
+`request_changes`) and `--actor`.
 The run ID and request ID are UUIDs. Reuse the same request and payload after
 a lost response. See [request receipts](running.md#background-execution).
 

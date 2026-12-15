@@ -117,3 +117,28 @@ test('empty run is empty and input is not mutated', () => {
   timeline(r)
   assert.deepEqual(r, before)
 })
+
+test('ChangesRequested renders distinctly from Paused/Pending and exposes approval actor and note', () => {
+  const r = run([
+    gate('g', 'approval', [
+      { iteration: 1, state: 'changes_requested', result: 'ChangesRequested', actor: 'alex', note: 'Reword the greeting',
+        started_at: '2026-01-01T10:00:00Z', finished_at: '2026-01-01T10:03:00Z' },
+      { iteration: 2, state: 'completed', result: 'Approved', actor: 'sam',
+        started_at: '2026-01-01T10:05:00Z', finished_at: '2026-01-01T10:06:00Z', approved_at: '2026-01-01T10:06:00Z' }
+    ])
+  ])
+  const rows = timeline(r)
+  const approved = rows.find(row => row.attempt === 'Attempt 2' && row.moment === 'Approved')
+  assert.equal(approved.outcome, 'Approved')
+  assert.equal(approved.actor, 'sam')
+  const declined = rows.find(row => row.attempt === 'Attempt 1' && row.moment === 'Changes requested')
+  assert.equal(declined.outcome, 'Changes requested')
+  assert.equal(declined.actor, 'alex')
+  assert.equal(declined.note, 'Reword the greeting')
+  // Even if state were reported as paused, result ChangesRequested must not collapse to Paused.
+  const legacyPaused = timeline(run([gate('p', 'approval', [
+    { iteration: 1, state: 'paused', result: 'ChangesRequested', actor: 'alex', finished_at: '2026-01-01T10:03:00Z' }
+  ])]))
+  assert.equal(legacyPaused[0].outcome, 'Changes requested')
+  assert.equal(legacyPaused[0].moment, 'Changes requested')
+})

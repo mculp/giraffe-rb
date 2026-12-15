@@ -45,13 +45,15 @@ module Giraffe
       remote = PrGraph::Store.new(backend: Backends.reader(home.settings, run_id: id, ticket: ticket), run_id: id)
       state = remote.latest_checkpoint || raise(Error, "no fully synced checkpoint")
       raise Error, "checkpoint identity mismatch" unless state["run_id"] == id && home.named_by?(state["config"])
+      rows = RunState.restore_rows(state)
       FileUtils.mkdir_p(destination, mode: 0o700)
       path = File.join(destination, "run.jsonl")
       remote.hydrate(path)
       mark_inspected(path)
       # The state came from the backend, so there is nothing to mirror back.
-      LocalStore.new(path: path, run_id: id).append_state(state)
-      [path, state]
+      local = LocalStore.new(path: path, run_id: id)
+      rows.each { |row| local.append_state(row) }
+      [path, rows.last]
     end
 
     # A restored run is marked as inspected evidence: the machine that restored it may not have the repository or
@@ -103,12 +105,15 @@ module Giraffe
     # The graph this run follows, from its event log's contract. Callers ask the run, so none of them needs to know where it is kept.
     def graph = store.event_log.contract.fetch("graph")
     def workflow = state.dig("config", "workflow_snapshot")
+    def workflow_revision_id = state.dig("workflow_revision", "id") || 1
 
+    # The read of the latest row and the append happen under the journal's exclusive lock, so a
+    # workflow edit (which appends under the same lock) cannot land between them.
     def save!(proposed = state)
       check_writable!
-      next_state = proposed.merge("revision" => state.fetch("revision") + 1)
-      store.append_state(next_state)
-      @state = next_state
+      @state = store.append_state_after_read { |rows| RunState.next_row(proposed, rows, store.run_id, workflow) }
+      @config = nil
+      @state
     end
 
     def check_writable!

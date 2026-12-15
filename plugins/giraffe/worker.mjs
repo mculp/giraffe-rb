@@ -5,7 +5,12 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const identifier = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
 const authoring = ['workflows', 'validate_workflow', 'save_workflow']
 const inspections = ['observe', 'artifact']
-const methods = [...inspections, 'review', 'start', 'answer', 'approve', 'resume', 'cancel', 'sync', ...authoring]
+const edits = ['catalog_nodes', 'propose_edit', 'confirm_edit']
+const methods = [...inspections, 'review', 'start', 'answer', 'approve', 'request_changes', 'resume', 'cancel', 'sync', ...edits, ...authoring]
+
+function short(value, limit) {
+  if (typeof value !== 'string' || !value.trim() || Buffer.byteLength(value) > limit) throw new Error('Invalid edit')
+}
 
 function only(input, keys) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -72,11 +77,22 @@ function validate(action, input) {
     return ticketReference(input.issue)
   }
   const fields = ['id', 'revision', 'request_id']
-  if (action === 'approve') {
+  if (action === 'approve' || action === 'request_changes') {
     fields.push('question_id')
     if (typeof input?.question_id !== 'string' || !input.question_id.startsWith('workflow-')) throw new Error('Invalid approval')
+    if (action === 'request_changes') fields.push('note')
   }
+  if (edits.includes(action)) fields.push('node_type', 'before', 'text', 'expected_revision')
   only(input, action === 'answer' ? [...fields, 'question_id', 'answer'] : fields)
+  if (action === 'request_changes' && input.note !== undefined) short(input.note, 4096)
+  if (edits.includes(action)) {
+    for (const key of ['node_type', 'before', 'text']) if (input[key] !== undefined) short(input[key], 512)
+    // A sentence is a complete request; it cannot be mixed with the structured fields.
+    if (input.text !== undefined && (input.node_type !== undefined || input.before !== undefined)) throw new Error('Invalid edit')
+    if (input.expected_revision !== undefined && (!Number.isSafeInteger(input.expected_revision) || input.expected_revision <= 0)) {
+      throw new Error('Invalid revision')
+    }
+  }
   validId(input.id)
   validId(input.request_id)
   if (!Number.isSafeInteger(input.revision) || input.revision <= 0) throw new Error('Invalid revision')
@@ -118,6 +134,13 @@ function checked(result, query) {
   if (query.action === 'review') {
     if (!result?.project || result.ticket?.id !== query.ticket.id || !uuid.test(result.request_id) ||
         !/^[0-9a-f]{64}$/.test(result.fingerprint)) return failure('version')
+    return result
+  }
+  if (edits.includes(query.action) || query.action === 'request_changes') {
+    // Proposals, catalogs and accepted gates keep their own status; only the identity must match.
+    const states = ['catalog', 'proposed', 'accepted', 'changes_requested']
+    if (!states.includes(result?.status) || result.run_id !== query.id) return failure('unknown')
+    if (query.action !== 'catalog_nodes' && result.request_id !== query.request_id) return failure('unknown')
     return result
   }
   if (result?.status !== 'accepted' || !uuid.test(result.run_id) || (query.id && result.run_id !== query.id) ||

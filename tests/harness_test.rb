@@ -321,6 +321,35 @@ class HarnessTest < Minitest::Test
     assert_equal 1, @github.calls.size
   end
 
+  def test_approval_records_the_actor_and_exposes_the_gate_view
+    require_relative "../lib/giraffe/controller"
+    run = start(workflow: {"finish" => "PUBLISH", "nodes" => [workflow_node("approval", "PUBLISH", prompt: "Review the greeting")]})
+    execute(run)
+    question = run.state["questions"].first
+    assert_equal @git.head(File.join(run.directory, "worktree")), question["candidate_sha"]
+    assert_match(/1 file changed/, question["diff_summary"])
+    assert_match(/\A[0-9a-f]{64}\z/, question["verification_sha256"])
+    refute_includes JSON.generate(question), run.directory
+    Giraffe::Workflows::Approval.new(run, question["id"], actor: "alex", request_id: "req-1").accept!
+    row = run.state.dig("runtime", "workflow_progress", "w-approval")
+    assert_equal %w[Approved alex req-1], row.values_at("result", "actor", "request_id")
+    assert row["approved_at"]
+  end
+
+  def test_requesting_changes_blocks_publication_and_keeps_the_run_paused
+    require_relative "../lib/giraffe/controller"
+    run = start(workflow: {"finish" => "PUBLISH", "nodes" => [workflow_node("approval", "PUBLISH", prompt: "Review the greeting")]})
+    execute(run)
+    question = run.state["questions"].first
+    Giraffe::Workflows::Approval.new(run, question["id"], actor: "alex", request_id: "req-2").request_changes!("Reword it")
+    row = run.state.dig("runtime", "workflow_progress", "w-approval")
+    assert_equal %w[ChangesRequested alex req-2 Reword\ it], row.values_at("result", "actor", "request_id", "note")
+    refute row.key?("approved_at")
+    assert_equal "paused", run.state["status"]
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("PUBLISH", worktree: File.join(run.directory, "worktree")) }
+    assert_empty @github.calls
+  end
+
   def test_workflow_blocks_and_retries_a_failed_check_without_rebuilding
     gate = workflow_node("check", "VERIFY", check: "Extra")
     proof = File.join(@tmp, "ready")

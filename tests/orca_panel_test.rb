@@ -260,6 +260,7 @@ check = <<~'HTML'
       const ticket = { id: 'DEMO-99', title: 'Check the launch screen' }
       const writes = []
       let changed = true
+      let dropApprove = false
       let live = { ...run, ticket, run_id: launched, actions: ['answer', 'cancel'], revision: 10 }
       let auditContent = {
         failures: 1, reason: 'ac_audit found unmet criteria: P2; P3',
@@ -275,6 +276,7 @@ check = <<~'HTML'
         if (name === 'runs.review') return { ticket, project, fingerprint: 'abc', request_id: 'request-1', base_sha: 'a1234567' }
         writes.push({ name, payload })
         if (name === 'runs.start' && writes.length === 1) throw new Error('lost reply')
+        if (name === 'runs.approve' && dropApprove) { dropApprove = false; throw new Error('lost reply') }
         if (name === 'runs.answer') {
           if (changed) {
             changed = false
@@ -338,7 +340,8 @@ check = <<~'HTML'
       await tick()
       assert(!$('.cancel') && $('.cancelled'), 'cancelled run has no controls')
       fits()
-      const q = { kind: 'approval', id: 'workflow-42', candidate_sha: run.candidate_sha, role: 'Authorize release', text: 'Sign off?' }
+      const q = { kind: 'approval', id: 'workflow-42', candidate_sha: run.candidate_sha, role: 'Authorize release', text: 'Sign off?',
+        diff_summary: '2 files changed, 14 insertions(+), 3 deletions(-)', verification_sha256: 'e'.repeat(64) }
       live = { ...live, status: 'waiting_for_answers', questions: [q], actions: ['approve', 'cancel'], revision: 30,
         workflow: { id: 'local', name: 'Local verification', version: 5, finish: 'VERIFY' } }
       click('#refresh')
@@ -346,31 +349,49 @@ check = <<~'HTML'
       assert(!$('[data-action=answer]') && !$('.resume'), 'an approval has no generic answer or resume button')
       action('approve')
       assert(!$('#entry') && $('.change').textContent.includes(q.candidate_sha), 'inspect exact candidate')
+      assert($('.change').textContent.includes(q.diff_summary), 'inspect diff summary')
+      assert($('.change').textContent.includes(q.verification_sha256), 'inspect verification digest')
       assert($('.change').textContent.includes('Local verification · v5'), 'pinned version')
+      const approveBox = $('[type=submit]').getBoundingClientRect()
+      const declineBox = $('.decline').getBoundingClientRect()
+      assert(Math.abs(declineBox.left - approveBox.left) < 1 && Math.abs(declineBox.width - approveBox.width) < 1,
+        'request changes aligns cleanly with approve at 270px')
       assert(writes.at(-1).name === 'runs.cancel', 'approval needs confirmation')
+      // Losing an approval reply must keep retry mode and hide Request changes until resolved.
+      dropApprove = true
+      click('[type=submit]')
+      await tick()
+      assert($('.controls').textContent.includes('Retry request') && !$('.decline'),
+        'hide Request changes while an approval reply is unconfirmed')
       click('[type=submit]')
       await tick()
       const last = writes.at(-1)
       assert(last.name === 'runs.approve' && last.payload.question_id === q.id && last.payload.revision === 30, 'explicit decision')
+      assert(last.payload.request_id === writes.at(-2).payload.request_id, 'retry reuses the pending approval request_id')
       assert(!('answer' in last.payload), 'approval cannot send answer text')
       fits()
 
       // A grid can fit horizontally while squeezing a label into one letter per line.
       const name = 'x'.repeat(64)
+      const declined = { iteration: 1, state: 'changes_requested', started_at: '2026-12-01T09:05:00Z',
+        finished_at: '2026-12-01T09:07:00Z', result: 'ChangesRequested', actor: 'alex', note: 'Tighten the copy' }
       const decision = { iteration: 2, state: 'completed', started_at: '2026-12-01T09:10:11Z',
-        approved_at: '2026-12-01T09:10:13Z', finished_at: '2026-12-01T09:10:13Z', result: 'Approved' }
+        approved_at: '2026-12-01T09:10:13Z', finished_at: '2026-12-01T09:10:13Z', result: 'Approved', actor: 'sam' }
       const gate = { id: 'w-approval', kind: 'approval', name, artifacts: [], dependencies: [], status: 'completed',
-        attempts: [decision], blocked_reasons: [] }
+        attempts: [declined, decision], blocked_reasons: [] }
       live = { ...live, status: 'paused', questions: [], actions: ['resume'], revision: 31,
         nodes: [...live.nodes, gate], steps: [...live.steps, gate.id] }
       click('#refresh')
       await tick()
       click('[data-value="Activity"]')
       const rowsForGate = [...document.querySelectorAll('.activity .gate')]
-      assert(rowsForGate.length === 2 && rowsForGate[0].textContent.includes('Approved'), 'approval in the timeline')
+      assert(rowsForGate.length === 4 && rowsForGate[0].textContent.includes('Approved') && rowsForGate[0].textContent.includes('sam'),
+        'approval and actor in the timeline')
+      assert(rowsForGate[2].textContent.includes('Changes requested') && rowsForGate[2].textContent.includes('alex') &&
+        rowsForGate[2].textContent.includes('Tighten the copy'), 'changes requested with actor and note in the timeline')
       for (const row of rowsForGate) {
         const label = row.querySelector('.attempt .muted')
-        assert(label.textContent === 'Attempt 2' && label.clientHeight < 23, 'attempt label fits one line')
+        assert(/^Attempt [12]$/.test(label.textContent) && label.clientHeight < 23, 'attempt label fits one line')
         assert(row.querySelector('strong').clientWidth >= 110 && row.clientHeight < 180, 'node name has room to wrap')
       }
       fits()

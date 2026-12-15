@@ -4,7 +4,8 @@ export const names = {
   completed: 'Passed', blocked: 'Blocked', paused: 'Paused', cancelled: 'Cancelled', retired: 'Retired',
   running: 'Running', queued: 'Queued', failed: 'Failed', current: 'Current', invalidated: 'Invalidated',
   mismatch: 'Mismatch', missing: 'Missing', unavailable: 'Not stored here', sqlite: 'SQLite',
-  superseded: 'Superseded', previous: 'Earlier commit', done: 'Done', delivered: 'Delivered', skipped: 'Skipped'
+  superseded: 'Superseded', previous: 'Earlier commit', done: 'Done', delivered: 'Delivered', skipped: 'Skipped',
+  changes_requested: 'Changes requested', ChangesRequested: 'Changes requested'
 }
 
 export function title(value) {
@@ -67,6 +68,7 @@ function outcome(kind, attempt, approved) {
   const result = String(attempt.result ?? '').toLowerCase()
   if (approved) return 'Approved'
   if (state === 'superseded') return 'Superseded'
+  if (state === 'changes_requested' || result === 'changesrequested' || result === 'changes_requested') return 'Changes requested'
   if (state === 'failed' || failedResults.includes(result)) return 'Failed'
   if (['paused', 'waiting_for_answers', 'cancelled'].includes(state)) return names[state]
   if (kind === 'question' && state === 'completed') return 'Answered'
@@ -93,16 +95,19 @@ export function timeline(run) {
       const number = Number.isFinite(attempt.iteration) ? attempt.iteration : index + 1
       const start = instant(attempt.started_at), finish = instant(attempt.finished_at)
       const decided = node.kind === 'approval' && instant(attempt.approved_at)
+      const result = outcome(node.kind, attempt, Boolean(decided))
+      const actor = node.kind === 'approval' && typeof attempt.actor === 'string' && attempt.actor.trim() ? attempt.actor.trim() : undefined
+      const note = node.kind === 'approval' && typeof attempt.note === 'string' && attempt.note.trim() ? attempt.note.trim() : undefined
       const base = {
         gate: true, node: name, kind: node.kind, kindLabel: gateKinds[node.kind],
         attempt: 'Attempt ' + number, superseded: attempt.state === 'superseded',
-        outcome: outcome(node.kind, attempt, Boolean(decided))
+        outcome: result, ...(actor ? { actor } : {}), ...(note ? { note } : {})
       }
       const rank = { number, index, order }
       const rows = []
       if (start) rows.push({ moment: 'Started', time: start, finish: 0 })
       if (decided) rows.push({ moment: 'Approved', time: decided, finish: 1 })
-      else if (finish) rows.push({ moment: 'Finished', time: finish, finish: 1 })
+      else if (finish) rows.push({ moment: result === 'Changes requested' ? 'Changes requested' : 'Finished', time: finish, finish: 1 })
       if (!rows.length) return undated.push({ ...base, ...rank })
       for (const row of rows) {
         dated.push({ at: row.time, rank: { ...rank, finish: row.finish }, entry: {
@@ -144,7 +149,7 @@ export const states = {
   completed: 'Passed', failed: 'Failed', running: 'Running', pending: 'Pending',
   out_of_scope: 'Out of scope', skipped: 'Skipped'
 }
-const running = ['active', 'waiting_for_answers', 'paused', 'cancelled']
+const running = ['active', 'waiting_for_answers', 'paused', 'cancelled', 'changes_requested']
 
 export const isRetired = node => node.retired === true || node.status === 'retired'
 
