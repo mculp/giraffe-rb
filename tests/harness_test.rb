@@ -262,7 +262,9 @@ class HarnessTest < Minitest::Test
     assert_equal "verified", run.state["status"]
     local = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
     assert_nil local["publication"]
-    refute_includes local["nodes"].map { |node| node["id"] }, "PUBLISH"
+    refute_includes local["steps"], "PUBLISH"
+    publish = local["nodes"].find { |node| node["id"] == "PUBLISH" }
+    assert_equal ["out_of_scope", "finish at verify: this run ends before PUBLISH"], publish.values_at("run_state", "reason")
     assert_includes runner.calls.find { |c| c[:step] == "build" }[:prompt], "Keep it friendly"
     review = runner.calls.select { |c| c[:step] == "review" }.last
     assert_includes review[:prompt], "Verify localization"
@@ -275,7 +277,7 @@ class HarnessTest < Minitest::Test
   def test_workflow_requires_an_explicit_decision_on_the_exact_verified_candidate
     require_relative "../lib/giraffe/controller"
     nodes = [workflow_node("approval", "PUBLISH", prompt: "Review the greeting")]
-    run = start(workflow: {"nodes" => nodes})
+    run = start(workflow: {"nodes" => nodes, "finish" => "PUBLISH"})
     execute(run)
     question = run.state["questions"].first
     assert_equal "approval", question["kind"]
@@ -2905,6 +2907,10 @@ class HarnessTest < Minitest::Test
     assert_equal "failed", snapshot.dig("manifests", watch["attempt_id"], "result", "state")
     assert_equal 1, snapshot.dig("failure_queue", "findings").length
     assert_match(/\Aci-watch:/, snapshot.dig("failure_queue", "findings").first["failure_id"])
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    edge = observed["events"].find { |event| event["e"] == "edge" && event["from"] == "CI-WATCH" }
+    assert_equal ["CI failed: check:github:ci", snapshot.dig("failure_queue", "findings", 0, "failure_id")],
+                 edge.values_at("reason", "finding_id")
     assert_empty @github.edits, "nothing after a red CI result was done"
   end
 
@@ -3048,6 +3054,8 @@ class HarnessTest < Minitest::Test
       mismatch = Giraffe::Run.load(run.path).state["runtime"]["mismatches"]["CI-WATCH"]
       refute_empty mismatch["problems"], now.inspect
       assert_equal now["head_sha"], mismatch["live_head_sha"] if now["head_sha"]
+      observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+      assert_equal mismatch["problems"], observed.dig("pr_mismatch", "problems")
     end
     assert_empty @github.ci_asked
     assert_empty @github.edits
@@ -3077,7 +3085,7 @@ class HarnessTest < Minitest::Test
       when "repos/example/app" then {"node_id" => "repo-1"}
       when "repos/example/app/pulls/12" then {"node_id" => "pr-1", "number" => 12, "state" => "open", "head" => {"sha" => current.fetch("head_sha")}}
       when "graphql" then [{"data" => {"repository" => {"pullRequest" => {"reviewThreads" => {"nodes" => []}}}}}]
-      when %r{/issues/12/comments\?} then [[comment("comment-1", 1, "Please add a regression check"), *@replies]]
+      when %r{/issues/12/comments\?} then [[comment("comment-1", 1, "Please add a test for uppercase greeting input"), *@replies]]
       when %r{/pulls/12/reviews\?} then [[review(current)]]
       when %r{/pulls/12/comments\?} then [[]]
       when "repos/example/app/issues/12/comments" then post(args)
@@ -3091,7 +3099,7 @@ class HarnessTest < Minitest::Test
 
     def review(current)
       @initial_head ||= current.fetch("head_sha")
-      comment("review-1", 2, "Fix the greeting edge case").merge("commit_id" => @initial_head, "submitted_at" => AT, "state" => "COMMENTED")
+      comment("review-1", 2, "Normalize uppercase greeting input").merge("commit_id" => @initial_head, "submitted_at" => AT, "state" => "COMMENTED")
     end
 
     def post(args)
@@ -3109,13 +3117,17 @@ class HarnessTest < Minitest::Test
     feedback = PrGraph::GitHubFeedback.new(runner: transport)
     run = start(workflow: {"finish" => "DONE"})
     data = red_then_green_script
-    data["bot_feedback"] = %w[finding finding fixed fixed].map do |decision|
-      ->(request) {
-        refute request[:writable]
-        assert_includes request[:prompt], (decision == "fixed" ? "# ci fix" : "feedback")
-        {"questions" => [], "decision" => decision, "reason" => "Checked the greeting and regression evidence"}
-      }
+    data["build"][1]["writes"] = {"app.rb" => "puts 'FIXED'.downcase\n# fixed uppercase greeting\n",
+                                  "greeting-check.rb" => "require 'open3'\nabort unless Open3.capture2(RbConfig.ruby, 'app.rb').first == \"fixed\\n\"\n"}
+    judge = lambda do |request|
+      refute request[:writable]
+      inputs = JSON.parse(request[:prompt].lines.last).fetch("inputs")
+      body = inputs.dig("feedback", "body")
+      repair = inputs["repair_diff"].to_s
+      fixed = body.start_with?("Please add") ? repair.include?("greeting-check.rb") : repair.include?(".downcase")
+      {"questions" => [], "decision" => fixed ? "fixed" : "finding", "reason" => body}
     end
+    data["bot_feedback"] = [judge, judge, judge, judge]
     crash_as_attempt_finishes(run, "BOT-FEEDBACK")
     assert_raises(Crash) { execute(run, data, feedback: feedback) }
     assert_equal 2, transport.replies.length, "one reply was sent for each verified fix before the interruption"

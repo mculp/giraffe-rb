@@ -52,7 +52,7 @@ module Giraffe
     end
 
     def selected(graph)
-      public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error")
+      public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error", "pr_mismatch")
       public.merge("storage" => storage(graph), "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
                    "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY),
                    "questions" => graph["questions"].map { |q| q.slice("text", "role", "attempt_id", "id", "kind", "candidate_sha", "node_id") })
@@ -73,8 +73,14 @@ module Giraffe
     def activity(events, after)
       after ||= [events.length - PAGE, 0].max
       raise Error, "event cursor is outside this run" unless after.is_a?(Integer) && after.between?(0, events.length)
-      page = events.slice(after, PAGE).map { |row| row.slice(*EVENT_FIELDS) }
+      page = events.slice(after, PAGE).map { |row| public_event(row) }
       {"after" => after, "next_cursor" => after + page.size, "events" => page}
+    end
+
+    def public_event(row)
+      fields = row.slice(*EVENT_FIELDS)
+      return fields unless row["e"] == "edge" && row["to"] == "BUILD"
+      fields.merge(row.slice("reason", "finding_id"))
     end
   end
 end
