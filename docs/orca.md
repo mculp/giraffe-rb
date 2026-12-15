@@ -186,6 +186,21 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
   cannot resume. Publication cannot be undone from the panel.
 - **Sync** appears for idle mirrored runs. It retries the configured mirror
   without advancing the workflow. Local-only runs have no mirror to sync.
+  A failed sync displays a redacted banner and footer status for
+  `missing_context`, `access_denied` or `incomplete_sync`, never a complete run.
+  Retrying keeps progress, adds no duplicates and is refused if the writer's
+  destination differs from the one frozen at run start.
+- **Storage** in Review, New Run and the run footer shows the effective store,
+  backend and destination from `giraffe.json`, read-only (`Backend: Local` /
+  `This machine` for local runs, never `Temper`). Local runs need no Temper
+  login and make no Temper requests. Credentials and private host paths are
+  never shown or stored. See [storage](running.md#choosing-local-or-temper-storage).
+- **Restored runs** from Temper open read-only without the original machine's
+  repository or worktree, show an inspection banner, and expose no mutating
+  buttons (`Resume`, `Cancel`, `Sync`). Evidence re-checks each artifact's
+  SHA-256 digest and byte size per artifact without wiping out the tab, flagging
+  tampered (`Mismatch`), missing (`Missing`), or uncopied binary (`Not stored
+  here`) artifacts and never showing them as valid.
 - Giraffe computes the available actions and checks the run revision on every
   change. If a form is stale, copy any text you need, refresh and review the
   latest state. Runs with incompatible settings remain available for inspection.

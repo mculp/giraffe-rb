@@ -92,6 +92,15 @@ module PrGraph
       projection_for(events, artifacts, statuses, links, required_outcomes)
     end
 
+    # Validates artifact metadata and links without aborting on missing or altered blobs.
+    # Callers that execute, read, or restore evidence use validate_sequence! (strict).
+    def inspect_sequence!(events, execution_events:, artifact_path:)
+      @inspecting = true
+      validate_sequence!(events, execution_events: execution_events, artifact_path: artifact_path)
+    ensure
+      @inspecting = false
+    end
+
     def store(path, execution_path:, run_id:, session:, metadata:, content:)
       error!("artifact metadata must be a JSON object") unless metadata.is_a?(Hash)
       generated = %w[e artifact_id content_ref content_sha256 content_bytes v run_id seq ts session]
@@ -360,6 +369,7 @@ module PrGraph
     def verify_content!(event, artifact_path)
       expected_ref = "#{artifact_directory_name(artifact_path)}/#{event['artifact_id']}.blob"
       error!("content_ref must be #{expected_ref}") unless event["content_ref"] == expected_ref
+      return if @inspecting
       path = File.join(File.dirname(artifact_path), event["content_ref"])
       error!("artifact content is missing: #{event['content_ref']}") unless File.file?(path)
       error!("artifact content size does not match #{event['artifact_id']}") unless File.size(path) == event["content_bytes"]

@@ -82,6 +82,9 @@ module Giraffe
         path
       end
 
+      # The destination this backend writes to, in the form a run freezes it.
+      def settings = {"backend" => "sqlite", "database" => path}
+
       private
 
       attr_reader :path, :run_id

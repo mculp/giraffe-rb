@@ -6,6 +6,7 @@ require_relative "../../../scripts/temper_cli"
 require_relative "../shapes"
 require_relative "kind_map"
 require_relative "../store"
+require_relative "../sync_failure"
 
 module Giraffe
   module Backends
@@ -15,6 +16,16 @@ module Giraffe
       # The one class callers rescue, whichever backend a run is on.
       Error = PrGraph::Store::Error
       TAG = "giraffe-live-run"
+
+      # A Temper call refused after its retries, with a structured code and a redacted message.
+      class Failure < Error
+        attr_reader :code
+
+        def initialize(message, code)
+          super(message)
+          @code = code
+        end
+      end
 
       # A running run's mirror. The journal is the retry queue, so it never waits on a retry, and it pins the
       # run's kinds to this release's contracts.
@@ -75,6 +86,9 @@ module Giraffe
         context
       end
 
+      # The destination this backend writes to, in the form a run freezes it.
+      def settings = {"backend" => "temper", "context" => context}
+
       private
 
       attr_reader :context, :run_id
@@ -127,7 +141,7 @@ module Giraffe
                  "--open-meta", meta, "--body", "@#{path}").fetch("id")
         end
       rescue PrGraph::TemperCli::Error => error
-        find_resource || raise(Error, "resource creation was not confirmed: #{error.message}; retry sync to reconcile")
+        find_resource || fail_temper("resource creation was not confirmed: #{Giraffe::SyncFailure.redact(error.message)}; retry sync to reconcile", error.message)
       end
 
       def temper(*args)
@@ -136,13 +150,18 @@ module Giraffe
           @cli.call(*args)
         rescue PrGraph::TemperCli::Error => e
           delay = @backoff[attempts - 1]
-          raise Error, "temper #{args.first(2).join(' ')} failed after #{attempts} attempts: #{e.message}" unless delay
+          unless delay
+            fail_temper("temper #{args.first(2).join(' ')} failed after #{attempts} attempts: " \
+                        "#{Giraffe::SyncFailure.redact(e.message)}", e.message)
+          end
 
           attempts += 1
           (@sleeper ? @sleeper.call(delay) : sleep(delay))
           retry
         end
       end
+
+      def fail_temper(message, raw) = raise(Failure.new(message, Giraffe::SyncFailure.classify(raw)))
 
       # The bytes sit in one file for every retry of a write.
       def with_file(text)

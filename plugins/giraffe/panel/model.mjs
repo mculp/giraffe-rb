@@ -3,6 +3,7 @@ export const names = {
   waiting_for_answers: 'Needs input', draft_pr: 'Draft PR', active: 'Running', runnable: 'Ready',
   completed: 'Passed', blocked: 'Blocked', paused: 'Paused', cancelled: 'Cancelled', retired: 'Retired',
   running: 'Running', queued: 'Queued', failed: 'Failed', current: 'Current', invalidated: 'Invalidated',
+  mismatch: 'Mismatch', missing: 'Missing', unavailable: 'Not stored here', sqlite: 'SQLite',
   superseded: 'Superseded', previous: 'Earlier commit', done: 'Done', delivered: 'Delivered', skipped: 'Skipped'
 }
 

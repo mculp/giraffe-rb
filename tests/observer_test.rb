@@ -39,6 +39,24 @@ class ObserverTest < Minitest::Test
     assert_raises(Giraffe::Error) { read("../restored run") }
   end
 
+  def test_inspected_run_is_read_only_and_reports_unavailable_paths
+    run = start
+    run.update(config: run.state["config"].merge("repo" => "/no/such/repo"))
+    assert_nil read(run.id).dig("run", "inspection")
+    File.write(Giraffe::LocalStore.sibling(run.path, ".inspected.json"), JSON.generate("read_only" => true))
+    inspection = read(run.id).dig("run", "inspection")
+    assert_equal({"read_only" => true, "repository" => "unavailable", "worktree" => "unavailable"}, inspection)
+    refute_match(/no\/such/, JSON.generate(inspection))
+  end
+
+  def test_a_restored_run_refuses_every_state_change
+    run = start
+    File.write(Giraffe::LocalStore.sibling(run.path, ".inspected.json"), JSON.generate("read_only" => true))
+    error = assert_raises(Giraffe::Error) { Giraffe::Run.load(run.path).update(status: "paused") }
+    assert_match(/read-only/, error.message)
+    assert_equal({"mode" => "local", "synced" => false}, Giraffe::Run.load(run.path).sync)
+  end
+
   def test_no_writes_no_private_state_and_no_backend_initialization
     run = start
     run.update(config: run.state["config"].merge("backend" => "sqlite", "database" => File.join(@dir, "absent.sqlite"),
@@ -52,6 +70,50 @@ class ObserverTest < Minitest::Test
     assert_equal 1.2, snapshot.dig("run", "reserved_usd")
     assert_equal "mirrored", snapshot.dig("run", "storage", "mode")
     assert_equal "runnable", snapshot.dig("run", "nodes").find { |node| node["id"] == "TRIAGE" }["status"]
+  end
+
+  def test_storage_reports_backend_destination_and_redacted_code_only
+    run = start
+    local = read(run.id).dig("run", "storage")
+    assert_equal "local", local["backend"]
+    assert_equal "This machine", local["destination"]
+    assert_nil local["error_code"]
+    File.write(File.join(run.directory, "run.sync.json"),
+               JSON.generate("mode" => "mirrored", "synced" => false, "error" => "403 token=s3cret", "code" => "access_denied"))
+    storage = read(run.id).dig("run", "storage")
+    assert_equal "access_denied", storage["error_code"]
+    assert storage["failed"]
+    refute_match(/s3cret|403/, JSON.generate(storage))
+  end
+
+  def test_artifact_integrity_is_empty_without_artifacts
+    run = start
+    assert read(run.id).dig("run", "nodes").all? { |node| node["artifacts"].empty? }
+  end
+
+  def test_tampered_and_missing_blobs_report_per_artifact_integrity_without_wiping_evidence
+    run = start
+    triage = run.coordinator.start("TRIAGE")
+    meta = {"family" => "triage_brief", "node" => "TRIAGE", "attempt_id" => triage["attempt_id"],
+            "producer" => "triage", "perspective" => "automated_check", "input_sha" => "a" * 40, "candidate_sha" => nil,
+            "wake_id" => nil, "covered_outcomes" => [], "content_type" => "application/json"}
+    brief = {"summary" => "x", "clauses" => [{"id" => "AC-1", "text" => "Works"}]}
+    artifact = run.store.artifact_log.store(Giraffe::LocalStore.sibling(run.path, ".artifacts.jsonl"),
+                                            execution_path: run.path, run_id: run.id, session: run.state["session"],
+                                            metadata: meta, content: JSON.generate(brief))
+    blob = File.join(run.directory, artifact["content_ref"])
+    assert_equal "verified", read(run.id).dig("run", "nodes").find { |n| n["id"] == "TRIAGE" }["artifacts"].first.dig("integrity", "state")
+
+    File.open(blob, "a") { |file| file.write("tampered") }
+    tampered = read(run.id).dig("run", "nodes").find { |n| n["id"] == "TRIAGE" }["artifacts"].first
+    assert_equal "mismatch", tampered.dig("integrity", "state")
+    assert tampered.dig("integrity", "actual_sha256")
+    assert_equal false, tampered["preview_available"]
+
+    File.delete(blob)
+    missing = read(run.id).dig("run", "nodes").find { |n| n["id"] == "TRIAGE" }["artifacts"].first
+    assert_equal "missing", missing.dig("integrity", "state")
+    assert_equal false, missing["preview_available"]
   end
 
   def test_cursor_and_metadata_progress_independently

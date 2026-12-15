@@ -7,11 +7,21 @@ module Giraffe
   # without opening a mirror or requiring the original repository to exist.
   module RunState
     def self.latest(rows, id = nil)
+      verify_rows!(rows, id)
+      latest_revision(rows)
+    end
+
+    # The revision 1 state frozen at run start.
+    def self.initial(rows, id = nil)
+      verify_rows!(rows, id)
+      rows.min_by { |row| row.fetch("revision") }
+    end
+
+    def self.verify_rows!(rows, id)
       raise Error, "local state journal is empty" if rows.empty?
       id ||= rows.first.fetch("run_id")
       raise Error, "harness state identity mismatch" unless rows.all? { |r| r["version"] == 1 && r["run_id"] == id }
       verify_workflow!(rows)
-      latest_revision(rows)
     end
 
     # A pre-workflow journal has no pin anywhere. A later revision cannot

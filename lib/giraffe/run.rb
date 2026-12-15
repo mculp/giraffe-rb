@@ -8,6 +8,7 @@ require_relative "backends"
 require_relative "store"
 require_relative "local_store"
 require_relative "config"
+require_relative "current_destination"
 require_relative "run_creation"
 require_relative "run_answer"
 require_relative "run_state"
@@ -28,7 +29,7 @@ module Giraffe
       path = File.expand_path(path)
       raise Error, "run path must end in .jsonl" unless path.end_with?(".jsonl")
       latest = RunState.latest(LocalStore.read_states(path))
-      new(path, store_for(path, latest), latest).tap(&:config)
+      new(path, store_for(path, latest), latest).tap { |run| run.config unless inspected?(path) }
     rescue KeyError => e
       raise Error, "invalid run locator: #{e.message}"
     end
@@ -47,15 +48,29 @@ module Giraffe
       FileUtils.mkdir_p(destination, mode: 0o700)
       path = File.join(destination, "run.jsonl")
       remote.hydrate(path)
+      mark_inspected(path)
       # The state came from the backend, so there is nothing to mirror back.
       LocalStore.new(path: path, run_id: id).append_state(state)
       [path, state]
     end
 
+    # A restored run is marked as inspected evidence: the machine that restored it may not have the repository or
+    # worktree, and Orca reports that. The marker holds no paths and no credentials.
+    def self.inspected?(path) = File.file?(LocalStore.sibling(path, ".inspected.json"))
+
+    def self.mark_inspected(path)
+      target = LocalStore.sibling(path, ".inspected.json")
+      tmp = "#{target}.tmp"
+      File.open(tmp, "w", 0o600) { |file| file.write(JSON.generate("read_only" => true, "restored_at" => Time.now.utc.iso8601)); file.flush; file.fsync }
+      File.rename(tmp, target)
+    end
+    private_class_method :mark_inspected
+
     def self.store_for(path, state)
       run_id = state.fetch("run_id")
-      backend = Backends.mirror(state["config"], run_id: run_id, ticket: state.dig("ticket", "id")) if state.dig("config", "store") == "mirrored"
-      LocalStore.new(path: path, run_id: run_id, backend: backend)
+      return LocalStore.new(path: path, run_id: run_id) unless state.dig("config", "store") == "mirrored" && !inspected?(path)
+      backend = Backends.mirror(state["config"], run_id: run_id, ticket: state.dig("ticket", "id"))
+      LocalStore.new(path: path, run_id: run_id, backend: backend, guard: CurrentDestination.for_run(path, run_id, backend, state["config"]))
     end
     private_class_method :store_for
 
@@ -65,7 +80,7 @@ module Giraffe
 
     def reload!(records = store.read_states)
       @state = RunState.latest(records, store.run_id)
-      @config = Config.new(state.fetch("config"), resolved: true)
+      @config = Config.new(state.fetch("config"), resolved: true) unless Run.inspected?(path)
       self
     end
 
@@ -90,9 +105,16 @@ module Giraffe
     def workflow = state.dig("config", "workflow_snapshot")
 
     def save!(proposed = state)
+      check_writable!
       next_state = proposed.merge("revision" => state.fetch("revision") + 1)
       store.append_state(next_state)
       @state = next_state
+    end
+
+    def check_writable!
+      return unless Run.inspected?(path)
+      check_cancelled!
+      raise Error, "restored run is read-only and cannot be resumed here"
     end
 
     def update(**fields) = save!(state.merge(fields.transform_keys(&:to_s)))

@@ -120,7 +120,7 @@ module Giraffe
       id = @args.shift || raise(Error, "run ID is required")
       %i[ticket destination].each { |key| raise Error, "--#{key} is required" unless @options[key] }
       path, state = Run.restore(id, where: @options.slice(:context, :database), **@options.slice(:ticket, :destination))
-      {"path" => path, "status" => "restored", "revision" => state["revision"], "note" => "Repository and worktree paths must still exist; cross-host relocation is not implemented."}
+      {"path" => path, "status" => "restored", "revision" => state["revision"], "note" => "Restored read-only for inspection; it cannot be resumed here, and the original repository and worktree are not required."}
     end
   end
 end

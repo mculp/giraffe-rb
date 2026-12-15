@@ -1,10 +1,10 @@
 import { button, el, icon, money, short } from './view.mjs'
-import { title } from './model.mjs'
+import { names, title } from './model.mjs'
 import { choices, endings, uuid } from './studio-model.mjs'
 import { select } from './studio-fields.mjs'
 
 const demo = { github_repo: 'example/storefront', base: 'origin/main', pr_base: 'main',
-  runner: 'claude', model: 'sonnet', run_budget_usd: 25, store: 'local', checks: 2 }
+  runner: 'claude', model: 'sonnet', run_budget_usd: 25, store: 'local', backend: 'local', destination: 'This machine', checks: 2 }
 
 const actions = {
   review: ['New run', 'Review run', 'Checking issue…'],
@@ -70,18 +70,29 @@ function input(form, answer) {
   return el('div', 'input-group', caption, el('div', answer ? '' : 'with-icon', answer ? null : icon('issue'), field))
 }
 
+function wrapped(text) {
+  const code = el('code', '', text)
+  code.style.overflowWrap = 'anywhere'
+  code.style.minWidth = '0'
+  code.style.textAlign = 'right'
+  return code
+}
+
 function target(project, sha, workflow) {
   const account = project.runner === 'claude' ? 'Claude · ' + title(project.model) : 'Scripted'
   const line = (label, content) => el('div', 'between', el('span', 'muted', label), content)
   const commit = el('code', '', short(sha))
   if (sha) commit.title = sha
+  const backendLabel = project.backend ? (names[project.backend] || title(project.backend)) : null
   return el('section', 'target',
     el('div', 'repository', icon('repo'), el('strong', '', project.github_repo)),
     el('div', 'ref', icon('branch'), el('code', '', project.base), sha ? commit : null),
     el('div', 'details', (!workflow || workflow.finish === 'PUBLISH') ? line('Draft into', el('code', '', project.pr_base)) :
       workflow.finish === 'DONE' ? line('Deliver into', el('code', '', project.pr_base)) : line('Stop after', title(workflow.finish)),
       line('Runner', account), line('Run budget', el('code', '', money(project.run_budget_usd))),
-      workflow?.finish === 'PLAN' ? null : line('Checks', String(project.checks)), line('Storage', title(project.store))))
+      workflow?.finish === 'PLAN' ? null : line('Checks', String(project.checks)), line('Storage', title(project.store)),
+      backendLabel ? line('Backend', backendLabel) : null,
+      project.destination ? line('Destination', wrapped(project.destination)) : null))
 }
 
 function chooser(form) {

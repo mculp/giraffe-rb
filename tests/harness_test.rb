@@ -10,6 +10,7 @@ require "etc"
 require "open3"
 require_relative "../lib/giraffe/harness"
 require_relative "../lib/giraffe/graph_view"
+require_relative "../lib/giraffe/observer"
 require_relative "../lib/giraffe/resume_recovery"
 require_relative "../lib/giraffe/controller"
 require_relative "fixtures/screens/fit_check"
@@ -529,8 +530,7 @@ class HarnessTest < Minitest::Test
     assert_equal %w[triage_brief worktree_manifest investigation_report repro_report implementation_plan test_plan],
                  run.coordinator.snapshot["artifacts"].map { |row| row["family"] }
     assert_equal brief, kept_artifact(run, "triage_brief")
-    assert_equal({"path" => File.realpath(tree), "branch" => "codex/giraffe-#{run.id}", "base_sha" => base,
-                  "common_git_dir" => File.realpath(File.join(@repo, ".git"))}, kept_artifact(run, "worktree_manifest"))
+    assert_equal({"branch" => "codex/giraffe-#{run.id}", "base_sha" => base}, kept_artifact(run, "worktree_manifest"))
     assert_equal base, run.state.dig("runtime", "base_sha"), "the base the worktree was cut from is kept for the steps after it"
     assert_equal({"reports" => %w[ticket prior_art codebase].zip(data["investigate"]).to_h}, kept_artifact(run, "investigation_report"))
     assert_equal({"status" => "not_applicable", "base_sha" => base, "reason" => "Ticket triage identifies a feature, not a reported defect."},
@@ -1045,6 +1045,274 @@ class HarnessTest < Minitest::Test
     assert Giraffe::Run.load(run.path).sync["synced"]
     held = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))["rows"].map { |row| row.dig("open_meta", "giraffe_run_id") }
     assert_equal [run.id], held
+  end
+
+  # --- GIR-76: local or Temper storage, structured sync failures, host-path scrubbing, and inspecting a restored run ---
+
+  def temper_calls = File.exist?(ENV["FAKE_TEMPER_LOG"]) ? File.readlines(ENV["FAKE_TEMPER_LOG"]).length : 0
+  def held_artifacts = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"])).fetch("artifacts")
+
+  def artifact_digests(path)
+    File.readlines(Giraffe::LocalStore.sibling(path, ".artifacts.jsonl")).map { |line| JSON.parse(line) }
+      .select { |row| row["e"] == "artifact" }.to_h { |row| [row["artifact_id"], row["content_sha256"]] }
+  end
+
+  def integrities(node)
+    case node
+    when Hash then node.flat_map { |key, inner| key == "integrity" && inner.is_a?(Hash) ? [inner] : integrities(inner) }
+    when Array then node.flat_map { |inner| integrities(inner) }
+    else []
+    end
+  end
+
+  def read_run(root, id) = Giraffe::Observer.new(root).read(id).fetch("run")
+
+  def test_a_local_run_makes_no_temper_call_and_needs_no_login
+    ENV["PR_GRAPH_TEMPER_BIN"] = "/not/installed"
+    %w[TEMPER_TOKEN TEMPER_API_KEY].each { |name| ENV.delete(name) }
+    run = start
+    execute(run)
+    assert_equal "draft_pr", run.state["status"]
+    assert_equal({"mode" => "local", "synced" => false}, run.sync)
+    assert_equal 0, temper_calls
+    assert_empty held_artifacts
+    assert_equal "local", read_run(File.join(@tmp, "runs"), run.id).dig("storage", "backend")
+    assert_equal "This machine", read_run(File.join(@tmp, "runs"), run.id).dig("storage", "destination")
+  end
+
+  def test_an_old_sqlite_run_and_an_old_run_without_a_backend_still_load_and_run_after_giraffe_json_changes
+    path = sqlite_path
+    sqlite = start(store: "mirrored", backend: "sqlite", database: path)
+    older = Giraffe::Run.start(Giraffe::Config.new(config(store: "mirrored").data.except("backend")), ticket.merge("id" => "DEMO-2"))
+    refute older.state["config"].key?("backend")
+    File.write(File.join(@tmp, "giraffe.json"), JSON.generate(config(store: "local").data))
+    loaded = Giraffe::Run.load(sqlite.path)
+    execute(loaded)
+    assert loaded.sync["synced"]
+    assert_equal "sqlite", loaded.state.dig("config", "backend")
+    assert Giraffe::Run.load(older.path).sync["synced"]
+    assert_equal [older.id], JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))["rows"].map { |row| row.dig("open_meta", "giraffe_run_id") }
+  end
+
+  def test_existing_local_runs_are_unaffected_by_later_storage_configuration
+    run = start
+    execute(run)
+    before = [run.state, run.events, artifact_digests(run.path), File.read(run.path)]
+    File.write(File.join(@tmp, "giraffe.json"), JSON.generate(config(store: "mirrored", context: "+other/runs").data))
+    loaded = Giraffe::Run.load(run.path)
+    assert_equal "local", loaded.state.dig("config", "store")
+    assert_equal({"mode" => "local", "synced" => false}, loaded.sync)
+    assert_equal before, [loaded.state, loaded.events, artifact_digests(loaded.path), File.read(loaded.path)]
+    assert_equal 0, temper_calls
+    assert_equal "draft_pr", read_run(File.join(@tmp, "runs"), run.id)["status"]
+  end
+
+  def test_missing_context_and_denied_access_get_distinct_codes_and_never_record_credentials
+    secret = "s3cretvalue12345"
+    {"missing_context" => "context +test/runs not found",
+     "access_denied" => "403 forbidden token=#{secret} Authorization: Bearer #{secret}"}.each do |code, message|
+      ENV["FAKE_TEMPER_FAIL"] = "resource"
+      ENV["FAKE_TEMPER_MESSAGE"] = message
+      run = Giraffe::Run.start(config(store: "mirrored"), ticket.merge("id" => "DEMO-#{code}"))
+      status = run.sync
+      refute status["synced"]
+      assert_equal code, status["code"]
+      refute_includes JSON.generate(status), secret
+      observed = read_run(File.join(@tmp, "runs"), run.id)
+      assert_equal code, observed.dig("storage", "error_code")
+      assert observed.dig("storage", "failed")
+      refute_equal "synced", observed.dig("storage", "synced")
+      assert_empty Dir[File.join(run.directory, "**", "*")].select { |file| File.file?(file) && File.read(file).include?(secret) }
+    end
+  end
+
+  def test_an_interrupted_sync_is_visible_and_a_retry_resumes_without_duplicates
+    run = start(store: "mirrored")
+    assert run.sync["synced"]
+    ENV["FAKE_TEMPER_FAIL"] = PrGraph::Shapes::HARNESS
+    execute(run)
+    refute run.sync["synced"]
+    assert_equal "incomplete_sync", run.store.sync_status["code"]
+    observed = read_run(File.join(@tmp, "runs"), run.id)
+    assert observed.dig("storage", "failed")
+    assert_equal "incomplete_sync", observed.dig("storage", "error_code")
+    partial = held_artifacts.length
+    assert_operator partial, :>, 0, "records written before the interruption stay in Temper"
+    ENV.delete("FAKE_TEMPER_FAIL")
+    assert run.sync["synced"]
+    complete = held_artifacts
+    assert_operator complete.length, :>, partial
+    2.times { assert run.sync["synced"] }
+    assert_equal complete, held_artifacts, "repeated retries add no record"
+    assert_equal run.events.length, remote_of(run).read_records(PrGraph::Shapes::EVENT_LOG).flat_map { |row| row["events"] }.length
+    assert_equal 1, remote_of(run).read_records(PrGraph::Shapes::HARNESS).count { |row| row["revision"] == run.state["revision"] }
+  end
+
+  def test_editing_giraffe_json_never_redirects_or_blocks_a_retry
+    run = start(store: "mirrored")
+    File.write(File.join(@repo, "giraffe.json"), JSON.generate(config(store: "mirrored", context: "+other/runs").data.slice("store", "backend", "context")))
+    assert Giraffe::Run.load(run.path).sync["synced"], "the frozen context still accepts the run"
+    assert run.sync["synced"]
+  end
+
+  def test_a_store_pointed_at_another_context_or_mutated_revision_is_refused_before_writing
+    run = start(store: "mirrored")
+    named = ->(context) { Struct.new(:settings).new({"backend" => "temper", "context" => context}) }
+    other = named.call("+other/runs")
+    guard = Giraffe::CurrentDestination.for_run(run.path, run.id, other, run.state["config"])
+    refute guard.call
+    assert Giraffe::CurrentDestination.for_run(run.path, run.id, named.call(run.state.dig("config", "context")), run.state["config"]).call
+    calls = temper_calls
+    store = Giraffe::LocalStore.new(path: run.path, run_id: run.id, backend: other, guard: guard)
+    status = store.sync(run.state)
+    refute status["synced"]
+    assert_equal "incomplete_sync", status["code"]
+    assert_match(/does not match the backend and context frozen at run start/, status["error"])
+    assert_equal calls, temper_calls, "the refused retry made no Temper request"
+
+    # Even if a later state revision attempts to change context, Run.load checks revision 1 and refuses before writing.
+    mutated = run.state.merge("revision" => run.state["revision"] + 1, "config" => run.state["config"].merge("context" => "+other/runs"))
+    File.open(Giraffe::LocalStore.sibling(run.path, ".state.jsonl"), "a") { |f| f.puts(JSON.generate(mutated)) }
+    calls_before = temper_calls
+    reloaded_status = Giraffe::Run.load(run.path).sync
+    refute reloaded_status["synced"]
+    assert_equal "incomplete_sync", reloaded_status["code"]
+    assert_match(/does not match the backend and context frozen at run start/, reloaded_status["error"])
+    assert_equal calls_before, temper_calls, "mutated revision must never write to another context"
+  end
+
+  def test_a_teammate_restores_the_run_without_the_original_paths_and_digests_match
+    run = start(store: "mirrored")
+    execute(run)
+    assert run.sync["synced"]
+    mirrored_raw = File.read(ENV["FAKE_TEMPER_CONTEXT"])
+    refute_includes mirrored_raw, @tmp, "no host temp paths should leak into mirrored Temper records"
+    refute_includes mirrored_raw, @repo, "no host repo paths should leak into mirrored Temper records"
+    original = {digests: artifact_digests(run.path), revision: run.state["revision"], status: run.state["status"],
+                workflow: run.workflow, events: run.events.map { |event| event["seq"] },
+                candidate: read_run(File.join(@tmp, "runs"), run.id)["candidate_sha"]}
+    refute_empty original[:digests]
+    FileUtils.rm_rf([run.directory, @repo])
+    root = File.join(@tmp, "second")
+    restored = cli("restore", run.id, "--context", "+test/runs", "--ticket", ticket["id"], "--destination", File.join(root, run.id))
+    assert_equal "restored", restored["status"]
+    assert_equal original[:digests], artifact_digests(restored["path"])
+    assert_equal original[:revision], restored["revision"]
+    observed = read_run(root, run.id)
+    assert_equal original[:status], observed["status"]
+    assert_equal original[:candidate], observed["candidate_sha"]
+    assert_equal "unavailable", observed.dig("inspection", "repository")
+    assert_equal "unavailable", observed.dig("inspection", "worktree")
+    refute_empty integrities(observed)
+    assert integrities(observed).all? { |verdict| verdict["state"] == "verified" && verdict["run_id"] == run.id }
+    refute_match(/#{Regexp.escape(@repo)}/, JSON.generate(observed))
+    assert Giraffe::Run.inspected?(restored["path"])
+  end
+
+  def test_recovery_after_an_interrupted_sync_restores_what_the_original_run_held
+    run = start(store: "mirrored")
+    ENV["FAKE_TEMPER_FAIL"] = "data-artifact commit"
+    execute(run)
+    refute run.sync["synced"]
+    ENV.delete("FAKE_TEMPER_FAIL")
+    assert run.sync["synced"]
+    digests = artifact_digests(run.path)
+    restored = cli("restore", run.id, "--context", "+test/runs", "--ticket", ticket["id"], "--destination", File.join(@tmp, "second", run.id))
+    assert_equal digests, artifact_digests(restored["path"])
+    assert_equal run.state["revision"], restored["revision"]
+    assert_equal run.events.map { |event| event["seq"] }, Giraffe::LocalStore.new(path: restored["path"], run_id: run.id).event_log.read(restored["path"]).map { |event| event["seq"] }
+  end
+
+  def test_a_tampered_or_missing_artifact_is_refused_on_restore_and_flagged_per_artifact_when_read
+    run = start(store: "mirrored")
+    execute(run)
+    assert run.sync["synced"]
+    data = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))
+    held = data["artifacts"].find { |artifact| artifact["content"].is_a?(Hash) && artifact["content"]["content"].is_a?(String) }
+    held["content"]["content"] += "tampered"
+    File.write(ENV["FAKE_TEMPER_CONTEXT"], JSON.generate(data))
+    destination = File.join(@tmp, "second", run.id)
+    refute_empty cli_failure("restore", run.id, "--context", "+test/runs", "--ticket", ticket["id"], "--destination", destination)
+    assert_empty Dir.glob(File.join(destination, "**", "*")).select { |file| File.file?(file) }, "nothing is written for a mismatched artifact"
+
+    # Per-artifact observation: tampering one blob and deleting another must NOT wipe out nodes or crash Observer.
+    rows = File.readlines(Giraffe::LocalStore.sibling(run.path, ".artifacts.jsonl")).map { |line| JSON.parse(line) }.select { |entry| entry["e"] == "artifact" }
+    tampered_row, missing_row, intact_row = rows[0], rows[1], rows[2]
+    File.open(File.join(run.directory, tampered_row["content_ref"]), "a") { |file| file.write("tampered") }
+    File.delete(File.join(run.directory, missing_row["content_ref"]))
+    observed = read_run(File.join(@tmp, "runs"), run.id)
+    refute_empty observed["nodes"]
+    all_artifacts = observed["nodes"].flat_map { |node| node["artifacts"] }.to_h { |item| [item["artifact_id"], item] }
+    assert_equal "mismatch", all_artifacts.fetch(tampered_row["artifact_id"]).dig("integrity", "state")
+    assert all_artifacts.fetch(tampered_row["artifact_id"]).dig("integrity", "actual_sha256")
+    assert_equal false, all_artifacts.fetch(tampered_row["artifact_id"])["preview_available"]
+    assert_equal "missing", all_artifacts.fetch(missing_row["artifact_id"]).dig("integrity", "state")
+    assert_equal false, all_artifacts.fetch(missing_row["artifact_id"])["preview_available"]
+    assert_equal "verified", all_artifacts.fetch(intact_row["artifact_id"]).dig("integrity", "state")
+
+    # Explicit read remains strict for tampered and missing blobs, while intact blobs remain readable.
+    reader = Giraffe::Observer::Artifact.new(File.join(@tmp, "runs"))
+    assert_raises(Giraffe::Observer::Artifact::Unavailable) { reader.read(run.id, tampered_row["artifact_id"]) }
+    assert_raises(Giraffe::Observer::Artifact::Unavailable) { reader.read(run.id, missing_row["artifact_id"]) }
+    assert_equal intact_row["artifact_id"], reader.read(run.id, intact_row["artifact_id"])["artifact_id"]
+  end
+
+  def test_a_run_from_another_context_cannot_be_restored
+    run = start(store: "mirrored")
+    execute(run)
+    assert run.sync["synced"]
+    destination = File.join(@tmp, "second", run.id)
+    refute_empty cli_failure("restore", run.id, "--context", "+other/runs", "--ticket", ticket["id"], "--destination", destination)
+    refute File.exist?(File.join(destination, "run.jsonl"))
+    data = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))
+    data["rows"].each { |row| row["open_meta"]["giraffe_run_id"] = SecureRandom.uuid }
+    File.write(ENV["FAKE_TEMPER_CONTEXT"], JSON.generate(data))
+    refute_empty cli_failure("restore", run.id, "--context", "+test/runs", "--ticket", ticket["id"], "--destination", destination)
+    refute File.exist?(File.join(destination, "run.jsonl"))
+  end
+
+  def test_upgrading_a_pre_scrub_mirror_reconciles_legacy_manifests_and_checkpoints
+    run = start(store: "mirrored")
+    execute(run)
+    assert run.sync["synced"]
+
+    # Simulate a pre-PR mirror that stored unsanitized coordinator manifests and an unsanitized checkpoint.
+    raw_manifests = Dir.glob(Giraffe::LocalStore.sibling(run.path, ".coordinator/*.json")).sort
+                       .to_h { |file| [File.basename(file), File.read(file)] }
+    assert raw_manifests.values.any? { |text| text.include?(run.directory) }, "local coordinator leases hold real worktree paths"
+    data = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))
+    data["artifacts"].each do |entry|
+      if entry["content"].is_a?(Hash) && raw_manifests.key?(entry["content"]["name"])
+        entry["content"]["text"] = raw_manifests.fetch(entry["content"]["name"])
+      elsif entry["content"].is_a?(Hash) && entry["content"]["run_id"] == run.id && entry["content"].dig("runtime", "sync_checkpoint")
+        checkpoint = entry["content"]["runtime"]["sync_checkpoint"].merge("manifests" => raw_manifests.transform_values { |t| Digest::SHA256.hexdigest(t) })
+        entry["content"] = run.state.merge("runtime" => run.state.fetch("runtime").merge("sync_checkpoint" => checkpoint))
+      end
+    end
+    File.write(ENV["FAKE_TEMPER_CONTEXT"], JSON.generate(data))
+    before_checkpoints = remote_of(run).read_records(PrGraph::Shapes::HARNESS).length
+
+    # Retrying sync at the same revision accepts legacy records without appending a competing checkpoint.
+    assert run.sync["synced"]
+    assert_equal before_checkpoints, remote_of(run).read_records(PrGraph::Shapes::HARNESS).length
+
+    # Advancing the run publishes a new checkpoint referencing the legacy remote manifest digests and restores cleanly.
+    run.update(status: "paused")
+    assert run.sync["synced"]
+    assert_equal before_checkpoints + 1, remote_of(run).read_records(PrGraph::Shapes::HARNESS).length
+    restored = cli("restore", run.id, "--context", "+test/runs", "--ticket", ticket["id"], "--destination", File.join(@tmp, "upgraded", run.id))
+    assert_equal "restored", restored["status"]
+    assert_equal run.state["revision"], restored["revision"]
+
+    # A remote manifest altered in a non-path field is still rejected as a conflict.
+    data = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))
+    lease_entry = data["artifacts"].find { |entry| entry["content"].is_a?(Hash) && entry["content"]["name"]&.end_with?(".lease.json") }
+    tampered = JSON.parse(lease_entry["content"]["text"]).merge("authority" => "tampered")
+    lease_entry["content"]["text"] = "#{JSON.pretty_generate(tampered)}\n"
+    File.write(ENV["FAKE_TEMPER_CONTEXT"], JSON.generate(data))
+    conflict = run.sync
+    refute conflict["synced"]
+    assert_match(/different coordinator manifest/, conflict["error"])
   end
 
   def test_verifier_that_changes_tracked_file_cannot_publish

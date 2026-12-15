@@ -18,7 +18,8 @@
 # It appends every invocation to FAKE_TEMPER_LOG. Any other context, and any invocation containing
 # FAKE_TEMPER_FAIL, answers with the CLI's API error. The first data-artifact commit containing
 # FAKE_TEMPER_LOSE_ONCE stores its write and then answers with that error, as a write that landed but
-# reported failure; the loss is recorded under "lost" in the context file.
+# reported failure; the loss is recorded under "lost" in the context file. FAKE_TEMPER_MESSAGE replaces
+# "unavailable" in the FAKE_TEMPER_FAIL refusal, to stand in for a missing context or a denied access.
 
 require "json"
 
@@ -30,7 +31,7 @@ refuse = lambda do |message = "forbidden"|
   exit 1
 end
 fail_on = ENV["FAKE_TEMPER_FAIL"].to_s
-refuse.call("unavailable") if !fail_on.empty? && ARGV.join(" ").include?(fail_on)
+refuse.call(ENV["FAKE_TEMPER_MESSAGE"] || "unavailable") if !fail_on.empty? && ARGV.join(" ").include?(fail_on)
 option = ->(name) { (index = ARGV.index(name)) && ARGV[index + 1] }
 file = ->(name) { File.read(option.call(name).delete_prefix("@")) }
 save = lambda do |output|

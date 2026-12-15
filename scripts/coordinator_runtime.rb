@@ -453,10 +453,10 @@ module PrGraph
 
     # Project recorded transitions only. An observer must never run Git against
     # a path from a lease, create a lock file, or contact an external service.
-    def recorded_view
+    def recorded_view(verify_blobs: true)
       path = "#{execution_path}.coordinator.lock"
-      return recorded_projection(load_state) unless File.exist?(path)
-      File.open(path, "r") { |lock| lock.flock(File::LOCK_SH); recorded_projection(load_state) }
+      return recorded_projection(load_state(verify_blobs: verify_blobs), verify_blobs: verify_blobs) unless File.exist?(path)
+      File.open(path, "r") { |lock| lock.flock(File::LOCK_SH); recorded_projection(load_state(verify_blobs: verify_blobs), verify_blobs: verify_blobs) }
     end
 
     def read_view
@@ -620,11 +620,18 @@ module PrGraph
       Giraffe::Workflows::Admission.check!(journal, run_id, node, state) { |message| error!(message) }
     end
 
-    def recorded_projection(state)
+    def recorded_projection(state, verify_blobs: true)
       runnable, blocked = runnable_nodes(state)
       projection = {"current_candidate" => current_candidate(state), "terminal" => state.fetch("terminal"),
                     "runnable" => runnable, "blocked" => blocked}
-      view_with_publication(state, projection)
+      {"state" => state, "projection" => projection, "publication" => safe_publication(state, projection["current_candidate"], verify_blobs)}
+    end
+
+    def safe_publication(state, candidate, verify_blobs)
+      recorded_publication(state, candidate)
+    rescue SystemCallError, ContractError
+      raise if verify_blobs
+      nil
     end
 
     def view_with_publication(state, projection)
@@ -654,16 +661,12 @@ module PrGraph
       pr.slice("number", "head_sha").merge("repository" => repo, "github_com" => pr["url"].casecmp?(public_url))
     end
 
-    def load_state
+    def load_state(verify_blobs: true)
       events = @event_log.validate_file!(execution_path)
       error!("run identity does not match active state") unless events.first["run_id"] == run_id
       error!("conversation identity does not match active state") unless events.first["session"] == session
       artifact_events = @artifact_log.read(artifact_path, allow_empty: true)
-      artifact_projection = @artifact_log.validate_sequence!(
-        artifact_events,
-        execution_events: events,
-        artifact_path: artifact_path
-      )
+      artifact_projection = validate_artifacts(artifact_events, events, verify_blobs)
       artifact_statuses = artifact_projection.fetch("artifacts").to_h do |artifact|
         [artifact.fetch("artifact_id"), artifact.fetch("status")]
       end
@@ -716,17 +719,30 @@ module PrGraph
         "artifacts" => artifacts
       }
       state["manifests"] = load_attempt_manifests!(state.fetch("attempts"))
-      state["outcome_context"] = outcome_context(state)
-      state["outcome_coverage"] = @outcome_coverage.project!(
-        clauses: state.dig("outcome_context", "clauses"),
-        attempts: state.fetch("attempts"),
-        manifests: state.fetch("manifests"),
-        artifacts: state.fetch("artifacts"),
-        planned_uncovered: state.dig("outcome_context", "planned_uncovered")
-      )
+      state["outcome_context"] = safe_outcome_context(state, verify_blobs)
+      state["outcome_coverage"] = safe_outcome_coverage(state, verify_blobs)
       failure_projection = @failure_log.validate_file!(failure_path, execution_events: events)
       state["failure_queue"] = project_failure_queue(state, failure_projection)
       state
+    end
+
+    def validate_artifacts(artifact_events, events, verify_blobs)
+      method_name = verify_blobs ? :validate_sequence! : :inspect_sequence!
+      @artifact_log.public_send(method_name, artifact_events, execution_events: events, artifact_path: artifact_path)
+    end
+
+    def safe_outcome_context(state, verify_blobs)
+      outcome_context(state)
+    rescue SystemCallError, ContractError
+      raise if verify_blobs
+      {"clauses" => [], "planned_uncovered" => []}
+    end
+
+    def safe_outcome_coverage(state, verify_blobs)
+      ctx = state["outcome_context"]
+      @outcome_coverage.project!(clauses: ctx["clauses"], attempts: state["attempts"], manifests: state["manifests"], artifacts: state["artifacts"], planned_uncovered: ctx["planned_uncovered"])
+    rescue ContractError
+      verify_blobs ? raise : {"outcome_coverage_version" => @outcome_coverage.version, "clauses" => {}, "conflicts" => [], "uncovered" => [], "history" => []}
     end
 
     def start_errors(node, state, refresh: false)

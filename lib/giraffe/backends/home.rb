@@ -15,6 +15,13 @@ module Giraffe
       end
       private_class_method :new
 
+      # The home a backend settings hash names, e.g. the configuration a writer is about to mirror to.
+      def self.for(settings)
+        settings ||= {}
+        return new("temper", "context", settings["context"]) unless (settings["backend"] || Backends::DEFAULT) == "sqlite"
+        new("sqlite", "database", settings["database"] && File.expand_path(settings["database"]))
+      end
+
       def initialize(backend, key, place)
         @backend = backend
         @key = key

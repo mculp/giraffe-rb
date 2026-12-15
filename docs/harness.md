@@ -273,6 +273,18 @@ checkpoint metadata. A checkpoint names exact log lengths and manifest digests, 
 after its referenced evidence and transitions are present. Hydration refuses missing, corrupt, or
 conflicting history and validates coordinator manifests before installing files.
 
+Storage is chosen only in `giraffe.json` (`local`, or `mirrored` with a Temper `context` or SQLite
+`database`) and frozen at run start. Local runs need no Temper login and make no Temper requests.
+Temper holds artifact contents and references, run context, and metadata (workflow version, attempts,
+transitions, approvals, candidate commits, status). The worktree, sandbox state and caches, local
+absolute paths (scrubbed from `worktree_manifest`, coordinator manifests, and mirrored harness state),
+binary screenshots (digests mirrored), `.requests` receipts, host lock files, and raw subprocess logs
+stay local. Credentials are never stored. Sync failures are classified as `missing_context`,
+`access_denied` or `incomplete_sync`; a retry resumes without duplicates and is refused by
+`CurrentDestination` unless the writer's backend and destination match the revision-1 configuration
+frozen at start. Moving an already-local run to Temper is not promised. See
+[running.md](running.md#choosing-local-or-temper-storage).
+
 `PrGraph::Store` and its `Stored*` classes retain the earlier remote-first primitive for existing
 callers. The harness's `LocalStore` uses local-first observer classes instead. A run's configured
 mode is explicit: `mirrored` or `local`. Do not run two hosts against the same run: distributed fencing
