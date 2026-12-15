@@ -15,8 +15,11 @@ module Giraffe
       # of a long argument list.
       def label = argv.first(2).join(" ")
 
-      # For Open3.popen3. A group of its own, so that ProcessGroup can end the child and whatever it starts.
-      def popen3_args = [env, *argv, {chdir: cwd, pgroup: true, unsetenv_others: clean_env}]
+      # A lone string is a shell command to Open3. Name the executable explicitly in that case.
+      def popen3_args
+        options = {chdir: cwd, pgroup: true, unsetenv_others: clean_env}
+        argv.one? ? [env, [argv.first, argv.first], options] : [env, *argv, options]
+      end
     end
   end
 end

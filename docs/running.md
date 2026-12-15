@@ -11,7 +11,7 @@ It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP, DESC-SYNC and DONE, and re
 (with a reason). Results are bound to the PR head; red CI returns to BUILD; reruns and replays
 cannot repeat a deployment, reply or PR edit. PR-RISK, cloud launching, programs, and knowledge
 writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
-Choose an earlier [workflow ending](workflows.md) for `draft_pr`, `verified` or `planned`.
+Choose an earlier [workflow ending](https://github.com/mculp/orca-giraffe/blob/main/docs/workflows.md) for `draft_pr`, `verified` or `planned`.
 Linear integration reads tickets; posting plans or changing ticket state is not implemented yet.
 Investigation uses three fresh perspectives over the supplied ticket and local repository; fetching
 linked private documents and remote prior art is not implemented yet.
@@ -198,7 +198,7 @@ bin/giraffe sync /absolute/path/to/run.jsonl
 ```
 
 Omit `--workflow` to use the configured repository definition. A named workflow
-must already exist in this configuration's library. See [Workflow Studio](workflows.md)
+must already exist in this configuration's library. See [Workflow Studio](https://github.com/mculp/orca-giraffe/blob/main/docs/workflows.md)
 for how to list IDs, add required gates and limit a run to local verification.
 An approval requires the open approval ID from `status` and a separate `resume`.
 
@@ -254,7 +254,7 @@ before retrying. Recovery from a saved response never pushes or creates a second
 
 ## Background execution
 
-In [Orca](orca.md), choose **New run** and enter a Linear issue or GitHub PR.
+In [Orca](https://github.com/mculp/orca-giraffe), choose **New run** and enter a Linear issue or GitHub PR.
 A PR selects **Adopt PR**. Select **Review run** and confirm the repository, commit,
 budget and stopping point before choosing **Start run**. The sidebar uses
 the same background controller as the CLI. It pins the reviewed graph and commit.
@@ -395,6 +395,6 @@ bin/giraffe events /absolute/path/to/run.jsonl --after 12
 ```
 
 See [graph-api.md](graph-api.md) for the versioned public read model and the intended editing contract.
-The [Orca sidebar](orca.md) uses the local observer for a runs directory. A trusted
+The [Orca sidebar](https://github.com/mculp/orca-giraffe) uses the local observer for a runs directory. A trusted
 configuration also enables [local commands](graph-api.md#local-commands). The
 coordinator still enforces transitions. The CLI exposes no web server or graph editing.

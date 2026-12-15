@@ -24,7 +24,7 @@ Authentication, authorization, streaming transport and remote-reader indexing re
 
 ## Definitions and runs
 
-[Workflow Studio](workflows.md) edits templates through separate local commands.
+[Workflow Studio](https://github.com/mculp/orca-giraffe/blob/main/docs/workflows.md) edits templates through separate local commands.
 Each new run pins a versioned snapshot with its resolved steps, directed dependencies,
 ancestor revisions, check and model configuration digest, and coordinator contract
 signature. A stored run never changes its template or other runs. The one change it
@@ -128,7 +128,7 @@ Corrupt or missing artifact bytes can still cause the read to fail.
 
 `giraffe control --config FILE` accepts one JSON object on stdin, up to 512 KiB.
 It writes JSON to stdout on success and JSON to stderr on failure. This interface
-is for a trusted local caller. The [Orca worker](../plugins/giraffe/worker.mjs)
+is for a trusted local caller. The [Orca worker](https://github.com/mculp/orca-giraffe/blob/main/worker.mjs)
 gets paths from operator settings and accepts only the following panel methods.
 With only a runs directory configured, the worker supports `runs.observe` via
 the local observer and refuses all other operations.

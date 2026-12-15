@@ -63,7 +63,7 @@ module Giraffe
       # Checking out runs the project's post-checkout hook on the commit's files, outside the checks' sandbox. It gets
       # time to install what it must, and no more of the harness's environment than a check gets.
       def add(repo, *args)
-        @command.run!(["git", "worktree", "add", *args], cwd: repo, limit: BOOKKEEPING_LIMIT, timeout: TIMEOUT, env: ENV.slice(*Command::PROJECT_ENV), clean_env: true)
+        @command.run!(["git", "worktree", "add", *args], cwd: repo, limit: Repository::BOOKKEEPING_LIMIT, timeout: TIMEOUT, env: ENV.slice(*Command::PROJECT_ENV), clean_env: true)
       end
 
       # Writable first: a spec or hook can leave a directory read-only, which nothing could then empty. Twice forced,
