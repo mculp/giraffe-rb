@@ -26,9 +26,9 @@ module Giraffe
       GIT_CONFIGURATION = %w[.gitconfig .config/git].freeze
 
       # The command line that runs `argv` in `cwd` under the profile. The network is shut unless asked for.
-      def wrap(argv, cwd:, network: false)
+      def wrap(argv, cwd:, network: false, writes: true)
         raise Error, NOT_MACOS unless macos?
-        ["sandbox-exec", "-p", profile(cwd, network), *argv]
+        ["sandbox-exec", "-p", profile(cwd, network, writes), *argv]
       end
 
       # `resolver` is a callable returning the per-user temporary directory or nil; tests inject one.
@@ -55,10 +55,12 @@ module Giraffe
       def macos? = RbConfig::CONFIG["host_os"].include?("darwin")
 
       # Paths are named as they really are: a rule about a link would not cover what it points at.
-      def profile(cwd, network)
+      def profile(cwd, network, writes = true)
         checkout = File.realpath(cwd)
         # Lint and builds need to write in the checkout and the temporary directories, and tools write to the devices.
-        writable = [checkout, File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
+        # A tool that declares no writes leaves the checkout read-only.
+        writable = [(checkout if writes), File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
+        writable -= [checkout] unless writes
         home = File.realpath(Dir.home)
         # The credentials come after the network's rules, so they stay out of whatever those leave readable.
         [*PREAMBLE, *network_rules(network, home, checkout), *write_rules(writable), *credential_rules(home), *keychain_rules].join("\n")

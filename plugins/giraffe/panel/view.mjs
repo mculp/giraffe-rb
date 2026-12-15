@@ -1,4 +1,4 @@
-import { buildReview, describe, draftFor, evidenceState, groups, loops, names, stateOf, states, timeline, title } from './model.mjs'
+import { buildReview, describe, draftFor, evidenceState, groups, loops, names, stateOf, states, timeline, title, toolReport } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 import { canEdit, connection, editView } from './gate.mjs'
 import { breadcrumb, childrenView } from './project-view.mjs'
@@ -268,6 +268,38 @@ function detail(node, state) {
     if (attempt.evidence_sha256) box.append(label('SHA-256', el('code', 'identifier', attempt.evidence_sha256)))
   }
   for (const item of node.artifacts) box.append(proof(item, state.run, state))
+  const report = toolReport(node)
+  if (report) box.append(reportView(report))
+  return box
+}
+
+const list = (items, empty) => items.length ? el('ul', 'tool-list', ...items.map(item => el('li', '', ...item))) : el('p', 'muted', empty)
+
+// The tool, what it chose and why, what ran, the required checks and any evidence. All values are text nodes.
+function reportView(report) {
+  const box = el('div', 'tool-report', label('Tool', report.tool + (report.version ? ' · v' + report.version : '')))
+  for (const [name, value] of report.inputs) box.append(label('Input · ' + name, value))
+  for (const warning of report.warnings) box.append(el('p', 'reason failed', warning))
+  if (report.fallback) {
+    box.append(el('p', 'reason failed', report.fallback.label + '. Action taken: ' + report.fallback.action + '.'))
+  }
+  if (report.selected.length) {
+    box.append(el('strong', 'tool-head', 'Selected'), list(report.selected.map(row => [el('code', '', row.path), ' · ' + row.reason]), ''))
+  }
+  if (report.ran.length || report.ranNote) {
+    box.append(el('strong', 'tool-head', 'Ran'), list(report.ran.map(item => [el('code', '', item)]), report.ranNote))
+  }
+  if (report.required.length) {
+    box.append(el('strong', 'tool-head', 'Required checks'),
+      list(report.required.map(row => [el('code', '', row.command), row.ok ? ' · Passed' : ' · Failed']), ''))
+  }
+  if (report.evidence) {
+    box.append(el('strong', 'tool-head', 'Evidence'))
+    for (const [name, value] of report.evidence.counts) box.append(label(name.includes('/') ? name : title(name), value))
+    if (report.evidence.regressed.length) box.append(label('Regressed files', report.evidence.regressed.join(', ')))
+    if (report.evidence.excerpt) box.append(el('pre', 'tool-excerpt', report.evidence.excerpt))
+  }
+  if (report.repair) box.append(el('p', 'wf-note', report.repair))
   return box
 }
 

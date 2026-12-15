@@ -47,7 +47,55 @@ export function describe(event, publication) {
   }
 }
 
-const gateKinds = { approval: 'Approval', question: 'Question', review: 'Review', check: 'Check' }
+const gateKinds = { approval: 'Approval', question: 'Question', review: 'Review', check: 'Check', tool: 'Tool' }
+
+const fallbacks = {
+  selection_empty: 'The selector chose no tests',
+  selection_invalid: 'The selector result was invalid',
+  selection_unavailable: 'The selector was unavailable',
+  selection_stale: 'The selection was made for an earlier candidate'
+}
+
+function commandText(value) {
+  if (typeof value === 'string') return value
+  return Array.isArray(value) ? value.filter(part => typeof part === 'string').join(' ') : ''
+}
+
+function countText(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return Object.entries(value).map(([key, item]) => key + ' ' + String(item)).join(', ')
+  }
+  return String(value)
+}
+
+// What a reviewer reads for one tool node: only whitelisted report fields, as plain text rows.
+// A fallback is never shown as plain success, and a run count is never silently zero.
+export function toolReport(node) {
+  const report = node?.report
+  if (!report || typeof report !== 'object') return null
+  const text = value => (typeof value === 'string' ? value : '')
+  const selection = report.selection || null
+  const selected = (selection?.selected || []).map(row => ({ path: text(row.path), reason: text(row.reason) || 'No reason given' }))
+  const ran = Array.isArray(selection?.ran) ? selection.ran.filter(item => typeof item === 'string') : []
+  const code = text(selection?.reason_code || report.reason_code)
+  return {
+    tool: text(report.tool || node.tool), version: text(report.tool_version),
+    inputs: Object.entries(report.resolved_inputs || {}).map(([name, value]) => [name, Array.isArray(value) ? value.join(', ') : String(value)]),
+    warnings: (Array.isArray(report.warnings) ? report.warnings : []).filter(item => typeof item === 'string'),
+    selected, ran, ranNote: selection && !ran.length ? 'No tests ran. This is not a pass.' : '',
+    fallback: code ? { code, label: fallbacks[code] || code.replaceAll('_', ' '), action: text(selection?.action) || 'The step stopped' } : null,
+    required: (report.required_checks || []).map(row => {
+      const label = text(row.label) || commandText(row.command)
+      return { label, command: label, ok: row.exit_code === 0 }
+    }),
+    evidence: report.evidence ? {
+      counts: Object.entries(report.evidence.counts || {}).map(([name, value]) => [name, countText(value)]),
+      regressed: (report.evidence.regressed || []).filter(item => typeof item === 'string'),
+      excerpt: text(report.evidence.excerpt)
+    } : null,
+    repair: text(report.repair) || (report.evidence ? 'Fix the regressed files, then recheck on the changed candidate. The tool runs again on every new candidate.' : '')
+  }
+}
 const passedResults = ['passed', 'pass', 'completed', 'success', 'succeeded']
 const failedResults = ['failed', 'fail', 'failure', 'rejected', 'error']
 

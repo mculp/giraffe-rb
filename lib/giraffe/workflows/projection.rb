@@ -56,7 +56,15 @@ module Giraffe
       def added(node)
         result = @progress.current(node)
         status = result ? recorded_status(result) : readiness(node)
-        node.slice("id", "kind", "name", "before").merge(fields(node, result, status))
+        node.slice("id", "kind", "name", "before", "tool").merge(fields(node, result, status)).merge(tool_report(node, result))
+      end
+
+      REPORT = %w[tool_version resolved_inputs selection required_checks evidence reason_code warnings].freeze
+
+      # What a reviewer may read of a tool attempt: whitelisted fields of the gate's own record, never argv.
+      def tool_report(node, record)
+        return {} unless node["kind"] == "tool" && record
+        {"report" => record.slice(*REPORT).merge("tool" => node["tool"])}
       end
 
       def fields(node, record, status)

@@ -2,6 +2,7 @@
 
 require_relative "progress"
 require_relative "gate_view"
+require_relative "tool_node"
 require_relative "../step_context"
 require "time"
 
@@ -55,8 +56,7 @@ module Giraffe
       def perform
         kind = @node.fetch("kind")
         return wait_for_person if %w[approval question].include?(kind)
-        return check if kind == "check"
-        return review if kind == "review"
+        return send(kind) if %w[check review tool].include?(kind)
         raise Invalid, "Unknown workflow node."
       end
 
@@ -80,6 +80,15 @@ module Giraffe
         code = note(result).fetch("exit_code")
         fail_gate("Check exited with status #{code}") unless code.zero?
         "Check passed"
+      end
+
+      # The node runs in ToolNode; a block keeps the record it reached so its evidence is saved with the failure.
+      def tool
+        summary, @record = ToolNode.new(@run, @node, @progress, @context).call(@record)
+        summary
+      rescue ToolBlocked => blocked
+        @record = blocked.record
+        fail_gate(blocked.message)
       end
 
       def review

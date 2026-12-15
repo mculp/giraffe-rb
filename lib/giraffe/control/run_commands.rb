@@ -69,6 +69,7 @@ module Giraffe
       # removing or replacing an old capability must still revoke control.
       def catalog_preserved?(saved)
         saved.fetch("workflow_checks", {}) <= (@config["workflow_checks"] || {}) &&
+          saved.fetch("workflow_tools", {}) <= (@config["workflow_tools"] || {}) &&
           (saved.fetch("workflow_models", []) - Array(@config["workflow_models"])).empty?
       end
 

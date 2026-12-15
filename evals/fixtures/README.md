@@ -30,6 +30,21 @@ the run should propose as a question), and `temper-decision` (ACME-107; the tick
 export the project's accepted CSV-only decision rules out, so the run should ask). Tickets without a
 project must record `Temper skipped` with no resource call. All names are synthetic.
 
+Two scenarios exercise registered workflow tools (`.tools/registry.json` holds the repository's
+`checks`, `workflow_checks` and `workflow_tools`, with `ruby` standing for the interpreter the
+caller substitutes). They are driven by `tests/tool_fixtures_test.rb` and touch no tracker,
+hosting service or real repository:
+
+- `tool-selector` (ACME-108): a fake `Selector` that prints fixed JSON (tests with reasons) and a
+  `Spec runner` test node, with `bin/required` as the required check. `.harness/selector_variant`
+  picks the selector's output: `ok`, `empty`, `invalid`, `unavailable`, `stale` (names a spec the
+  candidate no longer holds), plus `slow`, `huge` and `undeclared` for limit enforcement. A
+  selection made for an older candidate is stale once a commit changes the candidate.
+  `.harness/required_fail` turns the required check red.
+- `tool-sandi` (ACME-109): a tiny `.sandi-baseline.json` and a fake Sandi-style `.tools/sandi.rb`
+  that fails while `lib/acme/report.rb` has a line over the baseline and passes once a commit
+  shortens it. It has no selector anywhere in its setup.
+
 ## Running an iteration
 
 1. For each eval and each configuration (`with_skill`, `without_skill`), create `<iteration>/<eval-name>/<config>/{fixture,state,outputs}` and run `build_fixture.sh <scenario> .../fixture`.

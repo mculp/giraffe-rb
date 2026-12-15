@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "contract"
+require_relative "tool_validation"
 
 module Giraffe
   module Workflows
@@ -9,7 +10,8 @@ module Giraffe
     class Validation
       OPTIONS = %w[prompt model budget].freeze
       COMMON = %w[id kind name before after].freeze
-      FIELDS = {"approval" => ["prompt"], "question" => ["prompt"], "review" => OPTIONS, "check" => ["check"]}.freeze
+      FIELDS = {"approval" => ["prompt"], "question" => ["prompt"], "review" => OPTIONS, "check" => ["check"],
+                "tool" => %w[tool inputs]}.freeze
 
       def initialize(config) = @config = config
 
@@ -48,6 +50,7 @@ module Giraffe
 
       def nodes!(nodes, stages)
         raise Invalid, "Use up to 24 additional nodes." unless nodes.is_a?(Array) && nodes.size <= Contract::MAX_NODES
+        @nodes = nodes.select { |node| node.is_a?(Hash) }
         nodes.each { |node| node!(node, stages) }
         ids = nodes.map { |node| node["id"] }
         raise Invalid, "Node IDs must be unique." unless ids.uniq == ids
@@ -76,6 +79,7 @@ module Giraffe
 
       def arguments!(node)
         return options!(node) if node["kind"] == "review"
+        return ToolValidation.new(@config, @nodes || []).check!(node) if node["kind"] == "tool"
         return prompt!(node["prompt"]) unless node["kind"] == "check"
         raise Invalid, "Select a trusted repository check." unless Contract.checks(@config).key?(node["check"])
       end

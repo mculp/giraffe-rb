@@ -6,7 +6,36 @@ export const kinds = {
   approval: ['Human approval', 'Require an explicit decision before continuing.', 'Approve this step before Giraffe continues.'],
   check: ['Repository check', 'Run a trusted check against the worktree. Pause on failure.'],
   review: ['Independent review', 'Ask a read-only reviewer to check the change. Blocking findings pause the run.', 'Review the change for correctness and regressions.'],
-  question: ['Ask a question', 'Wait for input and pass the answer to later model calls.', 'What should Giraffe know before continuing?']
+  question: ['Ask a question', 'Wait for input and pass the answer to later model calls.', 'What should Giraffe know before continuing?'],
+  tool: ['Registered tool', 'Run a tool registered in the repository configuration. Choose its declared inputs only.']
+}
+
+// A tool node carries only a registered label and declared inputs: never a command, shell text, env or directory.
+export const toolFields = ['id', 'kind', 'name', 'before', 'after', 'tool', 'inputs']
+export const toolOf = (catalog, label) => (catalog.tools || []).find(item => item.label === label)
+
+function stageIndex(catalog, node) { return catalog.stages.indexOf(node.before) }
+
+function checkTool(catalog, node, nodes) {
+  const extra = Object.keys(node).filter(key => !toolFields.includes(key))
+  if (extra.length) throw new Error('A tool step cannot carry ' + extra.join(', ') + '.')
+  const registered = toolOf(catalog, node.tool)
+  if (!registered) throw new Error('Select a registered tool.')
+  const inputs = node.inputs || {}
+  for (const [name, binding] of Object.entries(inputs)) {
+    if (!(registered.inputs || []).includes(name)) throw new Error('Use only inputs declared by the tool.')
+    if (!binding || typeof binding !== 'object' || Object.keys(binding).length !== 1) throw new Error('Bind each tool input to a value or a tool output.')
+    if ('value' in binding) {
+      if (typeof binding.value !== 'string' || binding.value.length > 1000 || binding.value.includes('\0')) throw new Error('Enter an input value of up to 1,000 characters.')
+    } else if ('from' in binding) {
+      const from = binding.from
+      const source = nodes.find(other => other.id === from?.node)
+      if (!source || source.kind !== 'tool' || source.id === node.id) throw new Error('Link to an output of an earlier tool step.')
+      if (!(toolOf(catalog, source.tool)?.outputs || []).includes(from.output)) throw new Error('Link to an output the tool declares.')
+      const [a, b] = [stageIndex(catalog, source), stageIndex(catalog, node)]
+      if (!(a < b || (a === b && node.after.includes(source.id)))) throw new Error('Link to a tool step that runs earlier.')
+    } else throw new Error('Bind each tool input to a value or a tool output.')
+  }
 }
 
 export const builtins = {
@@ -58,6 +87,7 @@ export function layout(library, draft) {
   const active = stages(catalog, draft.finish)
   const locked = (parent?.nodes || []).filter(node => active.includes(node.before))
   const nodes = [...locked, ...draft.nodes]
+  for (const node of nodes) if (node.kind === 'tool') checkTool(catalog, node, nodes)
   const dependencies = {}
   const steps = []
   const settings = {}
@@ -95,7 +125,15 @@ export function sampleLibrary() {
   const catalog = {
     stages: all, goals: Object.keys(endings), checks: ['Test suite', 'Sandi'], max_nodes: 24,
     models: ['sonnet', 'opus', 'haiku'], model_stages: core.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
-    before: { approval: all, question: all, check: core.slice(3), review: ['VERIFY', 'PUBLISH'] },
+    before: { approval: all, question: all, check: core.slice(3), review: ['VERIFY', 'PUBLISH'], tool: ['VERIFY', 'PUBLISH'] },
+    tools: [
+      { label: 'Test selector', version: '1.2.0', inputs: ['candidate'], outputs: ['tests'],
+        capabilities: { network: false, writes: false }, limits: { timeout_seconds: 30, max_output_bytes: 65536 } },
+      { label: 'Test runner', version: '1.0.0', inputs: ['tests'], outputs: ['ran'],
+        capabilities: { network: false, writes: false }, limits: { timeout_seconds: 300, max_output_bytes: 65536 } },
+      { label: 'Sandi', version: '1.0.0', inputs: [], outputs: ['pass', 'counts', 'regressed'],
+        capabilities: { network: false, writes: false }, limits: { timeout_seconds: 60, max_output_bytes: 65536 } }
+    ],
     dependencies: { TRIAGE: [], WORKTREE: ['TRIAGE'], INVESTIGATE: ['TRIAGE'], REPRODUCE: ['INVESTIGATE', 'WORKTREE'],
       PLAN: ['INVESTIGATE', 'REPRODUCE'], BUILD: ['PLAN', 'WORKTREE'], VERIFY: ['BUILD'], PUBLISH: ['VERIFY'],
       'CI-WATCH': ['PUBLISH'], 'BOT-FEEDBACK': ['PUBLISH'], VALIDATE: ['PUBLISH'], 'REVIEW-APP': ['PUBLISH'],

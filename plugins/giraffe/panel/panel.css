@@ -347,6 +347,13 @@ select.entry { min-width: 0; text-overflow: ellipsis; cursor: pointer }
 .wf-links legend { padding: 0 5px; margin: 0 }
 .wf-links label { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; padding: 3px 0 }
 .wf-links input { margin: 0; accent-color: var(--gold) }
+.wf-wrap-text, .wf-wrap-text span { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; word-break: break-word }
+.wf-input { display: grid; gap: 8px }
+.wf-input select, .wf-input input { width: 100%; min-width: 0; box-sizing: border-box }
+.tool-report { margin-top: 8px; min-width: 0; overflow-wrap: anywhere; word-break: break-word }
+.tool-head { display: block; margin: 8px 0 2px }
+.tool-list { margin: 0; padding-left: 16px; min-width: 0 }
+.tool-excerpt { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; font-size: 11.5px }
 .wf-buttons { margin: 20px 0 10px; justify-content: end }
 .wf-buttons .tool { margin-right: auto }
 .wf-buttons [data-action=remove]:hover { color: var(--red) }
