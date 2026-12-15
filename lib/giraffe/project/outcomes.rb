@@ -41,11 +41,11 @@ module Giraffe
       end
 
       def milestone_state(node, child)
+        return "cancelled" if child && (child.state["status"] == "cancelled" || child.cancel_requested?)
         return "failed" if @project.state.dig("child_launches", node) == "failed" || child&.state&.dig("status") == "failed"
         return "running" unless child
         states = child.state.fetch("children", {}).map { |id, rec| child_state(child, id, load_child(rec["child_run_id"]), Array(rec["outcome"])) }
-        return "running" if states.empty? || states.include?("running")
-        states.include?("parked") ? "parked" : "complete"
+        states.empty? || states.include?("running") ? "running" : (states.include?("parked") ? "parked" : "complete")
       end
 
       def collect_milestone_issues(milestone)

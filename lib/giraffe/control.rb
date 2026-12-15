@@ -13,13 +13,22 @@ module Giraffe
     class Refusal < Error; end
 
     MAX_BYTES = 512 * 1024
+    MAX_PROJECT_BYTES = 8 * 1024 * 1024
 
     def self.read(path, input)
       raise Refusal, "configuration" unless path
-      body = input.read(MAX_BYTES + 1)
-      raise Refusal, "invalid" unless body && body.bytesize <= MAX_BYTES
-      new(Config.load(path)).call(JSON.parse(body))
+      parsed = parse_body(input.read(MAX_PROJECT_BYTES + 1))
+      new(Config.load(path)).call(parsed)
     end
+
+    def self.parse_body(body)
+      raise Refusal, "invalid" unless body && body.bytesize <= MAX_PROJECT_BYTES
+      parsed = JSON.parse(body)
+      raise Refusal, "invalid" if body.bytesize > MAX_BYTES && !project_payload?(parsed)
+      parsed
+    end
+
+    def self.project_payload?(data) = data.is_a?(Hash) && data.key?("project") && %w[review start].include?(data["action"])
 
     def initialize(config)
       @config = config

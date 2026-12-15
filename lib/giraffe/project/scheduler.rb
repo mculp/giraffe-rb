@@ -48,6 +48,7 @@ module Giraffe
       def schedule_issue(issue)
         id, milestone = issue.values_at("id", "milestone")
         return if started?(@issue_records[id])
+        return @waiting[id] = ["milestone #{milestone} is cancelled"] if milestone && state_of(@milestone_records[milestone]) == "cancelled"
         return @waiting[id] = unmet(id) unless unmet(id).empty?
         record_issue(id, milestone) if admit_cap?(id, milestone)
       end

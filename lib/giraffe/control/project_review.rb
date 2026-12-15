@@ -38,11 +38,18 @@ module Giraffe
         Project::Preview.build(raw)
       end
 
+      MAX_ISSUES = 200
+
       def validate_issues!(issues)
-        Array(issues).each do |row|
-          raise Refusal, "ticket" unless row.is_a?(Hash) && row["id"].is_a?(String) && !row["id"].empty?
-          raise Refusal, "ticket" if row["description"] && (!row["description"].is_a?(String) || row["description"].bytesize > Tickets::Validated::MAX_BYTES)
-        end
+        list = Array(issues)
+        raise Refusal, "ticket" if list.size > MAX_ISSUES
+        list.each { |row| validate_issue!(row) }
+      end
+
+      def validate_issue!(row)
+        raise Refusal, "ticket" unless row.is_a?(Hash) && row["id"].is_a?(String) && !row["id"].empty?
+        desc = row["description"]
+        raise Refusal, "ticket" if desc && (!desc.is_a?(String) || desc.bytesize > Tickets::Validated::MAX_BYTES)
       end
 
       def ticket

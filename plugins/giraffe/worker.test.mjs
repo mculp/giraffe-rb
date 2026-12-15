@@ -462,4 +462,22 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     await send('cancel', { id: issueId, revision: issueView.run.revision, request_id: randomUUID() })
     await instance.deactivate()
   })
+
+  test('review a large project whose individually valid descriptions exceed 512 KiB', async () => {
+    const settings = { configPath: process.env.GIRAFFE_TEST_CONFIG, giraffePath: process.env.GIRAFFE_TEST_BIN, rubyPath: process.env.GIRAFFE_TEST_RUBY }
+    const lookup = async () => ({ id: 'DEMO-1', title: 'Unused', description: '' })
+    const requirement = 'a'.repeat(28000)
+    const bigProject = async () => ({
+      project: { id: 'proj-large', name: 'Large Requirements Project', url: 'https://linear.app/acme/project/large-req' },
+      milestones: [{ id: 'MS-1', name: 'All', issue_ids: Array.from({ length: 20 }, (_, i) => 'BIG-' + (i + 1)) }],
+      issues: Array.from({ length: 20 }, (_, i) => ({ id: 'BIG-' + (i + 1), title: 'Spec ' + (i + 1), description: requirement, milestone_id: 'MS-1' })),
+      blockers: []
+    })
+    const instance = await mountWorker({ default: orca => worker.register(orca, lookup, bigProject) }, { host: mockHost({ settings }) })
+    const review = await instance.request('runs.review', { issue: 'https://linear.app/acme/project/large-req' })
+    assert.equal(review.project_graph.schedulable, true)
+    assert.equal(review.project_graph.issues.length, 20)
+    assert.equal(review.project_graph.issues.some(i => 'description' in i), false)
+    await instance.deactivate()
+  })
 }

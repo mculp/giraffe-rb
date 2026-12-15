@@ -6,6 +6,7 @@ require "json"
 require "json_schemer"
 require "open3"
 require "rbconfig"
+require "stringio"
 require "tmpdir"
 require_relative "../lib/giraffe/control"
 require_relative "../lib/giraffe/observer"
@@ -250,6 +251,57 @@ class ProjectDriverAndControlTest < Minitest::Test
     assert_raises(Giraffe::Cancelled) { Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick }
     assert_raises(Giraffe::Control::Refusal) { Giraffe::Control.new(@config).call({"action" => "project_tick", "id" => project.id}) }
     assert_equal spawned_before, @spawned
+  end
+
+  def test_cancelled_milestone_skips_its_remaining_issues_and_starts_independent_work
+    cap_one = Giraffe::Config.new(@config.data.merge("max_active_issues" => 1))
+    data = {
+      "project" => {"id" => "proj-cancel-ms", "name" => "Milestone Cancel"},
+      "milestones" => [
+        {"id" => "MS-1", "name" => "One", "issue_ids" => %w[GIR-1 GIR-2]},
+        {"id" => "MS-2", "name" => "Two", "issue_ids" => %w[GIR-3]}
+      ],
+      "issues" => [
+        {"id" => "GIR-1", "title" => "First", "milestone_id" => "MS-1"},
+        {"id" => "GIR-2", "title" => "Second", "milestone_id" => "MS-1"},
+        {"id" => "GIR-3", "title" => "Independent", "milestone_id" => "MS-2"}
+      ],
+      "blockers" => []
+    }
+    _review, started = start_project(data, config: cap_one)
+    project = Giraffe::Run.load(File.join(@runs_dir, started["run_id"], "run.jsonl"))
+    ms1 = Giraffe::Run.load(File.join(@runs_dir, project.state["children"]["MS-1"]["child_run_id"], "run.jsonl"))
+    gir1 = Giraffe::Run.load(File.join(@runs_dir, ms1.state["children"]["GIR-1"]["child_run_id"], "run.jsonl"))
+
+    # Cancel MS-1 while GIR-1 is running; once GIR-1 finishes, GIR-2 is skipped and independent GIR-3 launches.
+    ms1.cancel
+    gir1.update(status: "delivered")
+    tick = Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick
+    assert_equal %w[start_milestone start_issue], tick["decisions"].map { |d| d["action"] }
+    assert_equal "GIR-3", tick["decisions"].last["issue"]
+    assert_equal ["milestone MS-1 is cancelled"], tick["waiting_on"]["GIR-2"]
+  end
+
+  def test_large_project_over_512kib_review_and_non_project_payload_over_512kib_refused
+    cfg_path = File.join(@dir, "giraffe.json")
+    File.write(cfg_path, JSON.generate(@config.data))
+    body_text = "x" * 28_000
+    large = {
+      "project" => {"id" => "proj-big", "name" => "Large Specs"},
+      "milestones" => [{"id" => "MS-1", "name" => "All", "issue_ids" => (1..20).map { |n| "BIG-#{n}" }}],
+      "issues" => (1..20).map { |n| {"id" => "BIG-#{n}", "title" => "Issue #{n}", "description" => body_text, "milestone_id" => "MS-1"} },
+      "blockers" => []
+    }
+    json = JSON.generate({"action" => "review", "project" => large})
+    assert_operator json.bytesize, :>, Giraffe::Control::MAX_BYTES
+
+    reply = Giraffe::Control.read(cfg_path, StringIO.new(json))
+    assert reply["project_graph"]["schedulable"]
+    assert_equal 20, reply["project_graph"]["issues"].size
+    assert reply["project_graph"]["issues"].none? { |i| i.key?("description") }
+
+    oversized_non_project = JSON.generate({"action" => "observe", "padding" => "y" * (Giraffe::Control::MAX_BYTES + 100)})
+    assert_raises(Giraffe::Control::Refusal) { Giraffe::Control.read(cfg_path, StringIO.new(oversized_non_project)) }
   end
 
   private
