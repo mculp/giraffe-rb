@@ -184,7 +184,9 @@ a single attempt's outputs past that are refused the same way. A diff past 2 MB 
 changed files, which it can read for itself.
 
 BUILD runs each plan assignment in a fresh context, commits its files, then repeats executable checks
-and independent review within the configured round limit. A red edge from VERIFY re-enters BUILD as one
+and independent review within the configured round limit, checking and reviewing the final fix before
+pausing at the limit; resuming a run paused there allows one additional reviewed fix round under a new
+`fix-N` ID. A red edge from VERIFY re-enters BUILD as one
 fix batch carrying the failed verification, not a replay of the plan. If that batch changes nothing, the run asks a person instead of paying to repeat the same red, and the answer reaches the next audit, so what anything the harness cannot run printed on that candidate can count as evidence. VERIFY runs checks and [screen checks](#screen-checks) again, refuses any
 candidate/worktree mutation, and audits acceptance criteria without giving the auditor the plan.
 Unmet or unverifiable criteria cannot publish. Changed specs require mutations of existing production
