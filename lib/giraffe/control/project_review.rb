@@ -35,13 +35,7 @@ module Giraffe
         raise Refusal, "ticket" if raw.dig("project", "id").to_s.strip.empty? || raw.dig("project", "name").to_s.strip.empty?
         validate_issues!(raw["issues"])
         raise Refusal, "sensitive" if PrGraph::ContentScan.violation(raw, JSON.generate(raw))
-        build_fitted_preview(raw)
-      end
-
-      def build_fitted_preview(raw)
-        preview = Project::Preview.build(raw)
-        raise Refusal, "ticket" unless Project::PinnedSnapshot.fits?(preview)
-        preview
+        Project::Preview.build(raw)
       end
 
       MAX_ISSUES = 200
@@ -96,7 +90,10 @@ module Giraffe
       end
 
       def public_preview
-        @preview.merge("issues" => Array(@preview["issues"]).map { |i| i.is_a?(Hash) ? i.except("description") : i })
+        @preview.merge(
+          "issues" => Array(@preview["issues"]).map { |i| i.is_a?(Hash) ? i.except("description") : i },
+          "snapshot_too_large" => !Project::PinnedSnapshot.fits?(@preview)
+        )
       end
 
       def start
@@ -114,6 +111,7 @@ module Giraffe
         raise Refusal, "dry_run" if @config["dry_run"]
         raise Refusal, "invalid" unless PrGraph::EventLog::UUID.match?(@input["request_id"].to_s)
         raise Refusal, "changed" unless @input["fingerprint"] == fingerprint(@input["request_id"])
+        raise Refusal, "ticket" unless Project::PinnedSnapshot.fits?(@preview)
         raise Refusal, "project_unschedulable" unless @preview["schedulable"]
       end
 

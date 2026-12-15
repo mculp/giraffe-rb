@@ -36,8 +36,9 @@ export function analyzePreview(graph = {}) {
     else if (!known.has(blocked)) flag(blocked, blocker, blocker + ' blocks ' + blocked + ', which is outside this project.')
   }
   const cycles = Array.isArray(graph.cycles) ? graph.cycles.map(c => [...c]) : findCycles(blockers.filter(e => known.has(e.blocker) && known.has(e.blocked)))
-  return { milestones, loose, blockers: blockers.filter(e => e.blocker && e.blocked), missing, cycles,
-    launchable: missing.length === 0 && cycles.length === 0 }
+  const tooLarge = graph.snapshot_too_large === true
+  return { milestones, loose, blockers: blockers.filter(e => e.blocker && e.blocked), missing, cycles, tooLarge,
+    launchable: missing.length === 0 && cycles.length === 0 && !tooLarge }
 }
 
 function findCycles(edges) {
@@ -65,7 +66,11 @@ function findCycles(edges) {
 }
 
 export function previewProblems(analysis) {
-  return [...analysis.missing.map(m => m.reason), ...analysis.cycles.map(c => 'Circular blockers: ' + c.join(' → '))]
+  return [
+    ...analysis.missing.map(m => m.reason),
+    ...analysis.cycles.map(c => 'Circular blockers: ' + c.join(' → ')),
+    ...(analysis.tooLarge ? ['Project issue descriptions exceed the pinned snapshot size limit.'] : [])
+  ]
 }
 
 // "1 issue needs approval", grouped by kind and counted by distinct run.

@@ -310,10 +310,18 @@ class ProjectDriverAndControlTest < Minitest::Test
     project = Giraffe::Run.load(File.join(@runs_dir, started["run_id"], "run.jsonl"))
     assert Giraffe::Project::PinnedSnapshot.read(project)["intact"]
 
-    # A project whose canonical graph exceeds MAX_GRAPH_BYTES is refused before creating any run.
+    # A project exceeding MAX_GRAPH_BYTES still previews (showing milestones/blockers), and start refuses before creating any run.
     too_large = large.merge("issues" => (1..20).map { |n| {"id" => "BIG-#{n}", "title" => "Issue #{n}", "description" => "z" * 45_000, "milestone_id" => "MS-1"} })
     runs_before = Dir.children(@runs_dir).sort
-    assert_raises(Giraffe::Control::Refusal) { Giraffe::Control.read(cfg_path, StringIO.new(JSON.generate({"action" => "review", "project" => too_large}))) }
+    too_large_review = Giraffe::Control.read(cfg_path, StringIO.new(JSON.generate({"action" => "review", "project" => too_large})))
+    assert_equal true, too_large_review["project_graph"]["snapshot_too_large"]
+    assert_equal 20, too_large_review["project_graph"]["issues"].size
+    assert_raises(Giraffe::Control::Refusal) do
+      Giraffe::Control.read(cfg_path, StringIO.new(JSON.generate({
+        "action" => "start", "project" => too_large,
+        "request_id" => too_large_review["request_id"], "fingerprint" => too_large_review["fingerprint"]
+      })))
+    end
     assert_equal runs_before, Dir.children(@runs_dir).sort
 
     oversized_non_project = JSON.generate({"action" => "observe", "padding" => "y" * (Giraffe::Control::MAX_BYTES + 100)})

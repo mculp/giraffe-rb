@@ -37,6 +37,12 @@ test('circular blockers are flagged with the issues involved', () => {
   assert.deepEqual([...new Set(a.cycles[0])].sort(), ['A-1', 'A-2', 'B-1'])
 })
 
+test('oversized project snapshots remain previewable but block launch', () => {
+  const a = analyzePreview(graph({ snapshot_too_large: true }))
+  assert.equal(a.tooLarge, true)
+  assert.equal(a.launchable, false)
+})
+
 test('attention text counts distinct issues per kind', () => {
   assert.deepEqual(attentionText([{ kind: 'approval', run_id: 'r1' }]), ['1 issue needs approval'])
   assert.deepEqual(attentionText([{ kind: 'approval', run_id: 'r1' }, { kind: 'approval', run_id: 'r2' }, { kind: 'parked', run_id: 'r3' }]),
