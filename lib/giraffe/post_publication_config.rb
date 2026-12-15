@@ -1,0 +1,28 @@
+# frozen_string_literal: true
+
+require_relative "errors"
+
+module Giraffe
+  # The keys a repository sets to opt in to the conditional steps after Publish: proof_command names the proof VALIDATE
+  # runs, review_app_command the deployment REVIEW-APP makes, and review_app_seed the seed script (a path in the
+  # checkout) a person approves. All are absent unless a repository opts in.
+  module PostPublicationConfig
+    KEYS = %w[proof_command review_app_command review_app_seed].freeze
+
+    def self.validate!(data)
+      %w[proof_command review_app_command].each { |key| argv!(key, data[key]) }
+      seed = data["review_app_seed"]
+      raise Error, "review_app_seed must be a path inside the checkout" unless seed.nil? || path?(seed)
+    end
+
+    def self.argv!(key, value)
+      return if value.nil?
+      valid = value.is_a?(Array) && value.any? && value.all? { |v| v.is_a?(String) && !v.include?("\0") }
+      raise Error, "#{key} must be a non-empty argument array" unless valid
+    end
+
+    def self.path?(seed)
+      seed.is_a?(String) && !seed.empty? && !seed.start_with?("/", "-") && !seed.split("/").include?("..")
+    end
+  end
+end

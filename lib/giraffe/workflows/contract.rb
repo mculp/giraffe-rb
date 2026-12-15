@@ -14,10 +14,11 @@ module Giraffe
     # model tools, shell commands, evidence contracts or red edges.
     module Contract
       ROOT = File.expand_path("../../../references", __dir__)
-      STAGES = %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN BUILD VERIFY PUBLISH].freeze
-      GOALS = {"PLAN" => "planned", "VERIFY" => "verified", "PUBLISH" => "draft_pr"}.freeze
+      STAGES = %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN BUILD VERIFY PUBLISH
+                  CI-WATCH BOT-FEEDBACK VALIDATE REVIEW-APP DESC-SYNC DONE].freeze
+      GOALS = {"PLAN" => "planned", "VERIFY" => "verified", "PUBLISH" => "draft_pr", "DONE" => "delivered"}.freeze
       SCOPES = %w[repository project personal].freeze
-      MODEL_STAGES = (STAGES - ["WORKTREE"]).freeze
+      MODEL_STAGES = %w[TRIAGE INVESTIGATE REPRODUCE PLAN BUILD VERIFY PUBLISH].freeze
       GRAPH = JSON.parse(File.read("#{ROOT}/execution-contract-v1.json")).fetch("graph")
       POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
       DEPENDENCIES = GRAPH.fetch("dependencies").slice(*STAGES).freeze
@@ -36,15 +37,33 @@ module Giraffe
 
       def self.digest(value) = Digest::SHA256.hexdigest(JSON.generate(canonical(value)))
       SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES]).freeze
+      DRAFT_STAGES = STAGES.take(STAGES.index("PUBLISH") + 1).freeze
+      PRE_DELIVERY_SIGNATURE = digest([GRAPH, POLICY, BEFORE.merge("approval" => DRAFT_STAGES, "question" => DRAFT_STAGES,
+                                                                   "check" => DRAFT_STAGES.drop(3)), DRAFT_STAGES]).freeze
+
+      def self.compatible?(plan)
+        plan["contract"] == SIGNATURE || (plan["contract"] == PRE_DELIVERY_SIGNATURE && DRAFT_STAGES.include?(plan["finish"]))
+      end
 
       # A catalog label can stay the same while its trusted executable changes.
       # Bind the actual checks and model limits without disclosing argv to the UI.
       def self.execution(config)
-        digest(%w[runner model models workflow_models call_budget_usd run_budget_usd checks workflow_checks
-                  lint screen_checks spec_command sandbox_checks].map { |key| [key, config[key]] })
+        keys = %w[runner model models workflow_models call_budget_usd run_budget_usd checks workflow_checks lint screen_checks spec_command sandbox_checks]
+        keys.concat(%w[proof_command review_app_command review_app_seed].select { |key| config[key] })
+        digest(keys.map { |key| [key, config[key]] })
       end
 
-      def self.stages(goal) = STAGES.take(STAGES.index(goal) + 1)
+      # The goal and everything it transitively depends on, in executable order.
+      def self.stages(goal)
+        raise Invalid, "Choose a valid stopping point." unless STAGES.include?(goal)
+        needed = [goal]
+        # Conditional gates are scheduled with their target; policy decides at run time whether they execute.
+        needed.each { |node| needed.concat((DEPENDENCIES.fetch(node, []) + gates(node)) - needed) }
+        STAGES.select { |node| needed.include?(node) }
+      end
+
+      def self.gates(node) = GRAPH.fetch("conditional_gates", {}).fetch(node, []).map { |gate| gate.fetch("node") }
+
       def self.checks(config)
         configured = config["checks"].each_with_index.to_h { |args, i| ["Check #{i + 1}", args] }
         configured.merge(config["workflow_checks"] || {})

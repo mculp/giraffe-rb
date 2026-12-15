@@ -31,9 +31,9 @@ module Giraffe
     def event_log = @event_log ||= PrGraph::StoredEventLog.new(self)
     def artifact_log = @artifact_log ||= PrGraph::StoredArtifactLog.new(self, execution_log: event_log)
     def failure_log = @failure_log ||= PrGraph::StoredFailureLog.new(self, execution_log: event_log)
-    def coordinator(session:)
+    def coordinator(session:, **adapters)
       LiveCoordinator.new(self, execution_path: path, run_id: run_id, session: session,
-                              event_log: event_log, artifact_log: artifact_log, failure_log: failure_log)
+                              event_log: event_log, artifact_log: artifact_log, failure_log: failure_log, **adapters)
     end
 
     def read_states = self.class.read_states(path)

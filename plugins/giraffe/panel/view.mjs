@@ -1,4 +1,4 @@
-import { describe, draftFor, evidenceState, groups, names, timeline, title } from './model.mjs'
+import { buildReview, describe, draftFor, evidenceState, groups, loops, names, stateOf, states, timeline, title } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 
 const paths = {
@@ -144,7 +144,7 @@ function publication(draft) {
 
 function summary({ run, preview, error, draft }) {
   const disabled = preview || error
-  let status = run.terminal && !['verified', 'planned', 'unconfirmed'].includes(run.status) ? 'done' : run.status
+  let status = run.terminal && !['delivered', 'verified', 'planned', 'unconfirmed'].includes(run.status) ? 'done' : run.status
   if (status === 'draft_pr' && !draft) status = preview ? 'simulated' : 'unconfirmed'
   const header = el('section', 'summary',
     el('div', 'between', button('ticket', 'browse', '', run.ticket.id, icon('down')), badge(status)),
@@ -179,7 +179,8 @@ function summary({ run, preview, error, draft }) {
 
 function facts(artifact, state) {
   const reader = state.preview ? el('p', 'muted', 'Sample metadata only') :
-    button('compact view-artifact', 'artifact', artifact.artifact_id, icon('file'), 'View artifact', icon('next'))
+    artifact.preview_available === false ? null :
+      button('compact view-artifact', 'artifact', artifact.artifact_id, icon('file'), 'View artifact', icon('next'))
   const fields = [reader, label('Giraffe ID', artifact.artifact_id), label('Perspective', title(artifact.perspective))]
   if (artifact.attempt_id) fields.push(label('Attempt', artifact.attempt_id))
   if (artifact.candidate_sha) fields.push(label('Commit', artifact.candidate_sha))
@@ -223,19 +224,37 @@ function detail(node, state) {
   return box
 }
 
+// Each result names the head it belongs to. A result for an earlier head is
+// marked stale and is never offered as current evidence.
+function results(node, run) {
+  const list = (node.artifacts || []).filter(a => a.candidate_sha && (node.id !== 'BUILD' || a.family !== 'self_review'))
+  if (!list.length) return null
+  return el('div', 'results', ...list.map(a => {
+    const stale = a.stale === true || a.status === 'invalidated' || a.status === 'superseded' ||
+      Boolean(run.candidate_sha && a.candidate_sha !== run.candidate_sha)
+    const sha = el('code', 'sha', short(a.candidate_sha))
+    sha.title = a.candidate_sha
+    return el('span', 'result' + (stale ? ' stale' : ''), title(a.family), ' @ ', sha,
+      stale ? el('span', 'stale-mark', 'Stale') : null)
+  }))
+}
+
 function step(node, state) {
   if (node.id === 'PUBLISH' && node.status === 'completed' && !state.draft) {
     node = { ...node, status: state.preview ? 'simulated' : 'unconfirmed' }
   }
   const open = state.node === node.id
-  const eligible = node.status === 'runnable' && !state.run.steps.includes(node.id)
+  const { state: place, reason } = stateOf(node, state.run)
   const mark = {completed: 'check', failed: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
-  const dot = el('span', 'dot ' + node.status, mark ? icon(mark) : null)
+  const dot = el('span', 'dot ' + node.status + (place === 'completed' ? '' : ' ' + place), mark ? icon(mark) : null)
+  const label = ['skipped', 'out_of_scope'].includes(place) ? states[place] : (names[node.status] || title(node.status))
   const heading = disclosure(button('step', 'step', node.id, dot, el('span', 'step-name', node.name || title(node.id)),
     node.attempts.length > 1 ? el('span', 'count', '×' + node.attempts.length) : null,
-    el('span', 'stage-status ' + node.status, eligible ? 'Eligible' : names[node.status] || title(node.status)),
+    el('span', 'stage-status ' + place + ' ' + node.status, label),
     icon(open ? 'down' : 'arrow')), open)
-  const row = el('div', 'step-wrap' + (open ? ' selected' : ''), heading, open ? detail(node, state) : null)
+  const note = ['skipped', 'out_of_scope', 'pending'].includes(place) && reason ? el('p', 'reason', reason) : null
+  const row = el('div', 'step-wrap ' + place + (open ? ' selected' : ''), heading, note, results(node, state.run),
+    open ? detail(node, state) : null)
   row.dataset.id = node.id
   return row
 }
@@ -251,13 +270,14 @@ export function connect(root, run) {
       const node = run.nodes.find(n => n.id === row.dataset.id)
       for (const dependency of node.dependencies) {
         const start = rows.findIndex(r => r.dataset.id === dependency)
-        if (start < 0 || start >= end) continue
-        const y = center(rows[start]), bottom = center(row)
-        const side = end - start > 2 ? 5 : 13
-        const d = end === start + 1 ? 'M26 ' + y + 'V' + bottom :
+        if (start < 0 || start === end) continue
+        const [y, bottom] = [center(rows[start]), center(row)].sort((a, b) => a - b)
+        const distance = Math.abs(end - start)
+        const side = distance > 2 ? 5 : 13
+        const d = distance === 1 ? 'M26 ' + y + 'V' + bottom :
           'M26 ' + y + ' Q' + side + ' ' + y + ' ' + side + ' ' + (y + 14) +
           ' V' + (bottom - 14) + ' Q' + side + ' ' + bottom + ' 26 ' + bottom
-        edges.append(svg('path', { d, class: node.status === 'blocked' ? 'pending' : 'traversed' }))
+        edges.append(svg('path', { d, class: ['completed', 'failed', 'active'].includes(node.status) ? 'traversed' : 'pending' }))
       }
     })
     graph.querySelector('.edges')?.remove()
@@ -265,28 +285,8 @@ export function connect(root, run) {
   }
 }
 
-function workflowGraph(state) {
-  const [steps, later] = groups(state.run)
-  // Old runs can still have a separate review attempt between Verify and Publish.
-  const review = later.find(n => n.id === 'SELF-REVIEW')
-  if (review && (review.status !== 'retired' || review.attempts.length || review.artifacts.length)) {
-    const index = steps.findIndex(n => n.id === 'PUBLISH')
-    steps.splice(index < 0 ? steps.length : index, 0, review)
-  }
-  const graph = el('div', 'graph', ...steps.map(node => step(node, state)))
-  const after = later.filter(node => node !== review)
-  if (!after.length) return graph
-  const open = state.later ?? (state.run.status === 'draft_pr' || state.run.terminal)
-  graph.append(disclosure(button('later', 'later', '', icon(open ? 'down' : 'arrow'),
-    'After Publish', el('span', 'count', after.length)), open))
-  if (open) {
-    graph.append(el('p', 'later-note muted', 'The runner stops at a draft PR. It won’t start these steps automatically.'),
-      ...after.map(node => step(node, state)))
-  }
-  return graph
-}
-
 function workflow(state) {
+  const buckets = groups(state.run)
   const root = el('div', 'workflow')
   // Cancelled runs retain unanswered questions in the journal for audit.
   const questions = state.run.cancel_requested || state.run.status === 'cancelled' ? [] : state.run.questions
@@ -300,13 +300,44 @@ function workflow(state) {
       !state.preview && !state.error && state.run.actions?.includes(action) ?
         button('compact answer', action, q.id, approval ? 'Review approval' : 'Answer', icon('next')) : null))
   }
-  root.append(workflowGraph(state))
+  const run = state.run
+  for (const loop of loops(run)) {
+    root.append(el('section', 'notice loop', el('strong', '', loop.name + ' failed · back to Build'),
+      el('p', 'reason', loop.evidence),
+      loop.sha ? el('p', 'reason', 'Head ', el('code', 'sha', short(loop.sha))) : null))
+  }
+  const mismatch = run.pr_mismatch
+  if (mismatch) {
+    root.append(el('section', 'notice loop', el('strong', '', 'Pull request does not match · stopped'),
+      el('p', 'reason', mismatch.reason || mismatch.problems?.join('; ') || 'No outside action was taken.'),
+      mismatch.expected_sha ? el('p', 'reason', 'Expected ', el('code', 'sha', short(mismatch.expected_sha)),
+        mismatch.live_head_sha ? ' · found ' : null,
+        mismatch.live_head_sha ? el('code', 'sha', short(mismatch.live_head_sha)) : null) : null))
+  }
+  const graph = el('div', 'graph')
+  const sections = [['completed', 'Done'], ['failed', 'Failed'], ['running', 'Running now'], ['pending', 'Pending'],
+    ['out_of_scope', 'Out of this run’s scope'], ['skipped', 'Skipped']]
+  for (const [key, label] of sections) {
+    if (!buckets[key].length) continue
+    graph.append(el('h3', 'group ' + key, label, el('span', 'muted', buckets[key].length)), ...buckets[key].map(node => step(node, state)))
+  }
+  root.append(graph)
+  const review = buildReview(run)
+  if (review.length) {
+    root.append(el('section', 'build-review', el('strong', '', 'Review in Build'),
+      ...review.map(a => el('p', 'reason', title(a.family) + (a.candidate_sha ? ' @ ' : ''),
+        a.candidate_sha ? el('code', 'sha', short(a.candidate_sha)) : null, a.stale ? ' · Stale' : ''))))
+  }
+  const legacy = run.nodes.find(node => node.id === 'SELF-REVIEW')
+  if (legacy && (legacy.attempts.length || legacy.artifacts.length)) {
+    root.append(el('section', 'review-history', el('h3', 'group', 'Review history'), step(legacy, state)))
+  }
   return root
 }
 
 function evidence(state) {
   const root = el('section', 'proofs')
-  for (const node of groups(state.run).flat()) {
+  for (const node of state.run.nodes) {
     if (!node.artifacts.length) continue
     root.append(el('h3', '', node.name || title(node.id)), ...node.artifacts.map(item => proof(item, state.run, state)))
   }
@@ -340,6 +371,10 @@ function activity({ run, draft }) {
     if (entry.gate) { root.append(gateRow(entry)); continue }
     const time = stamp(entry.ts, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
     const row = el('div', 'event', el('code', 'muted', '#' + entry.seq), describe(entry, draft && run.publication), el('code', 'muted', time))
+    if (entry.e === 'edge' && entry.to === 'BUILD' && (entry.reason || entry.finding_id)) {
+      row.append(el('div', 'edge-detail failed', entry.reason ? el('span', '', entry.reason) : null,
+        entry.finding_id ? el('code', '', entry.finding_id) : null))
+    }
     row.title = when(entry.ts)
     root.append(row)
   }

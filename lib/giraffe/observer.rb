@@ -46,14 +46,19 @@ module Giraffe
     def link_attempts(nodes, state)
       sources = state["artifacts"].to_h { |item| [item["artifact_id"], item["attempt_id"]] }
       nodes.each do |node|
-        node["artifacts"].each { |item| item["attempt_id"] = sources[item["artifact_id"]] }
+        node["artifacts"].each { |item| annotate_artifact(item, sources) }
         node["attempts"].each { |row| row["result"] ||= state.dig("manifests", row["attempt_id"], "result", "state") }
       end
     end
 
+    def annotate_artifact(item, sources)
+      item["attempt_id"] = sources[item["artifact_id"]]
+      item["preview_available"] = ArtifactPreview.supports?(item["family"])
+    end
+
     def selected(graph)
-      public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error")
-      public.merge("storage" => storage(graph), "steps" => @run.workflow&.dig("steps") || Harness::ORDER,
+      public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error", "pr_mismatch")
+      public.merge("storage" => storage(graph), "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
                    "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY),
                    "questions" => graph["questions"].map { |q| q.slice("text", "role", "attempt_id", "id", "kind", "candidate_sha", "node_id") })
     end
@@ -73,8 +78,22 @@ module Giraffe
     def activity(events, after)
       after ||= [events.length - PAGE, 0].max
       raise Error, "event cursor is outside this run" unless after.is_a?(Integer) && after.between?(0, events.length)
-      page = events.slice(after, PAGE).map { |row| row.slice(*EVENT_FIELDS) }
+      page = events.slice(after, PAGE).map { |row| public_event(row) }
       {"after" => after, "next_cursor" => after + page.size, "events" => page}
+    end
+
+    def public_event(row)
+      fields = row.slice(*EVENT_FIELDS)
+      return fields unless row["e"] == "edge" && row["to"] == "BUILD"
+      fields.merge(row.slice("finding_id"), "reason" => public_edge_reason(row))
+    end
+
+    def public_edge_reason(row)
+      reason = row.fetch("reason", "")
+      return reason[/\AThe proof command failed \(exit -?\d+\)/] || "The proof command failed" if row["from"] == "VALIDATE"
+      return "The review app failed a deployment or scenario check" if row["from"] == "REVIEW-APP"
+      preview = ArtifactPreview.new("verification", "reason" => PrGraph::ContentScan.redact(reason)).content
+      preview&.fetch("reason", nil) || "Gate failed"
     end
   end
 end

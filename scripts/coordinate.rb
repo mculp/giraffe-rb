@@ -132,7 +132,7 @@ begin
     parser_for(
       options,
       ["--worktree PATH", "Exact git worktree path", :worktree, String],
-      ["--refresh", "Re-arm current BOT-FEEDBACK evidence", :refresh, nil]
+      ["--refresh", "Re-arm current CI-WATCH or BOT-FEEDBACK evidence", :refresh, nil]
     ).parse!(ARGV)
     usage! if ARGV.any?
   when "partial"

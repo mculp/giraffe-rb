@@ -1,7 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomUUID } from 'node:crypto'
 import * as worker from './worker.mjs'
-import { evidenceState, groups, mergeRun } from './panel/model.mjs'
+import { buildReview, evidenceState, groups, loops, mergeRun } from './panel/model.mjs'
 import { entry, layout, sampleLibrary, saveSample } from './panel/studio-model.mjs'
 import { samples } from './panel/sample.mjs'
 import { controllerOptions } from './bridge.mjs'
@@ -94,10 +94,46 @@ test('an answer without new events replaces metadata and preserves history', () 
   assert.deepEqual(next.events, first.events)
   assert.equal(mergeRun(next, { ...second, revision: 1 }), next)
   assert.equal(mergeRun(next, samples[1]), samples[1])
-  const [steps, later] = groups(samples[1])
-  assert.equal(steps.at(-1).id, 'PUBLISH')
-  assert.equal(later.at(-1).id, 'DONE')
+  const buckets = groups(samples[1])
+  assert.equal(buckets.completed.at(-1).id, 'PUBLISH')
+  assert.deepEqual(buckets.running.map(n => n.id), ['CI-WATCH'])
+  assert.deepEqual(buckets.skipped.map(n => n.id), ['VALIDATE', 'REVIEW-APP'])
+  assert.ok(buckets.skipped.every(n => n.reason))
+  assert.deepEqual(buckets.pending.map(n => n.id), ['BOT-FEEDBACK', 'DESC-SYNC', 'DONE'])
   assert.equal(samples[1].terminal, false)
+})
+
+test('every step is exactly one of running, pending, out of scope or skipped, with a reason where it is not running', () => {
+  const run = samples[1]
+  const buckets = groups(run)
+  const others = Object.entries(buckets).filter(([name]) => name !== 'completed')
+  const placed = others.flatMap(([, nodes]) => nodes.map(n => n.id))
+  assert.equal(new Set(placed).size, placed.length, 'no step is in two groups')
+  const scoped = { ...run, nodes: run.nodes.map(n => n.id === 'DONE' ?
+    { ...n, run_state: 'out_of_scope', reason: 'finish at draft: this run ends before DONE' } : n) }
+  const out = groups(scoped).out_of_scope
+  assert.deepEqual(out.map(n => n.id), ['DONE'])
+  assert.ok(out[0].reason)
+  for (const state of ['pending', 'out_of_scope', 'skipped']) {
+    assert.ok(groups(scoped)[state].every(n => n.reason), state + ' steps say why')
+  }
+  assert.ok(!groups(scoped).skipped.some(n => n.id === 'DONE'), 'out of scope is not skipped')
+})
+
+test('a retired legacy node is in no group and Build keeps its own review', () => {
+  assert.ok(!samples[1].nodes.some(n => n.id === 'SELF-REVIEW'))
+  const run = { ...samples[1], nodes: [...samples[1].nodes, { id: 'SELF-REVIEW', status: 'retired', retired: true,
+    attempts: [], artifacts: [], dependencies: [] }] }
+  assert.equal(Object.values(groups(run)).flat().some(n => n.id === 'SELF-REVIEW'), false)
+  assert.ok(buildReview(run).length > 0)
+})
+
+test('a failed post-publication step is shown as a loop back to Build', () => {
+  const nodes = samples[1].nodes.map(n => n.id === 'CI-WATCH' ?
+    { ...n, status: 'failed', run_state: 'failed', blocked_reasons: ['lint job failed'] } : n)
+  const [loop] = loops({ ...samples[1], nodes })
+  assert.equal(loop.id, 'CI-WATCH')
+  assert.equal(loop.evidence, 'lint job failed')
 })
 
 // The repository smoke test supplies a real, disposable directory and Ruby.

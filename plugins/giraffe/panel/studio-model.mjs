@@ -1,6 +1,6 @@
 // The browser builds a diagram to edit. Only Giraffe can validate a real
 // template or resolve the snapshot used to run it.
-export const endings = { PLAN: 'Plan only', VERIFY: 'Local verification', PUBLISH: 'Draft PR' }
+export const endings = { PLAN: 'Plan only', VERIFY: 'Local verification', PUBLISH: 'Draft PR', DONE: 'Deliver through CI and review' }
 export const scopes = ['repository', 'project', 'personal']
 export const kinds = {
   approval: ['Human approval', 'Require an explicit decision before continuing.', 'Approve this step before Giraffe continues.'],
@@ -17,7 +17,13 @@ export const builtins = {
   PLAN: ['list', 'Plan the implementation and map each outcome to a test.'],
   BUILD: ['code', 'Write changes, run checks, review the candidate and address findings. Only Build may edit code.'],
   VERIFY: ['shield', 'Run the configured checks and audits. Failures return to Build.'],
-  PUBLISH: ['pull', 'Push the verified commit and open a draft pull request.']
+  PUBLISH: ['pull', 'Push the verified commit and open a draft pull request.'],
+  'CI-WATCH': ['shield', 'Watch pull request checks and route failures back to Build.'],
+  'BOT-FEEDBACK': ['list', 'Reconcile automated review feedback and settle findings.'],
+  VALIDATE: ['terminal', 'Run the configured proof command when named for the ticket.'],
+  'REVIEW-APP': ['repro', 'Deploy and seed the review app for UI changes after approval.'],
+  'DESC-SYNC': ['code', 'Update the pull request description when the diff changes.'],
+  DONE: ['pull', 'Reconcile every live gate and mark the delivery graph complete.']
 }
 
 export function uuid() {
@@ -31,15 +37,16 @@ export function uuid() {
 
 export const copy = value => JSON.parse(JSON.stringify(value))
 export const entry = (library, id) => library.entries.find(item => item.template.id === id)
+export const isBuiltin = template => template.id === 'default' || (template.id === 'giraffe-draft-pr' && template.scope === 'repository')
 export const stages = (catalog, finish) => catalog.stages.slice(0, catalog.stages.indexOf(finish) + 1)
 export const choices = library => library.entries.map(({ plan }) => ({
   id: plan.id, name: plan.name, version: plan.version, finish: plan.finish, scope: plan.scope, digest: plan.digest
 }))
 
 export function duplicate(template, extend = false) {
-  const base = template.id === 'default'
+  const base = isBuiltin(template)
   const fork = base || extend
-  return { ...copy(template), id: uuid(), parent: fork ? template.id : template.parent, version: 0,
+  return { ...copy(template), id: uuid(), parent: extend ? template.id : template.parent, version: 0,
     name: base ? 'My workflow' : (template.name.slice(0, 54) + (extend ? ' · Custom' : ' · Copy')),
     nodes: fork ? [] : copy(template.nodes), settings: fork ? {} : copy(template.settings),
     scope: fork ? 'personal' : template.scope }
@@ -84,19 +91,23 @@ export function layout(library, draft) {
 // Sample workflows are confined to this panel. No worker or local storage.
 export function sampleLibrary() {
   const all = Object.keys(builtins)
+  const core = all.slice(0, 8)
   const catalog = {
     stages: all, goals: Object.keys(endings), checks: ['Test suite', 'Sandi'], max_nodes: 24,
-    models: ['sonnet', 'opus', 'haiku'], model_stages: all.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
-    before: { approval: all, question: all, check: all.slice(3), review: all.slice(-2) },
+    models: ['sonnet', 'opus', 'haiku'], model_stages: core.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
+    before: { approval: all, question: all, check: core.slice(3), review: ['VERIFY', 'PUBLISH'] },
     dependencies: { TRIAGE: [], WORKTREE: ['TRIAGE'], INVESTIGATE: ['TRIAGE'], REPRODUCE: ['INVESTIGATE', 'WORKTREE'],
-      PLAN: ['INVESTIGATE', 'REPRODUCE'], BUILD: ['PLAN', 'WORKTREE'], VERIFY: ['BUILD'], PUBLISH: ['VERIFY'] }
+      PLAN: ['INVESTIGATE', 'REPRODUCE'], BUILD: ['PLAN', 'WORKTREE'], VERIFY: ['BUILD'], PUBLISH: ['VERIFY'],
+      'CI-WATCH': ['PUBLISH'], 'BOT-FEEDBACK': ['PUBLISH'], VALIDATE: ['PUBLISH'], 'REVIEW-APP': ['PUBLISH'],
+      'DESC-SYNC': ['PUBLISH'], DONE: ['PUBLISH', 'CI-WATCH', 'BOT-FEEDBACK', 'DESC-SYNC'] }
   }
   const library = { catalog, entries: [] }
   const first = { id: 'default', name: 'Giraffe', scope: 'repository', parent: 'default', version: 1,
-    finish: 'PUBLISH', settings: {}, nodes: [] }
-  const gated = { ...first, id: 'example', name: 'Storefront release', scope: 'project', version: 3,
+    finish: 'DONE', settings: {}, nodes: [] }
+  const draft = { ...first, id: 'giraffe-draft-pr', name: 'Draft PR', finish: 'PUBLISH' }
+  const gated = { ...draft, id: 'example', name: 'Storefront release', scope: 'project', version: 3,
     nodes: [{ id: 'w-ux', name: 'Review on mobile', kind: 'approval', prompt: 'Is the cart total visible on mobile?', before: 'PUBLISH', after: [] }] }
-  for (const template of [first, gated]) library.entries.push({ template, plan: layout(library, template) })
+  for (const template of [first, draft, gated]) library.entries.push({ template, plan: layout(library, template) })
   return library
 }
 

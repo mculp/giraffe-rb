@@ -15,7 +15,11 @@ end
 check = <<~'HTML'
   <script type="module">
     import { samples } from './sample.mjs'
-    const [run] = samples
+    const [example] = samples
+    const edge = { e: 'edge', seq: example.cursor + 1, ts: example.events.at(-1).ts, from: 'CI-WATCH', to: 'BUILD',
+      reason: 'CI failed on the candidate', finding_id: 'ci-watch:example' }
+    const run = { ...example, cursor: edge.seq, events: [...example.events, edge],
+      nodes: example.nodes.map(n => n.id === 'CI-WATCH' ? { ...n, status: 'failed', run_state: 'failed', reason: edge.reason } : n) }
     const calls = []
     let offline = false
     let delayed
@@ -59,13 +63,14 @@ check = <<~'HTML'
       await tick()
       assert($('h1').textContent.includes('<img') && !$('img'), 'ticket must remain text')
       assert($('.question') && $('.edges path'), 'question and graph')
-      assert($('.later').textContent.includes('After Publish') && !$('[data-id="DONE"]'), 'collapse later gates before publication')
-      click('.later')
-      assert($('[data-id="DONE"] .blocked') && $('.later-note').textContent.includes('draft PR'), 'explain the runner boundary')
-      click('.later')
+      assert(!$('.later') && !/After Publish|Outside the harness|won.t start these steps automatically/.test($('.workflow').textContent),
+        'no separate post-publication segment or manual start copy')
+      assert(document.querySelectorAll('.graph').length === 1 && $('[data-id="DONE"] .out_of_scope'), 'show the whole graph and explain its scope')
+      assert($('.group.failed').nextElementSibling.dataset.id === 'CI-WATCH', 'group failed gates under Failed')
       click('[data-value="BUILD"]')
       assert($('.detail').textContent.includes('Attempt 1'), 'attempt details')
-      assert($('.detail').textContent.includes('Self review runs inside Build'), 'explain the retired review row')
+      assert($('.build-review').textContent.includes('Review in Build'), 'show the Build review separately')
+      assert(getComputedStyle($('.detail')).color === getComputedStyle(document.body).color, 'expanded details use the normal text color')
       click('.proof-row')
       assert($('.facts').textContent.includes('SHA-256'), 'evidence details')
       assert(!calls.includes('runs.artifact'), 'expanding metadata must not load content')
@@ -106,7 +111,9 @@ check = <<~'HTML'
       await tick()
       assert(!$('dialog') && !document.body.textContent.includes(summary), 'discard an artifact after close')
       click('[data-value="Activity"]')
-      assert($('.event').textContent.includes('Verify started'), 'newest first')
+      assert($('.event').textContent.includes('CI watch → Build'), 'newest first')
+      assert($('.event .edge-detail').textContent.includes(edge.reason) && $('.event .edge-detail').textContent.includes(edge.finding_id),
+        'include the red edge reason and finding ID')
       fits()
       offline = true
       click('#refresh')
@@ -153,13 +160,11 @@ check = <<~'HTML'
       click('[data-value="preview-41"]')
       assert($('.summary').textContent.includes('Sample run') && !$('.publication'), 'label the simulated draft')
       assert($('[data-id="PUBLISH"] .stage-status').textContent === 'Simulated', 'sample publish is not a pass')
-      assert($('.later[aria-expanded=true]') && $('.later .count').textContent === '6', 'expand the six post-PR nodes')
       assert(document.querySelectorAll('.graph').length === 1 && !$('.graph [data-id="SELF-REVIEW"]'), 'one connected graph')
-      assert($('[data-id="CI-WATCH"] .stage-status').textContent === 'Eligible', 'graph readiness does not imply execution')
+      assert($('.group.running').nextElementSibling.dataset.id === 'CI-WATCH', 'the runner is already watching CI')
+      assert(!$('.later') && !$('.workflow').textContent.includes('Eligible'), 'no action is required to start a later step')
       click('[data-value="CI-WATCH"]')
-      assert($('.detail').textContent.includes('No attempts recorded'), 'preserve attempts for later gates')
-      click('.later')
-      assert(!$('[data-id="CI-WATCH"]'), 'let the operator collapse after publication')
+      assert($('.detail').textContent.includes('Attempt 1'), 'show post-publication attempts')
       click('[data-value="BUILD"]')
       click('.proof-row')
       assert(!$('.view-artifact') && $('.facts').textContent.includes('Sample metadata only'), 'never fetch sample content')
@@ -183,6 +188,21 @@ check = <<~'HTML'
         $(selector).dispatchEvent(new Event('change', { bubbles: true }))
       }
       click('#new')
+      const presets = [...$('#workflow').options].map(option => option.textContent)
+      assert(presets.some(label => label.includes('Deliver through CI and review')) && presets.includes('Draft PR'), 'both built-in presets are selectable')
+      choose('#workflow', 'default')
+      action('studio')
+      for (const [id, label] of [['BOT-FEEDBACK', 'Reply to bots'], ['REVIEW-APP', 'Deploy & seed'],
+        ['DESC-SYNC', 'Edit PR body'], ['DONE', 'Reconcile gates']]) {
+        action('inspect-node', id)
+        assert($('.wf-fields').textContent.includes(label), 'authority for ' + id)
+        action('studio-back')
+      }
+      action('meta')
+      assert([...$('#wf-finish').options].some(option => option.value === 'DONE' && option.textContent === 'Deliver through CI and review'), 'Studio can customize delivery out of the box')
+      fits()
+      action('studio-back')
+      action('studio-back')
       choose('#workflow', 'example')
       action('studio')
       assert($('.wf-heading') && $('.wf-graph .edges path'), 'editable graph')
@@ -361,8 +381,9 @@ check = <<~'HTML'
       await tick()
       assert(!$('.publication') && $('.summary').textContent.includes('Verified locally'), 'local completion is explicit')
       const publication = { repository: 'example/app', number: 37, head_sha: live.candidate_sha, github_com: true, url: 'https://example.invalid' }
-      const published = samples[1].nodes.map(n => n.id === 'SELF-REVIEW' ?
-        { ...n, status: 'completed', attempts: [{ attempt_id: 'historic-review', iteration: 1, state: 'closed' }] } : n)
+      const historicalReview = { id: 'SELF-REVIEW', status: 'completed', retired: true, dependencies: ['VERIFY'], artifacts: [],
+        attempts: [{ attempt_id: 'historic-review', iteration: 1, state: 'closed' }] }
+      const published = [...samples[1].nodes, historicalReview]
       const event = { seq: 1, ts: '2026-12-01T09:10:11Z', e: 'publish', pr: 37, candidate_sha: live.candidate_sha }
       live = { ...live, status: 'draft_pr', revision: 33, nodes: published, steps: samples[1].steps, workflow: null,
         after: 0, events: [event], publication }
@@ -371,7 +392,8 @@ check = <<~'HTML'
       click('[data-value="Workflow"]')
       assert($('.publication').textContent.includes('example/app#37') && $('.summary .draft_pr'), 'identify the recorded draft')
       click('[data-value="SELF-REVIEW"]')
-      assert($('.detail').textContent.includes('historic-review'), 'preserve separate review history on older runs')
+      assert($('.review-history .detail').textContent.includes('historic-review') && !$('.graph [data-id="SELF-REVIEW"]'),
+        'preserve historical review attempts outside the active graph')
       click('[data-value="VERIFY"]')
       click('.proof-row')
       click('.view-artifact')
@@ -465,7 +487,7 @@ Dir.mktmpdir("giraffe-panel") do |dir|
   # The panel reports directly when its last assertion settles. Sampling it
   # on a timer in the parent can miss a late module import in the frame.
   File.write(wrapper, '<!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>')
-  flags = %W[--headless=new --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
+  flags = %W[--headless=new --mute-audio --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
              --allow-file-access-from-files --virtual-time-budget=6000 --dump-dom]
   dom, errors, status = Open3.capture3(ScreenFit.chrome, *flags, "file://#{wrapper}")
   abort("Chrome failed: #{errors}") unless status.success?

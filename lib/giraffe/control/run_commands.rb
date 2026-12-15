@@ -75,13 +75,18 @@ module Giraffe
       end
 
       def writer_actions(run, snapshot, busy)
-        return [] if snapshot["terminal"] || %w[planned verified draft_pr cancelled].include?(run.state["status"]) || run.cancel_requested?
+        return [] if snapshot["terminal"] || %w[planned verified draft_pr cancelled delivered].include?(run.state["status"]) || run.cancel_requested?
+        nodes = snapshot.fetch("nodes")
         # A crash after the event but before the final status needs only Resume.
-        if snapshot.fetch("nodes").any? { |n| n["id"] == "PUBLISH" && n["status"] == "completed" }
-          return snapshot["publication"] && !busy ? ["resume"] : []
-        end
+        return (snapshot["publication"] && !busy ? ["resume"] : []) if !continuing?(run, nodes) && completed?(nodes, "PUBLISH")
         ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
       end
+
+      # A continuing run with a draft but no completed DONE keeps working through the post-PR gates.
+      # A run without a workflow is a legacy run, which ends at its draft.
+      def continuing?(run, nodes) = run.workflow&.dig("finish") == "DONE" && !completed?(nodes, "DONE")
+
+      def completed?(nodes, id) = nodes.any? { |n| n["id"] == id && n["status"] == "completed" }
 
       def writing?(run)
         path = File.join(run.directory, "harness.lock")

@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["questions", "decision", "reason"],
+  "properties": {
+    "questions": {"type": "array", "items": {"type": "string"}, "maxItems": 0},
+    "decision": {"type": "string", "enum": ["finding", "fixed", "not_actionable"]},
+    "reason": {"type": "string", "minLength": 1, "maxLength": 1000}
+  }
+}

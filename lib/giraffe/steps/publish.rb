@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
-require_relative "../errors"
+require "digest"
+require_relative "../pull_request_summary"
 require_relative "publish/recovery"
 
 module Giraffe
@@ -32,18 +33,32 @@ module Giraffe
       end
 
       def publish(candidate)
-        title, file = write_description
-        manifest = open_draft(title, file)
+        manifest = publish_description
         @context.put("publish_manifest", manifest, candidate: candidate, perspective: "external_service")
         manifest.fetch("pull_request").fetch("number")
       end
 
+      def publish_description
+        diff = git.diff(worktree, @context.base_sha)
+        title, file = write_description(diff)
+        manifest = open_draft(title, file)
+        seed_description(manifest, diff, file, title)
+        manifest
+      end
+
       # The model writes the pull request's title and body, and GitHub is handed the body as a file.
-      def write_description
-        written = @context.ask("pr_body", {"diff" => git.diff(worktree, @context.base_sha), "verification" => @context.artifact("verification"), "ui_proof_pending" => @context.runtime["ui"]})
+      def write_description(diff)
+        written, summary = PullRequestSummary.generate(@context, diff)
         file = File.join(@context.run.directory, "pr-body.md")
-        File.write(file, written.fetch("body"), mode: "w", perm: 0o600)
+        File.write(file, summary, mode: "w", perm: 0o600)
         [written.fetch("title"), file]
+      end
+
+      def seed_description(manifest, diff, file, title)
+        id = manifest.dig("pull_request", "id")
+        return if @context.runtime.dig("description_baselines", id)
+        baseline = {"diff_sha256" => Digest::SHA256.hexdigest(diff), "body_sha256" => Digest::SHA256.file(file).hexdigest, "title" => title}
+        @context.run.checkpoint_entry("description_baselines", id, baseline)
       end
 
       # Publication is a harness capability. A retried publish reuses a matching open PR and

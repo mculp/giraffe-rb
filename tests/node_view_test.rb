@@ -93,9 +93,9 @@ class NodeViewTest < Minitest::Test
                                {"attempt_id" => "a2", "iteration" => 2, "state" => "open", "start_seq" => 6}],
                 "blocked_reasons" => ["VERIFY already has an open attempt"],
                 "artifacts" => [{"artifact_id" => "x2", "family" => "verification", "candidate_sha" => "c" * 40, "status" => "current",
-                                 "perspective" => "auditor", "content_sha256" => "f" * 64, "covered_outcomes" => ["outcome:greeting"]},
+                                 "perspective" => "auditor", "content_sha256" => "f" * 64, "covered_outcomes" => ["outcome:greeting"], "stale" => false},
                                 {"artifact_id" => "x3", "family" => "verification", "candidate_sha" => nil, "status" => "superseded",
-                                 "perspective" => "author", "content_sha256" => "f" * 64, "covered_outcomes" => []}]}
+                                 "perspective" => "author", "content_sha256" => "f" * 64, "covered_outcomes" => [], "stale" => true}]}
     assert_equal JSON.pretty_generate(expected), JSON.pretty_generate(node.to_h)
     assert_equal JSON.pretty_generate(expected), JSON.pretty_generate(node.to_h), "asking twice gives the same answer"
   end

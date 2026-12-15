@@ -25,6 +25,17 @@ module PrGraph
   class Coordinator
     class CoordinatorError < ContractError; end
 
+    class DeliveryGateChanged < CoordinatorError
+      attr_reader :gate
+
+      def initialize(gate, message)
+        @gate = gate
+        super(message)
+      end
+    end
+
+    DELIVERY_REFRESH = {"CI-WATCH" => "ci_result", "BOT-FEEDBACK" => "bot_feedback"}.freeze
+
     attr_reader :execution_path, :run_id, :session, :policy
 
     def initialize(execution_path:, run_id:, session:, policy_path: nil,
@@ -191,7 +202,8 @@ module PrGraph
           error!("--pr and --candidate-sha are valid only for PUBLISH")
         end
 
-        verify_done_gates!(state, current_candidate) if node == "DONE"
+        # A durable completion result already passed the live checks under this lease.
+        verify_done_gates!(state, current_candidate) if node == "DONE" && !persisted_result
         impact = persisted_result && persisted_result["outcome_impact"] || build_outcome_impact(
           node,
           attempt_id,
@@ -465,6 +477,24 @@ module PrGraph
 
     # The contract checks `complete` applies to a passing VERIFY, for a caller deciding pass or fail before
     # it saves the evidence. Raises a ContractError where `complete` would refuse.
+    # Whether DONE's gates hold now, for the current candidate: the same check start and completion make, before a
+    # caller writes anything that says so.
+    def verify_done(candidate = nil)
+      with_lock do
+        state = load_state
+        verify_done_gates!(state, candidate || current_candidate!(state))
+      end
+    end
+
+    # Release a DONE lease before rerunning a gate. Its saved attempt stays in history.
+    def defer_delivery(node, attempt_id, gate:)
+      with_lock do
+        state = load_state
+        attempt = require_open_attempt!(state, node, attempt_id)
+        close_deferred_delivery(attempt, gate, state)
+      end
+    end
+
     def validate_verification!(verification, worktree:)
       with_lock { validate_verification(verification, load_state, worktree) }
     end
@@ -476,6 +506,27 @@ module PrGraph
     end
 
     private
+
+    def close_deferred_delivery(attempt, gate, state)
+      id = attempt.fetch("attempt_id")
+      error!("invalid delivery refresh") unless attempt["node"] == "DONE" && DELIVERY_REFRESH.key?(gate)
+      result = deferred_delivery_result(id, gate, state)
+      write_manifest!(manifest_path(id, "result"), result)
+      @event_log.emit(execution_path, run_id: run_id, session: session, payload: deferred_delivery_event(attempt))
+    end
+
+    def deferred_delivery_result(id, gate, state)
+      lease = read_lease!(id)
+      fingerprint = validate_mutation!("DONE", lease, allow_mutation: false)
+      impact = build_outcome_impact("DONE", id, [], state, polarity: "advanced")
+      completion_manifest(lease, state: "deferred", final_fingerprint: fingerprint, outcome_impact: impact, outcome_disposition: nil,
+                          recovery: {"command" => "defer_delivery", "gate" => gate})
+    end
+
+    def deferred_delivery_event(attempt)
+      {"e" => "node", "node" => "DONE", "phase" => "done", "label" => "Delivery gate changed",
+       "attempt_id" => attempt.fetch("attempt_id"), "iteration" => attempt.fetch("iteration")}
+    end
 
     def error!(message)
       raise CoordinatorError, message
@@ -684,7 +735,7 @@ module PrGraph
       return ["#{node} was introduced after this run passed #{node_policy(node)['introduced_before']}"] if introduced_after_run?(node, state)
 
       errors = []
-      errors << "--refresh is valid only for BOT-FEEDBACK" if refresh && node != "BOT-FEEDBACK"
+      errors << "--refresh is valid only for CI-WATCH and BOT-FEEDBACK" if refresh && !DELIVERY_REFRESH.key?(node)
       errors << "run is already terminal" if state.fetch("terminal")
       stop = recurring_failure_stop(state)
       errors << stop if stop
@@ -707,16 +758,11 @@ module PrGraph
         errors << "dependency #{dependency} is incomplete" unless latest_done[dependency]
       end
       previous = latest_done[node]
-      if refresh && node == "BOT-FEEDBACK"
-        evidence = current_artifacts(state, "bot_feedback", candidate: "current")
-        unless previous && evidence.one? && artifact_passes?(evidence.first, state)
-          errors << "BOT-FEEDBACK refresh requires current green feedback evidence"
-        end
-      end
+      errors.concat(refresh_errors(node, state, previous)) if refresh && DELIVERY_REFRESH.key?(node)
       if previous
         if node == writer_node
           errors << "BUILD has no queued failures" if state.dig("failure_queue", "pending").empty?
-        elsif !(refresh && node == "BOT-FEEDBACK") && run_dependencies.all? { |dependency| latest_done[dependency] } &&
+        elsif !refresh && run_dependencies.all? { |dependency| latest_done[dependency] } &&
               run_dependencies.none? { |dependency| latest_done[dependency]["done_seq"] > previous["done_seq"] }
           errors << "#{node} is already current"
         end
@@ -725,6 +771,12 @@ module PrGraph
       errors
     rescue CoordinatorError => e
       [e.message]
+    end
+
+    def refresh_errors(node, state, previous)
+      evidence = current_artifacts(state, DELIVERY_REFRESH.fetch(node), candidate: "current")
+      return [] if previous && evidence.one? && artifact_passes?(evidence.first, state)
+      ["#{node} refresh requires current green #{node == 'BOT-FEEDBACK' ? 'feedback' : 'CI'} evidence"]
     end
 
     def retired_for_run?(node, state)
@@ -795,7 +847,7 @@ module PrGraph
                  result["run_id"] == run_id && result["session"] == session &&
                  result["node"] == attempt["node"] && result["attempt_id"] == attempt_id &&
                  result["lease_id"] == lease["lease_id"] &&
-                 %w[completed failed mutation_violation].include?(result["state"])
+                 %w[completed failed mutation_violation deferred].include?(result["state"])
             error!("coordinator result identity mismatch for #{attempt_id}")
           end
           validate_result_recovery!(result, attempt_id)
@@ -813,9 +865,10 @@ module PrGraph
 
     def validate_result_recovery!(result, attempt_id)
       recovery = result["recovery"]
-      return unless recovery
+      return if !recovery && result["state"] != "deferred"
 
       error!("coordinator result recovery is invalid for #{attempt_id}") unless recovery.is_a?(Hash)
+      return validate_delivery_deferral!(result, recovery, attempt_id) if result["state"] == "deferred"
       command = recovery["command"]
       expected = result["state"] == "completed" ? "complete" : "fail"
       error!("coordinator result recovery command mismatch for #{attempt_id}") unless command == expected
@@ -849,12 +902,19 @@ module PrGraph
       @failure_log.validate_identity!(recovery.fetch("failure_id"), recovery.fetch("revision"))
     end
 
+    def validate_delivery_deferral!(result, recovery, attempt_id)
+      return if result["node"] == "DONE" && recovery.keys.sort == %w[command gate] &&
+                recovery["command"] == "defer_delivery" && DELIVERY_REFRESH.key?(recovery["gate"])
+      error!("coordinator delivery deferral is invalid for #{attempt_id}")
+    end
+
     def dependencies(node)
       @event_log.contract.fetch("graph").fetch("dependencies").fetch(node)
     end
 
     def latest_done_by_node(state)
       state.fetch("attempts").values.select { |attempt| attempt["state"] == "closed" }.each_with_object({}) do |attempt, latest|
+        next if state.dig("manifests", attempt["attempt_id"], "result", "state") == "deferred"
         current = latest[attempt["node"]]
         latest[attempt["node"]] = attempt if !current || attempt.fetch("done_seq") > current.fetch("done_seq")
       end
@@ -1691,16 +1751,18 @@ module PrGraph
         candidate_sha: candidate,
         wake_id: expected.fetch("wake_id")
       )
-      error!("live CI is #{live['overall']}, not passed") unless live["overall"] == "passed"
-      identity_fields = %w[repository_id pull_request_id pr_number candidate_sha]
-      changed = identity_fields.select { |field| live[field] != expected[field] }
-      unless live["authoritative_run_ids"] == expected["authoritative_run_ids"]
-        changed << "authoritative_run_ids"
-      end
-      error!("live CI identity changed: #{changed.join(', ')}") if changed.any?
+      check_live_ci!(expected, live)
     rescue ContractError => e
       error!("could not verify live CI state: #{e.message}") unless e.is_a?(CoordinatorError)
       raise
+    end
+
+    def check_live_ci!(expected, live)
+      fields = %w[repository_id pull_request_id pr_number candidate_sha]
+      changed = fields.select { |field| live[field] != expected[field] }
+      error!("live CI identity changed: #{changed.join(', ')}") if changed.any?
+      raise DeliveryGateChanged.new("CI-WATCH", "live CI is #{live['overall']}, not passed") unless live["overall"] == "passed"
+      raise DeliveryGateChanged.new("CI-WATCH", "live CI identity changed: authoritative_run_ids") unless live["authoritative_run_ids"] == expected["authoritative_run_ids"]
     end
 
     def verify_live_feedback!(state, candidate)
@@ -1720,10 +1782,10 @@ module PrGraph
         baseline_at: expected.fetch("baseline_at"),
         previous: expected
       )
-      error!("live automated feedback is #{live['overall']}, not clean") unless live["overall"] == "clean"
       identity_fields = %w[author_policy_version baseline_at repository_id pull_request_id pr_number candidate_sha wake_id]
       changed = identity_fields.select { |field| live[field] != expected[field] }
       error!("live feedback identity changed: #{changed.join(', ')}") if changed.any?
+      check_live_feedback!(live)
       open_threads = open_automated_threads(publish, live)
       if open_threads.any?
         named = open_threads.map { |thread| "#{thread['path'] || '(no path)'} (comment #{thread['comment_id']})" }
@@ -1732,6 +1794,14 @@ module PrGraph
     rescue ContractError => e
       error!("could not verify live automated feedback: #{e.message}") unless e.is_a?(CoordinatorError)
       raise
+    end
+
+    def check_live_feedback!(live)
+      overall = live.fetch("overall")
+      return if overall == "clean"
+      message = "live automated feedback is #{overall}, not clean"
+      raise DeliveryGateChanged.new("BOT-FEEDBACK", message) if %w[pending findings].include?(overall)
+      error!(message)
     end
 
     # Live automated threads that are neither resolved, outdated, nor a declined finding.

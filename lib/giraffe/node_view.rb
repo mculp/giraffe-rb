@@ -41,6 +41,7 @@ module Giraffe
     # without authority. Either leaves the node failed; any other result leaves it completed.
     def closed_status(current)
       result = @progress.state.dig("manifests", current["attempt_id"], "result", "state")
+      return "blocked" if result == "deferred"
       %w[failed mutation_violation].include?(result) ? "failed" : "completed"
     end
 
@@ -48,8 +49,20 @@ module Giraffe
       @attempts ||= @progress.state["attempts"].values.select { |attempt| attempt["node"] == @name }.sort_by { |attempt| attempt["start_seq"] }
     end
 
+    STALE_STATUSES = %w[invalidated superseded].freeze
+
+    # An artifact is stale when it was replaced or invalidated, or belongs to a candidate other than the current one. It
+    # stays in the history, but is never offered as evidence for the current head.
     def artifacts
-      @progress.state["artifacts"].select { |artifact| artifact["node"] == @name }.map { |artifact| artifact.slice(*ARTIFACT_FIELDS) }
+      current = @progress.projection["current_candidate"]
+      @progress.state["artifacts"].select { |artifact| artifact["node"] == @name }.map { |artifact| artifact_view(artifact, current) }
+    end
+
+    def artifact_view(artifact, current)
+      status = @progress.state.dig("manifests", artifact["attempt_id"], "result", "state") == "deferred" ? "invalidated" : artifact["status"]
+      candidate = artifact["candidate_sha"]
+      stale = STALE_STATUSES.include?(status) || !!(candidate && current && candidate != current)
+      artifact.slice(*ARTIFACT_FIELDS).merge("status" => status, "stale" => stale)
     end
 
     def blocked_reasons = @progress.projection["blocked"][@name] || []

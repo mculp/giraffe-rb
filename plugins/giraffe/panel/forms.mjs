@@ -78,14 +78,15 @@ function target(project, sha, workflow) {
   return el('section', 'target',
     el('div', 'repository', icon('repo'), el('strong', '', project.github_repo)),
     el('div', 'ref', icon('branch'), el('code', '', project.base), sha ? commit : null),
-    el('div', 'details', (!workflow || workflow.finish === 'PUBLISH') ? line('Draft into', el('code', '', project.pr_base)) : line('Stop after', title(workflow.finish)),
+    el('div', 'details', (!workflow || workflow.finish === 'PUBLISH') ? line('Draft into', el('code', '', project.pr_base)) :
+      workflow.finish === 'DONE' ? line('Deliver into', el('code', '', project.pr_base)) : line('Stop after', title(workflow.finish)),
       line('Runner', account), line('Run budget', el('code', '', money(project.run_budget_usd))),
       workflow?.finish === 'PLAN' ? null : line('Checks', String(project.checks)), line('Storage', title(project.store))))
 }
 
 function chooser(form) {
   const items = form.project.workflows
-  const picker = select('workflow', form.workflow?.id, items.map(w => [w.id, w.name + ' · ' + endings[w.finish]]))
+  const picker = select('workflow', form.workflow?.id, items.map(w => [w.id, w.name === endings[w.finish] ? w.name : w.name + ' · ' + endings[w.finish]]))
   picker.id = 'workflow'
   picker.disabled = !!form.busy || !items.length
   const label = el('label', 'caption', 'Workflow')
@@ -136,7 +137,8 @@ function launch(form, state) {
   else if (project.dry_run) section.append(el('p', 'explain', 'Dry run only. You can review the issue, but this configuration prevents a launch.'))
   else if (selected?.finish === 'VERIFY') section.append(el('p', 'explain', 'Build and verify locally. This can spend model budget. No push or draft PR.'))
   else if (selected?.finish === 'PLAN') section.append(el('p', 'explain', 'Stop after planning. This can spend model budget. No implementation or publication.'))
-  else if (review) section.append(el('p', 'explain', 'Giraffe will run in the background. It can spend model budget, push a branch and open a draft PR.'))
+  else if (selected?.finish === 'DONE') section.append(el('p', 'explain', 'Giraffe will run in the background. It can spend model budget, push a branch, open a draft PR, then continue through CI, bot feedback, validation, review app and description sync. It is delivered only when Done passes.'))
+  else if (review) section.append(el('p', 'explain', 'Giraffe will run in the background. It can spend model budget, push a branch and open a draft PR. Stopping at the draft is intentional and does not mean delivered.'))
   else section.append(el('p', 'explain', 'Review the issue and commit before starting.'))
   return section
 }
@@ -146,7 +148,8 @@ function change(form, run) {
     approve: 'Approval applies to this step and its current inputs. You will still need to resume the run.',
     answer: 'Giraffe will use this answer on resume. Leave out passwords and API keys.',
     cancel: 'Giraffe will stop at the next safe point. The history and worktree will remain. A cancelled run cannot resume.',
-    resume: run.workflow && run.workflow.finish !== 'PUBLISH' ? 'Continue to ' + title(run.workflow.finish) + ' with the remaining budget. No push or draft PR.' :
+    resume: run.workflow?.finish === 'DONE' ? 'Continue from the last checkpoint through CI, review gates and Done.' :
+      run.workflow && run.workflow.finish !== 'PUBLISH' ? 'Continue to ' + title(run.workflow.finish) + ' with the remaining budget. No push or draft PR.' :
       'Continue from the last checkpoint. Giraffe can use the remaining budget, push a branch and open a draft PR.',
     sync: 'Copy the local journal and evidence to the configured mirror. This leaves the workflow at its current step.'
   }

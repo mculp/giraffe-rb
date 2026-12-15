@@ -170,7 +170,51 @@ module PrGraph
       error!("malformed GitHub review thread response: #{e.message}")
     end
 
+    # Answers one piece of automated feedback, and never a person's: human and unknown authors are refused. The body
+    # carries a marker made from the idempotency key, so a retry after an interruption finds the reply it already
+    # sent and returns it rather than posting another.
+    # message: is body: (the text) and idempotency_key:.
+    def reply_to_feedback(repo:, pr_number:, item:, **message)
+      send_reply(repo, checked_reply(repo, pr_number, item, message), item, message)
+    rescue KeyError, JSON::ParserError => e
+      error!("malformed GitHub reply response: #{e.message}")
+    end
+
     private
+
+    # What a reply needs before anything is read or sent. Answers the pull request number.
+    def checked_reply(repo, pr_number, item, message)
+      repository_name!(repo)
+      error!("replies go only to automated feedback") unless item.dig("author", "classification") == "automated"
+      identity!(message[:idempotency_key], "reply idempotency key")
+      error!("reply body is missing") unless message[:body].is_a?(String) && !message[:body].strip.empty?
+      positive_integer!(pr_number, "PR number")
+    end
+
+    def send_reply(repo, number, item, message)
+      body = message[:body]
+      marker = "<!-- giraffe-reply:#{Digest::SHA256.hexdigest(message[:idempotency_key])} -->"
+      existing = sent_reply(repo, number, marker)
+      return {"feedback_id" => item.fetch("feedback_id"), "reply_id" => existing, "sent" => false} if existing
+      {"feedback_id" => item.fetch("feedback_id"), "reply_id" => post_reply(repo, number, item, "#{body}\n\n#{marker}"), "sent" => true}
+    end
+
+    def post_reply(repo, number, item, text)
+      return graphql_reply(item.fetch("thread_id"), text) if item["kind"] == "review_comment"
+      JSON.parse(@runner.capture("gh", "api", "-X", "POST", "repos/#{repo}/issues/#{number}/comments", "-f", "body=#{text}")).fetch("node_id")
+    end
+
+    def sent_reply(repo, number, marker)
+      issue = api_pages("repos/#{repo}/issues/#{number}/comments?per_page=100").flatten
+      review = api_pages("repos/#{repo}/pulls/#{number}/comments?per_page=100").flatten
+      (issue + review).find { |comment| comment["body"].to_s.include?(marker) }&.fetch("node_id")
+    end
+
+    def graphql_reply(thread_id, text)
+      query = "mutation($thread:ID!, $body:String!) { addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread, body:$body}) { comment { id } } }"
+      out = JSON.parse(@runner.capture("gh", "api", "graphql", "-f", "query=#{query}", "-F", "thread=#{thread_id}", "-f", "body=#{text}"))
+      out.dig("data", "addPullRequestReviewThreadReply", "comment", "id") || error!("review thread reply returned no comment")
+    end
 
     def api(endpoint)
       JSON.parse(@runner.capture("gh", "api", "-H", "Accept: application/vnd.github+json", endpoint))

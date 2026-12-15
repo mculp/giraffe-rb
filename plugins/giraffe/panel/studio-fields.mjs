@@ -1,6 +1,6 @@
 import { button, el, icon, money } from './view.mjs'
 import { title } from './model.mjs'
-import { builtins, endings, entry, kinds, scopes, stages } from './studio-model.mjs'
+import { builtins, endings, entry, isBuiltin, kinds, scopes, stages } from './studio-model.mjs'
 
 export function tool(action, label, glyph, value = '') {
   const b = button('tool', action, value, icon(glyph))
@@ -54,9 +54,14 @@ function modelFields(catalog, options, inherited = {}) {
     field('Per call · USD', budget))
 }
 
+const authority = {
+  BUILD: 'Write candidate', PUBLISH: 'Publish draft', WORKTREE: 'Create worktree',
+  'BOT-FEEDBACK': 'Reply to bots', 'REVIEW-APP': 'Deploy & seed', 'DESC-SYNC': 'Edit PR body', DONE: 'Reconcile gates'
+}
+
 export function metadata(studio) {
   const { draft, library } = studio
-  const base = draft.id === 'default'
+  const base = isBuiltin(draft)
   const form = studio.editing
   const parent = entry(library, form.parent)
   const finish = stages(library.catalog, parent.plan.finish)
@@ -68,7 +73,8 @@ export function metadata(studio) {
     field('Builds on', select('parent', form.parent, possible.map(({ template: t }) => [t.id, t.name])),
       'Parent requirements carry over to this workflow.'),
     field('Stop after', select('finish', form.finish, library.catalog.goals.filter(id => finish.includes(id)).map(id => [id, endings[id]])),
-      form.finish === 'PUBLISH' ? 'Can push a branch and open a draft PR.' :
+      form.finish === 'DONE' ? 'Continues on the same graph after the draft PR: CI Watch, Bot Feedback, Validate, Review App, Description Sync and Done. Not delivered until Done passes.' :
+      form.finish === 'PUBLISH' ? 'Can push a branch and open a draft PR. Stopping at a draft is intentional. The run is not delivered.' :
         form.finish === 'PLAN' ? 'Stop before Build. No code changes or publication.' : 'Build and verify locally. No push or draft PR.'))
   if (base) block.prepend(el('p', 'wf-note', 'You are creating a copy. Giraffe’s built-in workflow stays available.'))
   return block
@@ -97,14 +103,13 @@ export function coreFields(studio) {
   const { library, selected, plan, draft } = studio
   const [glyph, description] = builtins[selected]
   const inherited = entry(library, draft.parent)?.plan.settings[selected]
-  const options = draft.id === 'default' ? {} : draft.settings[selected] || {}
+  const options = isBuiltin(draft) ? {} : draft.settings[selected] || {}
   const deps = plan.dependencies[selected].map(id => plan.nodes.find(n => n.id === id)?.name || title(id))
   const area = el('div', 'wf-fields', el('div', 'wf-description', symbol('core', glyph), el('span', '', description)),
     el('div', 'wf-spec', el('span', 'muted', 'Requires'), deps.join(' + ') || 'A reviewed issue'),
-    el('div', 'wf-spec', el('span', 'muted', 'Authority'), selected === 'BUILD' ? 'Write candidate' :
-      selected === 'PUBLISH' ? 'Publish draft' : selected === 'WORKTREE' ? 'Create worktree' : 'Read only'))
+    el('div', 'wf-spec', el('span', 'muted', 'Authority'), authority[selected] || 'Read only'))
   if (!library.catalog.model_stages.includes(selected)) return area
-  if (draft.id === 'default') area.append(el('p', 'wf-help', 'Applying changes creates a personal copy.'))
+  if (isBuiltin(draft)) area.append(el('p', 'wf-help', 'Applying changes creates a personal copy.'))
   if (inherited?.prompt) area.append(el('p', 'wf-note', 'Inherited instructions · ' + inherited.prompt))
   const prompt = textField('prompt', options.prompt, true)
   prompt.required = false
