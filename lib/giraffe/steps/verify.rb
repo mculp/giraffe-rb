@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "../safe_path"
+require_relative "verify/ac_audit_rejection"
+require_relative "verify/checks_cache"
 require_relative "verify/failure_identity"
 require_relative "verify/mutation_proofs"
 require_relative "verify/spec_audit"
@@ -16,7 +18,7 @@ module Giraffe
           finish_verification(saved)
           return
         end
-        checks = read_only_checks(@run.config["checks"] + @run.config["lint"])
+        checks = ChecksCache.new(@run).fetch_or_run(candidate) { read_only_checks(@run.config["checks"] + @run.config["lint"]) }
         content = {"candidate_sha" => candidate, "checks" => checks}
         reason = if checks.all? { |check| check["exit_code"].zero? }
                    @git.read_only(worktree) { screen_rejection(content, candidate) || audit_candidate(content, candidate) }
@@ -76,6 +78,8 @@ module Giraffe
         # Before the spec audit, which is not worth paying for on a candidate that has to change.
         broken = content["screens"].select { |row| row["verdict"] == "broken" }
         return "Screens look broken: #{broken.map { |row| "#{row['name']}: #{row['note']}" }.join(' ')}" if broken.any?
+        rejected = AcAuditRejection.new(ac_audit_contract, clause_ids).call(content, candidate)
+        return rejected if rejected
         content["spec_audit"], content["mutation_proofs"] = SpecAudit.new(@context, candidate).call
         content["regression"] = regression(candidate) if regression_spec_written?(candidate)
         contract_rejection(content)
@@ -101,7 +105,7 @@ module Giraffe
 
       def contract_rejection(content)
         @run.coordinator.validate_verification!(content, worktree: worktree)
-        "Acceptance criteria remain unverifiable" if content.dig("ac_audit", "clauses").any? { |row| row["verdict"] == "unverifiable" }
+        nil
       rescue PrGraph::ContractError => error
         error.message
       end
