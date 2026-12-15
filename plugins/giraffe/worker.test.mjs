@@ -1,10 +1,14 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import * as worker from './worker.mjs'
 import { buildReview, evidenceState, groups, loops, mergeRun } from './panel/model.mjs'
+import { pullRequest } from './panel/pull-request.mjs'
 import { entry, layout, sampleLibrary, saveSample } from './panel/studio-model.mjs'
 import { samples } from './panel/sample.mjs'
-import { controllerOptions } from './bridge.mjs'
+import { controllerEnvironment, controllerOptions } from './bridge.mjs'
 
 const id = 'f79b4e0f-f181-4d78-8a05-a57c819f91a4'
 
@@ -481,3 +485,207 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     await instance.deactivate()
   })
 }
+
+test('pullRequest parses GitHub PR references and rejects Linear and unsafe inputs', () => {
+  assert.deepEqual(pullRequest('#42'), { number: 42 })
+  assert.deepEqual(pullRequest('42'), { number: 42 })
+  assert.deepEqual(pullRequest('  #42\n'), { number: 42 })
+  assert.deepEqual(pullRequest('\t42 '), { number: 42 })
+  assert.deepEqual(pullRequest(String(Number.MAX_SAFE_INTEGER)), { number: Number.MAX_SAFE_INTEGER })
+  assert.deepEqual(pullRequest('owner/repo#42'), { number: 42, repository: 'owner/repo' })
+  assert.deepEqual(pullRequest('  My-Org/my.repo_1#7  '), { number: 7, repository: 'My-Org/my.repo_1' })
+  for (const url of [
+    'https://github.com/owner/repo/pull/42',
+    'https://github.com/owner/repo/pull/42/',
+    'https://github.com/owner/repo/pull/42/files',
+    'https://github.com/owner/repo/pull/42/files?w=1#diff-abc',
+    'https://github.com/owner/repo/pull/42/commits',
+    'https://github.com/owner/repo/pull/42/checks?check_run_id=9',
+    'https://github.com/owner/repo/pull/42/changes',
+    'https://github.com/owner/repo/pull/42#issuecomment-99',
+    '  https://github.com/owner/repo/pull/42/?a=1#top  '
+  ]) {
+    assert.deepEqual(pullRequest(url), { number: 42, repository: 'owner/repo' })
+  }
+  for (const bad of [
+    'PR-42', 'pr-42', 'GIR-42', 'https://linear.app/team/issue/PR-42',
+    '', '   ', null, undefined, 42, {}, '0', '#0', '042', '#042', '-42', '+42', '42.5',
+    '9007199254740992', 'owner/repo#0', 'owner/repo#042', 'owner/.#42', 'owner/..#42',
+    'https://github.com/owner/repo/issues/42', 'https://github.com/owner/repo/pulls',
+    'https://github.com/owner/repo/pull/0', 'https://github.com/owner/repo/pull/042',
+    'https://github.com/owner/repo/pull/42/merge', 'https://github.com/owner/repo/pull/42/files/extra',
+    'https://github.com/owner/repo/pull/42; ls', 'https://github.com/owner/repo/pull/42 --dry-run',
+    'http://github.com/owner/repo/pull/42', 'https://user:pass@github.com/owner/repo/pull/42',
+    'https://github.com:443/owner/repo/pull/42', 'https://evil.github.com/owner/repo/pull/42',
+    'https://github.com.evil.com/owner/repo/pull/42', '#42 --dry-run', 'a'.repeat(1025)
+  ]) {
+    assert.equal(pullRequest(bad), null)
+  }
+})
+
+test('gh credentials and extended review timeout apply only to pull request reviews', () => {
+  const signal = new AbortController().signal
+  const prQuery = { action: 'review', pull_request: { number: 42 } }
+  const ticketQuery = { action: 'review', ticket: { id: 'GIR-1' } }
+  assert.deepEqual(controllerOptions('review', signal), { timeout: 12000, signal })
+  assert.deepEqual(controllerOptions('review', signal, ticketQuery), { timeout: 12000, signal })
+  assert.deepEqual(controllerOptions('review', signal, prQuery), { timeout: 30000, signal })
+  assert.deepEqual(controllerOptions('start', signal, { action: 'start', pull_request: { number: 42 } }), { timeout: 60000 })
+
+  const source = {
+    HOME: '/tmp/home', PATH: '/usr/bin:/bin', GH_TOKEN: 'gh-tok', GITHUB_TOKEN: 'github-tok',
+    GH_CONFIG_DIR: '/tmp/gh', SSH_AUTH_SOCK: '/tmp/ssh', CLAUDE_CODE_OAUTH_TOKEN: 'claude-tok',
+    ANTHROPIC_API_KEY: 'anthropic-key', TEMPER_TOKEN: 'temper-tok',
+    ORCA_USER_DATA_PATH: '/tmp/orca', LINEAR_API_KEY: 'linear-key'
+  }
+  const prEnv = controllerEnvironment(null, prQuery, source)
+  assert.equal(prEnv.GH_TOKEN, 'gh-tok')
+  assert.equal(prEnv.GITHUB_TOKEN, 'github-tok')
+  assert.equal(prEnv.GH_CONFIG_DIR, '/tmp/gh')
+  for (const denied of ['SSH_AUTH_SOCK', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN', 'ORCA_USER_DATA_PATH', 'LINEAR_API_KEY']) {
+    assert.equal(prEnv[denied], undefined)
+  }
+  const linearEnv = controllerEnvironment(null, ticketQuery, source)
+  for (const denied of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR', 'SSH_AUTH_SOCK', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN', 'ORCA_USER_DATA_PATH', 'LINEAR_API_KEY']) {
+    assert.equal(linearEnv[denied], undefined)
+  }
+  const startEnv = controllerEnvironment(null, { action: 'start', pull_request: { number: 42 } }, source)
+  assert.equal(startEnv.GH_TOKEN, 'gh-tok')
+  assert.equal(startEnv.ANTHROPIC_API_KEY, 'anthropic-key')
+  assert.equal(startEnv.LINEAR_API_KEY, undefined)
+})
+
+test('adopt-pr forwarding bypasses Linear, checks workflow match, validates PR responses, and hides gh diagnostics', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'giraffe-pr-worker-'))
+  const planPath = join(dir, 'reply.json')
+  const logPath = join(dir, 'requests.jsonl')
+  const scriptPath = join(dir, 'stub.mjs')
+  const configPath = join(dir, 'config.json')
+  writeFileSync(configPath, '{}')
+  writeFileSync(scriptPath, `
+import { appendFileSync, readFileSync } from 'node:fs'
+const chunks = []
+for await (const chunk of process.stdin) chunks.push(chunk)
+const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null
+appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(body) + '\\n')
+const reply = JSON.parse(readFileSync(${JSON.stringify(planPath)}, 'utf8'))
+if (reply.stderr !== undefined) process.stderr.write(typeof reply.stderr === 'string' ? reply.stderr : JSON.stringify(reply.stderr))
+if (reply.stdout !== undefined) process.stdout.write(typeof reply.stdout === 'string' ? reply.stdout : JSON.stringify(reply.stdout))
+process.exit(reply.exit ?? 0)
+`)
+
+  const setReply = reply => writeFileSync(planPath, JSON.stringify(reply))
+  const calls = () => {
+    try { return readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) }
+    catch { return [] }
+  }
+
+  const lookups = []
+  const lookup = async ref => {
+    lookups.push(ref)
+    return { id: ref, title: 'Linear ticket ' + ref, description: 'Private' }
+  }
+  const settings = { giraffePath: scriptPath, rubyPath: process.execPath, configPath }
+  const instance = await mountWorker({ default: orca => worker.register(orca, lookup) }, { host: mockHost({ settings }) })
+  const send = (action, data) => instance.request('runs.' + action, data)
+  const baseSha = 'a'.repeat(40)
+  const headSha = 'b'.repeat(40)
+  const fingerprint = 'c'.repeat(64)
+  const requestId = randomUUID()
+  const project = { github_repo: 'owner/repo', base: 'origin/main', pr_base: 'main', runner: 'claude', model: 'sonnet', run_budget_usd: 25, store: 'local', checks: 1 }
+  const validReview = {
+    project,
+    ticket: { id: 'PR-42', title: 'Tighten parser', body: 'secret pr body' },
+    workflow: { id: 'adopt-pr', name: 'Adopt PR', finish: 'PLAN', version: 1 },
+    base_sha: headSha,
+    pull_request: { number: 42, repository: 'owner/repo', base_sha: baseSha, head_sha: headSha, base_ref: 'main', head_ref: 'fix-parser', body: 'secret body', diff: 'secret diff' },
+    fingerprint,
+    request_id: requestId
+  }
+
+  try {
+    // Panel-supplied PR metadata and malformed PR inputs are rejected.
+    await assert.rejects(send('review', { issue: '#42', workflow_id: 'adopt-pr', pull_request: { number: 42, body: 'fake' } }))
+    await assert.rejects(send('review', { issue: '#42', workflow_id: 'adopt-pr', body: 'fake' }))
+    await assert.rejects(send('review', { issue: '#42', workflow_id: 'adopt-pr', ticket: { id: 'PR-42', title: 'fake' } }))
+    await assert.rejects(send('start', { issue: '#42', workflow_id: 'adopt-pr', request_id: requestId, fingerprint, pull_request: { number: 42 } }))
+    await assert.rejects(send('review', { issue: '#0', workflow_id: 'adopt-pr' }))
+    await assert.rejects(send('review', { issue: 'https://github.com/owner/repo/issues/42', workflow_id: 'adopt-pr' }))
+
+    // Workflow mismatches fail before Linear lookup or spawning the controller.
+    assert.equal((await send('review', { issue: '#42' })).code, 'workflow')
+    assert.equal((await send('review', { issue: '#42', workflow_id: 'default' })).code, 'workflow')
+    assert.equal((await send('review', { issue: 'PR-42', workflow_id: 'adopt-pr' })).code, 'workflow')
+    assert.equal((await send('review', { issue: 'GIR-12', workflow_id: 'adopt-pr' })).code, 'workflow')
+    assert.equal((await send('start', { issue: '#42', workflow_id: 'default', request_id: requestId, fingerprint })).code, 'workflow')
+    assert.equal(lookups.length, 0)
+    assert.equal(calls().length, 0)
+
+    // PR-42 remains a Linear identifier for non-adopt-pr workflows.
+    setReply({ stdout: { project, ticket: { id: 'PR-42', title: 'Linear ticket PR-42' }, base_sha: baseSha, fingerprint, request_id: requestId } })
+    const linearPlan = await send('review', { issue: 'PR-42' })
+    assert.equal(linearPlan.ticket.id, 'PR-42')
+    assert.deepEqual(lookups, ['PR-42'])
+    assert.equal(calls().at(-1).ticket.id, 'PR-42')
+    assert.equal(calls().at(-1).pull_request, undefined)
+
+    // PR review bypasses Linear, forwards only parsed PR metadata, and strips body/diff.
+    setReply({ stdout: validReview })
+    const prPlan = await send('review', { issue: '  Owner/Repo#42  ', workflow_id: 'adopt-pr' })
+    assert.deepEqual(lookups, ['PR-42'])
+    assert.deepEqual(calls().at(-1), { action: 'review', workflow_id: 'adopt-pr', pull_request: { number: 42, repository: 'Owner/Repo' } })
+    assert.equal(prPlan.ticket.id, 'PR-42')
+    assert.equal(prPlan.base_sha, headSha)
+    assert.deepEqual(prPlan.pull_request, { number: 42, repository: 'owner/repo', base_sha: baseSha, head_sha: headSha, base_ref: 'main', head_ref: 'fix-parser' })
+    assert.ok(!JSON.stringify(prPlan).includes('secret'))
+
+    // PR start bypasses Linear and forwards parsed PR reference without issue or ticket.
+    const runId = randomUUID()
+    setReply({ stdout: { status: 'accepted', run_id: runId, request_id: requestId } })
+    const started = await send('start', {
+      issue: 'https://github.com/owner/repo/pull/42/files?w=1',
+      workflow_id: 'adopt-pr', request_id: requestId, fingerprint
+    })
+    assert.deepEqual(started, { status: 'accepted', run_id: runId, request_id: requestId })
+    assert.deepEqual(lookups, ['PR-42'])
+    assert.deepEqual(calls().at(-1), {
+      action: 'start', workflow_id: 'adopt-pr', request_id: requestId, fingerprint,
+      pull_request: { number: 42, repository: 'owner/repo' }
+    })
+
+    // Tampered or mismatched PR review responses fail validation.
+    for (const bad of [
+      { ...validReview, ticket: { id: 'PR-99', title: 'Wrong' } },
+      { ...validReview, pull_request: { ...validReview.pull_request, number: 99 } },
+      { ...validReview, pull_request: { ...validReview.pull_request, repository: 'other/repo' } },
+      { ...validReview, base_sha: baseSha },
+      { ...validReview, pull_request: { ...validReview.pull_request, head_sha: 'not-a-sha' }, base_sha: 'not-a-sha' },
+      { ...validReview, workflow: { id: 'default', name: 'Giraffe', finish: 'PUBLISH', version: 1 } }
+    ]) {
+      setReply({ stdout: bad })
+      assert.equal((await send('review', { issue: 'owner/repo#42', workflow_id: 'adopt-pr' })).code, 'version')
+    }
+
+    // Refusals never leak GitHub CLI diagnostics or secrets.
+    setReply({ exit: 1, stderr: { code: 'pull_request', error: 'gh: HTTP 404 https://api.github.com/secret ghp_secret' } })
+    const prFailure = await send('review', { issue: '#42', workflow_id: 'adopt-pr' })
+    assert.equal(prFailure.code, 'pull_request')
+    assert.ok(!prFailure.error.includes('404') && !prFailure.error.includes('ghp_secret') && !prFailure.error.includes('api.github.com'))
+
+    setReply({ exit: 1, stderr: 'gh: authentication failed for ghp_secret' })
+    const rawFailure = await send('review', { issue: '#42', workflow_id: 'adopt-pr' })
+    assert.equal(rawFailure.code, 'configuration')
+    assert.ok(!rawFailure.error.includes('ghp_secret') && !rawFailure.error.includes('authentication failed'))
+
+    setReply({ exit: 1, stderr: { code: 'changed' } })
+    assert.equal((await send('start', { issue: '#42', workflow_id: 'adopt-pr', request_id: requestId, fingerprint })).code, 'changed')
+
+    setReply({ exit: 1, stderr: { code: 'workflow', error: 'Adopt PR requires a pull request.' } })
+    assert.deepEqual(await send('review', { issue: '#42', workflow_id: 'adopt-pr' }), {
+      code: 'workflow', error: 'Adopt PR requires a pull request.'
+    })
+  } finally {
+    await instance.deactivate()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

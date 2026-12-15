@@ -27,6 +27,8 @@ module Giraffe
       PRE_TOOL_BEFORE = BEFORE.except("tool").freeze
       NODE_ID = /\Aw-[a-z0-9-]{1,48}\z/
       TEMPLATE_ID = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
+      ADOPT_PR_ID = "adopt-pr"
+      RESERVED = %w[default adopt-pr].freeze
       MAX_NODES = 24
 
       def self.canonical(value)

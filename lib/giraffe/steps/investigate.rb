@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../workflows/adopt_pr"
+
 module Giraffe
   module Steps
     # Reads the ticket three ways, each a call of its own that starts from the same triage brief: the ticket itself,
@@ -9,6 +11,7 @@ module Giraffe
 
       def call(context)
         @context = context
+        @diff = Workflows::AdoptPr.diff(context)
         reports = PERSPECTIVES.to_h { |perspective| [perspective, investigate(perspective)] }
         context.put("investigation_report", {"reports" => reports})
         context.finish
@@ -17,7 +20,9 @@ module Giraffe
       private
 
       def investigate(perspective)
-        @context.ask("investigate", {"perspective" => perspective, "triage" => @context.artifact("triage_brief")}, unit: perspective)
+        inputs = {"perspective" => perspective, "triage" => @context.artifact("triage_brief")}
+        inputs["diff"] = @diff if @diff
+        @context.ask("investigate", inputs, unit: perspective)
       end
     end
   end

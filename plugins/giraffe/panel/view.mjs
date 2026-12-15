@@ -181,12 +181,29 @@ function summary({ run, preview, error, draft }) {
     meta.append(icon('commit'), sha)
   }
   header.append(meta)
+  if (run.ticket?.pull_request) {
+    const pr = run.ticket.pull_request
+    const prMeta = el('div', 'meta pr-meta', icon('pull'), el('code', '', (pr.repository ? pr.repository + '#' : '#') + pr.number))
+    if (pr.head_sha) {
+      const head = el('code', '', short(pr.head_sha))
+      head.title = (pr.head_ref ? pr.head_ref + ' · ' : '') + pr.head_sha
+      prMeta.append(el('span', 'muted', 'head'), head)
+    }
+    if (pr.base_sha) {
+      const base = el('code', '', short(pr.base_sha))
+      base.title = (pr.base_ref ? pr.base_ref + ' · ' : '') + pr.base_sha
+      prMeta.append(el('span', 'muted', 'base'), base)
+    }
+    header.append(prMeta)
+  }
   if (run.workflow) {
     const workflow = el('div', 'meta wf-version', icon('flow'), run.workflow.name + ' · v' + run.workflow.version)
     if (run.workflow.digest) workflow.title = run.workflow.digest
     header.append(workflow)
   }
-  if (preview) header.append(el('div', 'notice', 'Sample run. No branch pushed or draft PR opened.'))
+  if (preview) header.append(el('div', 'notice', run.status === 'planned' && run.ticket?.pull_request ?
+    'Sample run. Findings and takeover plan ready. No code changes or draft PR.' :
+    'Sample run. No branch pushed or draft PR opened.'))
   else if (draft) header.append(publication(draft))
   else if (status === 'unconfirmed') header.append(el('div', 'notice failed', 'No matching draft PR record for this commit.'))
   else if (status === 'planned') header.append(el('div', 'notice success', 'Plan ready. This workflow stops before Build.'))

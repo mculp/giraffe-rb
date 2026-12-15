@@ -68,6 +68,7 @@ module Giraffe
 
     def start_flags
       raise Error, "--workflow requires start" if @options[:workflow] && !%w[start project_start].include?(@command)
+      raise Workflows::Invalid, "Adopt PR requires pull request input." if @options[:workflow] == Workflows::Contract::ADOPT_PR_ID && @command == "start"
       raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume project_start].include?(@command)
       raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
       ResumeRecovery.check!(@command, @options)

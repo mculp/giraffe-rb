@@ -1,10 +1,11 @@
 import { el, icon, button, connect } from './view.mjs'
 import { title } from './model.mjs'
-import { builtins, kinds, endings, entry, isBuiltin } from './studio-model.mjs'
+import { adoptPrId, builtins, kinds, endings, entry, isBuiltin } from './studio-model.mjs'
 import { tool, symbol, nodeFields, metadata, coreFields, picker } from './studio-fields.mjs'
 
 function row(studio, id) {
   const { plan, draft } = studio
+  const readOnly = draft.id === adoptPrId
   const node = plan.nodes.find(n => n.id === id)
   const tuned = plan.settings[id] && Object.keys(plan.settings[id]).length
   const locked = node && (isBuiltin(draft) || !draft.nodes.some(n => n.id === node.id))
@@ -14,11 +15,11 @@ function row(studio, id) {
   const badge = node ? (type === label ? 'Before ' + title(node.before) : type) : id === draft.finish ? 'Finish' : tuned ? 'Custom' : ''
   const main = button('wf-node', 'inspect-node', id, mark, el('strong', '', label),
     locked ? icon('lock') : null, badge ? el('span', 'wf-tag', badge) : null, icon('arrow'))
-  main.title = node?.prompt || node?.check || node?.tool || builtins[id]?.[1] || label
+  main.title = node?.prompt || node?.check || node?.tool || plan.settings[id]?.prompt || builtins[id]?.[1] || label
   const add = tool('insert', 'Insert before ' + label, 'plus', id)
   add.classList.add('wf-insert')
-  add.disabled = !!node
-  if (node) add.hidden = true
+  add.disabled = !!node || readOnly
+  if (node || readOnly) add.hidden = true
   const wrap = el('div', 'step-wrap wf-wrap' + (node ? ' extension' : ''), main, add)
   wrap.dataset.id = id
   return wrap
@@ -32,32 +33,34 @@ export function wire(studio) {
 
 function templateHeader(studio) {
   const { draft, dirty } = studio
+  const readOnly = draft.id === adoptPrId
   const subtitle = [title(draft.scope), draft.version ? 'v' + draft.version : 'New', endings[draft.finish]].join(' · ')
   return el('section', 'wf-selected', button('wf-select', 'library', '', symbol('main', 'flow'),
     el('span', 'wf-choice-text', el('strong', '', draft.name), el('span', 'muted', subtitle)), icon('down')),
-    tool('meta', isBuiltin(draft) ? 'Customize workflow' : 'Workflow settings', 'settings'),
-    dirty ? null : tool('duplicate', 'Duplicate workflow', 'copy'))
+    readOnly ? null : tool('meta', isBuiltin(draft) ? 'Customize workflow' : 'Workflow settings', 'settings'),
+    dirty || readOnly ? null : tool('duplicate', 'Duplicate workflow', 'copy'))
 }
 
 function diagram(studio) {
   const { plan, dirty, draft, past, future, library } = studio
+  const readOnly = draft.id === adoptPrId
   const undo = tool('undo', 'Undo change', 'undo')
   const redo = tool('redo', 'Redo change', 'redo')
   undo.disabled = !past.length
   redo.disabled = !future.length
-  const actions = el('div', 'wf-tools', undo, redo, button('compact wf-add', 'add', '', icon('plus'), 'Add node'))
+  const actions = readOnly ? null : el('div', 'wf-tools', undo, redo, button('compact wf-add', 'add', '', icon('plus'), 'Add node'))
   const heading = el('div', 'between wf-heading', el('strong', '', 'Workflow Studio'), actions)
   const map = el('div', 'graph wf-graph', ...plan.steps.map(id => row(studio, id)))
   const info = el('div', 'wf-status', icon(dirty ? 'time' : 'check'),
     dirty ? 'Unsaved changes' : (studio.saved ? 'Saved' : plan.steps.length + ' steps'),
-    el('span', 'muted', studio.preview ? 'Preview only' : (plan.nodes.length || 'No') + ' added'))
+    el('span', 'muted', readOnly ? 'Built-in · Read only' : studio.preview ? 'Preview only' : (plan.nodes.length || 'No') + ' added'))
   const buttons = el('div', 'wf-bottom', info)
   if (dirty) {
     const apply = button('primary', 'save', '', studio.busy ? 'Validating…' : 'Save workflow', studio.busy ? null : icon('check'))
     buttons.append(apply)
   } else {
     buttons.append(button('primary', 'use', '', 'Use for new run', icon('next')))
-    if (draft.id !== 'default' && draft.scope !== 'personal') {
+    if (!isBuiltin(draft) && draft.scope !== 'personal') {
       buttons.append(button('back', 'extend', '', icon('branch'), 'Build on this workflow'))
     }
   }
@@ -66,7 +69,7 @@ function diagram(studio) {
     buttons.prepend(error(studio.error))
     if (studio.conflict) buttons.append(button('back', 'recover', '', 'Reload and keep my changes as a copy'))
   }
-  if (plan.nodes.length >= library.catalog.max_nodes) actions.querySelector('.wf-add').disabled = true
+  if (actions && plan.nodes.length >= library.catalog.max_nodes) actions.querySelector('.wf-add').disabled = true
   return [area, buttons]
 }
 
@@ -90,6 +93,7 @@ const error = text => {
 
 function editor(studio) {
   const { mode, editing, selected, library, draft } = studio
+  const readOnly = draft.id === adoptPrId
   const meta = mode === 'meta'
   const core = mode === 'core'
   const heading = meta ? (editing.version ? 'Workflow settings' : 'New workflow') :
@@ -101,10 +105,10 @@ function editor(studio) {
   confirm.type = 'submit'
   const controls = el('div', 'wf-buttons', cancel, confirm)
   if (mode === 'node' && selected) controls.prepend(tool('remove', 'Remove node', 'trash'))
-  if (mode === 'core' && draft.id !== 'default' && draft.settings[selected]) controls.prepend(tool('reset', 'Reset custom settings', 'undo'))
-  const fixed = mode === 'node' && studio.locked || core && !library.catalog.model_stages.includes(selected)
+  if (mode === 'core' && !isBuiltin(draft) && draft.settings[selected]) controls.prepend(tool('reset', 'Reset custom settings', 'undo'))
+  const fixed = mode === 'node' && studio.locked || core && (readOnly || !library.catalog.model_stages.includes(selected))
   if (!fixed) form.append(controls)
-  if (core) {
+  if (core && !readOnly) {
     const names = entry(library, draft.parent)?.plan.settings[selected]
     if (names?.budget && draft.id !== 'default') form.append(el('p', 'wf-help', 'Per-call limit inherited from parent.'))
     form.append(button('back wf-before', 'insert', selected, icon('plus'), 'Insert before ' + title(selected)))

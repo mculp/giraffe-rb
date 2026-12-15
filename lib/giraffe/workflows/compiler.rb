@@ -12,12 +12,21 @@ module Giraffe
       BASE = {"id" => "default", "name" => "Giraffe", "scope" => "repository", "parent" => "default",
               "version" => 1, "finish" => "DONE", "settings" => {}, "nodes" => []}.freeze
       DRAFT_PRESET = "giraffe-draft-pr"
+      ADOPT_PR = {
+        "id" => Contract::ADOPT_PR_ID, "name" => "Adopt PR", "scope" => "project", "parent" => "default",
+        "version" => 1, "finish" => "PLAN", "nodes" => [],
+        "settings" => {
+          "TRIAGE" => {"prompt" => "Review the adopted pull request from its title, description, comments, and reviews. Establish the outcomes the pull request should deliver and constraints it must preserve. Set bug=false because this review adopts an existing pull request rather than reproducing a reported defect."},
+          "INVESTIGATE" => {"prompt" => "Inspect the actual pull request diff against its base commit in the pinned worktree. Cite exact file:line references for defects, edge cases, risks, and missing or weak tests. Distinguish findings already raised in existing pull request comments or reviews from new findings."},
+          "PLAN" => {"prompt" => "Plan concrete takeover edits and verification steps from the pull request diff and review findings. If the pull request is already sound and verified, record an explicit clean handoff plan noting no further edits are required."}
+        }
+      }.freeze
 
       def initialize(config, templates)
         @validation = Validation.new(config)
         @execution = Contract.execution(config)
         @root = repository(config["workflow"] || {})
-        @templates = builtins.merge(templates)
+        @templates = builtins.merge(Contract::ADOPT_PR_ID => ADOPT_PR).merge(templates.except(*Contract::RESERVED))
       end
 
       def repository(policy)
@@ -48,9 +57,8 @@ module Giraffe
       def snapshot(form)
         @validation.template!(form)
         effective = form["id"] == "default" ? form : extend_parent(form)
-        @validation.template!(effective)
-        graph = Graph.new(effective)
-        pin(effective, graph)
+        @validation.template!(effective) unless form["id"] == Contract::ADOPT_PR_ID
+        pin(effective, Graph.new(effective))
       end
 
       def extend_parent(form)
@@ -62,7 +70,7 @@ module Giraffe
       end
 
       def allowed_parent?(form, parent)
-        return false if form["parent"] == form["id"] || !parent
+        return false if form["parent"] == form["id"] || !parent || parent["id"] == Contract::ADOPT_PR_ID
         return true if parent["id"] == "default"
         rank = Contract::SCOPES.index(parent["scope"])
         rank && rank < Contract::SCOPES.index(form["scope"])

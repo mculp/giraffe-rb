@@ -116,6 +116,19 @@ class ObserverTest < Minitest::Test
     assert_equal false, missing["preview_available"]
   end
 
+  def test_selected_adopted_run_shows_only_the_pr_identity_and_pins
+    pins = {"repository" => "example/app", "number" => 42, "base_sha" => "b" * 40, "head_sha" => "a" * 40}
+    config = Giraffe::Config.new(@config.data.merge("base" => pins["head_sha"]), resolved: true)
+    plan = Giraffe::Workflows::Library.new(config).resolve("adopt-pr")
+    ticket = {"id" => "PR-42", "title" => "A greeting", "description" => "Private discussion",
+              "pull_request" => pins.merge("head_ref" => "private-topic")}
+    run = Giraffe::Run.start(config.pinned(plan), ticket)
+    snapshot = read(run.id)
+    assert_equal pins, snapshot.dig("run", "ticket", "pull_request")
+    assert_nil snapshot.dig("run", "publication")
+    refute_match(/Private discussion|private-topic/, JSON.generate(snapshot))
+  end
+
   def test_cursor_and_metadata_progress_independently
     run = start
     cursor = read(run.id).dig("run", "cursor")

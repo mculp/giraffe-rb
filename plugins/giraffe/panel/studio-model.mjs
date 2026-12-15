@@ -64,9 +64,11 @@ export function uuid() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
+export const adoptPrId = 'adopt-pr'
+
 export const copy = value => JSON.parse(JSON.stringify(value))
 export const entry = (library, id) => library.entries.find(item => item.template.id === id)
-export const isBuiltin = template => template.id === 'default' || (template.id === 'giraffe-draft-pr' && template.scope === 'repository')
+export const isBuiltin = template => template.id === 'default' || template.id === adoptPrId || (template.id === 'giraffe-draft-pr' && template.scope === 'repository')
 export const stages = (catalog, finish) => catalog.stages.slice(0, catalog.stages.indexOf(finish) + 1)
 export const choices = library => library.entries.map(({ plan }) => ({
   id: plan.id, name: plan.name, version: plan.version, finish: plan.finish, scope: plan.scope, digest: plan.digest
@@ -145,11 +147,22 @@ export function sampleLibrary() {
   const draft = { ...first, id: 'giraffe-draft-pr', name: 'Draft PR', finish: 'PUBLISH' }
   const gated = { ...draft, id: 'example', name: 'Storefront release', scope: 'project', version: 3,
     nodes: [{ id: 'w-ux', name: 'Review on mobile', kind: 'approval', prompt: 'Is the cart total visible on mobile?', before: 'PUBLISH', after: [] }] }
-  for (const template of [first, draft, gated]) library.entries.push({ template, plan: layout(library, template) })
+  const adopt = {
+    id: adoptPrId, name: 'Adopt PR', scope: 'project', parent: 'default', version: 1,
+    finish: 'PLAN', nodes: [],
+    settings: {
+      TRIAGE: { prompt: 'Review the adopted pull request from its title, description, comments, and reviews. Establish the outcomes the pull request should deliver and constraints it must preserve. Set bug=false because this review adopts an existing pull request rather than reproducing a reported defect.' },
+      INVESTIGATE: { prompt: 'Inspect the actual pull request diff against its base commit in the pinned worktree. Cite exact file:line references for defects, edge cases, risks, and missing or weak tests. Distinguish findings already raised in existing pull request comments or reviews from new findings.' },
+      PLAN: { prompt: 'Plan concrete takeover edits and verification steps from the pull request diff and review findings. If the pull request is already sound and verified, record an explicit clean handoff plan noting no further edits are required.' }
+    }
+  }
+  for (const template of [first, draft, gated, adopt]) library.entries.push({ template, plan: layout(library, template) })
   return library
 }
 
 export function saveSample(library, draft) {
+  if (isBuiltin(draft)) throw new Error('Copy a built-in workflow to edit it.')
+  if (draft.parent === adoptPrId) throw new Error('Choose a parent in a broader scope.')
   const saved = { ...copy(draft), version: draft.version + 1 }
   const forms = library.entries.map(e => e.template.id === saved.id ? saved : e.template)
   if (!draft.version) forms.push(saved)

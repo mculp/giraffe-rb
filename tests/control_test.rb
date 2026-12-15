@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "shellwords"
+require "shellwords"
 require "tmpdir"
 require "timeout"
 require "open3"
@@ -35,20 +37,20 @@ class ControlTest < Minitest::Test
     out.strip
   end
 
-  def advance_base
-    git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "core.hooksPath=/dev/null",
+  def advance_base(dir = @repo)
+    git("-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "core.hooksPath=/dev/null",
         "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "base")
   end
 
-  def control(**fields)
-    out, err, process = Open3.capture3(RbConfig.ruby, CLI, "control", "--config", @path, stdin_data: JSON.generate(fields), chdir: @dir)
+  def control(env: {}, **fields)
+    out, err, process = Open3.capture3(env, RbConfig.ruby, CLI, "control", "--config", @path, stdin_data: JSON.generate(fields), chdir: @dir)
     return JSON.parse(out) if process.success?
     error = JSON.parse(err)
     raise Giraffe::Error, error["code"] || error.fetch("error")
   end
 
-  def rejected(pattern, **fields)
-    assert_match pattern, assert_raises(Giraffe::Error) { control(**fields) }.message
+  def rejected(pattern, env: {}, **fields)
+    assert_match pattern, assert_raises(Giraffe::Error) { control(env: env, **fields) }.message
   end
 
   def review = control(action: "review", ticket: @ticket)
@@ -290,5 +292,165 @@ class ControlTest < Minitest::Test
     %w[sync cancel resume].each do |action|
       rejected(/unavailable/, **change(observed, action))
     end
+  end
+
+  def test_adopt_pr_review_and_start_fetches_missing_head_and_pins_context
+    base = git("rev-parse", "HEAD")
+    remote = File.join(@dir, "remote")
+    git("clone", "--quiet", @repo, remote)
+    git("-C", remote, "checkout", "-q", "-b", "feat/adopt")
+    advance_base(remote)
+    head = git("-C", remote, "rev-parse", "HEAD")
+    git("remote", "set-url", "origin", "git@github.com:example/app.git")
+    env = setup_gh(remote)
+    write_pr(base, head)
+    write_threads("Private review thread")
+
+    plan = control(env: env, action: "review", pull_request: {number: 42, repository: "example/app"}, workflow_id: "adopt-pr")
+    expected_pr = {"number" => 42, "repository" => "example/app", "base_sha" => base,
+                   "head_sha" => head, "base_ref" => "main", "head_ref" => "feat/adopt"}
+    assert_equal({"id" => "PR-42", "title" => "Fix adopt PR flow"}, plan["ticket"])
+    assert_equal head, plan["base_sha"]
+    assert_equal "adopt-pr", plan.dig("workflow", "id")
+    assert_equal "example/app", plan.dig("project", "github_repo")
+    assert_equal expected_pr, plan["pull_request"]
+    refute_match(/Private PR body|Private comment|Private review|diff --git/, JSON.generate(plan))
+    refute File.exist?(@root)
+    refute File.exist?(@ssh_log)
+    assert_raises(RuntimeError) { git("rev-parse", "--verify", "--quiet", "#{head}^{commit}") }
+
+    start_req = {action: "start", pull_request: {number: 42, repository: "example/app"}, workflow_id: "adopt-pr",
+                 fingerprint: plan["fingerprint"], request_id: plan["request_id"]}
+    stale_sha = "1" * 40
+    with_env(env) do
+      [{headRefOid: stale_sha}, {baseRefOid: stale_sha}, {body: "Edited"}].each do |change|
+        write_pr(base, head, **change)
+        direct_rejected(/changed/, **start_req)
+      end
+      write_pr(base, head)
+      write_threads("Updated thread")
+      direct_rejected(/changed/, **start_req)
+      write_threads("Private review thread")
+      git("remote", "set-url", "origin", "git@github.com:other/app.git")
+      direct_rejected(/origin/, **start_req)
+    end
+    refute File.exist?(@ssh_log)
+    refute File.exist?(@root)
+
+    git("remote", "set-url", "origin", "git@github.com:example/app.git")
+    before = [git("rev-parse", "HEAD"), git("symbolic-ref", "--short", "HEAD"), git("for-each-ref")]
+    handle = control(env: env, **start_req)
+    assert_equal "accepted", handle["status"]
+    assert File.exist?(@ssh_log)
+    assert_equal head, git("rev-parse", "--verify", "#{head}^{commit}")
+    assert_equal before, [git("rev-parse", "HEAD"), git("symbolic-ref", "--short", "HEAD"), git("for-each-ref")]
+    assert_empty git("status", "--porcelain")
+
+    row = settled(handle["run_id"])
+    run = Giraffe::Run.load(File.join(@root, handle["run_id"], "run.jsonl"))
+    assert_equal head, run.config["base"]
+    assert_equal "PR-42", run.state.dig("ticket", "id")
+    assert_equal expected_pr, run.state.dig("ticket", "pull_request")
+    description = run.state.dig("ticket", "description")
+    ["Private PR body", "Private comment", "Private review note", "Private review thread"].each { |text| assert_includes description, text }
+    assert_equal "accepted", control(**change(row, "cancel"))["status"]
+  end
+
+  def test_adopt_pr_rejects_mismatched_workflow_injected_input_and_invalid_prs
+    base, head = git("rev-parse", "HEAD"), "2" * 40
+    env = setup_gh
+    request = {action: "review", pull_request: {number: 42}, workflow_id: "adopt-pr"}
+    with_env(env) do
+      direct_rejected(/Adopt PR/, Giraffe::Workflows::Invalid, action: "review", pull_request: {number: 42})
+      direct_rejected(/Adopt PR/, Giraffe::Workflows::Invalid, action: "review", ticket: @ticket, workflow_id: "adopt-pr")
+      direct_rejected(/invalid/, **request.merge(ticket: @ticket))
+      direct_rejected(/invalid/, **request.merge(issue: "#42"))
+      direct_rejected(/pull_request/, **request.merge(pull_request: {number: 42, base_sha: base}))
+      direct_rejected(/pull_request/, **request.merge(pull_request: {number: 0}))
+      direct_rejected(/pull_request/, **request.merge(pull_request: {number: 42, repository: "other/app"}))
+      refute File.exist?(File.join(@gh_state, "gh.log"))
+
+      write_threads
+      [{url: "https://github.com/other/app/pull/42"}, {number: 99}, {state: "CLOSED"}, {isCrossRepository: true},
+       {headRepositoryOwner: {"login" => "forker"}}, {headRefOid: "not-a-sha"}, {headRefName: "-bad"}, {body: "x" * 131_073}].each do |bad|
+        write_pr(base, head, **bad)
+        direct_rejected(/pull_request/, **request)
+      end
+      write_pr(base, head)
+      write_threads("ghp_" + "a" * 36)
+      direct_rejected(/sensitive/, **request)
+      write_threads
+      File.write(File.join(@gh_state, "fail"), "1")
+      direct_rejected(/pull_request/, **request)
+    end
+    refute File.exist?(@root)
+  end
+
+  private
+
+  def direct(**fields) = Giraffe::Control.new(Giraffe::Config.load(@path)).call(JSON.parse(JSON.generate(fields)))
+
+  def direct_rejected(pattern, error = Giraffe::Control::Refusal, **fields)
+    assert_match pattern, assert_raises(error) { direct(**fields) }.message
+  end
+
+  def with_env(vars)
+    saved = vars.keys.to_h { |key| [key, ENV[key]] }
+    vars.each { |key, value| ENV[key] = value }
+    yield
+  ensure
+    saved&.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+  end
+
+  def setup_gh(origin = nil)
+    bin, @gh_state = File.join(@dir, "bin"), File.join(@dir, "gh-state")
+    [bin, @gh_state].each { |path| Dir.mkdir(path) }
+    write_exec(File.join(bin, "gh"), <<~'SH')
+      #!/bin/sh
+      set -eu
+      printf '%s\n' "$*" >> "$FAKE_GH_STATE/gh.log"
+      [ ! -f "$FAKE_GH_STATE/fail" ] || { echo "gh unavailable" >&2; exit 1; }
+      case "${1:-} ${2:-}" in
+        "pr view") cat "$FAKE_GH_STATE/pr.json" ;;
+        "api graphql") cat "$FAKE_GH_STATE/threads.json" ;;
+        *) exit 2 ;;
+      esac
+    SH
+    env = {"PATH" => "#{bin}:#{ENV['PATH']}", "FAKE_GH_STATE" => @gh_state}
+    return env unless origin
+    ssh = write_exec(File.join(bin, "fake-ssh"), <<~'SH')
+      #!/bin/sh
+      set -eu
+      printf '%s\n' "$*" >> "$FAKE_SSH_LOG"
+      case "$*" in *example/app.git*) exec git upload-pack "$FAKE_GIT_ORIGIN" ;; *) exit 2 ;; esac
+    SH
+    env.merge("FAKE_SSH_LOG" => (@ssh_log = File.join(@gh_state, "ssh.log")),
+              "FAKE_GIT_ORIGIN" => origin, "GIT_SSH_COMMAND" => Shellwords.escape(ssh))
+  end
+
+  def write_exec(path, body)
+    File.write(path, body)
+    File.chmod(0o755, path)
+    path
+  end
+
+  def write_pr(base, head, **overrides)
+    payload = {
+      "number" => 42, "state" => "OPEN", "url" => "https://github.com/example/app/pull/42",
+      "title" => "Fix adopt PR flow", "body" => "Private PR body",
+      "baseRefOid" => base, "headRefOid" => head, "baseRefName" => "main", "headRefName" => "feat/adopt",
+      "isCrossRepository" => false, "headRepository" => {"name" => "app"}, "headRepositoryOwner" => {"login" => "example"},
+      "comments" => [{"author" => {"login" => "alice"}, "body" => "Private comment", "createdAt" => "2026-12-14T10:00:00Z"}],
+      "reviews" => [{"author" => {"login" => "bob"}, "body" => "Private review note", "state" => "CHANGES_REQUESTED", "submittedAt" => "2026-12-14T11:00:00Z"}]
+    }.merge(overrides.transform_keys(&:to_s))
+    File.write(File.join(@gh_state, "pr.json"), JSON.generate(payload))
+  end
+
+  def write_threads(*bodies)
+    nodes = bodies.each_with_index.map do |body, i|
+      {"id" => "T_#{i}", "isResolved" => false, "isOutdated" => false, "path" => "app.rb", "line" => 1,
+       "comments" => {"totalCount" => 1, "nodes" => [{"body" => body, "updatedAt" => "2026-12-14T12:00:00Z", "author" => {"login" => "carol"}}]}}
+    end
+    File.write(File.join(@gh_state, "threads.json"), JSON.generate([{"data" => {"repository" => {"pullRequest" => {"reviewThreads" => {"nodes" => nodes}}}}}]))
   end
 end

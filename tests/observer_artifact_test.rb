@@ -256,6 +256,7 @@ class ObserverArtifactTest < Minitest::Test
   def test_keeps_useful_content_from_each_harness_family
     fixtures = [
       ["TRIAGE", "triage_brief", triage, %w[outcome_register why], "Help a reader find the evidence"],
+      ["TRIAGE", "triage_brief", triage, %w[ticket pull_request], {"repository" => "example/app", "number" => 42, "base_sha" => "b" * 40, "head_sha" => SHA}],
       ["INVESTIGATE", "investigation_report", {"reports" => {"codebase" => {"summary" => "Existing record", "findings" => []}}}, %w[reports codebase summary], "Existing record"],
       ["PLAN", "implementation_plan", {"steps" => [{"intent" => "Read one record", "classification" => "EXTEND", "prompt" => PRIVATE}]}, ["steps", 0, "intent"], "Read one record"],
       ["PLAN", "test_plan", {"coverage" => [{"outcome_id" => "O-1", "status" => "planned", "strategy" => "Compare recorded results"}]}, ["coverage", 0, "strategy"], "Compare recorded results"],
@@ -317,7 +318,8 @@ class ObserverArtifactTest < Minitest::Test
   def triage
     {
       "summary" => "Show recorded evidence", "ui" => true, "bug" => false, "questions" => [],
-      "ticket" => {"id" => "DEMO-1", "title" => "Example", "description" => PRIVATE},
+      "ticket" => {"id" => "PR-42", "title" => "Example", "description" => PRIVATE,
+                   "pull_request" => {"repository" => "example/app", "number" => 42, "base_sha" => "b" * 40, "head_sha" => SHA, "body" => PRIVATE}},
       "outcome_register" => {
         "why" => "Help a reader find the evidence",
         "actors" => [{"id" => "reader", "situation" => "A reader needs to understand a result"}],

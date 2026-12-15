@@ -1,4 +1,4 @@
-import { copy, duplicate, entry, isBuiltin, kinds, layout, saveSample, scopes, stages, uuid } from './studio-model.mjs'
+import { adoptPrId, copy, duplicate, entry, isBuiltin, kinds, layout, saveSample, scopes, stages, uuid } from './studio-model.mjs'
 import { drawStudio, wire } from './studio-view.mjs'
 import { optionsFrom, toolFrom } from './studio-fields.mjs'
 
@@ -119,10 +119,13 @@ export class Studio {
     this.show('diagram', focus)
   }
 
+  get readOnly() { return this.draft?.id === adoptPrId }
+
   writable() { return isBuiltin(this.draft) ? duplicate(this.draft) : copy(this.draft) }
 
   action(name, value) {
     this.error = null
+    if (this.readOnly && ['duplicate', 'extend', 'meta', 'insert', 'add', 'choose-kind', 'reset', 'remove', 'save'].includes(name)) return
     switch (name) {
       case 'studio-back':
       case 'cancel-edit': return this.back()
@@ -204,7 +207,7 @@ export class Studio {
       Object.assign(this.editing, Object.fromEntries(data))
       const { scope, parent, finish } = this.editing
       const { template } = entry(this.library, parent)
-      if (parent !== 'default' && scopes.indexOf(template.scope) >= scopes.indexOf(scope)) this.editing.parent = 'default'
+      if (parent === adoptPrId || (parent !== 'default' && scopes.indexOf(template.scope) >= scopes.indexOf(scope))) this.editing.parent = 'default'
       const limit = entry(this.library, this.editing.parent).plan.finish
       if (!stages(this.library.catalog, limit).includes(finish)) this.editing.finish = limit
     } else {
@@ -229,6 +232,7 @@ export class Studio {
   }
 
   apply(data) {
+    if (this.readOnly) return
     if (this.mode === 'meta') {
       const updated = { ...this.editing, ...Object.fromEntries(data), name: data.get('name').trim() }
       if (!updated.name) return this.errorMessage('Enter a workflow name.')

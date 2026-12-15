@@ -212,3 +212,82 @@ export function sampleRun(row, plan) {
   return { ...row, status, steps: plan.steps, nodes, questions, workflow: plan, error: null, candidate_sha: null,
     events, cursor: events.length, next_cursor: events.length, charged_usd: 0 }
 }
+
+const prArtifacts = {
+  TRIAGE: [['triage_brief', 'author', ['pr:split-discount-tax', 'constraint:penny-exact-totals']]],
+  WORKTREE: [['worktree_manifest', 'author', ['checkout:pinned-pr-head']]],
+  INVESTIGATE: [['investigation_report', 'independent_review', [
+    'finding:tax-rounding-drift-in-checkout',
+    'finding:zero-subtotal-discount-edge-case',
+    'finding:missing-split-discount-spec'
+  ]]],
+  REPRODUCE: [['repro_report', 'author', ['skip:pr-adoption-mode']]],
+  PLAN: [
+    ['implementation_plan', 'author', [
+      'takeover:round-tax-after-proration',
+      'takeover:guard-zero-subtotal-discount',
+      'takeover:preserve-existing-pr-branch'
+    ]],
+    ['test_plan', 'author', ['test:split-discount-rounding', 'test:zero-subtotal-tax']]
+  ]
+}
+
+export function samplePrReview(pr, project, plan) {
+  if (pr.repository && pr.repository.toLowerCase() !== project.github_repo.toLowerCase()) {
+    return { code: 'pull_request', error: 'Pull request must belong to ' + project.github_repo + '.' }
+  }
+  if (plan.id !== 'adopt-pr') {
+    return { code: 'workflow', error: 'Use Adopt PR to review a pull request.' }
+  }
+  const pull_request = {
+    number: pr.number,
+    repository: project.github_repo,
+    base_ref: project.pr_base || 'main',
+    head_ref: 'fix/checkout-tax-rounding',
+    base_sha: '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432',
+    head_sha: 'a4c91e2f7b830d6514e92c3b7a801f5d6e4c2b1a'
+  }
+  return {
+    ticket: { id: 'PR-' + pr.number, title: 'Fix checkout tax rounding on split discounts' },
+    base_sha: pull_request.head_sha,
+    pull_request,
+    project,
+    workflow: plan
+  }
+}
+
+export function samplePrRun(review) {
+  const { pull_request: pr, workflow: plan, ticket } = review
+  const run_id = 'preview-pr-' + pr.number
+  const events = []
+  const emit = (e, fields = {}) => {
+    const seq = events.length + 1
+    const ts = new Date(Date.UTC(2026, 10, 14, 16, 27, seq * 30)).toISOString()
+    events.push({ e, seq, ts, ...fields })
+    return seq
+  }
+  emit('run_start')
+  const nodes = plan.steps.map((id, i) => {
+    const attempt_id = run_id + '-' + i
+    const start_seq = emit('node', { node: id, attempt_id, iteration: 1, phase: 'start' })
+    const done_seq = emit('node', { node: id, attempt_id, iteration: 1, phase: 'done' })
+    const artifacts = (prArtifacts[id] || []).map(([family, perspective, covered_outcomes], j) => ({
+      family, attempt_id, status: 'current', artifact_id: attempt_id + '-' + j, candidate_sha: null,
+      content_sha256: (pr.number.toString(16) + i + j + 'c4b8e2f19a70').repeat(4).slice(0, 64),
+      perspective, covered_outcomes
+    }))
+    return {
+      id, status: 'completed', dependencies: plan.dependencies[id] || [],
+      attempts: [{ attempt_id, iteration: 1, start_seq, done_seq, state: 'closed', result: 'completed' }],
+      blocked_reasons: [], artifacts
+    }
+  })
+  return {
+    run_id, status: 'planned', terminal: true,
+    ticket: { id: ticket.id, title: ticket.title, pull_request: pr },
+    steps: plan.steps, nodes, workflow: plan,
+    events, revision: 12, cursor: events.length, next_cursor: events.length, after: 0,
+    budget_usd: 25, charged_usd: 3.42, reserved_usd: 0, candidate_sha: null,
+    created_at: events[0].ts, storage: { mode: 'local' }, error: null, questions: []
+  }
+}

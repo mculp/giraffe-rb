@@ -5082,4 +5082,45 @@ class HarnessTest < Minitest::Test
       assert_raises(ArgumentError, "expected #{bad.inspect} to be rejected") { HarnessTest.runnable_methods }
     end
   end
+
+  def test_adopt_pr_pins_pr_diff_emits_adopt_entry_and_keeps_raw_diff_out_of_journal
+    base_sha = @git.head(@repo)
+    @git.call(@repo, "checkout", "-b", "feat/pr-42")
+    File.write(File.join(@repo, "app.rb"), "puts 'ADOPT_PR_DIFF_SENTINEL'\n")
+    head_sha = @git.commit(@repo, "pr change")
+    @git.call(@repo, "checkout", "main")
+
+    base_config = config(base: head_sha)
+    plan = Giraffe::Workflows::Library.new(base_config).resolve("adopt-pr")
+    pr_ticket = ticket.merge("id" => "PR-42", "pull_request" => {
+      "number" => 42, "repository" => "example/app", "base_sha" => base_sha,
+      "head_sha" => head_sha, "base_ref" => "main", "head_ref" => "feat/pr-42"
+    })
+    assert_raises(Giraffe::Workflows::Invalid) { Giraffe::Run.start(config(base: base_sha).pinned(plan), pr_ticket) }
+    assert_equal "ticket", Giraffe::Run.start(base_config, pr_ticket.except("pull_request")).events.first.fetch("entry")
+
+    run = Giraffe::Run.start(base_config.pinned(plan), pr_ticket)
+    assert_equal "adopt", run.events.first.fetch("entry")
+    state = execute(run, script.merge("triage" => [triage.merge("bug" => true)]))
+    assert_equal "planned", state["status"]
+    assert_equal %w[triage investigate investigate investigate plan], @runner.calls.map { |call| call[:step] }
+
+    payloads = @runner.calls.map { |call| JSON.parse(call[:prompt].lines.last) }
+    refute payloads.first.fetch("inputs").key?("diff")
+    payloads.drop(1).each do |payload|
+      assert_includes payload.dig("inputs", "diff"), "-puts 'base'"
+      assert_includes payload.dig("inputs", "diff"), "+puts 'ADOPT_PR_DIFF_SENTINEL'"
+    end
+
+    repro_record = run.coordinator.snapshot["artifacts"].find { |row| row["family"] == "repro_report" }
+    repro = PrGraph::OutcomeContract.new.read_artifact!(repro_record, artifact_path: run.path)
+    assert_equal "not_applicable", repro["status"]
+    assert_equal head_sha, repro["base_sha"]
+    assert_includes repro["reason"], "pull request"
+
+    refute_includes File.read(run.path), "ADOPT_PR_DIFF_SENTINEL"
+    graph = Giraffe::GraphView.new(run).snapshot
+    assert_equal %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN], graph["nodes"].map { |row| row["id"] }
+    refute_includes JSON.generate(graph), "ADOPT_PR_DIFF_SENTINEL"
+  end
 end

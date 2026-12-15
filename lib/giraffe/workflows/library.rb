@@ -12,7 +12,8 @@ module Giraffe
       end
 
       def resolve(id = nil)
-        Compiler.new(@config, id.nil? || id == "default" ? {} : @store.read).compile(id || "default")
+        id ||= "default"
+        Compiler.new(@config, Contract::RESERVED.include?(id) ? {} : @store.read).compile(id)
       end
 
       def index(forms = @store.read)
@@ -48,7 +49,7 @@ module Giraffe
 
       def check!(form, forms)
         Validation.new(@config).template!(form)
-        raise Invalid, "Copy the repository workflow to edit it." if builtin?(form["id"], forms)
+        raise Invalid, "Copy a built-in workflow to edit it." if builtin?(form["id"], forms) || Contract::RESERVED.include?(form["id"])
         previous = forms[form["id"]]
         raise Invalid, "Use up to 32 saved workflows per repository." unless previous || forms.size < 32
         raise Conflict unless form["version"] == (previous ? previous["version"] : 0)

@@ -2,6 +2,7 @@
 
 require "minitest/autorun"
 require "tmpdir"
+require_relative "../lib/giraffe/cli"
 require_relative "../lib/giraffe/control"
 
 class WorkflowsTest < Minitest::Test
@@ -282,7 +283,8 @@ class WorkflowsTest < Minitest::Test
     other = Giraffe::Config.new(@config.data.merge("github_repo" => "example/other"), resolved: true)
     changed = Giraffe::Workflows::Library.new(other)
     assert_raises(Conflict) { changed.save(form, @lib.index["revision"]) }
-    assert_equal %w[default giraffe-draft-pr], changed.choices.map { |entry| entry["id"] }
+    assert_equal %w[default giraffe-draft-pr adopt-pr], changed.choices.map { |entry| entry["id"] }
+    refute_includes changed.choices.map { |entry| entry["id"] }, "local"
   end
 
   def test_a_library_cannot_write_outside_its_own_directory
@@ -305,6 +307,41 @@ class WorkflowsTest < Minitest::Test
     refute_includes local.resolve["steps"], "PUBLISH"
     assert_equal "PLAN", local.validate(form(finish: "PLAN"))["steps"].last
     assert_raises(Invalid) { local.save(form(finish: "PUBLISH"), local.index["revision"]) }
-    assert_equal ["default"], local.index["entries"].map { |row| row["template"]["id"] }
+    refute_includes local.index["entries"].map { |row| row["template"]["id"] }, "local"
+  end
+
+  def test_adopt_pr_built_in_is_reserved_inherits_repository_policy_and_blocks_cli_ticket_start
+    plan = @lib.resolve("adopt-pr")
+    assert_equal "adopt-pr", plan["id"]
+    assert_equal "Adopt PR", plan["name"]
+    assert_equal "project", plan["scope"]
+    assert_equal "default", plan["parent"]
+    assert_equal 1, plan["version"]
+    assert_equal "PLAN", plan["finish"]
+    assert_equal %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN], plan["steps"]
+    assert_equal [], plan["nodes"]
+    assert_equal %w[INVESTIGATE PLAN TRIAGE], plan["settings"].keys.sort
+    assert_raises(Invalid) { save(form(id: "adopt-pr")) }
+    assert_raises(Invalid) { @lib.validate(form(id: "adopt-pr")) }
+    assert_raises(Invalid) { save(form(id: "child", scope: "personal", parent: "adopt-pr", finish: "PLAN")) }
+
+    policy = {"nodes" => [named("w-plan", before: "PLAN"), named("w-build", before: "BUILD")],
+              "settings" => {"TRIAGE" => {"prompt" => "R" * 2000}, "INVESTIGATE" => {"prompt" => "I" * 2000},
+                             "PLAN" => {"prompt" => "P" * 2000}}}
+    library = Giraffe::Workflows::Library.new(Giraffe::Config.new(@config.data.merge("workflow" => policy), resolved: true))
+    inherited = library.resolve("adopt-pr")
+    assert_equal ["w-plan"], inherited["nodes"].map { |node| node["id"] }
+    assert inherited.dig("settings", "TRIAGE", "prompt").start_with?("#{'R' * 2000}\n")
+    assert_includes library.index["entries"].map { |row| row["template"]["id"] }, "adopt-pr"
+    assert_raises(Invalid) { library.validate(form(settings: {"TRIAGE" => {"prompt" => "X"}})) }
+    assert_raises(Invalid) { Giraffe::Cli.new(["start", "--workflow", "adopt-pr", "DEMO-1"]).send(:parse) }
+
+    save(form(id: "other", name: "Other"))
+    store_file = Dir.glob(File.join(@config["runs_dir"], ".workflows", "*.json")).first
+    stored = JSON.parse(File.read(store_file))
+    File.write(store_file, JSON.generate(stored.merge("adopt-pr" => form(id: "adopt-pr", name: "Old saved"))))
+    assert_equal "Adopt PR", @lib.resolve("adopt-pr")["name"]
+    save(form(id: "another", name: "Another"))
+    assert_equal "Old saved", JSON.parse(File.read(store_file)).dig("adopt-pr", "name")
   end
 end
