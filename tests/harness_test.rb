@@ -3150,6 +3150,104 @@ class HarnessTest < Minitest::Test
     assert_empty @github.calls
   end
 
+  def limit_script(reviews, fixes: 3)
+    data = script
+    blocked = {"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]}
+    clean = {"questions" => [], "summary" => "No blocking findings", "findings" => []}
+    data["review"] = reviews.map { |verdict| verdict.is_a?(Exception) ? verdict : (verdict == :block ? blocked : clean) }
+    data["build"] += Array.new(fixes) { |index| edit("Fix #{index}", "puts 'fixed' # fix #{index}\n") }
+    data
+  end
+
+  def test_a_final_fix_that_passes_review_closes_build_without_the_limit_error
+    run = start(max_fix_rounds: 2)
+    execute(run, limit_script(%i[block block pass]))
+    assert_equal "draft_pr", run.state["status"]
+    assert_equal 3, calls_to("review").length, "the final fix is reviewed before BUILD decides"
+    assert_equal 3, calls_to("build").length, "the unit and one fix for each round"
+    assert_equal 3, build_content(run, "self_review")["reviews"].length
+  end
+
+  def test_a_run_paused_at_the_fix_round_limit_resumes_with_one_more_reviewed_fix_round
+    limit = "BUILD reached its fix-round limit; the writer remains open for inspection"
+    run = start(max_fix_rounds: 2)
+    runner = Giraffe::Runners::Scripted.new(limit_script([:block] * 6))
+    error = assert_raises(Giraffe::Error) { execute(run, runner) }
+    assert_equal [limit, "paused"], [error.message, run.state["status"]]
+    attempt = build_attempt(run)
+    commits = -> { Giraffe::Run.load(run.path).state.dig("runtime", "build_commits") }
+    before = commits.call
+    assert_includes before.keys, "build:#{attempt}:fix-0"
+    assert_includes before.keys, "build:#{attempt}:fix-1"
+    builds, reviews = runner.calls.count { |call| call[:step] == "build" }, runner.calls.count { |call| call[:step] == "review" }
+
+    resumed = Giraffe::Run.load(run.path)
+    error = assert_raises(Giraffe::Error) { execute(resumed, runner) }
+    assert_equal limit, error.message, "a still-blocking review stops at the limit again"
+    after = commits.call
+    assert_includes after.keys, "build:#{attempt}:fix-2"
+    assert_equal before, after.slice(*before.keys), "earlier fix commits are unchanged"
+    assert_equal builds + 1, runner.calls.count { |call| call[:step] == "build" }, "exactly one extra fix round ran"
+    assert_equal reviews + 1, runner.calls.count { |call| call[:step] == "review" },
+                 "the unchanged head reuses its final review and only the new fix commit is reviewed"
+    assert_equal "review", runner.calls.last[:step], "the new fix commit was reviewed"
+    assert_equal after["build:#{attempt}:fix-2"], @git.head(build_worktree(resumed))
+  end
+
+  def test_partial_offset_crash_after_fix_0_resumes_within_remaining_fix_rounds
+    limit = "BUILD reached its fix-round limit; the writer remains open for inspection"
+    run = start(max_fix_rounds: 3)
+    runner = Giraffe::Runners::Scripted.new(limit_script([:block, Crash.new, :block, :block, :block, :block], fixes: 4))
+    assert_raises(Crash) { execute(run, runner) }
+    attempt = build_attempt(run)
+    commits = -> { Giraffe::Run.load(run.path).state.dig("runtime", "build_commits") }
+    assert_includes commits.call.keys, "build:#{attempt}:fix-0"
+    refute_includes commits.call.keys, "build:#{attempt}:fix-1"
+
+    resumed = Giraffe::Run.load(run.path)
+    error = assert_raises(Giraffe::Error) { execute(resumed, runner) }
+    assert_equal limit, error.message
+    after = commits.call.keys.select { |key| key.start_with?("build:#{attempt}:fix-") }
+    assert_equal %W[build:#{attempt}:fix-0 build:#{attempt}:fix-1 build:#{attempt}:fix-2], after
+    assert_equal 4, runner.calls.count { |call| call[:step] == "build" }, "the unit plus the remaining fix rounds up to max_fix_rounds"
+  end
+
+  def test_partial_offset_crash_inside_fix_round_reuses_cached_review_on_resume
+    data = limit_script(%i[block block pass])
+    data["build"].insert(2, Crash.new)
+    run = start(max_fix_rounds: 3)
+    runner = Giraffe::Runners::Scripted.new(data)
+    assert_raises(Crash) { execute(run, runner) }
+    attempt = build_attempt(run)
+    reviews_before = runner.calls.count { |call| call[:step] == "review" }
+    assert_equal 2, reviews_before
+
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_includes Giraffe::Run.load(run.path).state.dig("runtime", "build_commits").keys, "build:#{attempt}:fix-1"
+    assert_equal reviews_before + 1, runner.calls.count { |call| call[:step] == "review" },
+                 "resuming past fix-0 offsets the review unit and reuses the kept review-1 from the ledger"
+  end
+
+  def test_plan_step_named_fix_greeting_or_fix_number_does_not_shrink_fix_rounds
+    %w[fix-greeting fix-1].each do |step_id|
+      data = limit_script(%i[block block block pass], fixes: 3)
+      data["plan"][0]["implementation_plan"]["steps"][0]["id"] = step_id
+      run = start(max_fix_rounds: 3)
+      runner = Giraffe::Runners::Scripted.new(data)
+      execute(run, runner)
+      assert_equal "draft_pr", run.state["status"], "plan step #{step_id} still gets all 3 review fix rounds"
+      assert_equal 4, runner.calls.count { |call| call[:step] == "build" }, "plan step #{step_id} plus 3 fixes"
+      assert_equal 4, runner.calls.count { |call| call[:step] == "review" }
+      attempt = build_attempt(run)
+      commits = Giraffe::Run.load(run.path).state.dig("runtime", "build_commits")
+      assert_includes commits.keys, "build:#{attempt}:#{step_id}"
+      expected_fixes = step_id == "fix-1" ? %w[fix-2 fix-3 fix-4] : %w[fix-0 fix-1 fix-2]
+      expected_fixes.each { |unit| assert_includes commits.keys, "build:#{attempt}:#{unit}" }
+    end
+  end
+
   def test_build_that_changed_nothing_from_the_base_cannot_pass_review
     data = script
     data["build"][0].delete("writes")

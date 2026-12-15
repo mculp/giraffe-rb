@@ -98,7 +98,8 @@ plugin can make it run a step it skipped.
 
 1. Load the run from Temper and take its lease (Open questions).
 2. Ask the coordinator what is runnable (`coordinate.rb check`). The coordinator policy, red edges,
-   and fix-round limit stay as they are.
+   and fix-round limit stay as they are. BUILD checks and reviews the final fix before it decides
+   it hit the fix-round limit.
 3. Start every runnable step. Code steps run as subprocesses. Model calls go to the runner, and a
    step may make several.
 4. Record each outcome with `finish` or `fail`, and write it to Temper as the Temper store section
@@ -126,7 +127,10 @@ plugin can make it run a step it skipped.
 | DONE | Checks every gate, validates the outcome coverage and passes it to `finish`, and writes the DONE report | Gives every outcome clause a terminal status from the test plan, the audits, and PLAN's gaps (outcome_coverage), drafts the Temper candidates (temper_candidates), and proposes the knowledge to save (knowledge) |
 
 SELF-REVIEW stays retired. Review is BUILD's phase, as the policy has it: BUILD repeats write,
-review, and judge until the review closes clean or the fix-round limit stops it.
+review, and judge until the review closes clean or the fix-round limit stops it. The final fix is
+checked and reviewed before the limit decision. Resuming, answering, or lifting a stop after the
+limit allows one additional fix round under a new `fix-N` ID, so earlier recorded fix rounds are
+never skipped.
 
 Each call runs on the model SKILL.md's Lanes table pins for its lane. The judgments the
 orchestrator makes today (TRIAGE, PLAN's reconcile, judging findings, and DONE's outcome coverage)
