@@ -412,4 +412,91 @@ class ToolFixturesTest < Minitest::Test
     removed.config["workflow_tools"].delete("Sandi")
     assert_match(/tool_changed/, assert_raises(Giraffe::Error) { gate(removed, sandi_node) }.message)
   end
+
+  def test_general_linked_tool_outputs_pass_through_as_json_and_fail_closed_when_unavailable
+    dir = build("tool-sandi")
+    change_candidate(dir, "lib/acme/report.rb", "module Acme\n  class Report\n    def title = 'ok'\n  end\nend\n")
+    reporter_script = File.join(dir, ".tools", "summarize.rb")
+    File.write(reporter_script, <<~RB)
+      require "json"
+      arg = ARGV.find { |v| v.start_with?("--baseline_counts=") }
+      abort "missing input" unless arg
+      counts = JSON.parse(arg.delete_prefix("--baseline_counts="))
+      puts JSON.generate("keys" => counts.keys.sort)
+    RB
+    git(dir, "add", "-A")
+    git(dir, "commit", "-qm", "add reporter tool")
+    tools = registry(dir)["workflow_tools"].merge(
+      "Reporter" => {"version" => "1.0.0", "role" => "tool", "argv" => [RbConfig.ruby, ".tools/summarize.rb"],
+                     "inputs" => ["baseline_counts"], "outputs" => ["keys"],
+                     "capabilities" => {"network" => false, "writes" => false},
+                     "limits" => {"timeout_seconds" => 20, "max_output_bytes" => 10_000}}
+    )
+    reporter = {"id" => "w-report", "name" => "Report", "kind" => "tool", "tool" => "Reporter",
+                "inputs" => {"baseline_counts" => {"from" => {"node" => "w-sandi", "output" => "counts"}}},
+                "after" => ["w-sandi"], "before" => "VERIFY"}
+    run = start(dir, [sandi_node, reporter], "workflow_tools" => tools)
+    gate(run, sandi_node)
+    gate(run, reporter)
+    assert_equal "completed", record(run, reporter)["status"]
+    assert_equal({"keys" => []}, record(run, reporter)["outputs"])
+
+    stale_run = start(dir, [sandi_node, reporter], "workflow_tools" => tools)
+    err = assert_raises(Giraffe::Error) { gate(stale_run, reporter) }
+    assert_match(/input_unavailable/, err.message)
+  end
+
+  def test_failing_non_selector_runner_stays_failed_even_when_downstream_links_its_output
+    dir = build("tool-selector")
+    tools = registry(dir)["workflow_tools"].merge(
+      "Unit runner" => {"version" => "1.0.0", "role" => "test_runner", "argv" => [RbConfig.ruby, "-e", "exit 2"],
+                        "inputs" => [], "outputs" => ["ran"], "capabilities" => {"network" => false, "writes" => false},
+                        "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 10_000}},
+      "Integration" => {"version" => "1.0.0", "role" => "test_runner", "argv" => [RbConfig.ruby, "-e", 'puts "{\"ok\":true}"'],
+                        "inputs" => ["prev"], "outputs" => ["ok"], "capabilities" => {"network" => false, "writes" => false},
+                        "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 10_000}}
+    )
+    unit = {"id" => "w-unit", "name" => "Units", "kind" => "tool", "tool" => "Unit runner", "inputs" => {}, "after" => [], "before" => "VERIFY"}
+    integ = {"id" => "w-integ", "name" => "Integration", "kind" => "tool", "tool" => "Integration",
+             "inputs" => {"prev" => {"from" => {"node" => "w-unit", "output" => "ran"}}}, "after" => ["w-unit"], "before" => "VERIFY"}
+    run = start(dir, [unit, integ], "workflow_tools" => tools)
+    err = assert_raises(Giraffe::Error) { gate(run, unit) }
+    assert_match(/tool_unavailable/, err.message)
+    assert_equal "failed", record(run, unit)["status"]
+  end
+
+  def test_missing_selector_executable_falls_back_for_linked_runner_and_fails_standalone
+    dir = build("tool-selector")
+    tools = registry(dir)["workflow_tools"]
+    tools["Selector"] = tools["Selector"].merge("argv" => ["/nonexistent/selector-bin"])
+    run = selector_run(dir, "workflow_tools" => tools)
+    gate(run, selector_node)
+    assert_equal "selection_unavailable", record(run, selector_node)["reason_code"]
+    gate(run, specs_node)
+    assert_equal "fallback", record(run, specs_node)["selection"]["status"]
+    assert_equal "selection_unavailable", record(run, specs_node)["selection"]["reason_code"]
+    assert_equal ALL_SPECS, record(run, specs_node)["selection"]["ran"]
+
+    alone = start(dir, [selector_node], "workflow_tools" => tools)
+    err = assert_raises(Giraffe::Error) { gate(alone, selector_node) }
+    assert_match(/tool_unavailable/, err.message)
+    assert_equal "failed", record(alone, selector_node)["status"]
+  end
+
+  def test_zero_executed_tests_on_linked_runner_fails_gate_for_both_selection_and_fallback
+    %w[ok empty].each do |mode|
+      dir = build("tool-selector")
+      variant(dir, mode)
+      tools = registry(dir)["workflow_tools"]
+      tools["Spec runner"] = tools["Spec runner"].merge("argv" => [RbConfig.ruby, "-e", 'puts "{\"ran\":[],\"pass\":true}"', "--"])
+      run = selector_run(dir, "workflow_tools" => tools)
+      gate(run, selector_node)
+      err = assert_raises(Giraffe::Error, mode) { gate(run, specs_node) }
+      assert_match(/zero_tests_run/, err.message, mode)
+      failed = record(run, specs_node)
+      assert_equal "failed", failed["status"], mode
+      assert_empty failed["selection"]["ran"], mode
+      assert_equal "selection_empty", failed["selection"]["reason_code"], mode if mode == "empty"
+    end
+  end
 end

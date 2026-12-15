@@ -293,7 +293,7 @@ require "rbconfig"
 arg = ARGV.find { |value| value.start_with?("--tests=") }
 paths = arg ? JSON.parse(arg.delete_prefix("--tests=")) : Dir["spec/*_spec.rb"].sort
 failed = paths.reject { |path| system(RbConfig.ruby, "-Ilib", path, out: File::NULL, err: File::NULL) }
-puts JSON.generate("ran" => paths, "pass" => failed.empty?)
+puts JSON.generate("ran" => paths, "pass" => !paths.empty? && failed.empty?)
 RB
     cat > spec/total_spec.rb <<'RB'
 require "acme/vendor_list"
@@ -323,6 +323,7 @@ RB
   "workflow_tools": {
     "Selector": {
       "version": "1.0.0",
+      "role": "selector",
       "argv": ["ruby", ".tools/selector.rb"],
       "inputs": ["candidate"],
       "outputs": ["tests"],
@@ -331,6 +332,7 @@ RB
     },
     "Spec runner": {
       "version": "1.0.0",
+      "role": "test_runner",
       "argv": ["ruby", ".tools/run_tests.rb"],
       "inputs": ["tests"],
       "outputs": ["ran", "pass"],
@@ -406,6 +408,7 @@ JSON
   "workflow_tools": {
     "Sandi": {
       "version": "1.0.0",
+      "role": "check",
       "argv": ["ruby", ".tools/sandi.rb", "--report"],
       "inputs": [],
       "outputs": ["pass", "counts", "regressed", "excerpt"],

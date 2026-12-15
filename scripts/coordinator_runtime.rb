@@ -502,6 +502,14 @@ module PrGraph
       end
     end
 
+    # Opens a VERIFY attempt solely to record a blocking tool gate failure and route back to BUILD.
+    def fail_tool_gate(worktree:, content:, failure_id:, covered:)
+      attempt = open_gate_repair(worktree)
+      put_artifact(gate_artifact_meta(attempt, content, covered), JSON.generate(content))
+      fail("VERIFY", attempt.fetch("attempt_id"), reason: content.fetch("reason"),
+           failure_id: failure_id, revision: "#{content.fetch('candidate_sha')}:#{attempt.fetch('attempt_id')}")
+    end
+
     def validate_verification!(verification, worktree:)
       with_lock { validate_verification(verification, load_state, worktree) }
     end
@@ -533,6 +541,32 @@ module PrGraph
     def deferred_delivery_event(attempt)
       {"e" => "node", "node" => "DONE", "phase" => "done", "label" => "Delivery gate changed",
        "attempt_id" => attempt.fetch("attempt_id"), "iteration" => attempt.fetch("iteration")}
+    end
+
+    def open_gate_repair(worktree)
+      with_lock do
+        state = load_state
+        (errors = start_errors("VERIFY", state) - ["VERIFY is already current"]).any? ? error!(errors.join("; ")) : emit_gate_repair(state, worktree)
+      end
+    end
+
+    def emit_gate_repair(state, worktree)
+      id = SecureRandom.uuid
+      iteration = state.fetch("attempts").values.count { |a| a["node"] == "VERIFY" } + 1
+      write_manifest!(manifest_path(id, "lease"), build_lease("VERIFY", id, SecureRandom.uuid, worktree, state))
+      @event_log.emit(execution_path, run_id: run_id, session: session, payload: gate_repair_payload(id, iteration))
+      {"attempt_id" => id}
+    end
+
+    def gate_repair_payload(id, iteration)
+      {"e" => "node", "node" => "VERIFY", "phase" => "start", "attempt_id" => id, "iteration" => iteration, "label" => "pg-VERIFY"}
+    end
+
+    def gate_artifact_meta(attempt, content, covered)
+      sha = content.fetch("candidate_sha")
+      {"family" => "verification", "node" => "VERIFY", "attempt_id" => attempt.fetch("attempt_id"), "producer" => "giraffe-harness",
+       "input_sha" => sha, "candidate_sha" => sha, "content_type" => "application/json", "wake_id" => nil,
+       "perspective" => "automated_check", "covered_outcomes" => covered}
     end
 
     def error!(message)

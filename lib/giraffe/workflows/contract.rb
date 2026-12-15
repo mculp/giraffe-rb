@@ -52,8 +52,9 @@ module Giraffe
       # Trusted tools as the UI may see them: never argv.
       def self.tools(config)
         (config["workflow_tools"] || {}).to_h do |label, tool|
-          [label, {"label" => label, "version" => tool["version"], "inputs" => tool["inputs"], "outputs" => tool["outputs"],
-                   "capabilities" => tool["capabilities"], "limits" => tool["limits"]}]
+          [label, {"label" => label, "version" => tool["version"], "role" => tool["role"],
+                   "inputs" => tool["inputs"], "outputs" => tool["outputs"],
+                   "capabilities" => tool["capabilities"], "limits" => tool["limits"]}.compact]
         end
       end
 

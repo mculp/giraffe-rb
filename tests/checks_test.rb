@@ -57,6 +57,27 @@ class ChecksTest < Minitest::Test
     refute_includes reason, "ghp_"
   end
 
+  def test_missing_tool_executable_returns_structured_failure
+    tool = {"argv" => ["/nonexistent/giraffe-missing-tool-bin"], "outputs" => %w[tests],
+            "limits" => {"timeout_seconds" => 5, "max_output_bytes" => 1000},
+            "capabilities" => {"network" => false, "writes" => false}}
+    result = @checks.run_tool(@tmp, tool)
+    assert_equal "failed", result["status"]
+    assert_equal 127, result["exit_code"]
+    assert_empty result["outputs"]
+  end
+
+  def test_seatbelt_denies_writes_inside_temporary_worktree_for_read_only_tool
+    skip "Seatbelt requires macOS" unless RbConfig::CONFIG["host_os"].include?("darwin")
+    sandboxed = Giraffe::Checks.new({"sandbox_checks" => true, "check_timeout" => 10})
+    tool = {"argv" => [RbConfig.ruby, "-e", 'File.write("touched.txt", "nope"); puts "{\"ok\":true}"'],
+            "outputs" => %w[ok], "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 1000},
+            "capabilities" => {"network" => false, "writes" => false}}
+    result = sandboxed.run_tool(@tmp, tool)
+    assert_equal "failed", result["status"]
+    refute File.exist?(File.join(@tmp, "touched.txt"))
+  end
+
   def test_unsandboxed_tool_declaring_no_network_or_writes_carries_a_capability_unenforced_warning
     result = run_tool("require 'json'; puts JSON.generate('selected' => [])")
     assert_equal "ok", result["status"]

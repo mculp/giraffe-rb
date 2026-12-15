@@ -31,6 +31,8 @@ module Giraffe
       with_warnings(tool, ToolOutputs.result(capture_tool(cwd, tool), tool.fetch("outputs")))
     rescue CommandLimit => error
       with_warnings(tool, ToolOutputs.build("limit", OVER_LIMIT, {}, error.message))
+    rescue Errno::ENOENT, Errno::EACCES, Errno::ENOEXEC => error
+      with_warnings(tool, ToolOutputs.build("failed", 127, {}, error.message))
     end
 
     private

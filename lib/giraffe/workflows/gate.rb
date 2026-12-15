@@ -2,7 +2,9 @@
 
 require_relative "progress"
 require_relative "gate_view"
+require_relative "gate_repair"
 require_relative "tool_node"
+require_relative "tool_store"
 require_relative "../step_context"
 require "time"
 
@@ -22,7 +24,7 @@ module Giraffe
         save(@record)
         result = perform
         @run.check_cancelled!
-        finish("completed", result)
+        finish("completed", result) unless result == :repaired
       end
 
       private
@@ -32,7 +34,7 @@ module Giraffe
         raise Invalid, "Changes were requested for this candidate. Repair and re-verify before publishing." if previous&.dig("status") == "changes_requested"
         return previous if previous && previous["status"] != "failed"
         last = @run.state.dig("runtime", "workflow_progress", @node["id"])
-        fresh(last ? last.fetch("history", []) + [last.except("history")] : [])
+        fresh(ToolStore.compact_history(last ? last.fetch("history", []) + [last.except("history")] : []))
       end
 
       def fresh(history)
@@ -84,11 +86,11 @@ module Giraffe
 
       # The node runs in ToolNode; a block keeps the record it reached so its evidence is saved with the failure.
       def tool
-        summary, @record = ToolNode.new(@run, @node, @progress, @context).call(@record)
-        summary
+        ToolNode.new(@run, @node, @progress, @context).call(@record).then { |summary, rec| (@record = rec) && summary }
       rescue ToolBlocked => blocked
         @record = blocked.record
-        fail_gate(blocked.message)
+        finish("failed", blocked.message)
+        GateRepair.route?(@run, @context, @node, blocked) ? :repaired : raise(Error, "#{@node['name']} · #{blocked.message}")
       end
 
       def review

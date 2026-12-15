@@ -58,16 +58,18 @@ module Giraffe
       def profile(cwd, network, writes = true)
         checkout = File.realpath(cwd)
         # Lint and builds need to write in the checkout and the temporary directories, and tools write to the devices.
-        # A tool that declares no writes leaves the checkout read-only.
+        # A tool that declares no writes leaves the checkout read-only, even when the checkout sits inside a temp dir.
         writable = [(checkout if writes), File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
-        writable -= [checkout] unless writes
         home = File.realpath(Dir.home)
         # The credentials come after the network's rules, so they stay out of whatever those leave readable.
-        [*PREAMBLE, *network_rules(network, home, checkout), *write_rules(writable), *credential_rules(home), *keychain_rules].join("\n")
+        [*PREAMBLE, *network_rules(network, home, checkout), *write_rules(writable, checkout, writes), *credential_rules(home), *keychain_rules].join("\n")
       end
 
       def network_rules(network, home, checkout) = network ? home_with_the_network(home, checkout) : ["(deny network*)"]
-      def write_rules(places) = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})"]
+      def write_rules(places, checkout, writes)
+        rules = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})"]
+        writes ? rules : rules + ["(deny file-write* #{subpaths([checkout])})"]
+      end
       def credential_rules(home) = ["(deny file-read* #{subpaths(CREDENTIALS.map { |path| File.join(home, path) })})"]
       def keychain_rules = ["(deny mach-lookup #{KEYCHAIN.map { |name| "(global-name #{name.inspect})" }.join(' ')})"]
 

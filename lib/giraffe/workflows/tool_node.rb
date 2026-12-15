@@ -3,6 +3,7 @@
 require "json"
 require_relative "contract"
 require_relative "tool_selection"
+require_relative "tool_store"
 
 module Giraffe
   module Workflows
@@ -10,16 +11,17 @@ module Giraffe
     class ToolBlocked < Error
       attr_reader :record
 
-      def initialize(message, record)
+      def initialize(message, record, repairable: false)
         super(message)
-        @record = record
+        @record, @repairable = record, repairable
       end
+
+      def repairable? = @repairable
     end
 
     # Runs a registered tool on the clean candidate. Its argv is repository configuration; a panel or model only
-    # chose the label and declared inputs. Linked inputs narrow a test node, never the required checks, which run
-    # for every node that reads a linked selection. A node with no linked input runs no required checks of its
-    # own, because the pipeline runs them for the candidate anyway.
+    # chose the label and declared inputs. Selector links narrow a test node without skipping required checks;
+    # general links pass structured JSON values directly and fail closed when missing or stale.
     class ToolNode
       def initialize(run, node, progress, context)
         @run, @node, @progress, @context = run, node, progress, context
@@ -35,14 +37,14 @@ module Giraffe
 
       def perform
         verify_pin!
-        required_checks unless links.empty?
+        required_checks if selector.selection_links?(links)
         return unusable("tool_unavailable", "The registered tool is missing.") unless registered
         execute
       end
 
       def execute
         inputs, selection = plan_inputs
-        remember("tool_version" => registered["version"], "resolved_inputs" => inputs, "selection" => selection)
+        remember("tool_version" => registered["version"], "resolved_inputs" => summary_inputs(inputs), "selection" => selection)
         result = run_tool(inputs)
         result["status"] == "ok" ? conclude(result["outputs"], selection) : failed_run(result, selection)
       end
@@ -50,21 +52,37 @@ module Giraffe
       def plan_inputs
         chosen, selection = links.empty? ? [{}, nil] : selector.resolve(links)
         [literal_inputs.merge(chosen), selection]
+      rescue ToolSelection::InputUnavailable => error
+        block(error.message)
       end
 
       def conclude(outputs, selection)
-        selection &&= selector.finish(selection, outputs)
-        remember("outputs" => outputs, "selection" => selection)
+        remember(store_outputs(outputs))
+        selection = finish_selection(selection, outputs) if selection
         block_on_report(outputs)
         ToolSelection.summary(selection)
       end
 
-      # A tool that reports `pass: false` (Sandi) blocks like a failed check and keeps its evidence in the record.
+      def store_outputs(outputs)
+        ToolStore.store(@run.directory, @record["attempt_id"], outputs)
+      rescue ToolStore::StorageError => error
+        block("output_unretainable: #{error.message}")
+      end
+
+      def finish_selection(selection, outputs)
+        done = selector.finish(selection, outputs)
+        remember("selection" => done)
+        return done unless done["ran"].empty?
+        why = done["reason_code"] ? " after #{done['reason_code']}" : ""
+        block("zero_tests_run: #{@node['tool']} ran 0 tests#{why}", repairable: true)
+      end
+
+      # A tool declaring `pass` fails closed unless `pass == true` and keeps bounded evidence for repair.
       def block_on_report(outputs)
         return unless Array(registered["outputs"]).include?("pass")
         return if outputs["pass"] == true
-        remember("evidence" => outputs.slice("counts", "regressed", "excerpt"))
-        block(ToolReport.blocked(@node["tool"], outputs))
+        remember("evidence" => ToolStore.compact_evidence(outputs))
+        block(ToolReport.blocked(@node["tool"], outputs), repairable: true)
       end
 
       def failed_run(result, selection)
@@ -72,7 +90,7 @@ module Giraffe
         unusable(result["status"] == "invalid" ? "output_invalid" : "tool_unavailable", "The tool did not complete (#{result['status']})#{context}.")
       end
 
-      # The tool version and inputs were pinned at launch; a different registered tool is refused, not substituted.
+      # Launch pins every key of the registered tool; any drift or removal is refused, not substituted.
       def verify_pin!
         pinned = @run.state.dig("config", "workflow_tools", @node["tool"])
         return if registered && pinned && registered == pinned
@@ -82,22 +100,20 @@ module Giraffe
       def run_tool(inputs)
         args = inputs.map { |name, value| "--#{name}=#{value.is_a?(String) ? value : JSON.generate(value)}" }
         definition = registered.merge("argv" => registered["argv"] + args)
-        result = @context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, definition) }
-        note(result)
+        note(@context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, definition) })
       end
 
-      # The required checks run whatever a selector chose, and a red one stops the gate.
+      # The required checks run whatever a selector chose, and a red one stops the gate for repair.
       def required_checks
         commands = Array(@run.config["checks"]) + Array(@run.config["lint"])
         results = ToolReport.required_checks(@run.config, @context.read_only_checks(commands))
         remember("required_checks" => results)
-        block("required_checks_failed: a required check exited nonzero") unless results.all? { |row| row["exit_code"].zero? }
+        block("required_checks_failed: a required check exited nonzero", repairable: true) unless results.all? { |row| row["exit_code"].zero? }
       end
 
-      # A selector that others read completes with a reason code, so they fall back to the full set. Any other
-      # tool, including a test node that cannot run its full set, stops the gate with the reason.
+      # Only an explicitly declared selector that feeds another node completes degraded so dependants run full.
       def unusable(code, message)
-        block("#{code}: #{message}") unless feeds_others?
+        block("#{code}: #{message}") unless registered&.dig("role") == "selector" && feeds_others?
         remember("outputs" => {}, "reason_code" => code == "output_invalid" ? "selection_invalid" : "selection_unavailable")
         "Unavailable (#{@record['reason_code']}); dependants run the full test set"
       end
@@ -108,22 +124,17 @@ module Giraffe
         end
       end
 
-      def selector = ToolSelection.new(@run, @progress, @record["candidate_sha"], @context.worktree)
-
-      def links = @node.fetch("inputs", {}).select { |_, binding| binding.key?("from") }
-
-      def literal_inputs = @node.fetch("inputs", {}).reject { |_, binding| binding.key?("from") }.transform_values { |binding| binding["value"] }
-
-      def registered = (@run.config["workflow_tools"] || {})[@node["tool"]]
-
-      def remember(fields) = (@record = @record.merge(fields.compact))
-
-      def block(message) = raise(ToolBlocked.new(message, @record))
-
-      def note(result)
-        @record = @record.merge("evidence_sha256" => Contract.digest(result), "warnings" => result["warnings"]).compact
-        result
+      def summary_inputs(inputs)
+        JSON.generate(inputs).bytesize <= ToolStore::MAX_INLINE_BYTES ? inputs : inputs.transform_values { "<offloaded>" }
       end
+
+      def selector = ToolSelection.new(@run, @progress, @record["candidate_sha"], @context.worktree)
+      def links = @node.fetch("inputs", {}).select { |_, binding| binding.key?("from") }
+      def literal_inputs = @node.fetch("inputs", {}).reject { |_, binding| binding.key?("from") }.transform_values { |binding| binding["value"] }
+      def registered = (@run.config["workflow_tools"] || {})[@node["tool"]]
+      def remember(fields) = (@record = @record.merge(fields.compact))
+      def block(message, repairable: false) = raise(ToolBlocked.new(message, @record, repairable: repairable))
+      def note(result) = result.tap { @record = @record.merge("evidence_sha256" => Contract.digest(result), "warnings" => result["warnings"]).compact }
     end
   end
 end

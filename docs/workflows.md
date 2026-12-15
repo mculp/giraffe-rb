@@ -192,11 +192,10 @@ Each entry has exactly these keys:
 | `inputs` | Unique names the panel may configure or link. |
 | `outputs` | Unique names later nodes may link to. Linking an undeclared output is rejected. |
 | `capabilities` | `network` and `writes`, each true or false. |
-| `limits` | `timeout_seconds` and `max_output_bytes`, positive integers. A tool that exceeds a limit is stopped and reported as a failure. Undeclared `network` and `writes` capabilities are enforced by the check sandbox, which needs `sandbox_checks` and macOS Seatbelt; without it only the read-only worktree guard applies to writes and network access is not restricted. When `sandbox_checks` is off and a tool declares `network: false` or `writes: false`, the tool still runs, and its evidence and report carry a visible `capability_unenforced` warning. When `sandbox_checks` is on and no sandbox is available, the tool is refused. |
+| `limits` | `timeout_seconds` and `max_output_bytes`, positive integers. A tool that exceeds a limit is stopped and reported as a failure. Undeclared `network` and `writes` capabilities are enforced by the check sandbox, which needs `sandbox_checks` and macOS Seatbelt (including explicit denial on temporary worktrees when `writes: false`); without it only the read-only worktree guard applies to writes and network access is not restricted. When `sandbox_checks` is off and a tool declares `network: false` or `writes: false`, the tool still runs, and its evidence and report carry a visible `capability_unenforced` warning. When `sandbox_checks` is on and no sandbox is available, the tool is refused. |
+| `role` *(optional)* | `selector`, `test_runner`, `check`, or `tool`. Only a `selector` feeds test selections with fail-closed fallback; non-selector outputs (such as Sandi `counts`) pass through as structured JSON values and fail closed if unavailable or stale. |
 
-Launch pins the full registered tool entry (version, argv, inputs, outputs,
-capabilities and limits). If the registered entry differs afterward, the node
-fails with `tool_changed` rather than using the different tool.
+Full tool outputs are stored per attempt under `tool_outputs/` with SHA-256 verification so large reports stay within the run state journal's size budget. Launch pins the full registered tool entry (version, argv, inputs, outputs, capabilities, limits and optional role). If the registered entry differs afterward, the node fails with `tool_changed` rather than using the different tool.
 
 ### Selecting tests
 
@@ -251,12 +250,13 @@ into the repository's own configuration (not `docs/giraffe-local.json`):
 ```
 
 Outputs: `pass`, `counts` (per file, offenses now against `.sandi-baseline.json`),
-`regressed` (files that rose or are new) and `excerpt`. When `pass` is false the
-node fails, so `Progress.assert_ready!` keeps the stage from starting. The
-attempt record keeps the counts, regressed files and excerpt as `evidence`, and
-the failure names the regressed files and asks for a recheck. A changed
-candidate gets a fresh attempt that runs Sandi again. Counts explain a failure
-but never decide it.
+`regressed` (files that rose or are new) and `excerpt`. When `pass` is not `true`
+the node fails, records bounded `evidence` on the attempt, and routes the run
+back to `BUILD` through the coordinator's `VERIFY -> BUILD` repair path so `BUILD`
+produces a fresh candidate commit and `build_manifest`. `Progress.assert_ready!`
+keeps the stage from starting while the gate is failed, and the changed candidate
+gets a fresh attempt that runs Sandi again. Counts explain a failure but never
+decide it.
 
 ## Configure a local Giraffe run
 

@@ -7,6 +7,8 @@ module Giraffe
     module Settings
       KEYS = %w[workflow workflow_checks workflow_models workflow_tools].freeze
       TOOL_KEYS = %w[version argv inputs outputs capabilities limits].freeze
+      OPTIONAL_TOOL_KEYS = %w[role].freeze
+      ROLES = %w[selector test_runner check tool].freeze
       PORT = /\A[a-z][a-z0-9_]{0,63}\z/
 
       def self.validate!(data)
@@ -35,14 +37,20 @@ module Giraffe
 
       def self.tool_problem(tool)
         return "entry must be a mapping" unless tool.is_a?(Hash)
-        shape_problem(tool) || identity_problem(tool) || ports_problem(tool) || caps_problem(tool["capabilities"]) || limits_problem(tool["limits"])
+        shape_problem(tool) || identity_problem(tool) || role_problem(tool) ||
+          ports_problem(tool) || caps_problem(tool["capabilities"]) || limits_problem(tool["limits"])
       end
 
       def self.shape_problem(tool)
-        extra = tool.keys - TOOL_KEYS
+        extra = tool.keys - TOOL_KEYS - OPTIONAL_TOOL_KEYS
         missing = TOOL_KEYS - tool.keys
         return "unknown key(s): #{extra.join(', ')}" if extra.any?
         "missing key(s): #{missing.join(', ')}" if missing.any?
+      end
+
+      def self.role_problem(tool)
+        return nil unless tool.key?("role")
+        "role must be one of #{ROLES.join(', ')}" unless ROLES.include?(tool["role"])
       end
 
       def self.identity_problem(tool)
