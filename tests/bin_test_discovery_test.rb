@@ -165,51 +165,56 @@ class BinTestDiscoveryTest < Minitest::Test
   end
 
   def test_bin_test_signal_cleanup_terminates_harness_wrapper_and_shards_without_orphans
-    Dir.mktmpdir("gir81-sig") do |base|
-      work = File.join(base, "work")
-      tmpdir = File.join(base, "tmp")
-      piddir = File.join(base, "pids")
-      FileUtils.mkdir_p([work, tmpdir, piddir])
-      wrapper = File.read(File.join(ROOT, "tests/harness_test.sh"))
-      stub = <<~RUBY
-        shard = ENV.fetch("GIRAFFE_TEST_SHARD", "0/1").split("/").first
-        File.write(File.join(ENV.fetch("PID_DIR"), "shard_\#{shard}.pid"), Process.pid.to_s)
-        sleep 30
-      RUBY
-      prepare(work, nil, false, false, {"tests/harness_test.rb" => stub, "tests/harness_test.sh" => wrapper})
-      env = {"GIRAFFE_TEST_JOBS" => "2", "TMPDIR" => tmpdir, "PID_DIR" => piddir}
-      pid = Process.spawn(env, "bash", "bin/test", chdir: work, pgroup: true, [:out, :err] => File::NULL)
-      shard_pids = []
-      begin
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
-        expected = %w[shard_0.pid shard_1.pid].map { |name| File.join(piddir, name) }
-        sleep 0.02 until expected.all? { |p| File.exist?(p) && !File.read(p).strip.empty? } ||
-                         Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-        assert expected.all? { |p| File.exist?(p) }, "shards never started"
-        shard_pids = expected.map { |p| Integer(File.read(p).strip) }
+    %w[INT TERM].each do |signal|
+      Dir.mktmpdir("gir81-sig") do |base|
+        work = File.join(base, "work")
+        tmpdir = File.join(base, "tmp")
+        piddir = File.join(base, "pids")
+        FileUtils.mkdir_p([work, tmpdir, piddir])
+        wrapper = File.read(File.join(ROOT, "tests/harness_test.sh"))
+        stub = <<~RUBY
+          shard = ENV.fetch("GIRAFFE_TEST_SHARD", "0/1").split("/").first
+          File.write(File.join(ENV.fetch("PID_DIR"), "shard_\#{shard}.pid"), Process.pid.to_s)
+          sleep 30
+        RUBY
+        prepare(work, nil, false, false, {"tests/harness_test.rb" => stub, "tests/harness_test.sh" => wrapper})
+        env = {"GIRAFFE_TEST_JOBS" => "2", "TMPDIR" => tmpdir, "PID_DIR" => piddir}
+        # Restore SIGINT/SIGTERM to DEFAULT before exec: when this test itself runs as a background worker of an outer
+        # bin/test, POSIX inherits SIG_IGN for SIGINT, which non-interactive Bash cannot trap.
+        launcher = 'Signal.trap("INT", "DEFAULT"); Signal.trap("TERM", "DEFAULT"); exec("bash", "bin/test")'
+        pid = Process.spawn(env, RbConfig.ruby, "-e", launcher, chdir: work, pgroup: true, [:out, :err] => File::NULL)
+        shard_pids = []
+        begin
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+          expected = %w[shard_0.pid shard_1.pid].map { |name| File.join(piddir, name) }
+          sleep 0.02 until expected.all? { |p| File.exist?(p) && !File.read(p).strip.empty? } ||
+                           Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          assert expected.all? { |p| File.exist?(p) }, "shards never started for SIG#{signal}"
+          shard_pids = expected.map { |p| Integer(File.read(p).strip) }
 
-        Process.kill("INT", -pid)
-        wait_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
-        reaped = nil
-        until reaped || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= wait_deadline
-          reaped = Process.waitpid2(pid, Process::WNOHANG)
-          sleep 0.02 unless reaped
-        end
-        refute_nil reaped, "bin/test did not exit after SIGINT"
-        refute reaped[1].success?, "expected non-zero exit after SIGINT"
+          Process.kill(signal, signal == "INT" ? -pid : pid)
+          wait_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+          reaped = nil
+          until reaped || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= wait_deadline
+            reaped = Process.waitpid2(pid, Process::WNOHANG)
+            sleep 0.02 unless reaped
+          end
+          refute_nil reaped, "bin/test did not exit after SIG#{signal}"
+          refute reaped[1].success?, "expected non-zero exit after SIG#{signal}"
 
-        shard_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
-        alive = shard_pids.select { |spid| process_alive?(spid) }
-        until alive.empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= shard_deadline
-          sleep 0.02
+          shard_deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
           alive = shard_pids.select { |spid| process_alive?(spid) }
+          until alive.empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= shard_deadline
+            sleep 0.02
+            alive = shard_pids.select { |spid| process_alive?(spid) }
+          end
+          assert_empty alive, "orphaned harness shard PIDs survived SIG#{signal}: #{alive.inspect}"
+          assert_empty Dir.children(tmpdir), "temp directories leaked after SIG#{signal}: #{Dir.children(tmpdir).inspect}"
+        ensure
+          Process.kill("KILL", -pid) rescue nil
+          Process.waitpid(pid) rescue nil
+          shard_pids.each { |spid| Process.kill("KILL", spid) rescue nil }
         end
-        assert_empty alive, "orphaned harness shard PIDs survived SIGINT: #{alive.inspect}"
-        assert_empty Dir.children(tmpdir), "temp directories leaked after SIGINT: #{Dir.children(tmpdir).inspect}"
-      ensure
-        Process.kill("KILL", -pid) rescue nil
-        Process.waitpid(pid) rescue nil
-        shard_pids.each { |spid| Process.kill("KILL", spid) rescue nil }
       end
     end
   end
