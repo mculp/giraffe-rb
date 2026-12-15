@@ -1163,7 +1163,7 @@ class HarnessTest < Minitest::Test
     citing = lambda do |ref|
       audit = copy(data["spec_audit"][0])
       audit["specs"][0]["ref"] = ref
-      [audit, /real changed spec and line/]
+      [audit, ref.start_with?("app.rb") ? /did not add or change: app\.rb/ : /real changed spec and line/]
     end
     assert_refused_in_turn("spec_audit", data, %w[test/greeting_test.rb:99 test/greeting_test.rb:0 app.rb:1].map(&citing))
   end
@@ -1422,6 +1422,61 @@ class HarnessTest < Minitest::Test
     assert_resume_asks_again("spec_audit", data, refused, /no entry for changed spec/)
   end
 
+  SHA_A, SHA_B = "a" * 40, "b" * 40
+
+  def spec_proposal(ref, patch = MUTATION) = {"ref" => ref, "behavior" => "does it", "classes" => [], "patch" => patch}
+
+  def proposal_error(specs, paths = %w[spec/a_spec.rb spec/b_spec.rb])
+    assert_raises(PrGraph::SpecAuditContract::SpecAuditError) do
+      PrGraph::SpecAuditContract.new.validate_proposal!(specs, candidate_sha: SHA_A, base_sha: SHA_B, spec_paths: paths)
+    end
+  end
+
+  def test_spec_audit_that_fails_coverage_runs_no_mutation_proof
+    calls = []
+    recorder = Class.new do
+      define_method(:initialize) { |log| @log = log }
+      define_method(:method_missing) { |name, *|
+        @log << name
+        raise("mutation machinery used: #{name}")
+      }
+      define_method(:respond_to_missing?) { |*| true }
+    end
+    context = Struct.new(:base_sha, :spec_audit_contract, :worktree, :git, :checks, :run)
+                    .new(SHA_B, PrGraph::SpecAuditContract.new, "/nowhere", recorder.new(calls), recorder.new(calls), recorder.new(calls))
+    audit = Giraffe::Steps::Verify::SpecAudit.new(context, SHA_A)
+    audit.instance_variable_set(:@paths, %w[spec/a_spec.rb spec/b_spec.rb])
+    section = {"candidate_sha" => SHA_A, "base_sha" => SHA_B, "specs" => []}
+    error = assert_raises(PrGraph::SpecAuditContract::SpecAuditError) { audit.send(:accept, section, [spec_proposal("spec/a_spec.rb:3")]) }
+    assert_match(/no entry for changed spec file\(s\): spec\/b_spec\.rb/, error.message)
+    assert_empty calls, "no mutation proof may touch the checkout or run a command"
+  end
+
+  def test_proposal_check_refuses_a_foreign_ref_before_any_proof
+    error = proposal_error([spec_proposal("spec/a_spec.rb:1"), spec_proposal("spec/b_spec.rb:1"), spec_proposal("app.rb:1")])
+    assert_match(/did not add or change: app\.rb/, error.message)
+  end
+
+  def test_proposal_check_refuses_a_missing_changed_spec_before_any_proof
+    assert_match(/no entry for changed spec file\(s\): spec\/b_spec\.rb/, proposal_error([spec_proposal("spec/a_spec.rb:1")]).message)
+  end
+
+  def test_proposal_check_refuses_a_duplicate_ref_before_any_proof
+    error = proposal_error([spec_proposal("spec/a_spec.rb:1"), spec_proposal("spec/a_spec.rb:1"), spec_proposal("spec/b_spec.rb:1")])
+    assert_match(/spec\/a_spec\.rb:1 more than once/, error.message)
+  end
+
+  def test_proposal_check_refuses_a_blank_patch_before_any_proof
+    error = proposal_error([spec_proposal("spec/a_spec.rb:1", "  \n"), spec_proposal("spec/b_spec.rb:1")])
+    assert_match(/patch must be non-empty text/, error.message)
+  end
+
+  def test_proposal_check_accepts_a_covering_proposal_without_any_mutation_result
+    specs = [spec_proposal("spec/a_spec.rb:1"), spec_proposal("spec/b_spec.rb:2")]
+    refs = PrGraph::SpecAuditContract.new.validate_proposal!(specs, candidate_sha: SHA_A, base_sha: SHA_B, spec_paths: %w[spec/a_spec.rb spec/b_spec.rb])
+    assert_equal %w[spec/a_spec.rb:1 spec/b_spec.rb:2], refs
+  end
+
   def test_mutation_patch_that_does_not_apply_is_asked_again_on_resume
     assert_mutation_refused(MUTATION.sub("Hello", "Howdy"), /does not apply/)
   end
@@ -1461,12 +1516,12 @@ class HarnessTest < Minitest::Test
     %w[app.rb lib/a/b.rb src/x.ts pkg/main.go src/Main.java lib/latest.py app/models/lab_test.rb src/ABTest.java src/app.config.ts
        app/views/a.erb src/App.vue src/Contest.java lib/tasks/a.rake app/views/a.html.haml app/views/a.slim src/a.mjs src/a.cts src/A.svelte
        src/A.kt src/A.swift src/a.php lib/a.heex app/views/api/w.json.jbuilder app/views/a.rabl app/views/a.xml.builder src/app/a.component.html
-       views/a.ejs views/a.hbs views/a.liquid scripts/deploy.sh].each do |path|
+       views/a.ejs views/a.hbs views/a.liquid scripts/deploy.sh scripts/foo_spec.rb lib/foo_spec.rb scripts/run_minitest_spec.rb].each do |path|
       assert PrGraph::SpecAuditContract.production_source?(path), "#{path} is production source"
     end
     %w[.hidden.rb lib/.hidden.rb notes.txt Gemfile spec/a_spec.rb test/a_test.rb src/a.spec.ts test/support/boom.rb tests/conftest.py
        conftest.py spec_helper.rb test_helper.rb __tests__/x.js config/environments/test.rb jest.config.js pkg/x_test.go lib/x_test.py
-       test_x.py src/FooTest.java web/jest.config.js packages/a/vitest.config.ts jest.config.ts vite.config.ts src/foo_test.ts lib/foo_spec.rb
+       test_x.py src/FooTest.java web/jest.config.js packages/a/vitest.config.ts jest.config.ts vite.config.ts src/foo_test.ts
        Tests/AppTests/FooTests.swift Tests/AppTests/Helpers.swift src/x.test.mjs src/FooTests.java config/locales/en.yml bin/tool app/assets/a.scss].each do |path|
       refute PrGraph::SpecAuditContract.production_source?(path), "#{path} is not production source"
     end
@@ -2286,7 +2341,7 @@ class HarnessTest < Minitest::Test
   end
 
   def test_specs_are_recognised_by_each_languages_conventions
-    %w[spec/x_spec.rb lib/foo_spec.rb engines/a/spec/x_spec.rb spec/x_test.rb test/x_test.rb tests/x_test.rb test/test_x.rb tests/nested/test_x.rb
+    %w[spec/x_spec.rb tests/foo-bar_spec.rb engines/a/spec/x_spec.rb spec/x_test.rb test/x_test.rb tests/x_test.rb test/test_x.rb tests/nested/test_x.rb
        src/x.test.ts src/x.spec.mts src/x.test.mjs src/foo_test.ts __tests__/x.js cypress/e2e/x.cy.ts
        tests/test_x.py test_x.py tests/x_test.py pkg/x_test.go test/x_test.exs
        src/test/java/FooTest.java src/test/kotlin/FooTest.kt src/test/java/ABTest.java src/FooTests.java tests/XTest.php
@@ -2294,7 +2349,7 @@ class HarnessTest < Minitest::Test
       assert PrGraph::SpecAuditContract.spec_path?(path), "#{path} is a spec"
     end
     %w[app.rb app/models/lab_test.rb lib/latest.py src/ABTest.java src/Contest.java tests/common/mod.rs test/support/boom.rb tests/conftest.py
-       pharmacy.js].each do |path|
+       pharmacy.js scripts/foo_spec.rb lib/foo_spec.rb scripts/run_minitest_spec.rb].each do |path|
       refute PrGraph::SpecAuditContract.spec_path?(path), "#{path} is not a spec"
     end
   end

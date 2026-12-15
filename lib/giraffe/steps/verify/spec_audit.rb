@@ -32,6 +32,7 @@ module Giraffe
 
         # Inside the model call, so that a spec the audit cannot stand behind is refused and asked again.
         def accept(section, specs)
+          @context.spec_audit_contract.validate_proposal!(specs, candidate_sha: section["candidate_sha"], base_sha: @context.base_sha, spec_paths: paths)
           proofs = prove(specs)
           audit = section.merge("specs" => specs.zip(proofs).map { |spec, proof| audited(spec, proof) })
           @context.spec_audit_contract.validate_shape!({"spec_audit" => audit}, candidate_sha: @candidate, base_sha: @context.base_sha, spec_paths: paths)
