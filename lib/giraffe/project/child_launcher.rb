@@ -1,0 +1,120 @@
+# frozen_string_literal: true
+
+require "securerandom"
+require "fileutils"
+require_relative "scheduler"
+
+module Giraffe
+  module Project
+    # Crash-safe launch of one child run for a parent (project or milestone) node. Only the scheduler tick calls
+    # #launch; read, expand and reconnect code uses #children / Run.load and never launches or creates anything.
+    #
+    # Under the parent's writer lock the launch intent (a pre-assigned child_run_id and a request_id) is recorded
+    # first, then the child run is created and handed to Background, then the handoff result is recorded.
+    class ChildLauncher
+      CHILD_KIND = {"project" => "milestone", "milestone" => "issue"}.freeze
+      ALLOWED_KINDS = {"project" => %w[milestone issue], "milestone" => %w[issue]}.freeze
+      RECORDABLE = (Scheduler::OUTCOMES + %w[parked failed]).freeze
+
+      def initialize(parent, launcher: nil)
+        @parent = parent
+        @launcher = launcher
+      end
+
+      def self.children(parent) = parent.state.fetch("children", {})
+
+      def launch(node:, ticket:, kind: nil, expected_revision: nil)
+        @parent.lock(expected_revision: expected_revision) { perform_launch(node.to_s, ticket, kind) }
+      end
+
+      def perform_launch(node, ticket, kind)
+        @parent.check_cancelled!
+        record = intent(node)
+        handed = hand_off(node, record, ticket, resolve_kind(kind))
+        record.slice("child_run_id", "request_id").merge("node" => node, "launched" => handed)
+      end
+      private :perform_launch
+
+      def record_outcome(node:, outcome:, expected_revision: nil)
+        names = validate_outcomes(outcome)
+        @parent.lock(expected_revision: expected_revision) { merge_outcome(node.to_s, names) }
+      end
+
+      private
+
+      def children = @parent.state.fetch("children", {})
+      def launches = @parent.state.fetch("child_launches", {})
+
+      def resolve_kind(override)
+        parent_kind = @parent.state["kind"]
+        allowed = ALLOWED_KINDS[parent_kind] || raise(Error, "only a project or milestone run launches children")
+        chosen = (override || CHILD_KIND.fetch(parent_kind)).to_s
+        raise Error, "invalid child kind #{chosen} for #{parent_kind}" unless allowed.include?(chosen)
+        chosen
+      end
+
+      def validate_outcomes(outcome)
+        names = Array(outcome).map(&:to_s)
+        bad = names - RECORDABLE
+        raise Error, "unknown child outcome: #{bad.join(', ')}" unless bad.empty?
+        names
+      end
+
+      def merge_outcome(node, names)
+        record = children.fetch(node) { raise Error, "no child recorded for node #{node}" }
+        merged = (Array(record["outcome"]) + names).uniq
+        return merged if merged == Array(record["outcome"])
+        @parent.update(children: children.merge(node => record.merge("outcome" => merged)))
+        merged
+      end
+
+      def intent(node)
+        return children[node] if children[node]
+        record = {"child_run_id" => SecureRandom.uuid, "request_id" => "launch-#{SecureRandom.hex(8)}", "outcome" => nil}
+        @parent.update(children: children.merge(node => record), child_launches: launches.merge(node => "intent"))
+        record
+      end
+
+      def hand_off(node, record, ticket, kind)
+        return false unless launches.fetch(node, "intent") == "intent"
+        child = child_run(record["child_run_id"], ticket, kind)
+        return mark_started(node, false) unless child.state["status"] == "queued"
+        spawn_child(node, child)
+      end
+
+      def spawn_child(node, child)
+        launcher.call(child, nil, initial: true)
+        mark_started(node, true)
+      rescue StandardError => error
+        mark(node, "failed", PrGraph::ContentScan.redact(error.message))
+        false
+      end
+
+      def mark_started(node, launched)
+        mark(node, "started")
+        launched
+      end
+
+      def mark(node, result, error = nil)
+        fields = {child_launches: launches.merge(node => result)}
+        fields[:child_launch_errors] = @parent.state.fetch("child_launch_errors", {}).merge(node => error) if error
+        @parent.update(**fields)
+      end
+
+      def child_run(id, ticket, kind)
+        path = File.join(@parent.config["runs_dir"], id, "run.jsonl")
+        return Run.load(path) if File.file?(path)
+        dir = File.dirname(path)
+        Dir.rmdir(dir) if File.directory?(dir) && Dir.empty?(dir)
+        Run.start(@parent.config, ticket, id: id, deferred: true, kind: kind, parent_run_id: @parent.id)
+      end
+
+      def launcher
+        @launcher ||= begin
+          require_relative "../controller/background"
+          Background.method(:launch)
+        end
+      end
+    end
+  end
+end

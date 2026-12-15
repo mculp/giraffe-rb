@@ -1,12 +1,12 @@
 import { isAbsolute } from 'node:path'
-import { execute, failure, issueFromOrca } from './bridge.mjs'
+import { execute, failure, issueFromOrca, projectFromOrca } from './bridge.mjs'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const identifier = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
 const authoring = ['workflows', 'validate_workflow', 'save_workflow']
 const inspections = ['observe', 'artifact']
 const edits = ['catalog_nodes', 'propose_edit', 'confirm_edit']
-const methods = [...inspections, 'review', 'start', 'answer', 'approve', 'request_changes', 'resume', 'cancel', 'sync', ...edits, ...authoring]
+const methods = [...inspections, 'review', 'start', 'project_tick', 'answer', 'approve', 'request_changes', 'resume', 'cancel', 'sync', ...edits, ...authoring]
 
 function short(value, limit) {
   if (typeof value !== 'string' || !value.trim() || Buffer.byteLength(value) > limit) throw new Error('Invalid edit')
@@ -35,11 +35,15 @@ export function argumentsFor(input) {
 function ticketReference(input) {
   if (typeof input !== 'string' || input.length > 1024) throw new Error('Invalid ticket')
   const value = input.trim()
-  if (identifier.test(value.toUpperCase())) return { reference: value.toUpperCase(), key: value.toUpperCase() }
-  const match = value.match(/^https:\/\/linear\.app\/([a-z0-9_-]+)\/issue\/([a-z][a-z0-9_]*-[1-9][0-9]*)(?:[/?#]\S*)?$/i)
-  if (!match) throw new Error('Invalid Linear link')
-  const key = match[2].toUpperCase()
-  return { reference: 'https://linear.app/' + match[1] + '/issue/' + key, key }
+  if (identifier.test(value.toUpperCase())) return { kind: 'issue', reference: value.toUpperCase(), key: value.toUpperCase() }
+  const issueMatch = value.match(/^https:\/\/linear\.app\/([a-z0-9_-]+)\/issue\/([a-z][a-z0-9_]*-[1-9][0-9]*)(?:[/?#]\S*)?$/i)
+  if (issueMatch) {
+    const key = issueMatch[2].toUpperCase()
+    return { kind: 'issue', reference: 'https://linear.app/' + issueMatch[1] + '/issue/' + key, key }
+  }
+  const projectMatch = value.match(/^https:\/\/linear\.app\/([a-z0-9_-]+)\/project\/([a-z0-9][a-z0-9_-]*)(?:[/?#]\S*)?$/i)
+  if (!projectMatch) throw new Error('Invalid Linear link')
+  return { kind: 'project', reference: 'https://linear.app/' + projectMatch[1] + '/project/' + projectMatch[2], key: projectMatch[2] }
 }
 
 function workflowRequest(action, input) {
@@ -64,6 +68,11 @@ function validate(action, input) {
   }
   if (authoring.includes(action)) {
     workflowRequest(action, input)
+    return {}
+  }
+  if (action === 'project_tick') {
+    only(input, ['id'])
+    validId(input.id)
     return {}
   }
   if (action === 'review' || action === 'start') {
@@ -131,8 +140,13 @@ function checked(result, query) {
     if (result?.schema_version !== 1 || !Array.isArray(result.runs) || result.run?.run_id !== query.id) return failure('version')
     return result
   }
+  if (query.action === 'project_tick') {
+    if (result?.run_id !== query.id || !Array.isArray(result.decisions)) return failure('version')
+    return result
+  }
   if (query.action === 'review') {
-    if (!result?.project || result.ticket?.id !== query.ticket.id || !uuid.test(result.request_id) ||
+    const expectedId = query.project ? query.project.project?.id : query.ticket?.id
+    if (!result?.project || result.ticket?.id !== expectedId || !uuid.test(result.request_id) ||
         !/^[0-9a-f]{64}$/.test(result.fingerprint)) return failure('version')
     return result
   }
@@ -148,8 +162,8 @@ function checked(result, query) {
   return { status: 'accepted', run_id: result.run_id, request_id: result.request_id }
 }
 
-async function handle(settings, action, input, signal, lookup) {
-  const { args, reference, key } = validate(action, input)
+async function handle(settings, action, input, signal, lookup, projectLookup) {
+  const { args, kind, reference, key } = validate(action, input)
   const paths = await settings.get()
   const { giraffePath, configPath, runsDir, rubyPath } = paths
   if (!giraffePath || !(configPath || runsDir)) return action === 'observe' ? { setup: true } : failure('configuration')
@@ -159,20 +173,26 @@ async function handle(settings, action, input, signal, lookup) {
   const query = { action, ...input }
   if (reference) {
     delete query.issue
-    // A changed ticket is rejected when the controller checks the review fingerprint.
-    try { query.ticket = await lookup(reference, action === 'review' ? signal : undefined) }
-    catch { return failure('linear') }
-    if (query.ticket?.id !== key) return failure('ticket')
+    if (kind === 'project') {
+      try { query.project = await projectLookup(reference, action === 'review' ? signal : undefined) }
+      catch { return failure('linear') }
+      if (!query.project?.project?.id || !query.project?.project?.name) return failure('ticket')
+    } else {
+      // A changed ticket is rejected when the controller checks the review fingerprint.
+      try { query.ticket = await lookup(reference, action === 'review' ? signal : undefined) }
+      catch { return failure('linear') }
+      if (query.ticket?.id !== key) return failure('ticket')
+    }
   }
   return checked(await execute(paths, query, args, signal), query)
 }
 
-export function register(orca, lookup) {
+export function register(orca, lookup, projectLookup = projectFromOrca) {
   for (const action of methods) {
-    orca.panels.handle('runs.' + action, (input, { signal }) => handle(orca.settings, action, input, signal, lookup))
+    orca.panels.handle('runs.' + action, (input, { signal }) => handle(orca.settings, action, input, signal, lookup, projectLookup))
   }
 }
 
 export default function activate(orca) {
-  register(orca, issueFromOrca)
+  register(orca, issueFromOrca, projectFromOrca)
 }

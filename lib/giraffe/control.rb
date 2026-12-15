@@ -3,6 +3,7 @@
 require_relative "controller"
 require_relative "observer"
 require_relative "control/review"
+require_relative "control/project_review"
 require_relative "control/run_commands"
 
 module Giraffe
@@ -12,13 +13,22 @@ module Giraffe
     class Refusal < Error; end
 
     MAX_BYTES = 512 * 1024
+    MAX_PROJECT_BYTES = 1_000_000
 
     def self.read(path, input)
       raise Refusal, "configuration" unless path
-      body = input.read(MAX_BYTES + 1)
-      raise Refusal, "invalid" unless body && body.bytesize <= MAX_BYTES
-      new(Config.load(path)).call(JSON.parse(body))
+      parsed = parse_body(input.read(MAX_PROJECT_BYTES + 1))
+      new(Config.load(path)).call(parsed)
     end
+
+    def self.parse_body(body)
+      raise Refusal, "invalid" unless body && body.bytesize <= MAX_PROJECT_BYTES
+      parsed = JSON.parse(body)
+      raise Refusal, "invalid" if body.bytesize > MAX_BYTES && !project_payload?(parsed)
+      parsed
+    end
+
+    def self.project_payload?(data) = data.is_a?(Hash) && data.key?("project") && %w[review start].include?(data["action"])
 
     def initialize(config)
       @config = config
@@ -28,11 +38,22 @@ module Giraffe
       raise Refusal, "invalid" unless input.is_a?(Hash)
       return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
       return inspect_run(input) if %w[observe artifact].include?(input["action"])
-      return Review.new(@config, input).call if %w[review start].include?(input["action"])
+      return project_action(input) if %w[review start project_tick].include?(input["action"])
       RunCommands.new(@config).change(input)
     end
 
     private
+
+    def project_action(input)
+      return project_tick(input) if input["action"] == "project_tick"
+      input.key?("project") ? ProjectReview.new(@config, input).call : Review.new(@config, input).call
+    end
+
+    def project_tick(input)
+      raise Refusal, "invalid" unless input.keys.sort == %w[action id] && PrGraph::EventLog::UUID.match?(input["id"].to_s)
+      run = RunCommands.new(@config).open_project(input["id"])
+      Project::Driver.new(run).tick
+    end
 
     def inspect_run(input)
       return observe(input) if input["action"] == "observe"

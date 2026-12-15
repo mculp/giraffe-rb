@@ -2,6 +2,8 @@ import { button, el, icon, money, short } from './view.mjs'
 import { evidenceState, names, title } from './model.mjs'
 import { choices, endings, uuid } from './studio-model.mjs'
 import { select } from './studio-fields.mjs'
+import { previewView } from './project-view.mjs'
+import { analyzePreview } from './project-model.mjs'
 
 const demo = { github_repo: 'example/storefront', base: 'origin/main', pr_base: 'main',
   runner: 'claude', model: 'sonnet', run_budget_usd: 25, store: 'local', backend: 'local', destination: 'This machine', checks: 2 }
@@ -14,7 +16,8 @@ const actions = {
   request_changes: ['Request changes', 'Request changes', 'Sending…'],
   cancel: ['Cancel this run?', 'Cancel run', 'Cancelling…'],
   sync: ['Sync this run?', 'Sync now', 'Syncing…'],
-  resume: ['Resume this run?', 'Resume run', 'Resuming…']
+  resume: ['Resume this run?', 'Resume run', 'Resuming…'],
+  project_tick: ['Advance project schedule?', 'Advance schedule', 'Scheduling…']
 }
 
 const preferences = new Map()
@@ -65,9 +68,9 @@ function input(form, answer) {
   field.maxLength = note ? 4096 : answer ? 16384 : 1024
   field.disabled = !!form.busy
   field.readOnly = !!(form.pending || form.blocked)
-  field.placeholder = note ? 'What should change? (optional)' : answer ? 'Write your answer…' : 'GIR-123 or a Linear link'
+  field.placeholder = note ? 'What should change? (optional)' : answer ? 'Write your answer…' : 'GIR-123, issue link or project link'
   if (!answer) field.spellcheck = false
-  const caption = el('label', 'caption', note ? 'Note for the next attempt' : answer ? 'Your answer' : 'Linear issue')
+  const caption = el('label', 'caption', note ? 'Note for the next attempt' : answer ? 'Your answer' : 'Linear issue or project')
   caption.htmlFor = field.id
   return el('div', 'input-group', caption, el('div', answer ? '' : 'with-icon', answer ? null : icon('issue'), field))
 }
@@ -143,6 +146,7 @@ function launch(form, state) {
       el('strong', '', review.ticket.title)))
   } else section.append(input(form, false))
   if (!review && project.workflows) section.append(chooser(form))
+  if (review?.project_graph) section.append(previewView(review.project_graph))
   if (review?.workflow) section.append(overview(review.workflow))
   const selected = review?.workflow || form.workflow
   section.append(target(project, review?.base_sha, selected))
@@ -187,7 +191,8 @@ function change(form, run) {
     resume: run.workflow?.finish === 'DONE' ? 'Continue from the last checkpoint through CI, review gates and Done.' :
       run.workflow && run.workflow.finish !== 'PUBLISH' ? 'Continue to ' + title(run.workflow.finish) + ' with the remaining budget. No push or draft PR.' :
       'Continue from the last checkpoint. Giraffe can use the remaining budget, push a branch and open a draft PR.',
-    sync: 'Copy the local journal and evidence to the configured mirror. This leaves the workflow at its current step.'
+    sync: 'Copy the local journal and evidence to the configured mirror. This leaves the workflow at its current step.',
+    project_tick: 'Reconcile recorded child outcomes and launch newly eligible milestones and issues within configured limits.'
   }
   const box = el('section', 'change', el('div', 'issue-preview', el('div', 'key', form.ticket.id, ' · ', short(form.id)),
     el('strong', '', form.ticket.title)))
@@ -225,7 +230,8 @@ export function formView(state) {
   const next = el('button', 'primary' + (form.action === 'cancel' ? ' destructive' : ''),
     form.busy ? busy : text, form.busy ? null : icon(form.action === 'review' ? 'next' : form.action === 'cancel' ? 'close' : 'check'))
   next.type = 'submit'
-  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) ||
+  const unschedulable = form.action === 'start' && form.plan?.project_graph && !analyzePreview(form.plan.project_graph).launchable
+  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) || !!unschedulable ||
     (root.querySelector('#entry') && form.action !== 'request_changes' && !form.text.trim())
   root.append(next)
   if (form.action === 'approve' && !form.busy && !form.pending) root.append(button('secondary decline', 'decline', '', 'Request changes'))
@@ -243,6 +249,7 @@ export function intent(form) {
   const workflow = form.plan?.workflow || form.workflow
   if (form.action === 'review') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }) }
   if (form.action === 'start') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }), fingerprint: form.plan.fingerprint, request_id: form.plan.request_id }
+  if (form.action === 'project_tick') return { id: form.id }
   const request = { id: form.id, revision: form.revision, request_id: uuid() }
   if (form.action === 'answer') Object.assign(request, { answer: form.text, question_id: form.question.id })
   if (form.action === 'approve') request.question_id = form.question.id

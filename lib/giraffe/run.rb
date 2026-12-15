@@ -18,10 +18,10 @@ module Giraffe
   class Run
     attr_reader :path, :store, :state
 
-    def self.start(config, ticket, id: SecureRandom.uuid, deferred: false)
-      RunCreation.new(config.pinned, ticket, id, deferred).create do |path, state|
-        store = deferred ? LocalStore.new(path: path, run_id: id) : store_for(path, state)
-        new(path, store, state)
+    def self.start(config, ticket, **options)
+      id, deferred = options.fetch(:id, SecureRandom.uuid), options.fetch(:deferred, false)
+      RunCreation.new(config.pinned, ticket, id, options.slice(:deferred, :kind, :parent_run_id, :children)).create do |path, state|
+        new(path, deferred ? LocalStore.new(path: path, run_id: id) : store_for(path, state), state)
       end
     end
 
