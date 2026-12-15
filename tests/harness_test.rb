@@ -51,6 +51,7 @@ class HarnessTest < Minitest::Test
     test_the_line_that_ran_off_a_phone_at_695756d_cannot_reach_a_draft
     test_a_screen_check_gets_the_network_and_little_of_the_home_directory
     test_no_check_can_reach_the_keychain
+    test_mktemp_works_in_the_sandbox_when_tmpdir_points_elsewhere
   ].freeze
 
   def setup
@@ -2058,6 +2059,40 @@ class HarnessTest < Minitest::Test
     refute_match(/not valid/, @command.capture(asks, cwd: @repo)["stderr"], "outside the sandbox the keychain answers")
     assert_match(/not valid/, checks.run(@repo, [asks]).first["excerpt"])
     assert_match(/not valid/, checks.run(@repo, [asks], network: true).first["excerpt"])
+  end
+
+  # BSD mktemp -d writes into the per-user temporary directory whatever TMPDIR says, so the sandbox must allow it.
+  def test_mktemp_works_in_the_sandbox_when_tmpdir_points_elsewhere
+    skip "the sandbox is macOS only" unless RbConfig::CONFIG["host_os"].include?("darwin")
+    raw = Etc.confstr(65537)
+    skip "no per-user temporary directory" unless raw && File.directory?(raw)
+    darwin = File.realpath(raw)
+    custom = Dir.mktmpdir("giraffe-custom-tmp-", "/tmp")
+    created = nil
+    old = ENV["TMPDIR"]
+    ENV["TMPDIR"] = custom
+    result = Giraffe::Checks.new(config(sandbox_checks: true), command: @command).run(@repo, [%w[/usr/bin/mktemp -d]]).first
+    assert_equal 0, result["exit_code"], result.inspect
+    created = result["excerpt"].to_s[%r{/\S+}].to_s
+    assert File.realpath(created).start_with?("#{darwin}/"), "#{created} is not under #{darwin}"
+  ensure
+    ENV["TMPDIR"] = old
+    FileUtils.rm_rf(created) if created && !created.empty?
+    FileUtils.rm_rf(custom) if custom
+  end
+
+  def test_the_real_profile_makes_the_per_user_temporary_directory_writable
+    skip "the sandbox is macOS only" unless RbConfig::CONFIG["host_os"].include?("darwin")
+    raw = Etc.confstr(65537)
+    skip "no per-user temporary directory" unless raw && File.directory?(raw)
+    custom = Dir.mktmpdir("giraffe-custom-tmp-", "/tmp")
+    old = ENV["TMPDIR"]
+    ENV["TMPDIR"] = custom
+    argv = Giraffe::Sandbox::Seatbelt.new.wrap(%w[/usr/bin/mktemp -d], cwd: @repo)
+    assert_includes argv.join("\n"), File.realpath(raw).inspect
+  ensure
+    ENV["TMPDIR"] = old
+    FileUtils.rm_rf(custom) if custom
   end
 
   def test_a_run_started_before_screen_checks_existed_still_runs
