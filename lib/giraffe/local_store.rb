@@ -3,11 +3,24 @@
 require "digest"
 require_relative "errors"
 require_relative "store"
+require_relative "sync_failure"
+require_relative "mirror_scrub"
+require_relative "backends"
 
 module Giraffe
   # Local journals are authoritative on the execution host. The journals themselves are the outbox:
   # rebuilding a sync batch never depends on a separate queue entry surviving a crash.
   class LocalStore
+    # A write refused because its destination is not the run's frozen one.
+    class MismatchedDestination < Error
+      attr_reader :code
+
+      def initialize(message, code)
+        super(message)
+        @code = code
+      end
+    end
+
     attr_reader :path, :run_id
 
     # A run's file beside its event log, named by `suffix` in place of the log's extension.
@@ -24,8 +37,10 @@ module Giraffe
     end
 
     # Mirrors to `backend` as it goes. Without one the run stays local.
-    def initialize(path:, run_id:, backend: nil)
-      @path, @run_id, @backend = path, run_id, backend
+    # `guard` is called before every remote write and says whether the configured destination is still the one the run
+    # froze at start. A mirrored store writes remotely only while it does.
+    def initialize(path:, run_id:, backend: nil, guard: nil)
+      @path, @run_id, @backend, @guard = path, run_id, backend, guard
     end
 
     def event_log = @event_log ||= PrGraph::StoredEventLog.new(self)
@@ -61,6 +76,7 @@ module Giraffe
 
     def sync(state)
       return {"mode" => "local", "synced" => false} unless mirrored?
+      verify_destination!
       logs = {
         PrGraph::Shapes::EVENT_LOG => event_log.validate_file!(path),
         PrGraph::Shapes::ARTIFACT_LOG => artifact_log.read(sibling(".artifacts.jsonl"), allow_empty: true),
@@ -79,7 +95,7 @@ module Giraffe
           remote.commit_evidence(row, bytes)
         end
       end
-      manifests = Dir.glob(sibling(".coordinator/*.json")).sort.to_h { |file| [File.basename(file), File.read(file)] }
+      manifests = Dir.glob(sibling(".coordinator/*.json")).sort.to_h { |file| [File.basename(file), MirrorScrub.manifest(File.read(file))] }
       held = remote.read_records(PrGraph::Shapes::MANIFEST)
       manifests.each do |name, text|
         next if held.include?({"name" => name, "text" => text})
@@ -92,13 +108,14 @@ module Giraffe
         rows.each { |row| commit_row(kind, row) unless held_rows.include?(row) }
       end
       checkpoint = {"logs" => logs.transform_values(&:length), "manifests" => manifests.transform_values { |text| Digest::SHA256.hexdigest(text) }}
-      remote_state = state.merge("runtime" => state.fetch("runtime").merge("sync_checkpoint" => checkpoint))
+      scrubbed = MirrorScrub.state(state)
+      remote_state = scrubbed.merge("runtime" => scrubbed.fetch("runtime").merge("sync_checkpoint" => checkpoint))
       unless remote.read_records(PrGraph::Shapes::HARNESS).include?(remote_state)
         remote.commit(kind: PrGraph::Shapes::HARNESS, content: remote_state, precedence: state.fetch("revision"), correlation: run_id)
       end
       write_sync_status({"mode" => "mirrored", "synced" => true, "revision" => state["revision"], "event_seq" => logs[PrGraph::Shapes::EVENT_LOG].length})
     rescue StandardError => error
-      write_sync_status({"mode" => "mirrored", "synced" => false, "error" => error.message})
+      write_sync_status({"mode" => "mirrored", "synced" => false}.merge(SyncFailure.describe(error)))
     end
 
     # What the Stored logs call to append: the journal takes the rows first, then the backend, and a row the
@@ -112,13 +129,19 @@ module Giraffe
     end
 
     def live_manifest(file)
-      live { remote.commit_manifest(File.basename(file), File.read(file)) }
+      live { remote.commit_manifest(File.basename(file), MirrorScrub.manifest(File.read(file))) }
     end
 
     private
 
     def sibling(suffix) = self.class.sibling(path, suffix)
     def mirrored? = !@backend.nil?
+
+    # Refuses before any remote is built or written when the destination is not the one frozen at run start.
+    def verify_destination!
+      return if @guard.nil? || @guard.call
+      raise MismatchedDestination.new("destination does not match the backend and context frozen at run start; nothing was written", "incomplete_sync")
+    end
 
     def remote
       @remote ||= PrGraph::Store.new(backend: @backend, run_id: run_id).open!
@@ -131,12 +154,16 @@ module Giraffe
       remote.commit(kind: kind, content: {"transition_id" => uuid, "events" => [row]}, precedence: row.fetch("seq"), correlation: run_id)
     end
 
-    def live
+    def live(&block)
       return unless mirrored?
-      write_sync_status({"mode" => "mirrored", "synced" => false, "pending_checkpoint" => true})
+      guarded { write_sync_status({"mode" => "mirrored", "synced" => false, "pending_checkpoint" => true}); block.call }
+    end
+
+    def guarded
+      verify_destination!
       yield
     rescue StandardError => error
-      write_sync_status({"mode" => "mirrored", "synced" => false, "error" => error.message})
+      write_sync_status({"mode" => "mirrored", "synced" => false}.merge(SyncFailure.describe(error)))
     end
 
     def write_sync_status(status)

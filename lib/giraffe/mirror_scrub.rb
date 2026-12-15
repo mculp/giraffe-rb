@@ -1,0 +1,69 @@
+# frozen_string_literal: true
+
+require "json"
+
+module Giraffe
+  # Scrubs host-specific absolute paths from coordinator manifests and harness state before remote mirroring,
+  # preserving all identity, checkpoint, and verification fields required by hydrate and read-only inspection.
+  module MirrorScrub
+    HOST_CONFIG_KEYS = %w[repo runs_dir script].freeze
+    FINGERPRINT_KEYS = %w[fingerprint initial_fingerprint final_fingerprint].freeze
+
+    module_function
+
+    def manifest(text)
+      data = JSON.parse(text)
+      return text unless data.is_a?(Hash)
+      "#{JSON.pretty_generate(scrub_manifest(data))}\n"
+    rescue JSON::ParserError
+      text
+    end
+
+    def scrub_manifest(data)
+      scrubbed = data.dup
+      scrubbed["worktree"] = "worktree" if scrubbed["worktree"].is_a?(String)
+      FINGERPRINT_KEYS.each { |key| scrubbed[key] = scrub_fingerprint(scrubbed[key]) if scrubbed[key].is_a?(Hash) }
+      scrubbed
+    end
+
+    def state(record)
+      config = record["config"]
+      return record unless config.is_a?(Hash)
+      record.merge("config" => scrub_config(config), "runtime" => runtime(record.fetch("runtime", {})))
+    end
+
+    def runtime(data)
+      return data unless data.is_a?(Hash)
+      feedback = data["verification_feedback"]
+      return data unless feedback.is_a?(Hash) && feedback["screenshots"].is_a?(Array)
+      shots = feedback["screenshots"].map { |shot| shot.is_a?(Hash) ? shot.except("path") : shot }
+      data.merge("verification_feedback" => feedback.merge("screenshots" => shots))
+    end
+
+    def scrub_fingerprint(fp)
+      out = fp.dup
+      out["worktree"] = "worktree" if out["worktree"].is_a?(String)
+      out["common_git_dir"] = ".git" if out["common_git_dir"].is_a?(String)
+      out
+    end
+
+    def scrub_config(config)
+      out = config.except(*HOST_CONFIG_KEYS)
+      out["claude_bin"] = File.basename(out["claude_bin"]) if out["claude_bin"].is_a?(String) && out["claude_bin"].include?("/")
+      out["profiles"] = scrub_profiles(out["profiles"]) if out["profiles"].is_a?(Hash)
+      out
+    end
+
+    def scrub_profiles(profiles)
+      profiles.transform_values do |entries|
+        next entries unless entries.is_a?(Array)
+        entries.map { |entry| scrub_profile_entry(entry) }
+      end
+    end
+
+    def scrub_profile_entry(entry)
+      return entry unless entry.is_a?(Hash) && entry["path"].is_a?(String)
+      entry.merge("path" => File.basename(entry["path"]))
+    end
+  end
+end

@@ -1,0 +1,56 @@
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require_relative "../lib/giraffe/backends/temper"
+
+# A failed Temper sync is told apart as a missing context, denied access or an incomplete sync, and never carries a credential.
+class SyncFailureTest < Minitest::Test
+  class FailingCli
+    def initialize(message) = @message = message
+    def call(*) = raise(PrGraph::TemperCli::Error, @message)
+  end
+
+  class CreateFailingCli
+    def initialize(message) = @message = message
+
+    def call(*args)
+      return {"rows" => []} if args.first(2) == %w[resource list]
+      raise(PrGraph::TemperCli::Error, @message)
+    end
+  end
+
+  def failure(message)
+    backend = Giraffe::Backends::Temper.new(context: "c", run_id: "r", ticket: "T", cli: FailingCli.new(message), backoff: [])
+    assert_raises(Giraffe::Backends::Temper::Error) { backend.send(:temper, "resource", "list") }
+  end
+
+  def test_classifies_codes
+    assert_equal "missing_context", Giraffe::SyncFailure.classify("context 'acme' not found")
+    assert_equal "access_denied", Giraffe::SyncFailure.classify("403 Forbidden")
+    assert_equal "incomplete_sync", Giraffe::SyncFailure.classify("connection reset")
+  end
+
+  def test_helper_raises_coded_redacted_error
+    error = failure("access denied Authorization: Bearer abc.def.ghi token=hunter2")
+    assert_equal "access_denied", error.code
+    refute_match(/hunter2|abc\.def/, error.message)
+  end
+
+  def test_create_resource_raises_coded_redacted_error
+    {
+      "access_denied" => "403 Forbidden Authorization: Bearer abc.def.ghi token=hunter2",
+      "missing_context" => "context '+acme/missing' not found api_key=sk-secret99999999"
+    }.each do |expected_code, raw|
+      backend = Giraffe::Backends::Temper.new(context: "+acme/missing", run_id: "r", ticket: "T", cli: CreateFailingCli.new(raw), backoff: [])
+      error = assert_raises(Giraffe::Backends::Temper::Failure) { backend.open! }
+      assert_equal expected_code, error.code
+      refute_match(/hunter2|abc\.def|sk-secret99999999/, error.message)
+    end
+  end
+
+  def test_describe_redacts_plain_errors
+    described = Giraffe::SyncFailure.describe(RuntimeError.new("boom password=s3cret ghp_abcdefghijkl"))
+    assert_equal "incomplete_sync", described["code"]
+    refute_match(/s3cret|ghp_abcdefghijkl/, described["error"])
+  end
+end

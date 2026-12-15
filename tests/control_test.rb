@@ -91,6 +91,27 @@ class ControlTest < Minitest::Test
     refute File.exist?(@root)
   end
 
+  def test_review_shows_effective_backend_and_destination_without_paths
+    local_project = review["project"]
+    assert_equal "local", local_project["store"]
+    assert_equal "local", local_project["backend"]
+    assert_equal "This machine", local_project["destination"]
+    refute_match(/temper/i, JSON.generate(local_project))
+
+    File.write(@path, JSON.generate(@config.merge("store" => "mirrored", "context" => "+team/runs")))
+    temper_project = review["project"]
+    assert_equal "mirrored", temper_project["store"]
+    assert_equal "temper", temper_project["backend"]
+    assert_equal "+team/runs", temper_project["destination"]
+
+    File.write(@path, JSON.generate(@config.merge("store" => "mirrored", "backend" => "sqlite",
+                                                  "database" => File.join(@dir, "private", "team.sqlite3"))))
+    sqlite_project = review["project"]
+    assert_equal "sqlite", sqlite_project["backend"]
+    assert_equal "team.sqlite3", sqlite_project["destination"]
+    refute_includes JSON.generate(sqlite_project), @dir
+  end
+
   def test_review_refuses_mismatched_origin_and_dirty_checkout
     File.write(@path, JSON.generate(@config.merge("runner" => "claude")))
     rejected(/origin/, action: "review", ticket: @ticket)
@@ -240,5 +261,22 @@ class ControlTest < Minitest::Test
     assert_empty draft["actions"]
     rejected(/unavailable/, **change(draft, "sync"))
     rejected(/unavailable/, **change(draft, "cancel"))
+  end
+
+  def test_restored_read_only_run_advertises_no_mutating_actions_and_refuses_commands
+    File.write(@path, JSON.generate(@config.merge("store" => "mirrored", "backend" => "sqlite")))
+    id = control(**launch)["run_id"]
+    row = settled(id)
+    assert_includes row["actions"], "sync"
+    assert_includes row["actions"], "cancel"
+
+    run_path = File.join(@root, id, "run.jsonl")
+    File.write(Giraffe::LocalStore.sibling(run_path, ".inspected.json"), JSON.generate("read_only" => true))
+    observed = control(action: "observe", id: id)["run"]
+    assert_equal true, observed.dig("inspection", "read_only")
+    assert_empty observed["actions"]
+    %w[sync cancel resume].each do |action|
+      rejected(/unavailable/, **change(observed, action))
+    end
   end
 end

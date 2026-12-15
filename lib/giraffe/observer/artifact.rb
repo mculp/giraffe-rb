@@ -80,7 +80,7 @@ module Giraffe
       end
 
       def recorded_artifact(run, artifact_id)
-        record = run.coordinator.recorded_view.fetch("state").fetch("artifacts").find do |row|
+        record = run.coordinator.recorded_view(verify_blobs: false).fetch("state").fetch("artifacts").find do |row|
           row["run_id"] == run.id && row["artifact_id"] == artifact_id
         end
         record || raise(Unavailable, "artifact_unavailable")

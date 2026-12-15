@@ -69,6 +69,42 @@ only for Temper and `database` only for SQLite; a key the chosen backend does no
 other `backend` is refused. The `sqlite3` gem is loaded only when SQLite is chosen; without it the run
 stops with a message naming `gem install sqlite3`.
 
+### Choosing local or Temper storage
+
+`giraffe.json` is the only place storage is chosen; Orca reads and displays it but does not edit it.
+
+- **Local only:** `"store": "local"`. No Temper login is needed and a run makes no Temper requests.
+  Review shows `Backend: Local` and `Destination: This machine`, never `Temper`.
+- **Temper:** `"store": "mirrored"` with `"backend": "temper"` (the default) and `"context"` set to the
+  destination context ref, for example `+your-team/giraffe-runs`.
+- **SQLite:** `"store": "mirrored"` with `"backend": "sqlite"`, as above. Existing configurations,
+  including SQLite ones, keep working unchanged.
+
+Orca shows the effective store, backend and destination (This machine, Temper context, or SQLite file name)
+read-only in Review, New Run, and the run footer. It never shows credentials or private host paths. The
+destination is frozen at revision 1 when a run starts; later edits to `giraffe.json` affect only new runs.
+
+### What goes to Temper and what stays local
+
+In Temper mode these are stored together in the run's context: artifact contents and references, the run
+context needed to understand decisions, and metadata: workflow version, attempts, transitions,
+approvals, candidate commits and status. Each artifact keeps its links to its attempt and run.
+
+These stay on the machine that ran the work and are never mirrored:
+
+- the worktree, sandbox state and caches
+- host-specific absolute paths (`worktree_manifest` records only `branch` and `base_sha`; coordinator
+  manifests and mirrored `giraffe-harness-state` records have host paths scrubbed by `MirrorScrub`)
+- binary screenshots (only their digests are mirrored)
+- `.requests` idempotency receipts
+- host lock files
+- raw local subprocess logs
+
+Credentials are never stored, in run records, journals, `.sync.json` or the Orca panel; failure text is
+redacted before it is recorded.
+
+Moving a run that already started as local into Temper is not promised. Choose the store before launch.
+
 Commands are argument arrays. At least one executable check is mandatory, and so is `spec_command`, which
 selects the spec or example named by an audit. It must name `{spec}`; `{spec}` and `{line}` are
 substitutions in those arguments, never shell interpolation. For a whole-file run, `{spec}:{line}` becomes
@@ -288,6 +324,38 @@ uploaded last. Transition IDs are deterministic, so lost acknowledgements can be
 bin/giraffe restore RUN_UUID --context +your-team/giraffe-runs --ticket ENG-123 --destination ./restored-run
 ```
 
+### Sync errors and safe retry
+
+A Temper failure (including resource creation and data-artifact calls) is classified and recorded in
+`.sync.json` and shown as a redacted banner and footer status in the Orca panel, with credentials redacted:
+
+| State | Meaning |
+| --- | --- |
+| `missing_context` | The configured context does not exist. |
+| `access_denied` | You are not authorized for the context. |
+| `incomplete_sync` | Some records have not reached Temper yet. |
+
+None of these is shown as a complete run. Retry with `bin/giraffe sync <run.jsonl>` (or **Sync** in Orca).
+A retry continues from the local journals, so progress is kept and no record is written twice. Before any
+remote write or sync retry, `CurrentDestination` compares the backend's actual destination (`backend.settings`)
+against the revision-1 configuration frozen at run start in `.state.jsonl` (`Home#named_by?`); a mismatch
+or attempt to convert a local run into a mirrored one is refused before any remote request is made. Editing
+`giraffe.json` affects only new runs (existing CLI retries keep using the run's frozen destination, while
+Orca disables write controls when `giraffe.json` differs from the run's settings).
+
+### Restoring and inspecting on another machine
+
+An authorized teammate runs `giraffe restore` with the context (command above) into a new directory, then
+points Orca's runs directory at it. The original machine's repository and worktree are not required.
+`Run.restore` writes `.inspected.json` atomically before installing `.state.jsonl`, marking the restored
+run read-only so Orca hides mutating actions (`Resume`, `Cancel`, `Sync`) and refuses any write attempt.
+Artifact SHA-256 digests and sizes are checked strictly on restore (failing closed with nothing written on
+a mismatch) and again per artifact when Orca observes the run: tampered (`Mismatch`), deleted (`Missing`),
+or uncopied binary (`Not stored here`) artifacts are flagged inline in the Evidence tab without hiding
+other evidence and are never shown as valid. Explicitly reading an artifact (`Observer::Artifact`) still
+strictly verifies its digest and rejects tampered or missing blobs. Restore is refused without access to
+the context.
+
 ### SQLite backend
 
 SQLite stores a run's records append-only, each with its kind, precedence and correlation, and returns
@@ -311,8 +379,9 @@ restore requires its frozen `database` to equal the expanded `--database` path, 
 with a checkpoint identity mismatch.
 
 Restore validates journals, evidence hashes, sequence continuity, and coordinator manifests before
-installing files. Repository/worktree paths must still exist: relocating an active worktree onto a
-new machine is not implemented. `"store": "local"` disables Temper completely for local development.
+installing files. Inspecting a restored run does not need the original repository or worktree paths;
+resuming work in a relocated worktree on a new machine is not implemented. `"store": "local"` disables
+Temper completely for local development: no login and no Temper requests.
 Local mode is explicit; a mirrored run does not silently switch its durability promise.
 
 Host file locks prevent concurrent harnesses on that host. There is no distributed lease/fencing or

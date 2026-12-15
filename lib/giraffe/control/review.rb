@@ -13,7 +13,21 @@ module Giraffe
       FIELDS = %w[github_repo base pr_base runner model run_budget_usd store dry_run].freeze
 
       def self.project(config)
-        config.data.slice(*FIELDS).merge("checks" => config["checks"].length)
+        config.data.slice(*FIELDS).merge("checks" => config["checks"].length,
+                                         "backend" => backend(config), "destination" => destination(config))
+      end
+
+      # Local storage keeps everything on this machine and never claims Temper.
+      def self.backend(config)
+        return "local" if config["store"] == "local"
+        config.data.fetch("backend", Backends::DEFAULT)
+      end
+
+      # A Temper context reference or a SQLite file name; never a host path or credential.
+      def self.destination(config)
+        return "This machine" if config["store"] == "local"
+        return File.basename(config["database"] || "giraffe.sqlite3") if backend(config) == "sqlite"
+        config["context"]
       end
 
       def initialize(config, input)

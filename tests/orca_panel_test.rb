@@ -254,8 +254,8 @@ check = <<~'HTML'
       action('back')
       assert(calls.length === before, 'preview cannot change a live template')
 
-      const project = { github_repo: 'example/app', base: 'origin/main', pr_base: 'main', model: 'sonnet', runner: 'claude',
-        run_budget_usd: 25, store: 'local', checks: 2 }
+      let project = { github_repo: 'example/app', base: 'origin/main', pr_base: 'main', model: 'sonnet', runner: 'claude',
+        run_budget_usd: 25, store: 'local', backend: 'local', destination: 'This machine', checks: 2 }
       const launched = '7f772641-d049-4893-b01f-9c09fcf1a0f9'
       const ticket = { id: 'DEMO-99', title: 'Check the launch screen' }
       const writes = []
@@ -457,6 +457,50 @@ check = <<~'HTML'
       click('#refresh')
       await tick()
       assert($('.summary .unconfirmed') && !$('.summary .done'), 'terminal metadata cannot override unconfirmed evidence')
+
+      // GIR-76: Local vs Temper review, restored read-only evidence integrity badges, and sync error banners at 270px.
+      const inspectedNodes = samples[1].nodes.map(node => {
+        if (node.id === 'TRIAGE') {
+          return { ...node, artifacts: node.artifacts.map(a => ({ ...a, integrity: { state: 'verified', run_id: launched, attempt_id: a.attempt_id } })) }
+        }
+        if (node.id === 'PLAN') {
+          return { ...node, artifacts: node.artifacts.map((a, idx) => idx === 0
+            ? { ...a, preview_available: false, integrity: { state: 'mismatch', run_id: launched, attempt_id: a.attempt_id, actual_sha256: 'f'.repeat(64) } }
+            : { ...a, preview_available: false, integrity: { state: 'missing', run_id: launched, attempt_id: a.attempt_id } }) }
+        }
+        return node
+      })
+      live = { ...live, status: 'paused', terminal: false, revision: 41, actions: [],
+        inspection: { read_only: true, repository: 'unavailable', worktree: 'unavailable' },
+        storage: { mode: 'mirrored', backend: 'temper', destination: '+your-team/giraffe-runs', synced: false, failed: true, error_code: 'access_denied' },
+        nodes: inspectedNodes }
+      click('#refresh')
+      await tick()
+      assert($('.notice.inspection').textContent.includes('Restored run · Read-only'), 'show restored read-only notice')
+      assert(!$('.run-actions'), 'restored read-only run must not render mutating actions')
+      assert($('.notice.sync-error').textContent.includes('Access denied'), 'show redacted sync error banner')
+      assert($('footer .storage-meta').textContent.includes('Temper · +your-team/giraffe-runs'), 'show storage backend and destination in footer')
+      assert($('footer').textContent.includes('Access denied'), 'show sync error label in footer')
+      fits()
+      click('[data-value="Evidence"]')
+      assert($('.proof .badge.verified'), 'show verified integrity badge')
+      assert($('.proof.mismatch .badge.mismatch') && $('.proof.mismatch .facts').textContent.includes('Actual SHA-256'), 'auto-expand mismatch with actual sha256')
+      assert(!$('.proof.mismatch .view-artifact'), 'hide View artifact on mismatching blob')
+      assert($('.proof.missing .badge.missing') && !$('.proof.missing .view-artifact'), 'show missing integrity badge and hide View artifact')
+      fits()
+
+      click('#new')
+      assert($('.target').textContent.includes('Local') && $('.target').textContent.includes('This machine') && !/Temper/i.test($('.target').textContent),
+        'local review must show Local and never claim Temper')
+      fits()
+      project = { ...project, store: 'mirrored', backend: 'temper', destination: '+your-team/giraffe-runs' }
+      click('[data-action="back"]')
+      click('#refresh')
+      await tick()
+      click('#new')
+      assert($('.target').textContent.includes('Temper') && $('.target').textContent.includes('+your-team/giraffe-runs'),
+        'Temper review shows backend and context destination')
+      fits()
     }
   </script>
   <script type="module">

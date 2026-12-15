@@ -9,7 +9,7 @@ module Giraffe
         run = context.run
         manifest = context.git.worktree(repo: run.config["repo"], path: context.worktree, branch: "codex/giraffe-#{run.id}", base: run.config["base"])
         context.checkpoint("base_sha", manifest["base_sha"])
-        context.put("worktree_manifest", manifest)
+        context.put("worktree_manifest", manifest.slice("branch", "base_sha"))
         context.finish
       end
     end

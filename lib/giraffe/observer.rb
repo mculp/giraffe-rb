@@ -2,6 +2,8 @@
 
 require_relative "observer/catalog"
 require_relative "observer/artifact"
+require_relative "artifact_integrity"
+require_relative "storage_summary"
 require_relative "graph_view"
 require_relative "call_ledger"
 require_relative "harness"
@@ -35,44 +37,67 @@ module Giraffe
     end
 
     def snapshot(after)
-      view = @run.coordinator.recorded_view
+      view, checks = verified_view
       graph = GraphView.new(@run).snapshot(view)
-      link_attempts(graph.fetch("nodes"), view.fetch("state"))
+      link_attempts(graph.fetch("nodes"), view.fetch("state"), checks)
       selected(graph).merge(activity(view["state"].fetch("events"), after)).merge(details, "publication" => view["publication"])
     end
 
-    # Keep the shared graph API stable. Inspector rows also identify the attempt
-    # that produced each artifact and the result of earlier, closed attempts.
-    def link_attempts(nodes, state)
-      sources = state["artifacts"].to_h { |item| [item["artifact_id"], item["attempt_id"]] }
-      nodes.each do |node|
-        node["artifacts"].each { |item| annotate_artifact(item, sources) }
-        node["attempts"].each { |row| row["result"] ||= state.dig("manifests", row["attempt_id"], "result", "state") }
-      end
+    def verified_view
+      view = @run.coordinator.recorded_view(verify_blobs: false)
+      checks = ArtifactIntegrity.new(@run).verify(view.dig("state", "artifacts"))
+      [verified_publication(view, checks), checks]
     end
 
-    def annotate_artifact(item, sources)
-      item["attempt_id"] = sources[item["artifact_id"]]
-      item["preview_available"] = ArtifactPreview.supports?(item["family"])
+    def verified_publication(view, checks)
+      return view unless view["publication"]
+      candidate = view.dig("projection", "current_candidate")
+      manifests = view.dig("state", "artifacts").select { |row| row["family"] == "publish_manifest" && row["status"] == "current" && row["candidate_sha"] == candidate }
+      manifests.all? { |row| checks.dig(row["artifact_id"], "state") == "verified" } ? view : view.merge("publication" => nil)
+    end
+
+    # Keep the shared graph API stable. Inspector rows also identify the attempt
+    # that produced each artifact, per-artifact integrity, and earlier closed attempts.
+    def link_attempts(nodes, state, checks)
+      sources = state["artifacts"].to_h { |item| [item["artifact_id"], item["attempt_id"]] }
+      nodes.each { |node| link_node(node, state, sources, checks) }
+    end
+
+    def link_node(node, state, sources, checks)
+      node["artifacts"].each { |item| annotate_artifact(item, sources, checks) }
+      node["attempts"].each { |row| row["result"] ||= state.dig("manifests", row["attempt_id"], "result", "state") }
+    end
+
+    def annotate_artifact(item, sources, checks)
+      attempt_id = sources[item["artifact_id"]]
+      item["attempt_id"] = attempt_id
+      item["integrity"] = checks.fetch(item["artifact_id"]) { ArtifactIntegrity.new(@run).missing(attempt_id) }
+      item["preview_available"] = item.dig("integrity", "state") == "verified" && ArtifactPreview.supports?(item["family"])
     end
 
     def selected(graph)
       public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error", "pr_mismatch")
-      public.merge("storage" => storage(graph), "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
+      public.merge("storage" => StorageSummary.new(graph["storage"], @run.state["config"]).to_h, "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
                    "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY),
                    "questions" => graph["questions"].map { |q| q.slice("text", "role", "attempt_id", "id", "kind", "candidate_sha", "node_id") })
-    end
-
-    def storage(graph)
-      status = graph["storage"].slice("synced", "revision", "event_seq", "pending_checkpoint")
-      status.merge("mode" => @run.state.dig("config", "store"), "failed" => !!graph["storage"]["error"])
     end
 
     def details
       ledger = CallLedger.new(@run)
       reserved = ledger.entries.values.select { |call| call["state"] == "started" }.sum { |call| call["charge"] }
       {"budget_usd" => @run.state.dig("config", "run_budget_usd"), "charged_usd" => ledger.spent, "reserved_usd" => reserved,
-       "created_at" => @run.state["created_at"], "ticket" => @run.state["ticket"].slice("id", "title"), "cancel_requested" => @run.cancel_requested?}
+       "created_at" => @run.state["created_at"], "ticket" => @run.state["ticket"].slice("id", "title"), "cancel_requested" => @run.cancel_requested?,
+       "inspection" => inspection}
+    end
+
+    # A restored run is read-only. Whether its original repository and worktree exist here is reported as a state,
+    # never as a path, and a missing one is not an error.
+    def inspection
+      return unless Run.inspected?(@run.path)
+      repo = @run.state.dig("config", "repo")
+      {"read_only" => true,
+       "repository" => repo.is_a?(String) && File.directory?(repo) ? "available" : "unavailable",
+       "worktree" => File.directory?(File.join(@run.directory, "worktree")) ? "available" : "unavailable"}
     end
 
     def activity(events, after)

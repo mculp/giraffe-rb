@@ -12,8 +12,7 @@ module Giraffe
       end
 
       def available(run, snapshot)
-        return [] if snapshot["status"] == "unconfirmed"
-        return [] unless compatible?(run)
+        return [] if snapshot["status"] == "unconfirmed" || Run.inspected?(run.path) || !compatible?(run)
         busy = writing?(run)
         actions = busy || @config["store"] == "local" ? [] : ["sync"]
         actions + writer_actions(run, snapshot, busy)
@@ -55,7 +54,7 @@ module Giraffe
         catalog = Observer::Catalog.new(@config["runs_dir"])
         catalog.rows
         run = catalog.open(id)
-        raise Refusal, "project" unless compatible?(run)
+        raise Refusal, Run.inspected?(run.path) ? "unavailable" : "project" unless !Run.inspected?(run.path) && compatible?(run)
         Run.load(run.path)
       end
 

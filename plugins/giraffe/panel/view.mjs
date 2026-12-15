@@ -142,6 +142,28 @@ function publication(draft) {
   return box
 }
 
+function inspectionNotice(inspection) {
+  if (!inspection?.read_only) return null
+  const repo = inspection.repository === 'available' ? 'Repository available' : 'Repository unavailable'
+  const tree = inspection.worktree === 'available' ? 'Worktree available' : 'Worktree unavailable'
+  return el('div', 'notice inspection',
+    el('strong', '', 'Restored run · Read-only'),
+    el('div', 'muted', repo + ' · ' + tree + '. Actions are disabled here.'))
+}
+
+function syncNotice(storage) {
+  if (!storage || storage.mode === 'local' || (!storage.failed && !storage.error_code)) return null
+  const copy = {
+    missing_context: ['Sync failed · Missing context', 'The configured Temper context was not found. Check giraffe.json and retry Sync.'],
+    access_denied: ['Sync failed · Access denied', 'Access to this Temper context was denied. Check your login and permissions, then retry Sync.'],
+    incomplete_sync: ['Sync incomplete', 'Some records have not reached the mirror yet. Retry Sync to continue without duplicates.']
+  }
+  const [heading, detail] = copy[storage.error_code] || copy.incomplete_sync
+  const box = el('div', 'notice failed sync-error', el('strong', '', heading), el('div', 'muted', detail))
+  box.setAttribute('role', 'alert')
+  return box
+}
+
 function summary({ run, preview, error, draft }) {
   const disabled = preview || error
   let status = run.terminal && !['delivered', 'verified', 'planned', 'unconfirmed'].includes(run.status) ? 'done' : run.status
@@ -166,6 +188,10 @@ function summary({ run, preview, error, draft }) {
   else if (status === 'unconfirmed') header.append(el('div', 'notice failed', 'No matching draft PR record for this commit.'))
   else if (status === 'planned') header.append(el('div', 'notice success', 'Plan ready. This workflow stops before Build.'))
   else if (status === 'verified') header.append(el('div', 'notice success', 'Verified locally. No branch pushed or draft PR opened.'))
+  const readOnly = inspectionNotice(run.inspection)
+  if (readOnly) header.append(readOnly)
+  const syncAlert = syncNotice(run.storage)
+  if (syncAlert) header.append(syncAlert)
   if (run.error) header.append(el('div', status === 'cancelled' ? 'notice' : 'notice failed', run.error))
   if (run.cancel_requested && status !== 'cancelled') header.append(el('div', 'notice', 'Cancellation requested'))
   const controls = el('div', 'run-actions')
@@ -178,23 +204,38 @@ function summary({ run, preview, error, draft }) {
 }
 
 function facts(artifact, state) {
+  const integrity = artifact.integrity?.state
+  const unverified = integrity === 'mismatch' || integrity === 'missing' || integrity === 'unavailable'
   const reader = state.preview ? el('p', 'muted', 'Sample metadata only') :
-    artifact.preview_available === false ? null :
+    artifact.preview_available === false || unverified ? null :
       button('compact view-artifact', 'artifact', artifact.artifact_id, icon('file'), 'View artifact', icon('next'))
   const fields = [reader, label('Giraffe ID', artifact.artifact_id), label('Perspective', title(artifact.perspective))]
   if (artifact.attempt_id) fields.push(label('Attempt', artifact.attempt_id))
   if (artifact.candidate_sha) fields.push(label('Commit', artifact.candidate_sha))
   if (artifact.covered_outcomes?.length) fields.push(label('Covers', artifact.covered_outcomes.join(', ')))
   fields.push(label('SHA-256', artifact.content_sha256))
+  if (artifact.integrity?.run_id) fields.push(label('Run', artifact.integrity.run_id))
+  if (integrity === 'verified') fields.push(label('Integrity', 'Verified: stored content matches the recorded SHA-256'))
+  if (integrity === 'mismatch') {
+    fields.push(label('Integrity', el('span', 'integrity-bad', 'Mismatch: stored content does not match the recorded SHA-256')))
+    if (artifact.integrity.actual_sha256) fields.push(label('Actual SHA-256', artifact.integrity.actual_sha256))
+  }
+  if (integrity === 'missing') fields.push(label('Integrity', el('span', 'integrity-bad', 'Missing: stored artifact file is missing')))
+  if (integrity === 'unavailable') fields.push(label('Integrity', 'Content stays on the original machine; only its SHA-256 was kept'))
   return el('div', 'facts', ...fields)
 }
 
 function proof(artifact, run, state) {
   const expanded = state.proof === artifact.artifact_id
-  const status = evidenceState(artifact, run.candidate_sha)
-  return el('div', 'proof', disclosure(button('proof-row', 'proof', artifact.artifact_id,
-    icon('file'), el('span', '', title(artifact.family)), badge(status), icon(expanded ? 'down' : 'arrow')), expanded),
-    expanded ? facts(artifact, state) : null)
+  // A mismatching or missing artifact is never shown as valid, whatever its recorded status.
+  const integrity = artifact.integrity?.state
+  const bad = integrity === 'mismatch' || integrity === 'missing'
+  const recorded = evidenceState(artifact, run.candidate_sha)
+  const status = bad || integrity === 'unavailable' ? integrity :
+    (integrity === 'verified' && recorded === 'current' ? 'verified' : recorded)
+  return el('div', 'proof' + (bad ? ' ' + integrity : ''), disclosure(button('proof-row', 'proof', artifact.artifact_id,
+    icon('file'), el('span', '', title(artifact.family)), badge(status), icon(expanded ? 'down' : 'arrow')), expanded || bad),
+    expanded || bad ? facts(artifact, state) : null)
 }
 
 function detail(node, state) {
@@ -230,12 +271,14 @@ function results(node, run) {
   const list = (node.artifacts || []).filter(a => a.candidate_sha && (node.id !== 'BUILD' || a.family !== 'self_review'))
   if (!list.length) return null
   return el('div', 'results', ...list.map(a => {
+    const bad = a.integrity?.state === 'mismatch' || a.integrity?.state === 'missing'
     const stale = a.stale === true || a.status === 'invalidated' || a.status === 'superseded' ||
       Boolean(run.candidate_sha && a.candidate_sha !== run.candidate_sha)
     const sha = el('code', 'sha', short(a.candidate_sha))
     sha.title = a.candidate_sha
-    return el('span', 'result' + (stale ? ' stale' : ''), title(a.family), ' @ ', sha,
-      stale ? el('span', 'stale-mark', 'Stale') : null)
+    return el('span', 'result' + (bad ? ' bad' : stale ? ' stale' : ''), title(a.family), ' @ ', sha,
+      bad ? el('span', 'stale-mark ' + a.integrity.state, names[a.integrity.state]) :
+        stale ? el('span', 'stale-mark', 'Stale') : null)
   }))
 }
 
@@ -382,12 +425,28 @@ function activity({ run, draft }) {
   return root
 }
 
+// Synced only when nothing failed, no checkpoint is pending and the sync completed.
+export function syncLabel(sync = {}) {
+  if (sync.mode === 'local') return 'Local'
+  const failure = { missing_context: 'Missing context', access_denied: 'Access denied', incomplete_sync: 'Sync incomplete' }
+  if (sync.error_code && failure[sync.error_code]) return failure[sync.error_code]
+  if (sync.failed) return 'Sync incomplete'
+  return sync.synced && !sync.pending_checkpoint ? 'Synced' : 'Sync pending'
+}
+
+function storagePlace(storage = {}) {
+  if (!storage.backend && !storage.destination) return null
+  const backend = storage.backend ? (names[storage.backend] || title(storage.backend)) : null
+  const text = [backend, storage.destination].filter(Boolean).join(' · ')
+  return el('div', 'between storage-meta', el('span', '', 'Storage'), el('code', '', text))
+}
+
 function footer(run) {
-  const sync = run.storage
-  const mode = sync.mode === 'local' ? 'Local' : sync.failed ? 'Sync failed' : sync.synced ? 'Synced' : 'Sync pending'
+  const mode = syncLabel(run.storage)
   const cost = money(run.charged_usd) + ' / ' + money(run.budget_usd)
   return el('footer', '', el('div', 'between', el('span', '', 'Run budget'), el('code', '', cost)),
     el('meter', 'budget'), run.reserved_usd ? el('div', '', 'Includes ' + money(run.reserved_usd) + ' reserved') : null,
+    storagePlace(run.storage),
     el('div', 'between', el('code', 'run-id', run.run_id), mode))
 }
 
