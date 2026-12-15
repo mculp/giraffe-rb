@@ -199,7 +199,7 @@ class VerifyShortCircuitTest < Minitest::Test
     data = script
     data["triage"][0]["ui"] = true
     data["build"] = [build_writing(false)]
-    run = start(lint: LINT)
+    run = start(lint: LINT, workflow: {"finish" => "PUBLISH"})
     checks = counting_checks(run)
     suite = run.config["checks"] + run.config["lint"]
     execute(run, data, checks)
