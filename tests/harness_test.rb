@@ -3051,6 +3051,29 @@ class HarnessTest < Minitest::Test
     assert_equal 1, @github.edits.length, "the description was edited once, for the head that reached it"
   end
 
+  def test_a_post_publication_repair_resumes_with_its_recorded_dirty_edits
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    @github.ci = %w[failed passed]
+    data = red_then_green_script
+    data["build"].insert(1, {"output" => {"questions" => ["Keep the repair note?"]}, "writes" => {"repair.txt" => "Repair in progress\n"}})
+    runner = Giraffe::Runners::Scripted.new(data)
+    run = start(workflow: {"finish" => "DONE"})
+
+    execute(run, runner, feedback: feedback)
+    assert_equal "waiting_for_answers", run.state["status"]
+    interruption = run.state.dig("runtime", "interruptions").values.fetch(0)
+    assert interruption.fetch("unit_key").end_with?(":post-publication-fix")
+    assert_equal ["open", ["repair.txt"]], interruption.values_at("status", "untracked")
+
+    run.answer(run.state["questions"].first.fetch("id"), "Keep it.")
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner, feedback: feedback)
+    assert_equal "delivered", resumed.state["status"]
+    assert_equal ["resolved", "kept"], resumed.state.dig("runtime", "interruptions").values.fetch(0).values_at("status", "action")
+    assert_includes runner.calls.select { |call| call[:step] == "build" }.last.fetch(:prompt), "interrupted_edits"
+    assert_equal "Repair in progress", @git.call(File.join(resumed.directory, "worktree"), "show", "HEAD:repair.txt")
+  end
+
   def test_done_releases_an_open_attempt_and_refreshes_ci_after_a_green_rerun
     @github, feedback = PostGitHub.new, CleanFeedback.new
     @github.define_singleton_method(:reconcile_ci) do |**args|

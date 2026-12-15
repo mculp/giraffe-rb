@@ -121,13 +121,9 @@ module Giraffe
         def fallback
           intent = summary_line(@assignment.dig("assignment", "intent")) if @assignment["assignment"].is_a?(Hash)
           return intent if intent
-          return repair_subject if repair_subject
+          return "Fix verification failures" if @unit == "verification-fix"
           round = @unit[/\Afix-(\d+)\z/, 1]
           round ? "Fix review findings (round #{round.to_i + 1})" : "Fix review findings"
-        end
-
-        def repair_subject
-          {"verification-fix" => "Fix verification failures", "post-publication-fix" => "Address post-publication findings"}[@unit]
         end
 
         def shorten(text, limit)

@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
-require_relative "build/batch"
+require_relative "build/batches"
 require_relative "build/recovery"
 require_relative "build/rounds"
-require_relative "build/still_red"
 
 module Giraffe
   module Steps
@@ -26,9 +25,8 @@ module Giraffe
 
       def build
         plan = context.artifact("implementation_plan")
-        units = plan.fetch("steps")
-        write_batches(plan, units)
-        conclude(finish_interrupted_fix(plan) || pending_final_review(plan) || Rounds.new(context, plan).call, units)
+        Batches.new(context).call(plan)
+        conclude(finish_interrupted_fix(plan) || pending_final_review(plan) || Rounds.new(context, plan).call, plan.fetch("steps"))
       end
 
       def finish_interrupted_fix(plan)
@@ -87,30 +85,6 @@ module Giraffe
       def next_review_offset
         prefix = /\Abuild:#{Regexp.escape(context.attempt.to_s)}:fix-(\d+)/
         context.runtime.fetch("build_commits", {}).keys.filter_map { |key| key[prefix, 1]&.to_i }.max&.+(1) || 0
-      end
-
-      def write_batches(plan, units)
-        return fix_publication(plan, publication_feedback) if publication_feedback
-        feedback = context.runtime["verification_feedback"]
-        return fix_verification(plan, feedback) if feedback
-        units.each { |unit| Batch.new(context, unit.fetch("id"), {"assignment" => unit}).call }
-      end
-
-      def publication_feedback
-        feedback = context.runtime["post_publication_feedback"]
-        return unless feedback
-        edge = context.run.events.reverse.find { |event| event["e"] == "edge" && event["to"] == "BUILD" && event["finding_id"] }
-        feedback if edge&.dig("from") == feedback["node"]
-      end
-
-      def fix_publication(plan, feedback)
-        Batch.new(context, "post-publication-fix", {"plan" => plan, "post_publication_feedback" => feedback}).call
-      end
-
-      # A red edge from VERIFY is one fix batch; the plan's units are already committed.
-      def fix_verification(plan, feedback)
-        Batch.new(context, "verification-fix", {"plan" => plan, "verification_feedback" => feedback}).call
-        StillRed.new(context, feedback).call
       end
 
       def conclude(reviewed, units)
