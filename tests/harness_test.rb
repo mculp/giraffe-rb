@@ -3154,7 +3154,7 @@ class HarnessTest < Minitest::Test
     data = script
     blocked = {"questions" => [], "summary" => "Needs a fix", "findings" => [blocking_finding]}
     clean = {"questions" => [], "summary" => "No blocking findings", "findings" => []}
-    data["review"] = reviews.map { |verdict| verdict.is_a?(Exception) ? verdict : (verdict == :block ? blocked : clean) }
+    data["review"] = reviews.map { |verdict| verdict.is_a?(Exception) ? verdict : (verdict == :block ? blocked.dup : clean.dup) }
     data["build"] += Array.new(fixes) { |index| edit("Fix #{index}", "puts 'fixed' # fix #{index}\n") }
     data
   end
@@ -3246,6 +3246,43 @@ class HarnessTest < Minitest::Test
       expected_fixes = step_id == "fix-1" ? %w[fix-2 fix-3 fix-4] : %w[fix-0 fix-1 fix-2]
       expected_fixes.each { |unit| assert_includes commits.keys, "build:#{attempt}:#{unit}" }
     end
+  end
+
+  def test_resumed_fix_round_that_passes_keeps_full_review_history_in_self_review
+    limit = "BUILD reached its fix-round limit; the writer remains open for inspection"
+    data = limit_script(%i[block block block pass], fixes: 3)
+    summaries = ["Blocking 0", "Blocking 1", "Blocking 2", "Final pass"]
+    data["review"].zip(summaries).each { |review, summary| review["summary"] = summary }
+    run = start(max_fix_rounds: 2)
+    runner = Giraffe::Runners::Scripted.new(data)
+    error = assert_raises(Giraffe::Error) { execute(run, runner) }
+    assert_equal [limit, "paused"], [error.message, run.state["status"]]
+
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_equal summaries, build_content(resumed, "self_review")["reviews"].map { |review| review["summary"] }
+    assert_equal 4, runner.calls.count { |call| call[:step] == "review" }
+  end
+
+  def test_prefixed_plan_steps_do_not_block_resumed_fix_rounds
+    limit = "BUILD reached its fix-round limit; the writer remains open for inspection"
+    data = limit_script(%i[block block block block pass], fixes: 4)
+    step = data["plan"][0]["implementation_plan"]["steps"][0]
+    data["plan"][0]["implementation_plan"]["steps"] = [step.merge("id" => "fix-3-docs"), step.merge("id" => "fix-3-tests")]
+    data["build"].insert(1, edit("Add second plan step", "puts 'fixed' # second plan step\n"))
+    run = start(max_fix_rounds: 3)
+    runner = Giraffe::Runners::Scripted.new(data)
+    error = assert_raises(Giraffe::Error) { execute(run, runner) }
+    assert_equal [limit, "paused"], [error.message, run.state["status"]]
+
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    attempt = build_attempt(resumed)
+    commits = Giraffe::Run.load(run.path).state.dig("runtime", "build_commits")
+    %w[fix-3-docs fix-3-tests fix-4 fix-5 fix-6 fix-7].each { |unit| assert_includes commits.keys, "build:#{attempt}:#{unit}" }
+    assert_equal 5, build_content(resumed, "self_review")["reviews"].length
   end
 
   def test_build_that_changed_nothing_from_the_base_cannot_pass_review

@@ -30,10 +30,11 @@ module Giraffe
         def git = context.git
         def worktree = context.worktree
         def max_rounds = context.run.config["max_fix_rounds"]
+        def fix_prefix = /\Abuild:#{Regexp.escape(context.attempt.to_s)}:fix-(\d+)/
         def fix_pattern = /\Abuild:#{Regexp.escape(context.attempt.to_s)}:fix-(\d+)\z/
 
-        # Snapshot of this attempt's fix-N keys before this entry records any of its own.
-        def prior_fixes = @prior_fixes ||= context.runtime.fetch("build_commits", {}).keys.grep(fix_pattern)
+        # Snapshot of this attempt's build_commits keys before this entry records any fixes of its own.
+        def prior_commits = @prior_commits ||= context.runtime.fetch("build_commits", {}).keys
 
         def plan_keys
           return [] if context.runtime["verification_feedback"]
@@ -41,13 +42,13 @@ module Giraffe
         end
 
         # Review fixes already recorded for this attempt, excluding any plan step whose id happened to look like fix-N.
-        def recorded_fixes = (prior_fixes - plan_keys).size
+        def recorded_fixes = (prior_commits.grep(fix_pattern) - plan_keys).size
 
         # Only the rounds the limit still allows; a run that already reached it gets one more per entry.
         def rounds = recorded_fixes >= max_rounds ? 1 : max_rounds - recorded_fixes
 
-        # Next unused fix-N index so new fixes never collide with earlier fixes or a fix-N plan step.
-        def offset = prior_fixes.map { |key| key[fix_pattern, 1].to_i }.max&.+(1) || 0
+        # Past every existing fix-N prefix so new fixes never collide with earlier fixes or prefix a fix-N-* plan commit.
+        def offset = prior_commits.filter_map { |key| key[fix_prefix, 1]&.to_i }.max&.+(1) || 0
 
         def final_review
           return @reviewed if review(rounds).passes?
@@ -64,7 +65,20 @@ module Giraffe
         def examine(head, round)
           checks = context.read_only_checks
           inputs = {"plan" => @plan, "diff" => git.diff(worktree, context.base_sha), "checks" => checks}
-          Reviewed.new(head, checks, past + [context.ask("review", inputs, unit: "review-#{offset + round}")])
+          result = context.ask("review", inputs, unit: "review-#{offset + round}")
+          Reviewed.new(head, checks, review_history(result))
+        end
+
+        # Completed reviews for this BUILD attempt in chronological order, carried across resumes from the call ledger.
+        def review_history(latest)
+          kept = context.runtime.fetch("calls", {}).values.filter_map { |entry| kept_review(entry) }
+          kept.empty? ? past + [latest] : kept
+        end
+
+        def kept_review(entry)
+          return unless entry["role"] == "review" && entry["attempt"] == context.attempt
+          output = entry["output"]
+          output if output && output.fetch("questions", []).empty?
         end
 
         def past = @reviewed ? @reviewed.reviews : []
