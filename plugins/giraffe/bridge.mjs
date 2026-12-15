@@ -117,7 +117,10 @@ export async function projectFromOrca(reference, signal) {
       if (!milestones.has(ms.id)) milestones.set(ms.id, { id: ms.id, name: ms.name || ms.id, issue_ids: [] })
       milestones.get(ms.id).issue_ids.push(item.identifier)
     }
-    issues.push({ id: item.identifier, title: item.title, url: item.url, milestone_id: ms?.id || null })
+    issues.push({
+      id: item.identifier, title: item.title, description: full.description ?? item.description ?? '',
+      url: item.url, milestone_id: ms?.id || null
+    })
     blockers.push(...relationBlockers(item.identifier, full.relations || detail.result?.relations || []))
   }
   const deduped = [...new Map(blockers.map(e => [e.blocker + '->' + e.blocked, e])).values()]

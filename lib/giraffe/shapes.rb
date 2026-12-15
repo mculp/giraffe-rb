@@ -34,6 +34,8 @@ module PrGraph
       "utc_timestamp" => "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
     }.freeze
 
+    HIERARCHY_PROPERTIES = {"kind" => {"type" => "string", "enum" => %w[project milestone issue]}, "parent_run_id" => {"type" => %w[string null], "pattern" => PATTERNS.fetch("uuid")}, "children" => {"type" => "object"}, "child_launches" => {"type" => "object"}, "child_launch_errors" => {"type" => "object"}, "project_snapshot" => {"type" => "object"}}.freeze
+
     module_function
 
     # The kind an artifact family's evidence is stored under.
@@ -72,7 +74,8 @@ module PrGraph
                            "config" => {"type" => "object"}, "ticket" => {"type" => "object"},
                            "status" => {"type" => "string"}, "questions" => {"type" => "array"},
                            "answers" => {"type" => "object"}, "created_at" => {"type" => "string"},
-                           "error" => {"type" => ["string", "null"]}, "runtime" => {"type" => "object"}})
+                           "error" => {"type" => ["string", "null"]}, "runtime" => {"type" => "object"}},
+                          HIERARCHY_PROPERTIES)
       }
       families.each do |family|
         family_record = record.merge("properties" => record.fetch("properties").merge("family" => {"const" => family}))
@@ -94,10 +97,8 @@ module PrGraph
              "events" => {"type" => "array", "minItems" => 1, "items" => {"oneOf" => branches}})
     end
 
-    # An object that requires every key it names and allows no other.
-    def object(properties)
-      {"type" => "object", "required" => properties.keys, "properties" => properties, "additionalProperties" => false}
-    end
+    # An object that requires every key in `properties`, permits `optional`, and allows no other.
+    def object(properties, optional = {}) = {"type" => "object", "required" => properties.keys, "properties" => properties.merge(optional), "additionalProperties" => false}
 
     # One event type: the envelope, its own properties, and `e` pinned to its name.
     def branch(name, spec, envelope, lookup, extra: {})

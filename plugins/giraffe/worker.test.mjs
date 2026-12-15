@@ -438,11 +438,16 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     const observed = await send('observe', { id: started.run_id })
     assert.equal(observed.run.kind, 'project')
     assert.equal(observed.run.pinned_snapshot.intact, true)
+    assert.ok(observed.run.actions.includes('project_tick'))
     const ms1 = observed.run.children.find(c => c.node === 'MS-1')
     const ms2 = observed.run.children.find(c => c.node === 'MS-2')
     assert.equal(ms1.title, 'Core Graph')
     assert.ok(ms1.child_run_id)
     assert.equal(ms2.run_state, 'not_started')
+    // Explicit project_tick is callable from the Orca worker and idempotent.
+    const ticked = await send('project_tick', { id: started.run_id })
+    assert.equal(ticked.run_id, started.run_id)
+    assert.deepEqual(ticked.decisions, [])
     // Repeated observe must never create duplicate children.
     const again = await send('observe', { id: started.run_id })
     assert.equal(again.run.children.find(c => c.node === 'MS-1').child_run_id, ms1.child_run_id)

@@ -33,8 +33,16 @@ module Giraffe
       def validate_project(raw)
         raise Refusal, "ticket" unless raw.is_a?(Hash) && raw["project"].is_a?(Hash)
         raise Refusal, "ticket" if raw.dig("project", "id").to_s.strip.empty? || raw.dig("project", "name").to_s.strip.empty?
+        validate_issues!(raw["issues"])
         raise Refusal, "sensitive" if PrGraph::ContentScan.violation(raw, JSON.generate(raw))
         Project::Preview.build(raw)
+      end
+
+      def validate_issues!(issues)
+        Array(issues).each do |row|
+          raise Refusal, "ticket" unless row.is_a?(Hash) && row["id"].is_a?(String) && !row["id"].empty?
+          raise Refusal, "ticket" if row["description"] && (!row["description"].is_a?(String) || row["description"].bytesize > Tickets::Validated::MAX_BYTES)
+        end
       end
 
       def ticket
@@ -70,8 +78,12 @@ module Giraffe
 
       def summary
         id = SecureRandom.uuid
-        {"project" => Review.project(@config), "ticket" => ticket.slice("id", "title"), "project_graph" => @preview,
+        {"project" => Review.project(@config), "ticket" => ticket.slice("id", "title"), "project_graph" => public_preview,
          "workflow" => @workflow, "base_sha" => @sha, "fingerprint" => fingerprint(id), "request_id" => id}
+      end
+
+      def public_preview
+        @preview.merge("issues" => Array(@preview["issues"]).map { |i| i.is_a?(Hash) ? i.except("description") : i })
       end
 
       def start

@@ -28,6 +28,12 @@ module Giraffe
         dispatch(controller_for(command, input), run, command, input)
       end
 
+      def open_project(id)
+        run = lookup(id)
+        raise Refusal, "unavailable" unless run.state["kind"] == "project" && !run.cancel_requested? && run.state["status"] != "cancelled"
+        run
+      end
+
       private
 
       def controller_for(command, input)
@@ -53,7 +59,7 @@ module Giraffe
 
       def compatible?(run)
         saved = run.state.fetch("config")
-        ignored = %w[base workflow_snapshot] + Workflows::Settings::KEYS
+        ignored = %w[base workflow_snapshot max_active_milestones max_active_issues per_milestone_cap] + Workflows::Settings::KEYS
         return false if @config["dry_run"] || saved.except(*ignored) != @config.data.except(*ignored)
         return false unless catalog_preserved?(saved)
         saved["base"] == @config["base"] || PrGraph::EventLog::GIT_SHA.match?(saved["base"].to_s)
@@ -68,8 +74,8 @@ module Giraffe
 
       def writer_actions(run, snapshot, busy)
         return [] if snapshot["terminal"] || %w[planned verified draft_pr cancelled delivered].include?(run.state["status"]) || run.cancel_requested?
+        return ["cancel"] + (busy ? [] : ["project_tick"]) if run.state["kind"] == "project"
         nodes = snapshot.fetch("nodes")
-        # A crash after the event but before the final status needs only Resume.
         return (snapshot["publication"] && !busy ? ["resume"] : []) if !continuing?(run, nodes) && completed?(nodes, "PUBLISH")
         ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
       end

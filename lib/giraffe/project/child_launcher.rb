@@ -28,6 +28,7 @@ module Giraffe
       end
 
       def perform_launch(node, ticket, kind)
+        @parent.check_cancelled!
         record = intent(node)
         handed = hand_off(node, record, ticket, resolve_kind(kind))
         record.slice("child_run_id", "request_id").merge("node" => node, "launched" => handed)

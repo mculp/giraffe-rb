@@ -198,7 +198,7 @@ function summary({ run, preview, error, draft }) {
   if (run.error) header.append(el('div', status === 'cancelled' ? 'notice' : 'notice failed', run.error))
   if (run.cancel_requested && status !== 'cancelled') header.append(el('div', 'notice', 'Cancellation requested'))
   const controls = el('div', 'run-actions')
-  for (const [action, text] of [['resume', 'Resume'], ['sync', 'Sync'], ['cancel', 'Cancel run']]) {
+  for (const [action, text] of [['project_tick', 'Advance schedule'], ['resume', 'Resume'], ['sync', 'Sync'], ['cancel', 'Cancel run']]) {
     if (!run.actions?.includes(action) || disabled) continue
     controls.append(button('compact ' + action, action, '', text))
   }

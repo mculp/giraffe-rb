@@ -20,21 +20,31 @@ module Giraffe
         preview = Preview.build(read_pinned!["graph"])
         activate_project!
         plan = Scheduler.decide(preview: preview, records: @outcomes.collect(preview), limits: limits)
-        launched = plan["refused"] ? [] : plan["decisions"].map { |d| dispatch(d, preview) }
+        launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview)
         {"run_id" => @project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
       end
 
       private
 
+      def dispatch_all(decisions, preview)
+        @project.reload!
+        @project.check_cancelled!
+        decisions.map { |d| dispatch(d, preview) }
+      end
+
       def read_pinned!
+        @project.reload!
+        @project.check_cancelled!
         pinned = PinnedSnapshot.read(@project) || raise(Error, "project run has no pinned snapshot")
         raise Error, "pinned project snapshot integrity mismatch" unless pinned["intact"]
         pinned
       end
 
       def activate_project!
-        return unless @project.state["status"] == "queued"
-        @project.lock { @project.update(status: "running") if @project.state["status"] == "queued" }
+        @project.lock do
+          @project.check_cancelled!
+          @project.update(status: "running") if @project.state["status"] == "queued"
+        end
       end
 
       def limits = @project.config.data.slice("max_active_milestones", "max_active_issues", "per_milestone_cap")

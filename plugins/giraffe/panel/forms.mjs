@@ -16,7 +16,8 @@ const actions = {
   request_changes: ['Request changes', 'Request changes', 'Sending…'],
   cancel: ['Cancel this run?', 'Cancel run', 'Cancelling…'],
   sync: ['Sync this run?', 'Sync now', 'Syncing…'],
-  resume: ['Resume this run?', 'Resume run', 'Resuming…']
+  resume: ['Resume this run?', 'Resume run', 'Resuming…'],
+  project_tick: ['Advance project schedule?', 'Advance schedule', 'Scheduling…']
 }
 
 const preferences = new Map()
@@ -190,7 +191,8 @@ function change(form, run) {
     resume: run.workflow?.finish === 'DONE' ? 'Continue from the last checkpoint through CI, review gates and Done.' :
       run.workflow && run.workflow.finish !== 'PUBLISH' ? 'Continue to ' + title(run.workflow.finish) + ' with the remaining budget. No push or draft PR.' :
       'Continue from the last checkpoint. Giraffe can use the remaining budget, push a branch and open a draft PR.',
-    sync: 'Copy the local journal and evidence to the configured mirror. This leaves the workflow at its current step.'
+    sync: 'Copy the local journal and evidence to the configured mirror. This leaves the workflow at its current step.',
+    project_tick: 'Reconcile recorded child outcomes and launch newly eligible milestones and issues within configured limits.'
   }
   const box = el('section', 'change', el('div', 'issue-preview', el('div', 'key', form.ticket.id, ' · ', short(form.id)),
     el('strong', '', form.ticket.title)))
@@ -247,6 +249,7 @@ export function intent(form) {
   const workflow = form.plan?.workflow || form.workflow
   if (form.action === 'review') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }) }
   if (form.action === 'start') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }), fingerprint: form.plan.fingerprint, request_id: form.plan.request_id }
+  if (form.action === 'project_tick') return { id: form.id }
   const request = { id: form.id, revision: form.revision, request_id: uuid() }
   if (form.action === 'answer') Object.assign(request, { answer: form.text, question_id: form.question.id })
   if (form.action === 'approve') request.question_id = form.question.id

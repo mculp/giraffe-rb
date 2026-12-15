@@ -36,7 +36,9 @@ module Giraffe
       end
 
       def create_project_run(graph)
-        run = Run.start(load_config, ticket_for(graph), deferred: true, kind: "project")
+        config = load_config
+        raise Error, "this configuration only permits a dry run" if config["dry_run"]
+        run = Run.start(config, ticket_for(graph), deferred: true, kind: "project")
         PinnedSnapshot.pin(run, graph)
         run
       end

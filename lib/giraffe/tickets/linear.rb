@@ -45,7 +45,7 @@ module Giraffe
       QUERY = <<~GRAPHQL.gsub(/\s+/, " ").strip
         query($id: String!, $m: String, $i: String) { project(id: $id) { id name url
           projectMilestones(first: 50, after: $m) { nodes { id name } #{PAGE} }
-          issues(first: 50, after: $i) { nodes { identifier title url projectMilestone { id }
+          issues(first: 50, after: $i) { nodes { identifier title description url projectMilestone { id }
             relations(first: 50) { nodes { type relatedIssue { identifier } } #{PAGE} }
             inverseRelations(first: 50) { nodes { type issue { identifier } } #{PAGE} } } #{PAGE} } } }
       GRAPHQL
@@ -118,7 +118,8 @@ module Giraffe
       end
 
       def issue_row(issue)
-        {"id" => issue["identifier"], "title" => issue["title"], "url" => issue["url"], "milestone_id" => issue.dig("projectMilestone", "id")}
+        {"id" => issue["identifier"], "title" => issue["title"], "description" => issue["description"].to_s,
+         "url" => issue["url"], "milestone_id" => issue.dig("projectMilestone", "id")}
       end
 
       def members(issues, milestone_id) = issues.select { |i| i.dig("projectMilestone", "id") == milestone_id }.map { |i| i["identifier"] }

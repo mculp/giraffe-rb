@@ -42,8 +42,7 @@ module Giraffe
 
     def project_tick(input)
       raise Refusal, "invalid" unless input.keys.sort == %w[action id] && PrGraph::EventLog::UUID.match?(input["id"].to_s)
-      run = Run.load(File.join(@config["runs_dir"], input["id"], "run.jsonl"))
-      run.check_writable!
+      run = RunCommands.new(@config).open_project(input["id"])
       Project::Driver.new(run).tick
     end
 
