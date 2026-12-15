@@ -85,19 +85,23 @@ class ToolGateRepairTest < Minitest::Test
 
   def test_large_tool_outputs_over_1mb_offload_out_of_state_journal_and_link_downstream
     repo = fixture_repo
+    consumer_script = 'b = ARGV.find { |a| a.start_with?("--blob-file=") }; s = ARGV.find { |a| a.start_with?("--summary=") }; ' \
+                      'puts JSON.generate("bytes" => File.binread(b.delete_prefix("--blob-file=")).bytesize, "files" => JSON.parse(s.delete_prefix("--summary="))["files"])'
     tools = {
       "BigProducer" => {"version" => "1.0.0", "role" => "tool",
                         "argv" => [RbConfig.ruby, "-rjson", "-e", 'puts JSON.generate("blob" => "a" * 1_150_000, "summary" => {"files" => 42})', "--"],
                         "inputs" => [], "outputs" => %w[blob summary], "capabilities" => {"network" => false, "writes" => false},
                         "limits" => {"timeout_seconds" => 20, "max_output_bytes" => 2_000_000}},
       "Consumer" => {"version" => "1.0.0", "role" => "tool",
-                     "argv" => [RbConfig.ruby, "-rjson", "-e", 'arg = ARGV.find { |a| a.start_with?("--summary=") }; puts JSON.generate("files" => JSON.parse(arg.delete_prefix("--summary="))["files"])', "--"],
-                     "inputs" => ["summary"], "outputs" => ["files"], "capabilities" => {"network" => false, "writes" => false},
+                     "argv" => [RbConfig.ruby, "-rjson", "-e", consumer_script, "--"],
+                     "inputs" => %w[blob summary], "outputs" => %w[bytes files], "capabilities" => {"network" => false, "writes" => false},
                      "limits" => {"timeout_seconds" => 20, "max_output_bytes" => 10_000}}
     }
     producer = {"id" => "w-big", "name" => "Big", "kind" => "tool", "tool" => "BigProducer", "inputs" => {}, "after" => [], "before" => "VERIFY"}
     consumer = {"id" => "w-use", "name" => "Use", "kind" => "tool", "tool" => "Consumer",
-                "inputs" => {"summary" => {"from" => {"node" => "w-big", "output" => "summary"}}}, "after" => ["w-big"], "before" => "VERIFY"}
+                "inputs" => {"blob" => {"from" => {"node" => "w-big", "output" => "blob"}},
+                             "summary" => {"from" => {"node" => "w-big", "output" => "summary"}}},
+                "after" => ["w-big"], "before" => "VERIFY"}
     run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [producer, consumer]), TICKET)
     builds = [{"output" => {"questions" => [], "summary" => "Clean"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}]
 
@@ -108,6 +112,43 @@ class ToolGateRepairTest < Minitest::Test
     assert_nil big_rec["outputs"]
     assert File.exist?(File.join(run.directory, big_rec["outputs_ref"]))
     assert_operator File.size(Giraffe::LocalStore.sibling(run.path, ".state.jsonl")), :<, 500_000
+    assert_equal 1_150_000, state.dig("runtime", "workflow_progress", "w-use", "outputs", "bytes")
     assert_equal 42, state.dig("runtime", "workflow_progress", "w-use", "outputs", "files")
+  end
+
+  def test_interrupted_gate_repair_after_verify_start_recovers_back_to_build_instead_of_bypassing_gate
+    repo = fixture_repo
+    tools = {"Sandi" => {"version" => "1.0.0", "role" => "check", "argv" => [RbConfig.ruby, ".tools/sandi.rb", "--report"],
+                         "inputs" => [], "outputs" => %w[pass counts regressed excerpt],
+                         "capabilities" => {"network" => false, "writes" => false},
+                         "limits" => {"timeout_seconds" => 60, "max_output_bytes" => 20_000}}}
+    sandi = {"id" => "w-sandi", "name" => "Sandi", "kind" => "tool", "tool" => "Sandi", "inputs" => {}, "after" => [], "before" => "VERIFY"}
+    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), TICKET)
+    builds = [
+      {"output" => {"questions" => [], "summary" => "First draft"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"#{'x' * 90}\"\n  end\nend\n"}},
+      {"output" => {"questions" => [], "summary" => "Fixed line length"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}
+    ]
+    # Simulate a crash right after the synthetic VERIFY start event is emitted, before put_artifact / fail runs.
+    coord = run.coordinator
+    crashed = false
+    coord.define_singleton_method(:put_gate_artifact) do |*args|
+      unless crashed
+        crashed = true
+        raise Giraffe::Error, "simulated crash after synthetic VERIFY start"
+      end
+      super(*args)
+    end
+
+    assert_raises(Giraffe::Error) { Giraffe::Harness.new(run, runner: Giraffe::Runners::Scripted.new(script(builds))).run }
+    reloaded = Giraffe::Run.load(run.path)
+    assert reloaded.coordinator.check(offline: true).fetch("open_attempts").any? { |a| a["node"] == "VERIFY" }
+    refute_nil reloaded.state.dig("runtime", "pending_gate_repair")
+
+    # Resuming must finish the interrupted repair transition back to BUILD instead of dispatching ordinary VERIFY.
+    final = Giraffe::Harness.new(reloaded, runner: Giraffe::Runners::Scripted.new(script(builds.drop(1)))).run
+    assert_equal "verified", final["status"]
+    assert_nil final.dig("runtime", "pending_gate_repair")
+    assert_equal 2, final.dig("runtime", "workflow_progress", "w-sandi", "iteration")
+    assert_equal ["failed"], final.dig("runtime", "workflow_progress", "w-sandi", "history").map { |row| row["status"] }
   end
 end

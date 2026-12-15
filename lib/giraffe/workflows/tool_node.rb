@@ -98,9 +98,10 @@ module Giraffe
       end
 
       def run_tool(inputs)
-        args = inputs.map { |name, value| "--#{name}=#{value.is_a?(String) ? value : JSON.generate(value)}" }
-        definition = registered.merge("argv" => registered["argv"] + args)
-        note(@context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, definition) })
+        ToolStore.with_input_args(inputs) do |args|
+          definition = registered.merge("argv" => registered["argv"] + args)
+          note(@context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, definition) })
+        end
       end
 
       # The required checks run whatever a selector chose, and a red one stops the gate for repair.

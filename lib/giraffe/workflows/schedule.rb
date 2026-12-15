@@ -28,6 +28,7 @@ module Giraffe
       def finish = @run.update(status: Contract::GOALS.fetch(@stages.last))
 
       def next_attempt(projection)
+        return nil if GateRepair.recover!(@run, File.join(@run.directory, "worktree"))
         projection["open_attempts"].find { |row| @stages.include?(row["node"]) } || start_next(projection)
       end
 

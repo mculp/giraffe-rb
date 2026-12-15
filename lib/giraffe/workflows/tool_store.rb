@@ -3,6 +3,7 @@
 require "digest"
 require "fileutils"
 require "json"
+require "tmpdir"
 require_relative "../errors"
 
 module Giraffe
@@ -13,6 +14,7 @@ module Giraffe
       class StorageError < Error; end
 
       MAX_INLINE_BYTES = 16_384
+      MAX_ARG_BYTES = 32_768
       MAX_HISTORY = 10
       MAX_COUNTS = 50
       MAX_REGRESSED = 20
@@ -42,6 +44,19 @@ module Giraffe
 
       def self.compact_history(history)
         Array(history).last(MAX_HISTORY).map { |row| row.is_a?(Hash) ? row.except(*HISTORY_STRIP) : row }
+      end
+
+      # Small inputs travel inline as --<name>=<value>; larger values go in a temp file as --<name>-file=<path>.
+      def self.with_input_args(inputs)
+        Dir.mktmpdir("giraffe-tool-inputs-") { |dir| yield inputs.map { |name, value| encode_arg(dir, name, value) } }
+      end
+
+      def self.encode_arg(dir, name, value)
+        raw = value.is_a?(String) ? value : JSON.generate(value)
+        return "--#{name}=#{raw}" if raw.bytesize <= MAX_ARG_BYTES
+        path = File.join(dir, "#{name}.json")
+        File.write(path, raw, mode: "wb", perm: 0o400)
+        "--#{name}-file=#{path}"
       end
 
       def self.write_blob(directory, attempt_id, json)

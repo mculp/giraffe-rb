@@ -502,10 +502,10 @@ module PrGraph
       end
     end
 
-    # Opens a VERIFY attempt solely to record a blocking tool gate failure and route back to BUILD.
+    # Opens or resumes a VERIFY attempt solely to record a blocking tool gate failure and route back to BUILD.
     def fail_tool_gate(worktree:, content:, failure_id:, covered:)
       attempt = open_gate_repair(worktree)
-      put_artifact(gate_artifact_meta(attempt, content, covered), JSON.generate(content))
+      put_gate_artifact(attempt, content, covered)
       fail("VERIFY", attempt.fetch("attempt_id"), reason: content.fetch("reason"),
            failure_id: failure_id, revision: "#{content.fetch('candidate_sha')}:#{attempt.fetch('attempt_id')}")
     end
@@ -546,8 +546,20 @@ module PrGraph
     def open_gate_repair(worktree)
       with_lock do
         state = load_state
-        (errors = start_errors("VERIFY", state) - ["VERIFY is already current"]).any? ? error!(errors.join("; ")) : emit_gate_repair(state, worktree)
+        open = state.fetch("attempts").values.find { |a| a["node"] == "VERIFY" && a["state"] == "open" }
+        open ? {"attempt_id" => open.fetch("attempt_id")} : start_gate_repair(state, worktree)
       end
+    end
+
+    def start_gate_repair(state, worktree)
+      errors = start_errors("VERIFY", state) - ["VERIFY is already current"]
+      errors.any? ? error!(errors.join("; ")) : emit_gate_repair(state, worktree)
+    end
+
+    def put_gate_artifact(attempt, content, covered)
+      id = attempt.fetch("attempt_id")
+      return if snapshot.fetch("artifacts").any? { |a| a["attempt_id"] == id && a["family"] == "verification" && a["status"] == "current" }
+      put_artifact(gate_artifact_meta(attempt, content, covered), JSON.generate(content))
     end
 
     def emit_gate_repair(state, worktree)

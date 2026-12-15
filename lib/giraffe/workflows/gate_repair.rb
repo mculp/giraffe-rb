@@ -6,12 +6,26 @@ require_relative "../run_state"
 module Giraffe
   module Workflows
     # Routes a blocking tool gate failure (such as Sandi or a zero-test run) through the coordinator's
-    # VERIFY -> BUILD red edge so BUILD receives the evidence and produces a new candidate commit.
+    # VERIFY -> BUILD red edge. Persists a recoverable pending_gate_repair intent before opening the
+    # synthetic VERIFY attempt so an interruption never lets resume dispatch ordinary VERIFY.
     class GateRepair
       def self.route?(run, context, node, blocked)
         return false unless blocked.repairable? && run.respond_to?(:coordinator) && blocked.record["candidate_sha"]
         new(run, context, node, blocked.record).call(blocked.message)
         true
+      end
+
+      def self.recover!(run, worktree)
+        pending = run.state.dig("runtime", "pending_gate_repair")
+        return false unless pending
+        finish_repair(run, worktree, pending)
+        true
+      end
+
+      def self.finish_repair(run, worktree, pending)
+        run.coordinator.fail_tool_gate(worktree: worktree, content: pending.fetch("content"),
+                                       failure_id: pending.fetch("failure_id"), covered: pending.fetch("covered"))
+        run.checkpoint("pending_gate_repair", nil)
       end
 
       def initialize(run, context, node, record)
@@ -21,8 +35,9 @@ module Giraffe
       def call(message)
         content = feedback(message)
         @run.checkpoint("verification_feedback", content.merge("answers_seen" => RunState.repair_input_count(@run.state)))
-        @run.coordinator.fail_tool_gate(worktree: @context.worktree, content: content,
-                                        failure_id: failure_id(message), covered: @context.clause_ids)
+        pending = {"content" => content, "failure_id" => failure_id(message), "covered" => @context.clause_ids}
+        @run.checkpoint("pending_gate_repair", pending)
+        self.class.finish_repair(@run, @context.worktree, pending)
       end
 
       private
