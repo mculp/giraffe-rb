@@ -25,7 +25,7 @@ module PrGraph
     # Each language's naming conventions for a test. A changed file named nothing like these owes no audit, so a
     # convention missing here is a spec nobody proves.
     SPEC_PATH = Regexp.union(
-      /_spec\.rb\z/, %r{(\A|/)(spec|tests?)/(.+/)?(\w+_test|test_\w+)\.rb\z},
+      %r{(\A|/)(spec|tests?)/(.+/)?[^/]+_spec\.rb\z}, %r{(\A|/)(spec|tests?)/(.+/)?(\w+_test|test_\w+)\.rb\z},
       /[._](spec|test|cy)\.[cm]?[jt]sx?\z/, %r{(\A|/)__tests__/.+\.[cm]?[jt]sx?\z},
       /_test\.(go|py|exs)\z/, %r{(\A|/)test_\w+\.py\z},
       /[a-z]Tests?\.(java|kt|php|swift)\z/, %r{(\A|/)[Tt]ests?/(.+/)?\w*Tests?\.(java|kt|php|swift)\z},
@@ -119,23 +119,67 @@ module PrGraph
       refs = require_array!(audit["specs"], "spec_audit specs").each_with_index.map do |spec, index|
         validate_spec!(spec, "spec_audit spec #{index + 1}")
       end
-      duplicates = refs.tally.select { |_, count| count > 1 }.keys
-      error!("spec_audit lists #{duplicates.join(', ')} more than once") if duplicates.any?
+      error_on_duplicates!(refs)
       validate_coverage!(refs, spec_paths) if spec_paths
       audit
     end
 
+    # Deterministic checks on a proposal before any mutation proof is paid for: it needs no mutation change or result.
+    def validate_proposal!(specs, candidate_sha:, base_sha:, spec_paths:)
+      require_shas!(candidate_sha, base_sha)
+      refs = proposed_refs(specs)
+      error_on_duplicates!(refs)
+      validate_coverage!(refs, spec_paths)
+      refs
+    end
+
     private
 
-    def validate_spec!(spec, label)
-      require_exact_fields!(spec, %w[ref behavior classes mutation], label)
-      ref = require_text!(spec["ref"], "#{label} ref")
-      error!("#{label} ref must be path:line, got #{ref}") unless ref.match?(/\A\S+:\d+\z/)
+    def require_shas!(candidate_sha, base_sha)
+      require_sha!(candidate_sha, "spec_audit candidate_sha")
+      require_sha!(base_sha, "spec_audit base_sha")
+    end
+
+    def proposed_refs(specs)
+      require_array!(specs, "spec_audit specs").each_with_index.map do |spec, index|
+        validate_proposed_spec!(spec, "spec_audit spec #{index + 1}")
+      end
+    end
+
+    def validate_proposed_spec!(spec, label)
+      require_exact_fields!(spec, %w[ref behavior classes patch], label)
+      ref = validate_spec_identity!(spec, label)
+      require_text!(spec["patch"], "#{label} patch")
+      ref
+    end
+
+    def error_on_duplicates!(refs)
+      duplicates = refs.tally.select { |_, count| count > 1 }.keys
+      error!("spec_audit lists #{duplicates.join(', ')} more than once") if duplicates.any?
+    end
+
+    def validate_spec_identity!(spec, label)
+      ref = validate_ref!(spec["ref"], label)
       require_text!(spec["behavior"], "#{label} behavior")
-      classes = require_array!(spec["classes"], "#{label} classes")
+      validate_classes!(require_array!(spec["classes"], "#{label} classes"), label)
+      ref
+    end
+
+    def validate_ref!(value, label)
+      ref = require_text!(value, "#{label} ref")
+      error!("#{label} ref must be path:line, got #{ref}") unless ref.match?(/\A\S+:\d+\z/)
+      ref
+    end
+
+    def validate_classes!(classes, label)
       unknown = classes - CLASSES
       error!("#{label} has unknown class(es) #{unknown.join(', ')}; use #{CLASSES.join(', ')}") if unknown.any?
       error!("#{label} repeats a class") if classes.uniq.size != classes.size
+    end
+
+    def validate_spec!(spec, label)
+      require_exact_fields!(spec, %w[ref behavior classes mutation], label)
+      ref = validate_spec_identity!(spec, label)
 
       mutation = spec["mutation"]
       require_exact_fields!(mutation, %w[change result], "#{label} mutation")
