@@ -1,11 +1,14 @@
 # frozen_string_literal: true
 
+require_relative "run_input"
+
 module Giraffe
   class Control
     # The same rules drive buttons and admission. The controller rechecks
     # revisions under the real writer lock. A UI snapshot is never a lease.
     class RunCommands
-      COMMANDS = %w[answer approve resume cancel sync].freeze
+      EDITS = RunInput::EDITS
+      COMMANDS = (%w[answer approve request_changes resume cancel sync] + EDITS).freeze
 
       def initialize(config)
         @config = config
@@ -19,33 +22,23 @@ module Giraffe
       end
 
       def change(input)
-        validate(input)
+        RunInput.check!(input, COMMANDS)
         run = lookup(input["id"])
         command = input.fetch("action")
-        controller = Controller.new(background: command == "resume", request_id: input["request_id"], expected_revision: input["revision"])
-        dispatch(controller, run, command, input)
+        dispatch(controller_for(command, input), run, command, input)
       end
 
       private
 
+      def controller_for(command, input)
+        revision = EDITS.include?(command) ? input["expected_revision"] : input["revision"]
+        Controller.new(background: command == "resume", request_id: input["request_id"],
+                       expected_revision: revision, actor: input["actor"])
+      end
+
       def interaction(questions)
         return "resume" if questions.empty?
         questions.first["kind"] == "approval" ? "approve" : "answer"
-      end
-
-      def validate(input)
-        raise Refusal, "invalid" unless COMMANDS.include?(input["action"])
-        raise Refusal, "invalid" unless %w[id request_id].all? { |key| PrGraph::EventLog::UUID.match?(input[key].to_s) }
-        raise Refusal, "invalid" unless input["revision"].is_a?(Integer) && input["revision"].positive?
-        validate_answer(input) if %w[answer approve].include?(input["action"])
-      end
-
-      def validate_answer(input)
-        answer = input["answer"]
-        raise Refusal, "invalid" unless input["question_id"].is_a?(String)
-        return if input["action"] == "approve"
-        raise Refusal, "invalid" unless answer.is_a?(String) && answer.bytesize <= 16_384 && !answer.strip.empty?
-        raise Refusal, "sensitive" if PrGraph::ContentScan.violation(answer, answer)
       end
 
       # A run can have a restored folder name. Resolve it by journal identity
@@ -94,16 +87,39 @@ module Giraffe
       end
 
       def dispatch(controller, run, command, input)
-        args = %w[approve answer].include?(command) ? input.values_at("question_id", "answer").compact : []
-        controller.change(run, command, args) { admit(run, command, input) }
+        args = arguments(command, input)
+        outcome = controller.change(run, command, args) { admit(run, command, input) }
+        return outcome.merge("run_id" => run.id) if outcome && (EDITS + %w[request_changes]).include?(command)
         {"status" => "accepted", "run_id" => run.id, "request_id" => input["request_id"]}
       end
 
+      def arguments(command, input)
+        return input.values_at("question_id", "answer").compact if %w[approve answer].include?(command)
+        return input.values_at("question_id", "note").compact if command == "request_changes"
+        return [] unless EDITS.include?(command)
+        return ["text", input["text"]] if input["text"]
+        input.values_at("node_type", "before").compact
+      end
+
+      # Edits are validated by Workflows::Edit under the coordinator lock, so
+      # they are admitted while a writer holds the run, and they are checked
+      # against the workflow revision (expected_revision), not the journal revision.
+      # Declining changes follows the approve rules.
       def admit(run, command, input)
-        run.reload!.expect!(input["revision"])
+        run.reload!
+        return refuse_edit!(run) if EDITS.include?(command)
+        run.expect!(input["revision"])
+        command = "approve" if command == "request_changes"
+        raise Refusal, "unavailable" unless available(run, graph_of(run)).include?(command)
+      end
+
+      def refuse_edit!(run)
+        raise Refusal, "unavailable" if run.cancel_requested? || !compatible?(run)
+      end
+
+      def graph_of(run)
         view = run.coordinator.recorded_view
-        graph = GraphView.new(run).snapshot(view).merge("publication" => view["publication"])
-        raise Refusal, "unavailable" unless available(run, graph).include?(command)
+        GraphView.new(run).snapshot(view).merge("publication" => view["publication"])
       end
     end
   end

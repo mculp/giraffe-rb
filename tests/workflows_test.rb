@@ -45,6 +45,48 @@ class WorkflowsTest < Minitest::Test
     refute File.exist?(@config["runs_dir"])
   end
 
+  def chain_rows
+    base = @lib.validate(form)
+    grown = @lib.validate(form(nodes: [named("w-gate")])).merge("base_digest" => base["digest"])
+    point = {"before" => "PUBLISH", "node_id" => "w-gate"}
+    marker = {"id" => 2, "parent_revision_id" => 1, "actor" => "operator", "request_id" => "req-1",
+              "insertion_point" => point, "run_id" => "r1"}
+    row = ->(rev, plan, extra = {}) { {"version" => 1, "run_id" => "r1", "revision" => rev, "config" => {"workflow_snapshot" => plan}}.merge(extra) }
+    [[row.(1, base), row.(2, base), row.(3, grown, "workflow_revision" => marker), row.(4, grown)], marker, base, grown]
+  end
+
+  def test_revision_chain_replays_and_progress_digest_is_stable
+    rows, _, base, grown = chain_rows
+    assert_equal 4, Giraffe::RunState.latest(rows)["revision"]
+    assert_equal base, Giraffe::RunState.workflow_at(rows, 1)
+    assert_equal grown, Giraffe::RunState.workflow_at(rows, 2)
+    graph = {"artifacts" => [], "attempts" => {}, "edges" => []}
+    node = {"id" => "w-x", "before" => "BUILD"}
+    old = Giraffe::Workflows::Progress.new(rows[0]["config"].then { |c| {"config" => c} }, graph).subject(node)
+    new = Giraffe::Workflows::Progress.new({"config" => rows[3]["config"]}, graph).subject(node)
+    assert_equal old, new
+  end
+
+  def test_revision_chain_rejects_forks_gaps_rewrites_and_other_runs
+    rows, marker, base, grown = chain_rows
+    bad = lambda do |changes, at = 2|
+      copy = Marshal.load(Marshal.dump(rows))
+      copy[at]["workflow_revision"] = marker.merge(changes)
+      assert_raises(Giraffe::Error) { Giraffe::RunState.latest(copy) }
+    end
+    bad.({"parent_revision_id" => 7})
+    bad.({"id" => 4})
+    bad.({"run_id" => "other"})
+    bad.({"actor" => ""})
+    bad.({"insertion_point" => {"before" => "VERIFY", "node_id" => "w-gate"}})
+    rewritten = Marshal.load(Marshal.dump(rows))
+    rewritten[3]["config"]["workflow_snapshot"] = base
+    assert_raises(Giraffe::Error) { Giraffe::RunState.latest(rewritten) }
+    changed = Marshal.load(Marshal.dump(rows))
+    changed[2]["config"]["workflow_snapshot"] = grown.merge("finish" => "VERIFY")
+    assert_raises(Giraffe::Error) { Giraffe::RunState.latest(changed) }
+  end
+
   def test_rejects_unknown_commands_cycles_or_unsafe_options_before_writing
     invalid(nodes: [named("w-a", command: "/bin/echo")])
     invalid(nodes: [named("w-a", kind: "publish")])

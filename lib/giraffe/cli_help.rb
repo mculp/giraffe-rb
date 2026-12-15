@@ -8,12 +8,16 @@ module Giraffe
              giraffe status|graph|events|harness|sync|cancel RUN.jsonl
              giraffe answer RUN.jsonl QUESTION_ID ANSWER
              giraffe approve RUN.jsonl APPROVAL_ID
+             giraffe request_changes RUN.jsonl APPROVAL_ID [NOTE]
+             giraffe catalog_nodes RUN.jsonl
+             giraffe propose_edit|confirm_edit RUN.jsonl [NODE_TYPE [BEFORE] | text "Add a Human Approval gate before Publish"]
              giraffe observe [RUN_ID] --runs-dir DIR [--after SEQ]
              giraffe artifact RUN_ID ARTIFACT_ID --runs-dir DIR
              giraffe control --config FILE < request.json
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
       Use --request-id ID on start, resume, harness, answer, approve, cancel or sync for safe retries.
+      Use --actor NAME to record who approved, requested changes or confirmed an edit (default: local).
       A BUILD batch paused with edits keeps them on resume (--keep-edits, the default); --discard-edits removes them.
       --extra-turns N adds N turns to a unit that stopped on max_turns; pinned turns plus N may not exceed 200.
       Use --expected-revision N on changes to an existing run to reject stale commands.

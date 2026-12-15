@@ -5,6 +5,7 @@ import { browser, connect, el, icon, inspect } from './view.mjs'
 import { openArtifact } from './artifact.mjs'
 import { mergeRun } from './model.mjs'
 import { formView, intent, newRun, prefer, runAction } from './forms.mjs'
+import { advance, openEdit } from './gate.mjs'
 
 const $ = id => document.getElementById(id)
 const host = window.orca?.plugin
@@ -27,7 +28,8 @@ function filterRuns() {
 
 function draw() {
   const search = document.activeElement?.classList.contains('search')
-  const caret = search && document.activeElement.selectionStart
+  const editing = document.activeElement?.id === 'edit-text'
+  const caret = (search || editing) && document.activeElement.selectionStart
   const active = document.activeElement?.dataset
   const previous = window.scrollY
   $('source').textContent = state.preview ? 'Preview' : state.setup ? 'Setup' : 'Local'
@@ -52,6 +54,11 @@ function draw() {
     input?.setSelectionRange(caret, caret)
   }
   if (state.run) connect($('content'), state.run)
+  if (editing) {
+    const field = $('edit-text')
+    field?.focus({ preventScroll: true })
+    field?.setSelectionRange(caret, caret)
+  }
   if (active?.action) {
     const match = [...document.querySelectorAll('[data-action]')].find(b => b.dataset.action === active.action && b.dataset.value === active.value)
     match?.focus({ preventScroll: true })
@@ -67,7 +74,7 @@ function reset() {
 }
 
 function select(run) {
-  Object.assign(state, { run, form: null, requested: null, browse: false, node: null, proof: null, tab: 'Workflow', error: null })
+  Object.assign(state, { run, form: null, edit: null, requested: null, browse: false, node: null, proof: null, tab: 'Workflow', error: null })
   window.scrollTo(0, 0)
 }
 
@@ -224,6 +231,28 @@ function sample(form) {
   return { run_id: row.run_id }
 }
 
+async function editStep(action, value) {
+  const edit = state.edit
+  if (action === 'edit-open') {
+    openEdit(state)
+    draw()
+    return advance(state, host, 'catalog', value, draw)
+  }
+  if (!edit) return
+  if (action === 'edit-close') {
+    state.edit = null
+    return draw()
+  }
+  if (action === 'edit-back') {
+    Object.assign(edit, { phase: 'catalog', error: null, confirm_request_id: null })
+    return draw()
+  }
+  const step = { 'edit-pick': 'pick', 'edit-text': 'text', 'edit-confirm': 'confirm' }[action]
+  const phase = await advance(state, host, step, value, draw)
+  // Re-read the run so the graph shows what the engine now enforces.
+  if (phase === 'accepted' && state.edit === edit && !state.preview) void refresh(state.run.run_id, true)
+}
+
 function failed(form, payload, reply) {
   form.error = reply.error
   if (form.action === 'review') return
@@ -239,8 +268,9 @@ async function submit(form) {
   const checking = form.action === 'review'
   if (checking && (!form.project || form.project.workflows?.length === 0)) return
   if ((checking || form.action === 'answer') && !form.text.trim()) return
-  if (form.action === 'answer' && new TextEncoder().encode(form.text).length > 16384) {
-    form.error = 'Shorten the answer to 16 KB or less.'
+  const limit = { answer: 16384, request_changes: 4096 }[form.action]
+  if (limit && new TextEncoder().encode(form.text).length > limit) {
+    form.error = 'Shorten the ' + (form.action === 'answer' ? 'answer' : 'note') + ' to ' + limit / 1024 + ' KB or less.'
     return draw()
   }
   const payload = intent(form)
@@ -283,11 +313,17 @@ $('browse').onclick = browse
 $('refresh').append(icon('refresh'))
 $('refresh').onclick = () => state.preview || !host ? local() : refresh(currentId(), true)
 $('content').oninput = event => {
+  if (event.target.id === 'edit-text' && state.edit) {
+    state.edit.text = event.target.value
+    const send = document.querySelector('[data-action="edit-text"]')
+    if (send) send.disabled = !state.edit.text.trim()
+    return
+  }
   if (event.target.id === 'entry') {
     if (event.target.readOnly || event.target.disabled) return
     state.form.text = event.target.value
     const next = event.target.form.querySelector('[type="submit"]')
-    if (next) next.disabled = !state.form.text.trim()
+    if (next) next.disabled = state.form.action !== 'request_changes' && !state.form.text.trim()
     return
   }
   if (!event.target.classList.contains('search')) return
@@ -321,6 +357,12 @@ $('content').onclick = event => {
   const { action, value } = button.dataset
   if (!action || state.form?.busy) return
   if (action === 'back') return back()
+  if (action === 'decline') {
+    const { form } = state
+    state.form = { ...form, action: 'request_changes', text: '', error: null }
+    return draw()
+  }
+  if (action.startsWith('edit-')) return editStep(action, value)
   if (action === 'return') return local()
   if (action === 'artifact') return inspectArtifact(value)
   if (action === 'new') return show(newRun(state))

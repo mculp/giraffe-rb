@@ -53,20 +53,17 @@ module Giraffe
 
     def read_states = self.class.read_states(path)
 
-    def append_state(content)
-      json = JSON.generate(content)
-      reason = PrGraph::ContentScan.violation(content, json)
-      raise UnstorableContent, "state was not stored: #{reason}" if reason
-      File.open(sibling(".state.jsonl"), File::WRONLY | File::CREAT | File::APPEND, 0o600) do |file|
-        file.flock(File::LOCK_EX)
-        file.write(json + "\n")
-        file.flush
-        file.fsync
-      end
-      live do
-        remote.commit(kind: PrGraph::Shapes::HARNESS_LIVE, content: content.slice(*PrGraph::Shapes::HARNESS_LIVE_FIELDS),
-                      precedence: content.fetch("revision"), correlation: run_id)
-      end
+    def append_state(content) = append_state_after_read { content }
+
+    # Reads the journal and appends under one exclusive lock, so no other writer (a harness save,
+    # a workflow edit) can land a row between the read and the append. The block receives the rows
+    # and returns the row to append; raising from it appends nothing.
+    def append_state_after_read(&)
+      content = File.open(sibling(".state.jsonl"), File::RDWR | File::CREAT | File::APPEND, 0o600) { |file| append_locked(file, &) }
+      commit_live(content) if content
+      content
+    rescue JSON::ParserError
+      raise Error, "local state journal is damaged; recover from the last mirrored checkpoint"
     end
 
     def sync_status
@@ -134,6 +131,29 @@ module Giraffe
     end
 
     private
+
+    def append_locked(file)
+      file.flock(File::LOCK_EX)
+      content = yield(file.each_line.map { |line| JSON.parse(line) })
+      write_row(file, content) if content
+      content
+    end
+
+    def write_row(file, content)
+      json = JSON.generate(content)
+      reason = PrGraph::ContentScan.violation(content, json)
+      raise UnstorableContent, "state was not stored: #{reason}" if reason
+      file.write(json + "\n")
+      file.flush
+      file.fsync
+    end
+
+    def commit_live(content)
+      live do
+        remote.commit(kind: PrGraph::Shapes::HARNESS_LIVE, content: content.slice(*PrGraph::Shapes::HARNESS_LIVE_FIELDS),
+                      precedence: content.fetch("revision"), correlation: run_id)
+      end
+    end
 
     def sibling(suffix) = self.class.sibling(path, suffix)
     def mirrored? = !@backend.nil?

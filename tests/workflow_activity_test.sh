@@ -5,4 +5,4 @@ if ! command -v node >/dev/null; then
   echo "skip: Node is required for the Activity timeline tests"
   exit 0
 fi
-node --test tests/workflow_activity.test.mjs
+node --test tests/workflow_activity.test.mjs plugins/giraffe/panel/gate.test.mjs

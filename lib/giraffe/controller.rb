@@ -2,19 +2,25 @@
 
 require_relative "controller/background"
 require_relative "controller/request"
+require_relative "controller/editing"
 require_relative "resume_recovery"
 require_relative "workflows/approval"
 
 module Giraffe
   # Both foreground and background commands go through the same harness. A
-  # client may request work, but can never specify a graph transition.
+  # client may request work. It still cannot supply an arbitrary graph; the only
+  # change it can ask for is a validated insertion (Workflows::Edit). Every
+  # surface (panel, CLI, natural language) reaches the same validator, and a
+  # confirmed insertion is committed as a linked per-run revision.
   class Controller
+    READ_ONLY_EDITS = Editing::READS
+    EDIT_COMMANDS = (Editing::COMMANDS + %w[request_changes]).freeze
+
     attr_reader :run
 
     def initialize(options)
-      @background = options[:background]
+      @actor, @background, @revision = options.values_at(:actor, :background, :expected_revision)
       @request_id = options[:request_id] || (SecureRandom.uuid if @background)
-      @revision = options[:expected_revision]
       @recovery = ResumeRecovery.options(options)
     end
 
@@ -27,14 +33,26 @@ module Giraffe
     end
 
     def change(run, command, args, &admit)
-      (@run = run).check_writable!
-      request = Request.new(run.directory, @request_id, fingerprint(command, args))
-      request.once(run.id, admit: -> { admissible! }) { apply(command, args, &admit) }
-      @run.reload!
-      result if @background
+      @run, @applied, @editing = run, false, nil
+      @run.check_writable!
+      return read_edit(command, args, &admit) if READ_ONLY_EDITS.include?(command)
+      Request.new(run.directory, @request_id, fingerprint(command, args)).once(run.id, admit: -> { admissible! }) { apply(command, args, &admit) }
+      finish(command, args)
     end
 
     private
+
+    def read_edit(command, args)
+      ResumeRecovery.check!(command, @recovery)
+      yield if block_given?
+      editing.apply(command, args).merge("request_id" => @request_id).compact
+    end
+
+    def finish(command, args)
+      @run.reload!
+      return edit_result(command, args) if EDIT_COMMANDS.include?(command)
+      result if @background
+    end
 
     # Only the stateless check runs here; recovery options are part of what a retried request must repeat.
     def fingerprint(command, args)
@@ -58,7 +76,19 @@ module Giraffe
       return execute if %w[resume harness].include?(command)
       return answer(args) if command == "answer"
       return approve(args.first) if command == "approve"
-      maintenance(command)
+      EDIT_COMMANDS.include?(command) ? edit(command, args) : maintenance(command)
+    end
+
+    def editing = @editing ||= Editing.new(@run, {actor: @actor, request_id: @request_id, expected_revision: @revision}, decide: method(:decide))
+
+    def edit(command, args)
+      @applied = true
+      @outcome = editing.apply(command, args)
+    end
+
+    def edit_result(command, args)
+      @outcome = editing.replay(command, args) unless @applied
+      @outcome.merge("request_id" => @request_id).compact
     end
 
     def maintenance(command)
@@ -71,10 +101,12 @@ module Giraffe
       @run.answer(args.first, args.drop(1).join(" "), expected_revision: @revision) { @run.sync }
     end
 
-    def approve(id)
+    def approve(id) = decide(id, &:accept!)
+
+    def decide(id)
       @run.lock(expected_revision: @revision) do
         @run.check_cancelled!
-        Workflows::Approval.new(@run, id).accept!
+        yield Workflows::Approval.new(@run, id, actor: @actor, request_id: @request_id)
         @run.sync
       end
     end

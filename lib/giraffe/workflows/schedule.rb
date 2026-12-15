@@ -9,12 +9,12 @@ module Giraffe
       attr_reader :stages
 
       def initialize(run, services)
-        @run, @services, @plan = run, services, run.workflow
-        @stages = @plan ? Contract.stages(@plan["finish"]) : Contract.stages("PUBLISH")
-        raise Invalid, "The pinned workflow requires a different engine." if @plan && !Contract.compatible?(@plan)
+        @run, @services = run, services
+        @stages = plan ? Contract.stages(plan["finish"]) : Contract.stages("PUBLISH")
+        raise Invalid, "The pinned workflow requires a different engine." if plan && !Contract.compatible?(plan)
       end
 
-      def options(node) = @plan&.dig("settings", node) || {}
+      def options(node) = plan&.dig("settings", node) || {}
 
       # A shorter workflow ends only when the normal coordinator admits
       # the next stage. A failed VERIFY must still return to BUILD.
@@ -52,12 +52,21 @@ module Giraffe
         raise Invalid, "Publish has no matching draft record for this commit"
       end
 
+      def plan = @run.workflow
+
       def start_next(projection)
         node = @stages.find { |name| projection["runnable"].include?(name) && !skipped?(name) }
         raise Error, "no supported runnable step; inspect coordinator status" unless node
         return if prepare(node)
+        admit(node)
+      end
+
+      def admit(node)
         protected = @run.coordinator.policy.dig("nodes", node, "mutation_guard")
         @run.coordinator.start(node, worktree: protected ? File.join(@run.directory, "worktree") : nil)
+      rescue PrGraph::Coordinator::CoordinatorError
+        return if prepare(node)
+        raise
       end
 
       # A conditional gate whose prerequisite is unmet is not started, so the coordinator never sees an attempt for it.
@@ -71,7 +80,8 @@ module Giraffe
       end
 
       def prepare(stage)
-        return unless @plan && @plan["nodes"].any? { |node| node["before"] == stage }
+        @run.reload!
+        return unless plan && plan["nodes"].any? { |node| node["before"] == stage }
         progress = Progress.new(@run.state, @run.coordinator.snapshot)
         gate = progress.pending(stage)
         perform(gate, progress) if gate

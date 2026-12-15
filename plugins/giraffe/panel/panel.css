@@ -50,7 +50,7 @@ h1 { margin: 6px 0 8px; font-size: clamp(16px, 5vw, 20px); line-height: 1.28; fo
 .muted, .blocked, .retired, .superseded, .previous, .cancelled { color: var(--dim) }
 .active, .running, .runnable, .queued, .draft_pr { color: var(--blue) }
 .waiting_for_answers, .paused, .simulated, .unconfirmed, .unavailable { color: var(--gold) }
-.failed, .invalidated, .mismatch, .missing { color: var(--red) }
+.failed, .invalidated, .mismatch, .missing, .changes_requested { color: var(--red) }
 .completed, .current, .done, .delivered { color: var(--green) }
 nav { gap: clamp(12px, 6vw, 30px); padding: 0 var(--pad); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 3; background: var(--bg) }
 nav button { color: var(--dim); font-size: 12px; font-weight: 550; padding: 10px 0 9px; position: relative; gap: 5px }
@@ -92,7 +92,7 @@ nav button[aria-pressed=true]:after { content: ""; position: absolute; bottom: -
 .dot.completed { color: var(--bg); background: var(--green); border-color: var(--green) }
 .dot.waiting_for_answers, .dot.paused { color: var(--bg); background: var(--gold); border-color: var(--gold) }
 .dot.active, .dot.runnable { color: var(--blue) }
-.dot.failed { color: var(--red) }
+.dot.failed, .dot.changes_requested { color: var(--red) }
 .dot.blocked, .dot.retired { border: 3px solid var(--bg); outline: 1px solid var(--dim); outline-offset: -4px }
 .dot.active:after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: currentColor }
 .step-name { font-weight: 500; margin-right: auto }
@@ -134,7 +134,8 @@ h3 { font-size: 12px; color: var(--dim); margin-top: 16px; font-weight: 550 }
 .gate .attempt .muted { white-space: nowrap; flex: none; font-size: 11px }
 .gate .meta { margin: 2px 0 }
 .gate .meta.approved { color: var(--green) }
-.gate .meta.failed { color: var(--red) }
+.gate .meta.failed, .gate .meta.changes_requested { color: var(--red) }
+.gate-note { margin: 4px 0; font-size: 12px; color: var(--ink); line-height: 1.45; white-space: pre-wrap }
 footer { border-top: 1px solid var(--line); padding: 12px var(--pad) 20px; font-size: 11px; color: var(--dim) }
 footer code:not(.run-id) { color: var(--ink) }
 footer .between:last-child { flex-wrap: wrap; row-gap: 4px }
@@ -241,6 +242,38 @@ select.entry { min-width: 0; text-overflow: ellipsis; cursor: pointer }
 .wf-version { margin-top: 5px }
 .notice.success { border-color: color-mix(in srgb, var(--green) 22%, var(--bg)); background: color-mix(in srgb, var(--green) 5%, var(--bg)) }
 .verified, .planned { color: var(--green) }
+
+/* Graph edits and the approval gate. Long text wraps inside the panel width. */
+.edit, .gate-evidence { margin: 12px var(--pad); padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; font-size: 12px; min-width: 0 }
+.controls .gate-evidence { margin: 12px 0 }
+.edit *, .gate-evidence *, .connection { overflow-wrap: anywhere; min-width: 0; max-width: 100% }
+.edit > .between { gap: 8px; margin-bottom: 8px }
+.edit > .between .compact { flex: none; white-space: nowrap }
+.connection { display: flex; align-items: center; gap: 6px; margin: 3px 0 3px 40px; padding: 4px 8px; font-size: 11px; color: var(--dim); border: 1px dashed var(--line); border-radius: 12px; text-align: left; width: fit-content; max-width: calc(100% - 44px) }
+.connection:hover { color: var(--gold); border-color: var(--gold) }
+.connection .icon { width: 12px; height: 12px; flex: none }
+.edit-type { padding: 8px 0; border-top: 1px solid var(--line) }
+.edit-type.unavailable { opacity: .85 }
+.edit-can, .edit-reason { margin: 4px 0; line-height: 1.45 }
+.edit-reason { color: var(--red) }
+.edit-requires { font-size: 11px; margin-bottom: 5px }
+.edit-text { min-height: 52px; margin: 4px 0 6px }
+.edit-back { margin-top: 8px }
+.edit-state.ok, .edit-state.accepted { color: var(--green) }
+.edit-state.no, .edit-state.refused { color: var(--red) }
+.edit-state.proposed { color: var(--gold) }
+.edit-path { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center }
+.edit-path li { padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px }
+.edit-path li + li:before { content: "→ "; color: var(--dim) }
+.edit-path li.new { border-style: dashed; color: var(--gold) }
+.edit-path.enforced li.new { border-style: solid; color: var(--green); border-color: var(--green) }
+.gate-evidence > .between { gap: 8px; margin-bottom: 6px }
+.gate-evidence .explain { margin: 8px 0 2px }
+.gate-evidence .gate-state { color: var(--gold) }
+.gate-diff { margin: 2px 0 8px; white-space: pre-wrap; line-height: 1.45 }
+.gate-proof { padding: 4px 0; border-top: 1px solid var(--line) }
+.gate-evidence .identifier { word-break: break-all }
+.decline { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 35px; margin: 10px 0 0; text-align: center }
 
 /* Studio stays usable at the narrowest sidebar widths. */
 .studio { min-height: calc(100vh - 45px); display: flex; flex-direction: column }

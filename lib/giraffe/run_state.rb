@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "errors"
+require_relative "workflow_chain"
 
 module Giraffe
   # An observer needs the same identity and revision checks as a writer,
@@ -24,12 +25,18 @@ module Giraffe
       verify_workflow!(rows)
     end
 
-    # A pre-workflow journal has no pin anywhere. A later revision cannot
-    # discard an existing pin or replace it with another valid definition.
+    # Replaying the linked revision chain rejects forks, gaps, rewrites and other runs.
     def self.verify_workflow!(rows)
-      snapshot = rows.first.dig("config", "workflow_snapshot")
-      raise Error, "workflow changed between revisions" unless rows.all? { |r| r.dig("config", "workflow_snapshot") == snapshot }
+      workflow_chain(rows)
     end
+
+    # The snapshot that was in force when the journal row at +position+ was written.
+    def self.workflow_at(rows, position)
+      raise Error, "no journal row at that position" unless position.is_a?(Integer) && position >= 0 && position < rows.size
+      workflow_chain(rows.first(position + 1)).last.fetch("snapshot")
+    end
+
+    def self.workflow_chain(rows) = WorkflowChain.build(rows)
 
     def self.answer(state, id, text, stops: [])
       question = question_for(state, id, stops)

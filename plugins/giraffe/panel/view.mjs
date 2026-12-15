@@ -1,5 +1,6 @@
 import { buildReview, describe, draftFor, evidenceState, groups, loops, names, stateOf, states, timeline, title } from './model.mjs'
 import { kinds } from './studio-model.mjs'
+import { canEdit, connection, editView } from './gate.mjs'
 
 const paths = {
   studio: 'M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v6a3 3 0 0 0 3 3H14M14 6h7m-3.5-3.5v7',
@@ -248,15 +249,18 @@ function detail(node, state) {
   }
   if (node.candidate_sha) box.append(label('Candidate', node.candidate_sha))
   if (node.approved_at) box.append(label('Approved', when(node.approved_at)))
-  if (node.status === 'blocked' || node.status === 'failed') {
+  if (['blocked', 'failed', 'changes_requested'].includes(node.status)) {
     for (const reason of node.blocked_reasons) box.append(el('p', 'reason', reason))
   }
   if (!node.attempts.length) box.append(el('p', 'muted', 'No attempts recorded'))
   for (const attempt of [...node.attempts].reverse()) {
     const seq = attempt.start_seq ? '#' + attempt.start_seq + (attempt.done_seq ? ' – #' + attempt.done_seq : '') : ''
     const prior = attempt.state === 'superseded' ? 'Earlier candidate · ' : ''
-    box.append(el('div', 'between attempt', 'Attempt ' + attempt.iteration + ' · ' + prior + title(attempt.result || attempt.state), el('code', 'muted', seq)),
+    const verdict = names[attempt.result] || names[attempt.state] || title(attempt.result || attempt.state)
+    box.append(el('div', 'between attempt', 'Attempt ' + attempt.iteration + ' · ' + prior + verdict, el('code', 'muted', seq)),
       el('code', 'identifier', attempt.attempt_id))
+    if (attempt.actor) box.append(label('By', attempt.actor))
+    if (attempt.note) box.append(label('Note', attempt.note))
     if (prior && attempt.candidate_sha) box.append(label('Candidate', short(attempt.candidate_sha)))
     if (attempt.finished_at && !attempt.approved_at) box.append(label('Finished', when(attempt.finished_at)))
     if (attempt.evidence_sha256) box.append(label('SHA-256', el('code', 'identifier', attempt.evidence_sha256)))
@@ -288,7 +292,7 @@ function step(node, state) {
   }
   const open = state.node === node.id
   const { state: place, reason } = stateOf(node, state.run)
-  const mark = {completed: 'check', failed: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
+  const mark = {completed: 'check', failed: 'close', changes_requested: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
   const dot = el('span', 'dot ' + node.status + (place === 'completed' ? '' : ' ' + place), mark ? icon(mark) : null)
   const label = ['skipped', 'out_of_scope'].includes(place) ? states[place] : (names[node.status] || title(node.status))
   const heading = disclosure(button('step', 'step', node.id, dot, el('span', 'step-name', node.name || title(node.id)),
@@ -331,6 +335,7 @@ export function connect(root, run) {
 function workflow(state) {
   const buckets = groups(state.run)
   const root = el('div', 'workflow')
+  if (state.edit) root.append(editView(state))
   // Cancelled runs retain unanswered questions in the journal for audit.
   const questions = state.run.cancel_requested || state.run.status === 'cancelled' ? [] : state.run.questions
   for (const q of questions) {
@@ -339,6 +344,7 @@ function workflow(state) {
     const titleText = approval ? 'Approval required · ' + q.role : title(q.role) + ' needs an answer'
     root.append(el('section', 'question', el('strong', '', titleText), el('p', '', q.text),
       q.candidate_sha ? el('p', '', 'Candidate ', el('code', '', short(q.candidate_sha))) : null,
+      approval ? el('p', 'muted', 'Not approved. Publication stays blocked until you approve.') : null,
       el('code', 'identifier', q.id),
       !state.preview && !state.error && state.run.actions?.includes(action) ?
         button('compact answer', action, q.id, approval ? 'Review approval' : 'Answer', icon('next')) : null))
@@ -357,12 +363,14 @@ function workflow(state) {
         mismatch.live_head_sha ? ' · found ' : null,
         mismatch.live_head_sha ? el('code', 'sha', short(mismatch.live_head_sha)) : null) : null))
   }
+  const gated = !state.edit && canEdit(state)
   const graph = el('div', 'graph')
   const sections = [['completed', 'Done'], ['failed', 'Failed'], ['running', 'Running now'], ['pending', 'Pending'],
     ['out_of_scope', 'Out of this run’s scope'], ['skipped', 'Skipped']]
   for (const [key, label] of sections) {
     if (!buckets[key].length) continue
-    graph.append(el('h3', 'group ' + key, label, el('span', 'muted', buckets[key].length)), ...buckets[key].map(node => step(node, state)))
+    graph.append(el('h3', 'group ' + key, label, el('span', 'muted', buckets[key].length)),
+      ...buckets[key].flatMap(node => [gated && node.id === 'PUBLISH' ? connection() : null, step(node, state)]).filter(Boolean))
   }
   root.append(graph)
   const review = buildReview(run)
@@ -394,10 +402,15 @@ function gateRow(entry) {
   const head = el('div', 'between attempt', name, label)
   const start = entry.moment === 'Started' && !entry.lone
   const status = start || entry.moment === entry.outcome ? '' : ' · ' + entry.outcome
+  const actor = !start && entry.actor ? ' · ' + entry.actor : ''
   const prior = entry.superseded && entry.outcome !== 'Superseded' ? ' · Earlier candidate' : ''
-  const tags = el('div', 'meta', entry.kind === 'approval' ? icon('approval') : null, entry.kindLabel + status + prior)
-  if (!start && !entry.superseded && ['Approved', 'Failed'].includes(entry.outcome)) tags.classList.add(entry.outcome.toLowerCase())
+  const tags = el('div', 'meta', entry.kind === 'approval' ? icon('approval') : null, entry.kindLabel + status + actor + prior)
+  if (!start && !entry.superseded) {
+    if (entry.outcome === 'Changes requested') tags.classList.add('changes_requested')
+    else if (['Approved', 'Failed'].includes(entry.outcome)) tags.classList.add(entry.outcome.toLowerCase())
+  }
   const row = el('div', 'event gate', head, tags)
+  if (!start && entry.note) row.append(el('p', 'gate-note', entry.note))
   if (entry.at != null) {
     const time = stamp(entry.at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
     row.append(el('code', 'muted', entry.moment + ' ' + time))

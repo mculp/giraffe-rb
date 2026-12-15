@@ -1,5 +1,5 @@
 import { button, el, icon, money, short } from './view.mjs'
-import { names, title } from './model.mjs'
+import { evidenceState, names, title } from './model.mjs'
 import { choices, endings, uuid } from './studio-model.mjs'
 import { select } from './studio-fields.mjs'
 
@@ -11,6 +11,7 @@ const actions = {
   start: ['Review run', 'Start run', 'Starting…'],
   answer: ['Answer question', 'Save answer', 'Saving…'],
   approve: ['Review approval', 'Approve step', 'Approving…'],
+  request_changes: ['Request changes', 'Request changes', 'Sending…'],
   cancel: ['Cancel this run?', 'Cancel run', 'Cancelling…'],
   sync: ['Sync this run?', 'Sync now', 'Syncing…'],
   resume: ['Resume this run?', 'Resume run', 'Resuming…']
@@ -48,24 +49,25 @@ export function newRun(state, text, selected) {
 
 export function runAction(state, action, value) {
   const { run } = state
-  if (state.preview || !run?.actions?.includes(action) || state.error) return
-  const decision = ['answer', 'approve'].includes(action)
+  if (state.preview || !run?.actions?.includes(action === 'request_changes' ? 'approve' : action) || state.error) return
+  const decision = ['answer', 'approve', 'request_changes'].includes(action)
   const question = decision ? run.questions.find(q => q.id === value) : null
   if (decision && !question) return
   return { action, question, text: '', id: run.run_id, revision: run.revision, ticket: run.ticket }
 }
 
 function input(form, answer) {
+  const note = form.action === 'request_changes'
   const field = el(answer ? 'textarea' : 'input', 'entry')
   field.value = form.text
   field.id = 'entry'
   field.autocomplete = 'off'
-  field.maxLength = answer ? 16384 : 1024
+  field.maxLength = note ? 4096 : answer ? 16384 : 1024
   field.disabled = !!form.busy
   field.readOnly = !!(form.pending || form.blocked)
-  field.placeholder = answer ? 'Write your answer…' : 'GIR-123 or a Linear link'
+  field.placeholder = note ? 'What should change? (optional)' : answer ? 'Write your answer…' : 'GIR-123 or a Linear link'
   if (!answer) field.spellcheck = false
-  const caption = el('label', 'caption', answer ? 'Your answer' : 'Linear issue')
+  const caption = el('label', 'caption', note ? 'Note for the next attempt' : answer ? 'Your answer' : 'Linear issue')
   caption.htmlFor = field.id
   return el('div', 'input-group', caption, el('div', answer ? '' : 'with-icon', answer ? null : icon('issue'), field))
 }
@@ -154,9 +156,32 @@ function launch(form, state) {
   return section
 }
 
+// What the operator is approving: the exact commit, its diff and the verification evidence.
+// Values the controller did not provide are said to be missing, never invented.
+function gateEvidence(question, run) {
+  const box = el('div', 'gate-evidence',
+    el('div', 'between', el('strong', '', question.role), el('span', 'badge gate-state', 'Not approved')))
+  box.append(el('p', 'explain', 'Verified commit'),
+    question.candidate_sha ? el('code', 'identifier', question.candidate_sha) : el('p', 'muted', 'No candidate commit recorded.'))
+  box.append(el('p', 'explain', 'Diff'), el('p', 'gate-diff', question.diff_summary || 'No diff summary was provided for this candidate.'))
+  box.append(el('p', 'explain', 'Verification digest'),
+    question.verification_sha256 ? el('code', 'identifier', question.verification_sha256) : el('p', 'muted', 'No verification digest recorded.'))
+  const artifacts = (run.nodes.find(n => n.id === 'VERIFY')?.artifacts || [])
+  box.append(el('p', 'explain', 'Verification evidence'))
+  if (!artifacts.length) box.append(el('p', 'muted', 'No verification evidence recorded.'))
+  for (const item of artifacts) {
+    const current = evidenceState(item, run.candidate_sha)
+    box.append(el('div', 'gate-proof', el('div', 'between', el('span', '', title(item.family)), el('span', 'badge ' + current, names[current] || title(current))),
+      el('code', 'identifier', item.content_sha256)))
+  }
+  if (run.workflow) box.append(el('p', 'explain', run.workflow.name + ' · v' + run.workflow.version))
+  return box
+}
+
 function change(form, run) {
   const notes = {
-    approve: 'Approval applies to this step and its current inputs. You will still need to resume the run.',
+    approve: 'Approval applies only to this commit and this gate. A changed candidate needs fresh verification and approval. You will still need to resume the run.',
+    request_changes: 'Nothing is pushed or opened and publication stays blocked. A repaired candidate needs fresh verification and approval.',
     answer: 'Giraffe will use this answer on resume. Leave out passwords and API keys.',
     cancel: 'Giraffe will stop at the next safe point. The history and worktree will remain. A cancelled run cannot resume.',
     resume: run.workflow?.finish === 'DONE' ? 'Continue from the last checkpoint through CI, review gates and Done.' :
@@ -167,12 +192,9 @@ function change(form, run) {
   const box = el('section', 'change', el('div', 'issue-preview', el('div', 'key', form.ticket.id, ' · ', short(form.id)),
     el('strong', '', form.ticket.title)))
   if (form.question) box.append(el('p', 'prompt', form.question.text))
-  if (form.action === 'answer') box.append(input(form, true))
-  if (form.action === 'approve') {
-    box.append(el('strong', '', form.question.role))
-    if (form.question.candidate_sha) box.append(el('p', 'explain', 'Candidate'), el('code', 'identifier', form.question.candidate_sha))
-    if (run.workflow) box.append(el('p', 'explain', run.workflow.name + ' · v' + run.workflow.version))
-  }
+  if (form.action === 'answer' || form.action === 'request_changes') box.append(input(form, true))
+  if (form.action === 'approve') box.append(gateEvidence(form.question, run))
+  if (form.action === 'request_changes' && run.workflow) box.append(el('p', 'explain', run.workflow.name + ' · v' + run.workflow.version))
   if (form.action === 'resume') box.append(el('p', 'prompt', money(run.charged_usd) + ' of ' + money(run.budget_usd) + ' used or reserved'))
   box.append(el('p', 'explain', notes[form.action]))
   return box
@@ -203,8 +225,10 @@ export function formView(state) {
   const next = el('button', 'primary' + (form.action === 'cancel' ? ' destructive' : ''),
     form.busy ? busy : text, form.busy ? null : icon(form.action === 'review' ? 'next' : form.action === 'cancel' ? 'close' : 'check'))
   next.type = 'submit'
-  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) || (root.querySelector('#entry') && !form.text.trim())
+  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) ||
+    (root.querySelector('#entry') && form.action !== 'request_changes' && !form.text.trim())
   root.append(next)
+  if (form.action === 'approve' && !form.busy) root.append(button('secondary decline', 'decline', '', 'Request changes'))
   if (form.pending && !form.busy) root.append(button('back', 'return', '', 'Check local runs'))
   if (!state.run && !state.browse && form.action === 'review' && !form.busy) {
     root.append(button('examples', 'switch', '', 'Explore sample runs', icon('arrow')))
@@ -222,5 +246,9 @@ export function intent(form) {
   const request = { id: form.id, revision: form.revision, request_id: uuid() }
   if (form.action === 'answer') Object.assign(request, { answer: form.text, question_id: form.question.id })
   if (form.action === 'approve') request.question_id = form.question.id
+  if (form.action === 'request_changes') {
+    request.question_id = form.question.id
+    if (form.text.trim()) request.note = form.text.trim()
+  }
   return request
 }

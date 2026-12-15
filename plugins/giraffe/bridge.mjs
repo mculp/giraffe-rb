@@ -78,8 +78,8 @@ function refusal(error, fallback) {
   if (error.killed) return failure(fallback === 'unknown' ? 'unknown' : 'timeout')
   let details
   try { details = JSON.parse(error.stderr) } catch { return failure(fallback) }
-  if (details?.code === 'workflow' && typeof details.error === 'string' && details.error.length <= 150 &&
-      !/[\\/\r\n]/.test(details.error)) return { code: 'workflow', error: details.error }
+  if (['workflow', 'workflow_conflict'].includes(details?.code) && typeof details.error === 'string' &&
+      details.error.length <= 150 && !/[\\/\r\n]/.test(details.error)) return { code: details.code, error: details.error }
   if (Object.hasOwn(messages, details?.code)) return failure(details.code)
   const message = details?.error || ''
   if (/^stale revision/.test(message)) return failure('stale')
@@ -89,13 +89,13 @@ function refusal(error, fallback) {
   return failure(fallback)
 }
 
-const reading = action => ['observe', 'artifact', 'review', 'workflows', 'validate_workflow'].includes(action)
+const reading = action => ['observe', 'artifact', 'review', 'workflows', 'validate_workflow', 'catalog_nodes', 'propose_edit'].includes(action)
 
 export function controllerOptions(action, signal) {
   if (reading(action)) return { signal, timeout: 12000 }
   // Each backend upload has its own deadline. Catching up many journal
   // entries can take longer than the panel waits for the controller.
-  if (['sync', 'answer', 'approve', 'cancel'].includes(action)) return { timeout: 0 }
+  if (['sync', 'answer', 'approve', 'request_changes', 'cancel'].includes(action)) return { timeout: 0 }
   return { timeout: 60000 }
 }
 

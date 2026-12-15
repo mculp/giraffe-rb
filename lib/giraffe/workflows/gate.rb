@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "progress"
+require_relative "gate_view"
 require_relative "../step_context"
 require "time"
 
@@ -27,7 +28,7 @@ module Giraffe
 
       def attempt
         previous = @progress.current(@node)
-        return previous if previous && previous["status"] != "failed"
+        return previous if previous && !%w[failed changes_requested].include?(previous["status"])
         last = @run.state.dig("runtime", "workflow_progress", @node["id"])
         fresh(last ? last.fetch("history", []) + [last.except("history")] : [])
       end
@@ -68,7 +69,8 @@ module Giraffe
 
       def question(id)
         {"id" => id, "kind" => @node["kind"], "node_id" => @node["id"], "role" => @node["name"],
-         "text" => @node["prompt"], "attempt_id" => @record["attempt_id"], "candidate_sha" => @record["candidate_sha"]}.compact
+         "text" => @node["prompt"], "attempt_id" => @record["attempt_id"], "candidate_sha" => @record["candidate_sha"]}
+          .merge(@node["kind"] == "approval" ? GateView.new(@context, @record).to_h : {}).compact
       end
 
       def check

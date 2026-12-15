@@ -338,7 +338,8 @@ check = <<~'HTML'
       await tick()
       assert(!$('.cancel') && $('.cancelled'), 'cancelled run has no controls')
       fits()
-      const q = { kind: 'approval', id: 'workflow-42', candidate_sha: run.candidate_sha, role: 'Authorize release', text: 'Sign off?' }
+      const q = { kind: 'approval', id: 'workflow-42', candidate_sha: run.candidate_sha, role: 'Authorize release', text: 'Sign off?',
+        diff_summary: '2 files changed, 14 insertions(+), 3 deletions(-)', verification_sha256: 'e'.repeat(64) }
       live = { ...live, status: 'waiting_for_answers', questions: [q], actions: ['approve', 'cancel'], revision: 30,
         workflow: { id: 'local', name: 'Local verification', version: 5, finish: 'VERIFY' } }
       click('#refresh')
@@ -346,7 +347,13 @@ check = <<~'HTML'
       assert(!$('[data-action=answer]') && !$('.resume'), 'an approval has no generic answer or resume button')
       action('approve')
       assert(!$('#entry') && $('.change').textContent.includes(q.candidate_sha), 'inspect exact candidate')
+      assert($('.change').textContent.includes(q.diff_summary), 'inspect diff summary')
+      assert($('.change').textContent.includes(q.verification_sha256), 'inspect verification digest')
       assert($('.change').textContent.includes('Local verification · v5'), 'pinned version')
+      const approveBox = $('[type=submit]').getBoundingClientRect()
+      const declineBox = $('.decline').getBoundingClientRect()
+      assert(Math.abs(declineBox.left - approveBox.left) < 1 && Math.abs(declineBox.width - approveBox.width) < 1,
+        'request changes aligns cleanly with approve at 270px')
       assert(writes.at(-1).name === 'runs.cancel', 'approval needs confirmation')
       click('[type=submit]')
       await tick()
@@ -357,20 +364,25 @@ check = <<~'HTML'
 
       // A grid can fit horizontally while squeezing a label into one letter per line.
       const name = 'x'.repeat(64)
+      const declined = { iteration: 1, state: 'changes_requested', started_at: '2026-12-01T09:05:00Z',
+        finished_at: '2026-12-01T09:07:00Z', result: 'ChangesRequested', actor: 'alex', note: 'Tighten the copy' }
       const decision = { iteration: 2, state: 'completed', started_at: '2026-12-01T09:10:11Z',
-        approved_at: '2026-12-01T09:10:13Z', finished_at: '2026-12-01T09:10:13Z', result: 'Approved' }
+        approved_at: '2026-12-01T09:10:13Z', finished_at: '2026-12-01T09:10:13Z', result: 'Approved', actor: 'sam' }
       const gate = { id: 'w-approval', kind: 'approval', name, artifacts: [], dependencies: [], status: 'completed',
-        attempts: [decision], blocked_reasons: [] }
+        attempts: [declined, decision], blocked_reasons: [] }
       live = { ...live, status: 'paused', questions: [], actions: ['resume'], revision: 31,
         nodes: [...live.nodes, gate], steps: [...live.steps, gate.id] }
       click('#refresh')
       await tick()
       click('[data-value="Activity"]')
       const rowsForGate = [...document.querySelectorAll('.activity .gate')]
-      assert(rowsForGate.length === 2 && rowsForGate[0].textContent.includes('Approved'), 'approval in the timeline')
+      assert(rowsForGate.length === 4 && rowsForGate[0].textContent.includes('Approved') && rowsForGate[0].textContent.includes('sam'),
+        'approval and actor in the timeline')
+      assert(rowsForGate[2].textContent.includes('Changes requested') && rowsForGate[2].textContent.includes('alex') &&
+        rowsForGate[2].textContent.includes('Tighten the copy'), 'changes requested with actor and note in the timeline')
       for (const row of rowsForGate) {
         const label = row.querySelector('.attempt .muted')
-        assert(label.textContent === 'Attempt 2' && label.clientHeight < 23, 'attempt label fits one line')
+        assert(/^Attempt [12]$/.test(label.textContent) && label.clientHeight < 23, 'attempt label fits one line')
         assert(row.querySelector('strong').clientWidth >= 110 && row.clientHeight < 180, 'node name has room to wrap')
       }
       fits()

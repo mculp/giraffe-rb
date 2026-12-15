@@ -445,6 +445,13 @@ module PrGraph
       end
     end
 
+    # Holds the same exclusive lock `start` holds across workflow admission and lease creation
+    # (never the harness lock), and yields the current graph state. A workflow edit made inside
+    # the block is therefore serialized with admission to any node.
+    def with_admission_lock
+      with_lock { yield load_state }
+    end
+
     # Validated local projection without contacting GitHub or requiring the old worktree.
     # Used by the harness and by Store before installing a recovered run.
     def snapshot

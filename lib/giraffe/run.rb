@@ -103,12 +103,15 @@ module Giraffe
     # The graph this run follows, from its event log's contract. Callers ask the run, so none of them needs to know where it is kept.
     def graph = store.event_log.contract.fetch("graph")
     def workflow = state.dig("config", "workflow_snapshot")
+    def workflow_revision_id = state.dig("workflow_revision", "id") || 1
 
+    # The read of the latest row and the append happen under the journal's exclusive lock, so a
+    # workflow edit (which appends under the same lock) cannot land between them.
     def save!(proposed = state)
       check_writable!
-      next_state = proposed.merge("revision" => state.fetch("revision") + 1)
-      store.append_state(next_state)
-      @state = next_state
+      @state = store.append_state_after_read { |rows| next_row(proposed, rows) }
+      @config = nil
+      @state
     end
 
     def check_writable!
@@ -116,6 +119,27 @@ module Giraffe
       check_cancelled!
       raise Error, "restored run is read-only and cannot be resumed here"
     end
+
+    # The first save of a run has no journal rows yet, so it starts from the proposed state itself.
+    def next_row(proposed, rows)
+      return proposed.merge("revision" => proposed.fetch("revision") + 1) if rows.empty?
+      latest = RunState.latest(rows, store.run_id)
+      adopt_workflow_edit(proposed, latest).merge("revision" => latest.fetch("revision") + 1)
+    end
+    private :next_row
+
+    # A workflow edit is appended by the controller while this harness holds the writer lock.
+    # Continue from the workflow revision in force instead of writing a stale snapshot over it.
+    def adopt_workflow_edit(proposed, latest)
+      snapshot = latest.dig("config", "workflow_snapshot")
+      # Only a copy that still holds the pin it loaded is stale; any other pin is a tamper and must reach the chain check.
+      stale = proposed.dig("config", "workflow_snapshot") == workflow
+      row = snapshot && stale ? proposed.merge("config" => proposed["config"].merge("workflow_snapshot" => snapshot)) : proposed
+      return row unless stale
+      latest["workflow_revision"] ? row.merge("workflow_revision" => latest["workflow_revision"]) : row.except("workflow_revision")
+    end
+    private :adopt_workflow_edit
+>>>>>>> 2bc9055 (Insert a Human Approval gate before Publish on an active run (GIR-47))
 
     def update(**fields) = save!(state.merge(fields.transform_keys(&:to_s)))
 
