@@ -136,7 +136,8 @@ requirements](running.md#configuration).
 Use **Workflow Studio** to build and save a template. Select the settings
 icon to name a copy, choose its parent and set **Stop after**. For local
 development choose **Local verification**. Choose **Plan only** for a plan
-without implementation. **Draft PR** enables publication after verification.
+without implementation. **Deliver through CI and review** is the default.
+**Draft PR** is a built-in option that ends after opening the draft.
 The plus beside a step inserts a node immediately before it. Select an existing
 step to inspect its dependencies or change its model, instructions and budget
 where supported.
@@ -161,8 +162,8 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
    `origin/main` is out of date. Hover over the short commit to see the full SHA.
 3. **Start run** reads the issue and target again. Changes to the ticket, workflow,
    configuration or commit require a fresh review. A dry-run configuration prevents
-   launch. Any real model call can spend budget. Only the **Draft PR** workflow
-   ending permits publication. Giraffe reads the ticket without editing it.
+   launch. Any real model call can spend budget. **Draft PR** and **Deliver
+   through CI and review** can publish. Giraffe reads the ticket without editing it.
 4. The panel opens the accepted run by ID. It keeps running if you close the
    sidebar. The execution host must stay on. If confirmation is lost, choose
    **Retry request** to reuse the same request ID or **Check local runs** to
@@ -188,18 +189,19 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
 - Giraffe computes the available actions and checks the run revision on every
   change. If a form is stale, copy any text you need, refresh and review the
   latest state. Runs with incompatible settings remain available for inspection.
-- **Workflow** shows dependencies, attempts and blockers. The default
-  graph expands **After Publish** when a draft PR is recorded. **Eligible**
-  means prerequisites have been met. The Ruby runner currently stops at
-  the draft and leaves these steps unstarted. **Done** requires fresh CI,
-  bot feedback and PR description evidence. Validation and review app checks
-  depend on the work. Build includes self review. Older runs with a separate
-  self review retain its history.
-- **Evidence** shows hashes, origins and which candidate each record covers.
-  Select [View artifact](#read-an-artifact) to read a filtered preview.
-  Live refresh pauses during the read and resumes when you go back.
+- **Workflow** shows dependencies, attempts and blockers on one graph.
+  The default run advances from Publish through CI Watch, Bot Feedback,
+  Validate, Review App, Desc Sync and Done. **Draft PR** and earlier endings
+  show remaining steps under **Out of this run's scope**, with reasons.
+  Failed and skipped steps have their own sections. Build review appears
+  with Build evidence. A PR head mismatch pauses the run before outside effects.
+- **Evidence** shows hashes, origins and the candidate each record covers.
+  Earlier results are marked stale. Select [View artifact](#read-an-artifact)
+  to read a filtered preview. Live refresh pauses during the read and resumes
+  when you go back.
 - **Activity** shows the latest 100 numbered coordinator events alongside
-  attempts on added steps. Check, review and decision rows have timestamps
+  attempts on added steps. Edges back to Build show their reason and finding ID.
+  Check, review and decision rows have timestamps
   and attempt numbers when available. Older attempts without a time appear
   last. Superseded decisions remain visible as history.
 - The budget includes outstanding reservations. Local reads normally refresh

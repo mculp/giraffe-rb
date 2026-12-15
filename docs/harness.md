@@ -1,7 +1,10 @@
 # Giraffe: code delivers the PR, models judge
 
 Status: target design. The first executable slice is documented in [running.md](running.md).
-That implementation uses local journals with live Temper mirroring; it stops at a reviewed draft PR.
+That implementation uses local journals with live Temper mirroring. The default continues after the draft PR
+on the same graph through CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP, DESC-SYNC and DONE.
+The Draft PR preset ends at publication. Results are bound to the PR head, skipped and out-of-scope steps carry reasons, red CI returns to BUILD,
+and reruns cannot repeat external effects. SELF-REVIEW stays retired.
 Later sections here describe the full target, including stages not yet implemented.
 
 ## Problem

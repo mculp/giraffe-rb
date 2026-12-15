@@ -145,6 +145,23 @@ module PrGraph
       error!("malformed GitHub response: #{e.message}")
     end
 
+    # Read immediately before updating the managed summary, after the model has finished writing it.
+    def read_pr_body(repo:, pr_number:, candidate_sha:)
+      repository_name!(repo)
+      pull_request = api("repos/#{repo}/pulls/#{positive_integer!(pr_number, 'PR number')}")
+      error!("pull request changed before editing its description") unless pull_request["state"] == "open" && pull_request.dig("head", "sha") == candidate_sha
+      pull_request["body"].to_s
+    end
+
+    # Replaces the pull request's body with the file's text. The same body again changes nothing on GitHub.
+    def edit_pr_body(repo:, pr_number:, body_file:)
+      repository_name!(repo)
+      number = positive_integer!(pr_number, "PR number")
+      error!("pull request body file is missing") unless File.file?(body_file.to_s)
+      @runner.capture("gh", "pr", "edit", number.to_s, "--repo", repo, "--body-file", File.expand_path(body_file))
+      {"pr_number" => number, "edited" => true}
+    end
+
     private
 
     def api(endpoint)

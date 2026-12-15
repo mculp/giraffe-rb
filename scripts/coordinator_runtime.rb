@@ -465,6 +465,15 @@ module PrGraph
 
     # The contract checks `complete` applies to a passing VERIFY, for a caller deciding pass or fail before
     # it saves the evidence. Raises a ContractError where `complete` would refuse.
+    # Whether DONE's gates hold now, for the current candidate: the same check start and completion make, before a
+    # caller writes anything that says so.
+    def verify_done(candidate = nil)
+      with_lock do
+        state = load_state
+        verify_done_gates!(state, candidate || current_candidate!(state))
+      end
+    end
+
     def validate_verification!(verification, worktree:)
       with_lock { validate_verification(verification, load_state, worktree) }
     end

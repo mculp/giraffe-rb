@@ -90,9 +90,21 @@ module Giraffe
       end
 
       def write_batches(plan, units)
+        return fix_publication(plan, publication_feedback) if publication_feedback
         feedback = context.runtime["verification_feedback"]
         return fix_verification(plan, feedback) if feedback
         units.each { |unit| Batch.new(context, unit.fetch("id"), {"assignment" => unit}).call }
+      end
+
+      def publication_feedback
+        feedback = context.runtime["post_publication_feedback"]
+        return unless feedback
+        edge = context.run.events.reverse.find { |event| event["e"] == "edge" && event["to"] == "BUILD" && event["finding_id"] }
+        feedback if edge&.dig("from") == feedback["node"]
+      end
+
+      def fix_publication(plan, feedback)
+        Batch.new(context, "post-publication-fix", {"plan" => plan, "post_publication_feedback" => feedback}).call
       end
 
       # A red edge from VERIFY is one fix batch; the plan's units are already committed.

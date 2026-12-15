@@ -19,7 +19,7 @@ module Giraffe
 
       def self.enforce(state, plan, stage, graph)
         Settings.verify!(plan, state.fetch("config"))
-        return if plan["finish"] == "PUBLISH" && !Contract::STAGES.include?(stage)
+        return if %w[PUBLISH DONE].include?(plan["finish"]) && !Contract.stages(plan["finish"]).include?(stage)
         Progress.new(state, graph).assert_ready!(stage)
       end
 

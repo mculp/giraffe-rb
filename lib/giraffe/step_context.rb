@@ -9,7 +9,7 @@ module Giraffe
   # graph for that attempt. Nothing about the graph is kept here, and it is frozen so that nothing can be: a step run
   # again after a crash has to see what the crash left, and `put` checks exactly that.
   class StepContext
-    attr_reader :run, :node, :attempt
+    attr_reader :run, :node, :attempt, :services
 
     def initialize(run, services, node, attempt)
       @run, @services, @node, @attempt = run, services, node, attempt
@@ -19,6 +19,8 @@ module Giraffe
     def git = @services.git
     def checks = @services.checks
     def github = @services.github
+    def feedback = @services.feedback
+    def review_app = @services.review_app
     def ac_audit_contract = @services.ac_audit_contract
     def spec_audit_contract = @services.spec_audit_contract
 
@@ -37,6 +39,12 @@ module Giraffe
 
     def artifact(family) = evidence(artifact_record(family))
 
+    # The latest evidence of a family that an earlier attempt left, current or since superseded.
+    def previous_artifact(family)
+      record = state.fetch("artifacts").select { |row| row["family"] == family && row["attempt_id"] != @attempt }.max_by { |row| row["seq"] }
+      record && evidence(record)
+    end
+
     def attempted_artifact(family)
       record = attempted_record(family)
       record && evidence(record)
@@ -50,6 +58,26 @@ module Giraffe
     end
 
     def finish(**options) = @run.coordinator.complete(@node, @attempt, **options)
+
+    # The wake this attempt waits on, made once: a step run again after a crash finds the one its attempt registered.
+    # It is fired, so completing or failing the attempt leaves nothing live behind.
+    def wake_id(kind)
+      found = state.fetch("wakes").find { |_id, wake| wake["attempt_id"] == @attempt && wake["kind"] == kind }
+      return found.first if found
+      id = @run.coordinator.wake(@node, @attempt, kind: kind, state: "registered").fetch("wake_id")
+      @run.coordinator.wake(@node, @attempt, kind: kind, state: "armed", wake_id: id)
+      id
+    end
+
+    def fire_wake(id, kind)
+      return unless %w[registered armed].include?(state.fetch("wakes").dig(id, "state"))
+      @run.coordinator.wake(@node, @attempt, kind: kind, state: "armed", wake_id: id) if state.fetch("wakes").dig(id, "state") == "registered"
+      @run.coordinator.wake(@node, @attempt, kind: kind, state: "fired", wake_id: id)
+    end
+
+    # What an outside effect has recorded, by key, in the run's state: intended before it is made, done after.
+    def effect(key) = @run.state.fetch("runtime").fetch("effects", {})[key]
+    def record_effect(key, record) = @run.checkpoint_entry("effects", key, record)
 
     # The scope says where and how the model may work: cwd: (default the worktree), writable: (default false) and
     # unit: (default "main").
@@ -71,10 +99,11 @@ module Giraffe
     def evidence(record) = @services.outcome_contract.read_artifact!(record, artifact_path: @run.path)
     def attempted_record(family) = state["artifacts"].find { |row| row["family"] == family && row["attempt_id"] == @attempt }
 
-    def metadata(family, candidate: nil, perspective: "author", covered: [])
+    def metadata(family, **claim)
+      claim = {candidate: nil, perspective: "author", covered: [], wake_id: nil}.merge(claim)
       {"family" => family, "node" => @node, "attempt_id" => @attempt, "producer" => "giraffe-harness",
-       "input_sha" => candidate || base_sha, "candidate_sha" => candidate, "content_type" => "application/json",
-       "wake_id" => nil, "perspective" => perspective, "covered_outcomes" => covered}
+       "input_sha" => claim[:candidate] || base_sha, "candidate_sha" => claim[:candidate], "content_type" => "application/json",
+       "wake_id" => claim[:wake_id], "perspective" => claim[:perspective], "covered_outcomes" => claim[:covered]}
     end
 
     # Run again after a crash, a step finds what its attempt already put, and may put only the same.

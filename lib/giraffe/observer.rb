@@ -53,7 +53,7 @@ module Giraffe
 
     def selected(graph)
       public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error")
-      public.merge("storage" => storage(graph), "steps" => @run.workflow&.dig("steps") || Harness::ORDER,
+      public.merge("storage" => storage(graph), "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
                    "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY),
                    "questions" => graph["questions"].map { |q| q.slice("text", "role", "attempt_id", "id", "kind", "candidate_sha", "node_id") })
     end

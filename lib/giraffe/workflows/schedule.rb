@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "gate"
+require_relative "conditions"
 
 module Giraffe
   module Workflows
@@ -9,8 +10,8 @@ module Giraffe
 
       def initialize(run, services)
         @run, @services, @plan = run, services, run.workflow
-        @stages = @plan ? Contract.stages(@plan["finish"]) : Contract::STAGES
-        raise Invalid, "The pinned workflow requires a different engine." if @plan && @plan["contract"] != Contract::SIGNATURE
+        @stages = @plan ? Contract.stages(@plan["finish"]) : Contract.stages("PUBLISH")
+        raise Invalid, "The pinned workflow requires a different engine." if @plan && !Contract.compatible?(@plan)
       end
 
       def options(node) = @plan&.dig("settings", node) || {}
@@ -18,6 +19,7 @@ module Giraffe
       # A shorter workflow ends only when the normal coordinator admits
       # the next stage. A failed VERIFY must still return to BUILD.
       def finished?(projection)
+        return delivered? if @stages.last == "DONE"
         return published?(projection) if @stages.last == "PUBLISH"
         successor = Contract::STAGES[@stages.size]
         projection["runnable"].include?(successor) && projection["open_attempts"].empty?
@@ -31,6 +33,9 @@ module Giraffe
 
       private
 
+      # A draft alone never completes the delivery graph; DONE itself must have completed.
+      def delivered? = @run.coordinator.snapshot.fetch("terminal")
+
       # The event alone is insufficient after an interruption. Finalization
       # requires the same closed attempt and candidate that a reader sees.
       def published?(projection)
@@ -40,11 +45,21 @@ module Giraffe
       end
 
       def start_next(projection)
-        node = @stages.find { |name| projection["runnable"].include?(name) }
+        node = @stages.find { |name| projection["runnable"].include?(name) && !skipped?(name) }
         raise Error, "no supported runnable step; inspect coordinator status" unless node
         return if prepare(node)
         protected = @run.coordinator.policy.dig("nodes", node, "mutation_guard")
         @run.coordinator.start(node, worktree: protected ? File.join(@run.directory, "worktree") : nil)
+      end
+
+      # A conditional gate whose prerequisite is unmet is not started, so the coordinator never sees an attempt for it.
+      # The skip, with its rule and reason, is kept in the run's skipped_steps for the candidate it was decided for.
+      def skipped?(node)
+        reason = Conditions.new(@run, @services).skip_reason(node)
+        return false unless reason
+        row = reason.merge("candidate_sha" => StepContext.new(@run, @services, node, nil).artifact_record("build_manifest").fetch("candidate_sha"))
+        @run.checkpoint_entry("skipped_steps", node, row) unless @run.state.dig("runtime", "skipped_steps", node) == row
+        true
       end
 
       def prepare(stage)

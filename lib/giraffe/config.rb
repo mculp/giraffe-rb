@@ -6,6 +6,7 @@ require_relative "../../scripts/pr_ci_contract"
 require_relative "../../scripts/temper_cli"
 require_relative "backends"
 require_relative "errors"
+require_relative "post_publication_config"
 require_relative "workflows/settings"
 require_relative "workflows/library"
 
@@ -54,10 +55,10 @@ module Giraffe
     private
 
     def validate!
-      unknown = data.keys - DEFAULTS.keys - %w[repo runs_dir context database github_repo script profiles] - Workflows::Settings::KEYS
+      unknown = data.keys - DEFAULTS.keys - %w[repo runs_dir context database github_repo script profiles] - PostPublicationConfig::KEYS - Workflows::Settings::KEYS
       unknown.delete("workflow_snapshot") if @resolved
       raise Error, "unknown configuration key(s): #{unknown.join(', ')}" if unknown.any?
-      Workflows::Settings.validate!(@data)
+      Workflows::Settings.validate!(@data).tap { PostPublicationConfig.validate!(data) }
       # A run started before backend existed has none, and stays readable.
       backend = data.fetch("backend", Backends::DEFAULT)
       raise Error, "backend must be #{Backends.names.join(' or ')}, not #{backend}" unless Backends.names.include?(backend)

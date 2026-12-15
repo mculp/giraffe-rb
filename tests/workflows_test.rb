@@ -33,9 +33,12 @@ class WorkflowsTest < Minitest::Test
 
   def test_default_and_graph_with_a_fork_and_join
     assert_equal Giraffe::Harness::ORDER, @lib.resolve["steps"]
+    assert_equal [["default", "DONE"], ["giraffe-draft-pr", "PUBLISH"]], @lib.choices.map { |choice| choice.values_at("id", "finish") }
+    assert_equal "PUBLISH", @lib.resolve("giraffe-draft-pr")["steps"].last
+    assert_equal "DONE", @lib.validate(form(finish: "DONE"))["steps"].last
     assert_equal ["Check 1", "Lint"], @lib.index.dig("catalog", "checks")
     refute_includes @lib.index.to_json, "private-binary"
-    plan = @lib.validate(form(nodes: [named("w-c", after: %w[w-a w-b]), named("w-b"), named("w-a")]))
+    plan = @lib.validate(form(finish: "PUBLISH", nodes: [named("w-c", after: %w[w-a w-b]), named("w-b"), named("w-a")]))
     assert_equal %w[w-b w-a w-c PUBLISH], plan["steps"].last(4)
     assert_equal ["VERIFY"], plan.dig("dependencies", "w-a")
     assert_equal ["w-c"], plan.dig("dependencies", "PUBLISH")
@@ -146,7 +149,7 @@ class WorkflowsTest < Minitest::Test
     other = Giraffe::Config.new(@config.data.merge("github_repo" => "example/other"), resolved: true)
     changed = Giraffe::Workflows::Library.new(other)
     assert_raises(Conflict) { changed.save(form, @lib.index["revision"]) }
-    assert_equal ["default"], changed.choices.map { |entry| entry["id"] }
+    assert_equal %w[default giraffe-draft-pr], changed.choices.map { |entry| entry["id"] }
   end
 
   def test_a_library_cannot_write_outside_its_own_directory

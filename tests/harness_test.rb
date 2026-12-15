@@ -123,7 +123,8 @@ class HarnessTest < Minitest::Test
       "store" => "local", "repo" => @repo, "runs_dir" => File.join(@tmp, "runs"),
       "github_repo" => "example/app", "base" => "origin/main", "sandbox_checks" => false,
       "checks" => [[RbConfig.ruby, "-e", "abort 'wrong greeting' unless File.read('app.rb').include?('fixed')"]],
-      "spec_command" => [RbConfig.ruby, "{spec}"], "runner" => "scripted").merge(context).merge(overrides))
+      "spec_command" => [RbConfig.ruby, "{spec}"], "runner" => "scripted",
+      "workflow" => {"finish" => "PUBLISH"}).merge(context).merge(overrides))
   end
 
   def ticket = {"id" => "DEMO-1", "title" => "Show the requested greeting", "description" => "Show fixed and preserve existing inputs."}
@@ -2675,7 +2676,7 @@ class HarnessTest < Minitest::Test
     body = script["pr_body"][0]
     assert_equal [{repo: "example/app", worktree: tree, base: "develop", head: "codex/giraffe-#{run.id}", title: body["title"],
                    body_file: File.join(run.directory, "pr-body.md")}], @github.calls
-    assert_equal body["body"], File.read(@github.calls[0][:body_file])
+    assert_equal "<!-- giraffe:summary:start -->\n#{body['body']}\n<!-- giraffe:summary:end -->", File.read(@github.calls[0][:body_file])
     assert_equal 0o600, File.stat(@github.calls[0][:body_file]).mode & 0o777
     assert_equal [{"ticket" => ticket, "diff" => @git.diff(tree, run.state.dig("runtime", "base_sha")), "verification" => kept_artifact(run, "verification"),
                    "ui_proof_pending" => false}], inputs_of_calls_to("pr_body")
@@ -2810,6 +2811,456 @@ class HarnessTest < Minitest::Test
     assert_equal 12, observed.dig("publication", "number")
     assert_equal 1, @github.calls.length, "the pull request is not published again"
     assert_equal [["example/app", 12]] * (changes.size + 1), @github.asked, "each resume asked GitHub about the pull request the first one made"
+  end
+
+  # A GitHub for the steps after publication: it answers for the pull request it published and for its CI, and
+  # counts every edit it is asked to make.
+  class PostGitHub < RecoveryGitHub
+    attr_reader :edits, :ci_asked
+    attr_accessor :ci, :body
+
+    def initialize
+      super
+      @edits, @ci_asked, @ci = [], [], ["passed"]
+    end
+
+    def publish(**args)
+      @body ||= File.read(args.fetch(:body_file))
+      super
+    end
+
+    def read_pr_body(**) = @body
+
+    def reconcile_ci(repo:, pr_number:, candidate_sha:, wake_id:)
+      @ci_asked << candidate_sha
+      state = @ci.length > 1 ? @ci.shift : @ci.first
+      at = "2026-10-31T12:00:00Z"
+      check = {"provider" => "github-check", "provider_identity" => "github", "logical_id" => "check:github:ci", "run_id" => "check-run:1", "attempt" => 1,
+               "revision" => "a" * 64, "head_sha" => candidate_sha, "state" => state, "terminal" => true, "supersedes_run_id" => nil,
+               "started_at" => at, "completed_at" => at, "details_url" => "https://example.test/ci"}
+      {"schema_version" => 1, "observed_at" => at, "repository_id" => "repo-1", "pull_request_id" => "pr-1", "pr_number" => pr_number,
+       "candidate_sha" => candidate_sha, "wake_id" => wake_id, "overall" => state, "authoritative_run_ids" => ["check-run:1"], "checks" => [check]}
+    end
+
+    def edit_pr_body(repo:, pr_number:, body_file:)
+      @edits << (@body = File.read(body_file))
+      {"pr_number" => pr_number, "edited" => true}
+    end
+  end
+
+  # Automated review feedback that is, and stays, clean. It counts replies.
+  class CleanFeedback
+    attr_reader :replies
+
+    def initialize = @replies = []
+
+    def reconcile(repo:, pr_number:, candidate_sha:, wake_id:, baseline_at:, previous: nil, decisions: nil)
+      {"schema_version" => 1, "author_policy_version" => 1, "baseline_at" => baseline_at, "observed_at" => "2026-10-31T12:00:00Z",
+       "repository_id" => "repo-1", "pull_request_id" => "pr-1", "pr_number" => pr_number, "candidate_sha" => candidate_sha, "wake_id" => wake_id,
+       "overall" => "clean", "feedback" => [], "threads" => [], "ledger" => []}
+    end
+
+    def review_threads(repo:, pr_number:) = []
+    def reply_to_feedback(**args) = @replies << args
+  end
+
+  def post_publication_script
+    data = script
+    data.merge("pr_body" => data["pr_body"] * 2)
+  end
+
+  def test_a_delivery_workflow_runs_every_post_publication_gate_once_and_records_what_it_skipped
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    settings = Giraffe::Config.new(config.data.except("workflow"), resolved: true)
+    run = Giraffe::Run.start(settings, ticket)
+    execute(run, post_publication_script, feedback: feedback)
+    assert_equal "delivered", run.state["status"]
+    nodes = Giraffe::GraphView.new(Giraffe::Run.load(run.path)).snapshot.fetch("nodes").to_h { |node| [node["id"], node["status"]] }
+    %w[PUBLISH CI-WATCH BOT-FEEDBACK DESC-SYNC DONE].each { |id| assert_equal "completed", nodes[id], id }
+    refute_equal "completed", nodes["VALIDATE"]
+    skipped = run.state["runtime"]["skipped_steps"]
+    assert_equal ["no proof command named", "ui not required"], [skipped["VALIDATE"]["reason"], skipped["REVIEW-APP"]["reason"]]
+    assert_empty run.coordinator.snapshot["attempts"].values.select { |attempt| %w[VALIDATE REVIEW-APP].include?(attempt["node"]) }
+    candidate = run.coordinator.snapshot["published"]["candidate_sha"]
+    ci = run.coordinator.snapshot["artifacts"].find { |artifact| artifact["family"] == "ci_result" }
+    assert_equal candidate, ci["candidate_sha"], "a CI result is bound to the head it ran on"
+    done = run.coordinator.snapshot["artifacts"].find { |artifact| artifact["family"] == "done_manifest" }
+    assert_equal candidate, done["candidate_sha"]
+    assert_empty @github.edits
+    assert_equal 1, @runner.calls.count { |call| call[:step] == "pr_body" }, "Publish is the only description generation for an unchanged diff"
+    execute(Giraffe::Run.load(run.path), {}, feedback: feedback)
+    assert_empty @github.edits, "a rerun does not edit the unchanged description"
+    assert_equal 1, @github.calls.length
+    assert_empty feedback.replies, "clean feedback is never answered"
+  end
+
+  def test_a_red_ci_result_goes_back_to_build_with_the_failing_check_as_evidence
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    @github.ci = ["failed"]
+    run = start(workflow: {"finish" => "DONE"})
+    # The script holds no second BUILD, so the run stops there, after the red edge was taken.
+    assert_raises(StandardError) { execute(run, post_publication_script, feedback: feedback) }
+    snapshot = Giraffe::Run.load(run.path).coordinator.snapshot
+    watch = snapshot["attempts"].values.find { |attempt| attempt["node"] == "CI-WATCH" }
+    assert_equal "failed", snapshot.dig("manifests", watch["attempt_id"], "result", "state")
+    assert_equal 1, snapshot.dig("failure_queue", "findings").length
+    assert_match(/\Aci-watch:/, snapshot.dig("failure_queue", "findings").first["failure_id"])
+    assert_empty @github.edits, "nothing after a red CI result was done"
+  end
+
+  def test_a_pull_request_that_is_not_the_candidate_stops_a_step_before_any_outside_action
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    run = start(workflow: {"finish" => "DONE"})
+    # Publish reads the pull request back only on recovery, so only the steps after it see the moved head.
+    @github.now = {"head_sha" => "f" * 40}
+    error = assert_raises(Giraffe::Error) { execute(run, post_publication_script, feedback: feedback) }
+    assert_match(/not the candidate|stopped before any outside action/, error.message)
+    assert_empty @github.ci_asked
+    assert_empty @github.edits
+    assert_empty feedback.replies
+  end
+
+  # A review-app service that counts what it is asked to do. No run in these tests may reach it.
+  class CountingReviewApp
+    attr_reader :deployments, :seeds
+    def initialize = (@deployments, @seeds = [], [])
+    def deploy_review_app(**args) = @deployments << args
+    def seed_review_app(**args) = @seeds << args
+  end
+
+  def red_then_green_script
+    data = script
+    data["pr_body"] = data["pr_body"] * 3
+    data["pr_body"][2] = data["pr_body"][0].merge("body" => "Updated summary for the repaired candidate.")
+    fixed = data["build"][0]["writes"].fetch("app.rb")
+    data["build"] << {"output" => {"questions" => [], "summary" => "Fixed CI"}, "writes" => {"app.rb" => "#{fixed.chomp}\n# ci fix\n"}}
+    data["review"] << data["review"][0]
+    data["audit"] << data["audit"][0]
+    data
+  end
+
+  def post_attempt_order(run)
+    attempts = run.coordinator.snapshot["attempts"].values.sort_by { |attempt| attempt["start_seq"] }
+    attempts.map { |attempt| attempt["node"] }.drop_while { |node| node != "PUBLISH" }.drop(1).uniq
+  end
+
+  def graph_row(run, node) = Giraffe::GraphView.new(Giraffe::Run.load(run.path)).snapshot["nodes"].find { |row| row["id"] == node }
+
+  def test_a_run_that_stops_at_a_draft_ends_as_draft_pr_and_reads_as_intentionally_ended
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    run = start(workflow: {"finish" => "PUBLISH"})
+    execute(run, post_publication_script, feedback: feedback)
+    assert_equal "draft_pr", run.state["status"]
+    %w[CI-WATCH BOT-FEEDBACK VALIDATE REVIEW-APP DESC-SYNC DONE].each do |node|
+      row = graph_row(run, node)
+      assert_equal "out_of_scope", row["run_state"], node
+      assert_match(/finish at draft/, row["reason"], node)
+    end
+    assert_empty @github.ci_asked
+    assert_empty @github.edits
+    assert_empty feedback.replies
+    assert_empty post_attempt_order(run)
+  end
+
+  def test_a_continuing_run_with_a_recorded_draft_is_unfinished_and_runs_the_later_steps_in_order
+    @github, feedback, review_app = PostGitHub.new, CleanFeedback.new, CountingReviewApp.new
+    run = start(workflow: {"finish" => "DONE"})
+    crash_as_attempt_finishes(run, "CI-WATCH")
+    assert_raises(Crash) { execute(run, post_publication_script, feedback: feedback, review_app: review_app) }
+    interrupted = Giraffe::GraphView.new(Giraffe::Run.load(run.path)).snapshot
+    assert_equal "completed", interrupted["nodes"].find { |node| node["id"] == "PUBLISH" }["status"]
+    refute_equal "completed", interrupted["nodes"].find { |node| node["id"] == "DONE" }["status"]
+    refute_includes %w[draft_pr delivered], Giraffe::Run.load(run.path).state["status"], "a draft alone does not finish a delivery run"
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, post_publication_script, feedback: feedback, review_app: review_app)
+    assert_equal "delivered", resumed.state["status"]
+    assert_equal %w[CI-WATCH BOT-FEEDBACK DESC-SYNC DONE], post_attempt_order(resumed)
+    assert_empty review_app.deployments
+    assert_empty review_app.seeds
+    skipped = resumed.state["runtime"]["skipped_steps"]
+    assert_equal({"VALIDATE" => "no proof command named", "REVIEW-APP" => "ui not required"}, skipped.transform_values { |row| row["reason"] })
+    %w[VALIDATE REVIEW-APP].each { |node| assert_equal "skipped", graph_row(resumed, node)["run_state"], node }
+  end
+
+  def test_red_ci_returns_to_build_and_a_green_result_on_the_new_head_completes_with_the_old_results_stale
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    @github.ci = %w[failed passed]
+    run = start(workflow: {"finish" => "DONE"})
+    execute(run, red_then_green_script, feedback: feedback)
+    assert_equal "delivered", run.state["status"]
+    snapshot = run.coordinator.snapshot
+    builds = snapshot["attempts"].values.select { |attempt| attempt["node"] == "BUILD" }
+    assert_equal 2, builds.length, "the red result reopened BUILD"
+    watches = snapshot["attempts"].values.select { |attempt| attempt["node"] == "CI-WATCH" }
+    assert_equal ["failed", "completed"], watches.sort_by { |attempt| attempt["start_seq"] }.map { |attempt| snapshot.dig("manifests", attempt["attempt_id"], "result", "state") }
+    assert_equal 2, @github.ci_asked.uniq.length, "CI was read for the old head and then for the new one"
+    old_head, new_head = @github.ci_asked.first, snapshot["published"]["candidate_sha"]
+    refute_equal old_head, new_head
+    results = snapshot["artifacts"].select { |artifact| artifact["family"] == "ci_result" }
+    assert_equal [new_head], results.select { |artifact| artifact["status"] == "current" }.map { |artifact| artifact["candidate_sha"] }
+    results.select { |artifact| artifact["candidate_sha"] == old_head }.each do |artifact|
+      assert_includes %w[invalidated superseded], artifact["status"], "the old head's result is not evidence for the new head"
+    end
+    done = snapshot["artifacts"].find { |artifact| artifact["family"] == "done_manifest" && artifact["status"] == "current" }
+    assert_equal new_head, done["candidate_sha"]
+    assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.verify_done(old_head) }
+    assert_equal 1, @github.edits.length, "the description was edited once, for the head that reached it"
+  end
+
+  def test_a_replay_after_an_interrupted_step_repeats_no_outside_effect_and_only_appends_history
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    @github.ci = %w[failed passed]
+    run = start(workflow: {"finish" => "DONE"})
+    data = red_then_green_script
+    data["pr_body"][2] = data["pr_body"][0].merge("body" => "Summary on the repaired candidate.")
+    created = Giraffe::PullRequestSummary.wrap(data["pr_body"][0].fetch("body"))
+    @github.body = "Human intro\r\n\r\n#{created}\n\nHuman follow-up"
+    crash_as_artifact_is_put(run, "description")
+    assert_raises(Crash) { execute(run, data, feedback: feedback) }
+    assert_equal 1, @github.edits.length, "the edit was made before the interruption"
+    summary = Giraffe::PullRequestSummary.wrap(data["pr_body"][2].fetch("body"))
+    assert_equal "Human intro\r\n\r\n#{summary}\n\nHuman follow-up", @github.body
+    before = File.readlines(run.path)
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, {}, feedback: feedback)
+    assert_equal "delivered", resumed.state["status"]
+    reads_after_delivery = @github.ci_asked.length
+    runner = @runner
+    2.times do
+      resumed = Giraffe::Run.load(run.path)
+      execute(resumed, runner, feedback: feedback)
+      assert_equal "delivered", resumed.state["status"]
+    end
+    after = File.readlines(run.path)
+    assert_equal before, after.first(before.length), "recovery only appends to the history"
+    assert_equal 1, @github.edits.length, "the description is not edited again"
+    assert_equal 2, @github.calls.length, "Publish pushed the repaired candidate to the original draft"
+    assert_equal reads_after_delivery, @github.ci_asked.length, "reruns after delivery do not poll CI again"
+    assert_empty feedback.replies
+  end
+
+  def test_a_pull_request_that_is_closed_replaced_or_moved_blocks_every_outside_effect_and_records_why
+    @github, feedback, review_app = PostGitHub.new, CleanFeedback.new, CountingReviewApp.new
+    run = start(workflow: {"finish" => "DONE"})
+    [{"head_sha" => "f" * 40}, {"state" => "closed"}, {"id" => "pr-2"}].each do |now|
+      @github.now = now
+      assert_raises(Giraffe::Error, now.inspect) { execute(Giraffe::Run.load(run.path), post_publication_script, feedback: feedback, review_app: review_app) }
+      mismatch = Giraffe::Run.load(run.path).state["runtime"]["mismatches"]["CI-WATCH"]
+      refute_empty mismatch["problems"], now.inspect
+      assert_equal now["head_sha"], mismatch["live_head_sha"] if now["head_sha"]
+    end
+    assert_empty @github.ci_asked
+    assert_empty @github.edits
+    assert_empty feedback.replies
+    assert_empty review_app.deployments
+    refute_equal "delivered", Giraffe::Run.load(run.path).state["status"]
+  end
+
+  # Transport fixtures for the real GitHubFeedback adapter, including its read-after-reply behavior.
+  class FeedbackTransport
+    AT = "2026-10-31T12:00:00Z"
+    BOT = {"node_id" => "bot-1", "type" => "Bot", "login" => "review-bot"}.freeze
+    attr_reader :replies
+
+    def initialize(github)
+      @github, @replies = github, []
+    end
+
+    def capture(*args)
+      endpoint = args.find { |value| value.start_with?("repos/") } || "graphql"
+      current = @github.reconcile_pr(repo: "example/app", pr_number: 12).fetch("pull_request")
+      JSON.generate(response(endpoint, args, current))
+    end
+
+    def response(endpoint, args, current)
+      case endpoint
+      when "repos/example/app" then {"node_id" => "repo-1"}
+      when "repos/example/app/pulls/12" then {"node_id" => "pr-1", "number" => 12, "state" => "open", "head" => {"sha" => current.fetch("head_sha")}}
+      when "graphql" then [{"data" => {"repository" => {"pullRequest" => {"reviewThreads" => {"nodes" => []}}}}}]
+      when %r{/issues/12/comments\?} then [[comment("comment-1", 1, "Please add a regression check"), *@replies]]
+      when %r{/pulls/12/reviews\?} then [[review(current)]]
+      when %r{/pulls/12/comments\?} then [[]]
+      when "repos/example/app/issues/12/comments" then post(args)
+      else raise "Unexpected feedback endpoint #{endpoint}"
+      end
+    end
+
+    def comment(id, number, body, user = BOT)
+      {"node_id" => id, "id" => number, "body" => body, "user" => user, "updated_at" => AT}
+    end
+
+    def review(current)
+      @initial_head ||= current.fetch("head_sha")
+      comment("review-1", 2, "Fix the greeting edge case").merge("commit_id" => @initial_head, "submitted_at" => AT, "state" => "COMMENTED")
+    end
+
+    def post(args)
+      raise "Expected a reply POST" unless args.include?("POST")
+      body = args.find { |argument| argument.start_with?("body=") }.delete_prefix("body=")
+      comment("reply-#{@replies.length + 1}", @replies.length + 10, body, {"node_id" => "writer-1", "type" => "User", "login" => "run-owner"}).tap do |reply|
+        @replies << reply
+      end
+    end
+  end
+
+  def test_a_reply_to_fixed_automated_feedback_is_made_once_across_an_interruption
+    @github = PostGitHub.new
+    transport = FeedbackTransport.new(@github)
+    feedback = PrGraph::GitHubFeedback.new(runner: transport)
+    run = start(workflow: {"finish" => "DONE"})
+    data = red_then_green_script
+    data["bot_feedback"] = %w[finding finding fixed fixed].map do |decision|
+      ->(request) {
+        refute request[:writable]
+        assert_includes request[:prompt], (decision == "fixed" ? "# ci fix" : "feedback")
+        {"questions" => [], "decision" => decision, "reason" => "Checked the greeting and regression evidence"}
+      }
+    end
+    crash_as_attempt_finishes(run, "BOT-FEEDBACK")
+    assert_raises(Crash) { execute(run, data, feedback: feedback) }
+    assert_equal 2, transport.replies.length, "one reply was sent for each verified fix before the interruption"
+    assert_equal %w[issue_comment:comment-1 review:review-1], inputs_of_calls_to("build").last.dig("post_publication_feedback", "evidence").map { |item| item["feedback_id"] }
+    head = run.coordinator.snapshot.dig("published", "candidate_sha")
+    settled = kept_artifact(run, "bot_feedback")["ledger"]
+    assert_equal [["fixed", head], ["fixed", head]], settled.map { |item| item.values_at("decision", "candidate_sha") }
+    runner = @runner
+    2.times do
+      resumed = Giraffe::Run.load(run.path)
+      execute(resumed, runner, feedback: feedback)
+      assert_equal "delivered", resumed.state["status"]
+    end
+    assert_equal 2, transport.replies.length, "a replay and a rerun do not answer the reviewer again"
+    assert transport.replies.all? { |reply| reply.fetch("body").include?("Addressed in #{head}.") }
+  end
+
+  # A review-app service that, like the repository's command asked with the same key, answers a repeated key with the
+  # deployment it already made. It counts the deployments it made and the times it was asked.
+  class KeyedReviewApp
+    attr_reader :created, :asked, :keys
+    attr_accessor :die_after_creating
+
+    def initialize = (@created, @asked, @keys, @die_after_creating = {}, 0, [], false)
+
+    def deploy_review_app(candidate_sha:, idempotency_key:, **)
+      @asked += 1
+      @keys << idempotency_key
+      @created[idempotency_key] ||= {"url" => "https://review.example.test/#{@created.length + 1}", "candidate_sha" => candidate_sha}
+      raise Crash if @die_after_creating && @asked == 1
+      @created[idempotency_key]
+    end
+
+    def seed_review_app(**) = raise("no seed script is configured")
+  end
+
+  def ui_delivery_runner(data, review_app, feedback, **overrides)
+    data["plan"][0]["ui"] = true
+    runner = Giraffe::Runners::Scripted.new(data)
+    run = start(workflow: {"finish" => "DONE"}, **overrides)
+    execute(run, runner, feedback: feedback, review_app: review_app)
+    run.answer(run.state["questions"].first["id"], "All of it is on the screen")
+    [run, runner]
+  end
+
+  def test_a_deployment_survives_a_crash_before_it_is_recorded_without_a_second_one
+    @github, feedback, review_app = PostGitHub.new, CleanFeedback.new, KeyedReviewApp.new
+    run, runner = ui_delivery_runner(post_publication_script, review_app, feedback)
+    review_app.die_after_creating = true
+    assert_raises(Crash) { execute(run, runner, feedback: feedback, review_app: review_app) }
+    assert_equal 1, review_app.created.length, "the deployment existed when the process died"
+    review_app.die_after_creating = false
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner, feedback: feedback, review_app: review_app)
+    assert_equal "delivered", resumed.state["status"]
+    assert_equal 2, review_app.asked, "only the intent was saved, so the effect was asked for again"
+    assert_equal 1, review_app.keys.uniq.length, "with the same idempotency key"
+    assert_equal 1, review_app.created.length, "and the service answered with the deployment it already had"
+    3.times { execute(Giraffe::Run.load(run.path), runner, feedback: feedback, review_app: review_app) }
+    assert_equal 2, review_app.asked, "a rerun finds the recorded result"
+  end
+
+  def test_a_deployment_recorded_before_the_result_is_stored_is_not_asked_for_again
+    @github, feedback, review_app = PostGitHub.new, CleanFeedback.new, KeyedReviewApp.new
+    review_app.die_after_creating = false
+    run, runner = ui_delivery_runner(post_publication_script, review_app, feedback)
+    crash_as_artifact_is_put(run, "browser_review")
+    assert_raises(Crash) { execute(run, runner, feedback: feedback, review_app: review_app) }
+    execute(Giraffe::Run.load(run.path), runner, feedback: feedback, review_app: review_app)
+    assert_equal 1, review_app.asked
+    assert_equal 1, review_app.created.length
+  end
+
+  def test_review_app_deploy_and_scenario_failures_return_to_build
+    sources = {"deploy" => "warn 'deploy denied'; exit 3",
+               "checkout" => "puts JSON.generate(scenarios: [{name: 'checkout', status: 'failed', reason: 'button hidden'}])"}
+    sources.each do |failure, source|
+      @github, feedback = PostGitHub.new, CleanFeedback.new
+      command = [RbConfig.ruby, "-rjson", "-e", source]
+      run, runner = ui_delivery_runner(post_publication_script, nil, feedback, review_app_command: command)
+      assert_raises(Giraffe::Error) { execute(run, runner, feedback: feedback) }
+      report = kept_artifact(run, "browser_review")
+      assert_equal "failed", report["status"]
+      assert_includes report["reason"], failure
+      edge = run.events.find { |event| event["e"] == "edge" && event["from"] == "REVIEW-APP" }
+      assert_equal "BUILD", edge["to"]
+      assert_includes edge["reason"], report["reason"]
+    end
+  end
+
+  def seed_runner
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    data = post_publication_script
+    bytes = "# approved seed\r\nputs 'seeded'\n"
+    data["build"][0]["writes"]["seed.rb"] = bytes
+    log = File.join(@tmp, "seeding.jsonl")
+    command = [RbConfig.ruby, "-rjson", "-e", <<~RUBY, log]
+      if ENV.fetch("GIRAFFE_ACTION") == "deploy"
+        File.binwrite("seed.rb", "# changed after approval\n")
+        puts JSON.generate(url: "https://review.example.test", scenarios: [{name: "checkout", status: "passed"}])
+      else
+        copy = ENV.fetch("GIRAFFE_SEED_FILE")
+        record = {path: copy, bytes: File.binread(copy), digest: ENV.fetch("GIRAFFE_SEED_SHA256"), key: ENV.fetch("GIRAFFE_IDEMPOTENCY_KEY")}
+        File.open(ARGV.fetch(0), "a") { |file| file.puts(JSON.generate(record)) }
+        File.binwrite("seed.rb", record.fetch(:bytes))
+      end
+    RUBY
+    run, runner = ui_delivery_runner(data, nil, feedback, review_app_command: command, review_app_seed: "seed.rb")
+    execute(run, runner, feedback: feedback)
+    [run, runner, feedback, bytes, log]
+  end
+
+  def test_review_app_seed_requires_exact_sha256_approval_and_replays_without_seeding_again
+    run, runner, feedback, bytes, log = seed_runner
+    assert_equal 1, run.state.fetch("questions").length
+    question = run.state.fetch("questions").fetch(0)
+    digest = Digest::SHA256.hexdigest(bytes)
+    assert_includes question.fetch("text"), digest
+    assert_includes question.fetch("text"), bytes
+    assert_includes question.fetch("id"), digest
+    refute File.exist?(log)
+    run.answer(question.fetch("id"), "yes")
+    crash_as_artifact_is_put(run, "browser_review")
+    assert_raises(Crash) { execute(run, runner, feedback: feedback) }
+    assert_equal 1, File.readlines(log).length
+    record = JSON.parse(File.readlines(log).fetch(0))
+    assert_equal bytes, record.fetch("bytes")
+    assert_equal digest, record.fetch("digest")
+    assert_equal File.join(run.directory, "seed-#{digest}"), record.fetch("path")
+    assert_includes record.fetch("key"), digest
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner, feedback: feedback)
+    assert_equal "delivered", resumed.state["status"]
+    assert_equal 1, File.readlines(log).length
+    assert_equal digest, kept_artifact(resumed, "browser_review").dig("seed_manifest", "script_sha256")
+  end
+
+  def test_review_app_seed_refusal_prevents_deployment_and_seeding
+    run, runner, feedback, bytes, log = seed_runner
+    run.answer(run.state.fetch("questions").fetch(0).fetch("id"), "no")
+    error = assert_raises(Giraffe::Error) { execute(run, runner, feedback: feedback) }
+    assert_includes error.message, "was not approved"
+    assert_equal bytes, File.binread(File.join(run.directory, "worktree", "seed.rb"))
+    refute File.exist?(log)
+    refute run.state.fetch("runtime").fetch("effects", {}).values.any? { |effect| %w[deploy seed].include?(effect["effect"]) }
   end
 
   def test_replay_checks_github_even_after_the_publish_result_was_written

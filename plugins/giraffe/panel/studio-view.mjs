@@ -1,13 +1,13 @@
 import { el, icon, button, connect } from './view.mjs'
 import { title } from './model.mjs'
-import { builtins, kinds, endings, entry } from './studio-model.mjs'
+import { builtins, kinds, endings, entry, isBuiltin } from './studio-model.mjs'
 import { tool, symbol, nodeFields, metadata, coreFields, picker } from './studio-fields.mjs'
 
 function row(studio, id) {
   const { plan, draft } = studio
   const node = plan.nodes.find(n => n.id === id)
   const tuned = plan.settings[id] && Object.keys(plan.settings[id]).length
-  const locked = node && (draft.id === 'default' || !draft.nodes.some(n => n.id === node.id))
+  const locked = node && (isBuiltin(draft) || !draft.nodes.some(n => n.id === node.id))
   const mark = node ? symbol(node.kind) : symbol('core', builtins[id][0])
   const label = node?.name || title(id)
   const type = node && kinds[node.kind][0]
@@ -35,7 +35,7 @@ function templateHeader(studio) {
   const subtitle = [title(draft.scope), draft.version ? 'v' + draft.version : 'New', endings[draft.finish]].join(' · ')
   return el('section', 'wf-selected', button('wf-select', 'library', '', symbol('main', 'flow'),
     el('span', 'wf-choice-text', el('strong', '', draft.name), el('span', 'muted', subtitle)), icon('down')),
-    tool('meta', draft.id === 'default' ? 'Customize workflow' : 'Workflow settings', 'settings'),
+    tool('meta', isBuiltin(draft) ? 'Customize workflow' : 'Workflow settings', 'settings'),
     dirty ? null : tool('duplicate', 'Duplicate workflow', 'copy'))
 }
 

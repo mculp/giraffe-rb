@@ -74,7 +74,15 @@ module Giraffe
     def config = @config ||= Config.new(state.fetch("config"), resolved: true)
     def id = state.fetch("run_id")
     def directory = File.dirname(path)
-    def coordinator = @coordinator ||= store.coordinator(session: state.fetch("session"))
+    def coordinator = @coordinator ||= store.coordinator(session: state.fetch("session"), **@adapters.to_h)
+
+    # The services DONE reconciles with, as pr_ci_adapter: and feedback_adapter:. A harness sets the ones it runs
+    # with, so that what the steps read from GitHub and what the coordinator checks at DONE are the same.
+    def adapters=(adapters)
+      @adapters = adapters
+      # A coordinator already made is kept, not rebuilt: whatever was set up on it stays, and it reads these instead.
+      adapters.each { |name, adapter| @coordinator.instance_variable_set(:"@#{name}", adapter) } if @coordinator
+    end
     def events = store.event_log.read(path)
 
     # The graph this run follows, from its event log's contract. Callers ask the run, so none of them needs to know where it is kept.

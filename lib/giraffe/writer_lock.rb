@@ -63,7 +63,7 @@ module Giraffe
     end
 
     def record_cancellation
-      return if %w[cancelled planned verified].include?(@run.state["status"]) || published?
+      return if %w[cancelled planned verified delivered].include?(@run.state["status"]) || published?
       @run.update(status: "cancelled", error: "Cancellation requested by the operator")
       # Restore uses the last complete checkpoint. A live status or local
       # cancellation marker alone cannot stop the restored writer.
@@ -75,8 +75,17 @@ module Giraffe
       raise Error, "a finished workflow cannot be cancelled" if %w[planned verified].include?(@run.state["status"])
     end
 
+    # A draft is final only for a run that chose to stop there. A run that
+    # continues through the post-PR gates stays cancellable until delivered.
     def published?
-      @run.state["status"] == "draft_pr" || @run.events.any? { |event| event["e"] == "publish" }
+      return true if @run.state["status"] == "delivered"
+      return true if @run.state["status"] == "draft_pr"
+      return false if continuing?
+      @run.events.any? { |event| event["e"] == "publish" }
+    end
+
+    def continuing?
+      @run.workflow&.dig("finish") == "DONE"
     end
   end
 end

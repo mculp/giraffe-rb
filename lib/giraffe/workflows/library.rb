@@ -48,11 +48,13 @@ module Giraffe
 
       def check!(form, forms)
         Validation.new(@config).template!(form)
-        raise Invalid, "Copy the repository workflow to edit it." if form["id"] == "default"
+        raise Invalid, "Copy the repository workflow to edit it." if builtin?(form["id"], forms)
         previous = forms[form["id"]]
         raise Invalid, "Use up to 32 saved workflows per repository." unless previous || forms.size < 32
         raise Conflict unless form["version"] == (previous ? previous["version"] : 0)
       end
+
+      def builtin?(id, forms) = id == "default" || (id == Compiler::DRAFT_PRESET && !forms.key?(id))
 
       def updated(old, form, expected)
         raise Conflict unless expected == revision(old)

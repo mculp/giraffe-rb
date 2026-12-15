@@ -1,4 +1,4 @@
-import { copy, duplicate, entry, kinds, layout, saveSample, scopes, stages, uuid } from './studio-model.mjs'
+import { copy, duplicate, entry, isBuiltin, kinds, layout, saveSample, scopes, stages, uuid } from './studio-model.mjs'
 import { drawStudio, wire } from './studio-view.mjs'
 import { optionsFrom } from './studio-fields.mjs'
 
@@ -119,7 +119,7 @@ export class Studio {
     this.show('diagram', focus)
   }
 
-  writable() { return this.draft.id === 'default' ? duplicate(this.draft) : copy(this.draft) }
+  writable() { return isBuiltin(this.draft) ? duplicate(this.draft) : copy(this.draft) }
 
   action(name, value) {
     this.error = null
@@ -190,7 +190,7 @@ export class Studio {
     this.selected = id
     const node = this.plan.nodes.find(n => n.id === id)
     if (!node) return this.show('core')
-    this.locked = this.draft.id === 'default' || !this.draft.nodes.some(n => n.id === id)
+    this.locked = isBuiltin(this.draft) || !this.draft.nodes.some(n => n.id === id)
     this.editing = copy(node)
     this.show('node')
   }

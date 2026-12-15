@@ -48,8 +48,16 @@ module Giraffe
       @attempts ||= @progress.state["attempts"].values.select { |attempt| attempt["node"] == @name }.sort_by { |attempt| attempt["start_seq"] }
     end
 
+    STALE_STATUSES = %w[invalidated superseded].freeze
+
+    # An artifact is stale when it was replaced or invalidated, or belongs to a candidate other than the current one. It
+    # stays in the history, but is never offered as evidence for the current head.
     def artifacts
-      @progress.state["artifacts"].select { |artifact| artifact["node"] == @name }.map { |artifact| artifact.slice(*ARTIFACT_FIELDS) }
+      current = @progress.projection["current_candidate"]
+      @progress.state["artifacts"].select { |artifact| artifact["node"] == @name }.map do |artifact|
+        stale = STALE_STATUSES.include?(artifact["status"]) || (artifact["candidate_sha"] && current && artifact["candidate_sha"] != current)
+        artifact.slice(*ARTIFACT_FIELDS).merge("stale" => stale ? true : false)
+      end
     end
 
     def blocked_reasons = @progress.projection["blocked"][@name] || []

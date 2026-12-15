@@ -35,11 +35,71 @@ retains superseded attempts.
 | Plan only | Triage, Worktree, Investigate, Reproduce and Plan. No Build or publication. | `planned` |
 | Local verification | The above, then Build and Verify. The candidate stays in its worktree. | `verified` |
 | Draft PR | The verified candidate is pushed and a draft PR is opened. | `draft_pr` |
+| Deliver through CI and review | The above, then CI Watch, Bot Feedback, Validate, Review App, Desc Sync and Done on the same graph. | `delivered` |
+
+**Deliver through CI and review** is the default. The runner advances automatically
+after Publish and marks the run delivered when Done passes. Use the built-in
+**Draft PR** preset to end as soon as the draft opens. A repository that pins an
+earlier ending limits which endings its derived workflows can use.
 
 A failed verification follows the existing repair path back to Build. Local
-verification ends **only after a successful Verify**. CI Watch, Review App and
-other post-publication stages are outside these workflows. A draft can still
-need those checks. The original default graph shows them separately.
+verification ends **only after a successful Verify**. Review inside Build is
+Build evidence. The retired standalone SELF-REVIEW node stays retired and
+appears in no pending or outside list.
+
+### Step states
+
+The graph shows six groups:
+
+- **Done**: the step recorded a passing result.
+- **Failed**: the step recorded a failure.
+- **Running**: the step has an open attempt.
+- **Pending**: the runner will start the step when its dependencies are satisfied.
+- **Out of scope**: this run's ending does not include it. The reason is shown.
+- **Skipped**: a conditional step was deliberately not started. The reason and
+  rule are shown. Skips are recorded in run state, never as a passing attempt.
+
+Validate is skipped with "no proof command named" unless
+`config["proof_command"]` (an argv array) or a named check supplies one.
+Review App is skipped with "ui not required" or "review-app not configured"
+unless PLAN marked the ticket UI and the repository's deploy policy
+(`config["review_app_command"]` or an enabled review-app service) allows it.
+A skipped step never reaches the outside world. Its skip is recorded against
+the candidate commit and is re-evaluated when the head changes.
+
+### Evidence, red CI and reruns
+
+Every post-publication result records the candidate head it covers. Before any
+outside effect the harness reads the PR back and refuses to act if it is closed,
+has another identity or a different head. It records the mismatch (expected
+head, live head, reason), shows it in the run view and stops for inspection.
+
+Failing CI, bot feedback, validation or review app checks return to Build. The loop and
+its failing evidence stay visible. A new candidate that passes Verify and
+Publish invalidates the earlier head's results, which show as stale and cannot
+satisfy Done. Post-publication steps then run again on the new head. History is
+append-only.
+
+After an interruption, resume reads the PR back with no effects, then repeats
+only the saved command. A rerun or replay cannot duplicate a deployment, a
+reply or a PR description edit. Bot Feedback judges automated comments against
+the candidate and examines the repair diff before marking a previous finding
+fixed. It replies to fixed automated findings. Open automated inline threads
+still need to satisfy GitHub's thread gate before Done. Description Sync compares
+the candidate diff with the last published summary and changes only the text
+between Giraffe's summary markers. Leave reviewer notes outside those markers.
+
+The repository's `review_app_command` must honour `GIRAFFE_IDEMPOTENCY_KEY`.
+For deployment, it prints a JSON object with the deployment details and optional
+`scenarios` with `name`, `status` (`passed` or `failed`) and an optional `reason`.
+A nonzero deployment exit or a failed scenario returns to Build. If
+`review_app_seed` is set, Review App asks for `yes` with the exact script bytes
+and SHA-256 before deploying or seeding that candidate.
+Giraffe saves its intent before a deployment (or seed) and its result after, so
+a process that dies in between runs the command again with the same key. The
+command must answer a key it has seen with the deployment it already made
+(or, for a seed, do nothing further), and not create a second one. Without
+that guarantee Giraffe cannot rule out a duplicate deployment after a crash.
 
 Keep feature acceptance criteria in the issue. Choose **Draft PR** as the
 workflow ending and set `pr_base` in the project configuration. If the issue

@@ -10,13 +10,14 @@ module Giraffe
     # check, widen its budget, or swap a model an ancestor explicitly pinned.
     class Compiler
       BASE = {"id" => "default", "name" => "Giraffe", "scope" => "repository", "parent" => "default",
-              "version" => 1, "finish" => "PUBLISH", "settings" => {}, "nodes" => []}.freeze
+              "version" => 1, "finish" => "DONE", "settings" => {}, "nodes" => []}.freeze
+      DRAFT_PRESET = "giraffe-draft-pr"
 
       def initialize(config, templates)
         @validation = Validation.new(config)
         @execution = Contract.execution(config)
         @root = repository(config["workflow"] || {})
-        @templates = {"default" => @root}.merge(templates)
+        @templates = builtins.merge(templates)
       end
 
       def repository(policy)
@@ -35,6 +36,14 @@ module Giraffe
       end
 
       private
+
+      def builtins
+        forms = {"default" => @root}
+        if @root["finish"] == "DONE"
+          forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
+        end
+        forms
+      end
 
       def snapshot(form)
         @validation.template!(form)

@@ -5,10 +5,13 @@ This is the first executable slice of the design: ticket → triage → isolated
 coordinator remains the authority for dependencies, mutation leases, evidence, candidate invalidation,
 and red edges. Model calls cannot select transitions, execute project commands, commit, or publish.
 
-The default workflow returns `draft_pr`. Shorter [workflows](workflows.md) return `planned` or
-`verified`. Each is a stopping point for the harness. Terminal DONE remains separate. CI-WATCH, BOT-FEEDBACK, VALIDATE,
-REVIEW-APP, DESC-SYNC, PR-RISK, cloud launching, programs, and knowledge writes remain follow-up work.
-The existing scripts for these gates remain available. The harness does not mark them passed.
+The default workflow continues automatically on the same graph after opening the draft.
+It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP, DESC-SYNC and DONE, and returns
+`delivered` only when DONE completes. Each step is shown as running, pending, out of scope or skipped
+(with a reason). Results are bound to the PR head; red CI returns to BUILD; reruns and replays
+cannot repeat a deployment, reply or PR edit. PR-RISK, cloud launching, programs, and knowledge
+writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
+Choose an earlier [workflow ending](workflows.md) for `draft_pr`, `verified` or `planned`.
 Linear integration reads tickets; posting plans or changing ticket state is not implemented yet.
 Investigation uses three fresh perspectives over the supplied ticket and local repository; fetching
 linked private documents and remote prior art is not implemented yet.

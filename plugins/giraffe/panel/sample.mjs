@@ -1,7 +1,16 @@
 // Self-contained, fictional records. No preview request reaches the worker.
 const stages = ['TRIAGE', 'WORKTREE', 'INVESTIGATE', 'REPRODUCE', 'PLAN', 'BUILD', 'VERIFY', 'PUBLISH']
-const later = ['CI-WATCH', 'BOT-FEEDBACK', 'VALIDATE', 'REVIEW-APP', 'DESC-SYNC', 'SELF-REVIEW', 'DONE']
-const depends = [[], [0], [0], [2, 1], [2, 3], [4, 1], [5], [6], [7], [7], [7], [7], [7], [6], [7, 8, 9, 12]]
+const later = ['CI-WATCH', 'BOT-FEEDBACK', 'VALIDATE', 'REVIEW-APP', 'DESC-SYNC', 'DONE']
+const depends = [[], [0], [0], [2, 1], [2, 3], [4, 1], [5], [6], [7], [7], [7], [7], [7], [7, 8, 9, 12]]
+// What the draft example shows after publication: one step running, two pending, two skipped with their rules.
+const afterDraft = {
+  'CI-WATCH': ['running', 'attempt in progress'],
+  'BOT-FEEDBACK': ['pending', 'waiting for CI-WATCH'],
+  VALIDATE: ['skipped', 'no proof command named'],
+  'REVIEW-APP': ['skipped', 'ui not required'],
+  'DESC-SYNC': ['pending', 'waiting for CI Watch and Bot Feedback'],
+  DONE: ['pending', 'waiting for CI-WATCH + BOT-FEEDBACK + DESC-SYNC']
+}
 const families = [['triage_brief'], ['worktree_manifest'], ['investigation_report'], ['repro_report'],
   ['implementation_plan', 'test_plan'], ['build_manifest', 'self_review'], ['verification'], ['publish_manifest']]
 
@@ -21,11 +30,15 @@ function example(number, title, status) {
   const nodes = [...stages, ...later].map((id, i) => {
     const complete = i < (draft ? 8 : waiting ? 6 : 5)
     const open = !draft && i === (waiting ? 6 : 5)
-    const state = id === 'SELF-REVIEW' ? 'retired' : complete ? 'completed' : open ? status : draft && i < 13 ? 'runnable' : 'blocked'
+    const after = draft && afterDraft[id]
+    const state = complete ? 'completed' : open ? status : after ?
+      { running: 'active', pending: 'blocked', skipped: 'skipped' }[after[0]] : 'blocked'
+    const [run_state, reason] = complete ? ['completed', 'result recorded'] : open ? ['running', 'attempt in progress'] :
+      after ? after : i >= 8 ? ['out_of_scope', 'finish at draft: this run ends before ' + id] : ['pending', 'waiting for earlier steps']
     const dependencies = depends[i].map(n => [...stages, ...later][n])
     const attempts = []
     const artifacts = []
-    if (complete || open) {
+    if (complete || open || after?.[0] === 'running') {
       const attempt_id = run_id + '-' + i
       const fields = { node: id, attempt_id, iteration: 1 }
       const start_seq = event('node', { ...fields, phase: 'start' })
@@ -39,11 +52,14 @@ function example(number, title, status) {
         covered_outcomes: i >= 5 ? ['outcome:visible', 'constraint:layout'] : []
       }))
     }
-    return { id, status: state, dependencies, attempts, artifacts,
+    return { id, status: state, run_state, reason, dependencies, attempts, artifacts,
+      ...(state === 'skipped' ? { skip: { rule: 'conditional', reason } } : {}),
+      ...(id === 'BUILD' ? { review_evidence: artifacts.filter(a => a.family === 'self_review') } : {}),
       blocked_reasons: state === 'blocked' ? ['Waiting for ' + dependencies.join(', ')] : [] }
   })
   return {
-    run_id, status, terminal: false, ticket: { id: 'DEMO-' + number, title }, steps: stages, nodes,
+    run_id, status: draft ? 'running' : status, terminal: false, ticket: { id: 'DEMO-' + number, title },
+    steps: draft ? [...stages, ...later] : stages, nodes,
     events, revision: 76, cursor: events.length, next_cursor: events.length, after: 0,
     budget_usd: 25, charged_usd: draft ? 10.28 : 7.84, reserved_usd: 0, candidate_sha: draft || waiting ? candidate : null,
     created_at: events[0].ts, storage: { mode: 'local' },
@@ -95,7 +111,7 @@ export function sampleRun(row, plan) {
     nodes.push({ id, kind: node?.kind, name: node?.name, status, dependencies: plan.dependencies[id],
       attempts: attempts(id, node?.kind, status), blocked_reasons: [], artifacts: [] })
   }
-  const status = stopped ? 'waiting_for_answers' : { PLAN: 'planned', VERIFY: 'verified', PUBLISH: 'draft_pr' }[plan.finish]
+  const status = stopped ? 'waiting_for_answers' : { PLAN: 'planned', VERIFY: 'verified', PUBLISH: 'draft_pr', DONE: 'delivered' }[plan.finish]
   return { ...row, status, steps: plan.steps, nodes, questions, workflow: plan, error: null, candidate_sha: null,
     events, cursor: events.length, next_cursor: events.length, charged_usd: 0 }
 }

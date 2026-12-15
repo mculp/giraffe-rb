@@ -8,7 +8,6 @@ module Giraffe
     # read model. A gate can suppress readiness but cannot award a core pass.
     class Projection
       SUMMARY = %w[id name scope version digest finish].freeze
-
       def initialize(run, view)
         @plan, @state = run.workflow, run.state
         @progress = Progress.new(@state, view["state"])
@@ -23,22 +22,26 @@ module Giraffe
 
       private
 
-      def customized? = @plan["id"] != "default" || @plan["nodes"].any? || @plan["finish"] != "PUBLISH" || @plan["settings"].any?
+      def customized? = @plan["id"] != "default" || @plan["nodes"].any? || @plan["finish"] != "DONE" || @plan["settings"].any?
       def summary = @plan.slice(*SUMMARY)
 
       def project(snapshot)
         definition = definition_for(snapshot.fetch("definition"))
         rows = @plan["steps"].map { |id| @extra.key?(id) ? added(@extra[id]) : core(id) }
-        snapshot.merge("nodes" => rows, "workflow" => summary, "definition" => definition,
+        snapshot.merge("nodes" => rows + unscheduled, "workflow" => summary, "definition" => definition,
                        "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)), "commands" => snapshot["commands"] | ["approve"])
       end
 
+      def unscheduled = @core.except(*@plan["steps"]).values
+
       def definition_for(core)
-        nodes = core["nodes"].slice(*@plan["steps"]).merge(@extra.transform_values { |n| n.slice("kind", "name") })
-        edges = @plan["dependencies"].flat_map { |id, inputs| inputs.map { |parent| [parent, id] } }
-        edges << ["VERIFY", "BUILD"] if nodes.key?("VERIFY")
-        {"nodes" => nodes, "dependencies" => @plan["dependencies"], "legal_edges" => edges, "workflow" => summary}
+        nodes = core["nodes"].merge(@extra.transform_values { |n| n.slice("kind", "name") })
+        dependencies = core["dependencies"].merge(@plan["dependencies"])
+        other_edges = core["legal_edges"] - edges_for(core["dependencies"])
+        {"nodes" => nodes, "dependencies" => dependencies, "legal_edges" => edges_for(dependencies) | other_edges, "workflow" => summary}
       end
+
+      def edges_for(dependencies) = dependencies.flat_map { |id, inputs| inputs.map { |parent| [parent, id] } }
 
       def core(id)
         row = @core.fetch(id).merge("dependencies" => @plan["dependencies"].fetch(id))

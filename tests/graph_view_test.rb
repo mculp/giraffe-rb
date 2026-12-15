@@ -89,9 +89,29 @@ class GraphViewTest < Minitest::Test
 
   def definition = {"nodes" => POLICY["nodes"], "dependencies" => GRAPH["dependencies"], "legal_edges" => GRAPH["legal_edges"]}
 
+  RETIRED_REASON = "retired legacy node; BUILD's own self_review output is the review evidence"
+
   def quiet_row(name, status: nil, **fields)
-    {"id" => name, "status" => status || (POLICY["nodes"][name]["retired"] ? "retired" : "blocked"), "dependencies" => GRAPH["dependencies"][name],
-     "attempts" => [], "blocked_reasons" => [], "artifacts" => []}.merge(fields.transform_keys(&:to_s))
+    row = {"id" => name, "status" => status || (POLICY["nodes"][name]["retired"] ? "retired" : "blocked"), "dependencies" => GRAPH["dependencies"][name],
+           "attempts" => [], "blocked_reasons" => [], "artifacts" => []}.merge(fields.transform_keys(&:to_s))
+    scoped(row)
+  end
+
+  # What a row says about where it stands in this run, written out from the rules and not by GraphView.
+  def scoped(row)
+    name = row["id"]
+    state, reason =
+      if name == "SELF-REVIEW" && row["attempts"].empty? then [nil, RETIRED_REASON]
+      elsif %w[active waiting_for_answers paused cancelled].include?(row["status"]) then ["running", "attempt in progress"]
+      elsif row["status"] == "completed" then ["completed", "result recorded"]
+      elsif row["status"] == "failed" then ["failed", row["blocked_reasons"].first || "attempt failed"]
+      elsif row["status"] == "runnable" then ["pending", "ready for the runner"]
+      else ["pending", row["blocked_reasons"].first || "waiting for #{row['dependencies'].join(' + ')}"]
+      end
+    row = row.merge("run_state" => state, "reason" => reason)
+    row = row.merge("retired" => true) if name == "SELF-REVIEW"
+    row = row.merge("review_evidence" => row["artifacts"].select { |a| a["family"] == "self_review" }) if name == "BUILD"
+    row
   end
 
   def asking(attempt_id) = [{"id" => "q1", "text" => "Which greeting?", "role" => "build", "attempt_id" => attempt_id}]
@@ -170,12 +190,45 @@ class GraphViewTest < Minitest::Test
                                {"attempt_id" => "a2", "iteration" => 2, "state" => "open", "start_seq" => 6}],
                 "blocked_reasons" => ["VERIFY already has an open attempt"],
                 "artifacts" => [{"artifact_id" => "x2", "family" => "verification", "candidate_sha" => "c" * 40, "status" => "current",
-                                 "perspective" => "auditor", "content_sha256" => "f" * 64, "covered_outcomes" => ["outcome:greeting"]},
+                                 "perspective" => "auditor", "content_sha256" => "f" * 64, "covered_outcomes" => ["outcome:greeting"], "stale" => false},
                                 {"artifact_id" => "x3", "family" => "verification", "candidate_sha" => nil, "status" => "superseded",
-                                 "perspective" => "author", "content_sha256" => "f" * 64, "covered_outcomes" => []}]}
+                                 "perspective" => "author", "content_sha256" => "f" * 64, "covered_outcomes" => [], "stale" => true}]}
+    expected = expected.merge("run_state" => "running", "reason" => "attempt in progress")
     assert_same_json expected, row(snapshot, "VERIFY")
     assert_same_json quiet_row("PLAN"), row(snapshot, "PLAN"), "a node with nothing of its own has empty lists, not nulls"
     assert_equal %w[b1], row(snapshot, "BUILD")["attempts"].map { |held| held["attempt_id"] }
+  end
+
+  def test_every_row_says_whether_it_is_running_pending_out_of_scope_or_skipped_and_why
+    candidate = "c" * 40
+    @run.checkpoint_entry("skipped_steps", "VALIDATE", {"rule" => "validate_named", "reason" => "no proof command named", "candidate_sha" => candidate})
+    held = [artifact("BUILD", "r1", family: "self_review", candidate_sha: "d" * 40), artifact("BUILD", "r2", family: "self_review", candidate_sha: candidate)]
+    snapshot = view_of(state_of(attempts: [attempt("VERIFY", "a1", 4)], artifacts: held), "current_candidate" => candidate, "runnable" => ["PLAN"]).snapshot
+    assert_equal %w[running attempt\ in\ progress], row(snapshot, "VERIFY").values_at("run_state", "reason")
+    assert_equal ["pending", "ready for the runner"], row(snapshot, "PLAN").values_at("run_state", "reason")
+    assert_equal "pending", row(snapshot, "CI-WATCH")["run_state"]
+    assert_equal ["skipped", "no proof command named"], row(snapshot, "VALIDATE").values_at("run_state", "reason")
+    assert_equal "skipped", row(snapshot, "VALIDATE")["status"], "skipped is never completed"
+    retired = row(snapshot, "SELF-REVIEW")
+    assert_equal [nil, true], retired.values_at("run_state", "retired")
+    assert_empty snapshot["nodes"].select { |held_row| held_row["id"] == "SELF-REVIEW" && %w[pending out_of_scope].include?(held_row["run_state"]) }
+    evidence = row(snapshot, "BUILD")["review_evidence"]
+    assert_equal ["d" * 40, candidate], evidence.map { |item| item["candidate_sha"] }
+    assert_equal [true, false], evidence.map { |item| item["stale"] }
+  end
+
+  def test_a_custom_workflow_keeps_the_rest_of_the_graph_visible_with_scope_reasons
+    library = Giraffe::Workflows::Library.new(config)
+    %w[VERIFY PUBLISH].each do |finish|
+      plan = library.validate("id" => "shorter", "parent" => "default", "scope" => "personal",
+                              "name" => "Shorter run", "version" => 0, "finish" => finish, "nodes" => [], "settings" => {})
+      run = Giraffe::Run.start(config.pinned(plan), @run.state.fetch("ticket"))
+      snapshot = Giraffe::GraphView.new(run).snapshot
+      remaining = snapshot["nodes"].select { |step| step["run_state"] == "out_of_scope" }
+      expected = Giraffe::Workflows::Contract::STAGES.drop_while { |id| id != finish }.drop(1)
+      assert_equal expected, remaining.map { |step| step["id"] }
+      assert remaining.all? { |step| step["reason"].include?("this run ends before #{step['id']}") }
+    end
   end
 
   def test_the_snapshot_publishes_the_run_the_graph_and_the_projection_in_the_published_order
@@ -186,7 +239,7 @@ class GraphViewTest < Minitest::Test
     expected = {"schema_version" => 1, "run_id" => @run.id, "revision" => @run.state["revision"], "cursor" => 3, "status" => "paused",
                 "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)), "definition" => definition, "candidate_sha" => "c" * 40,
                 "terminal" => true, "nodes" => NODES.map { |name| quiet_row(name) }, "validation_error" => "a gate is open",
-                "questions" => asking("a1"), "error" => "VERIFY failed", "storage" => sync, "commands" => COMMANDS, "graph_editing" => false}
+                "questions" => asking("a1"), "error" => "VERIFY failed", "storage" => sync, "commands" => COMMANDS, "graph_editing" => false, "pr_mismatch" => nil}
     assert_same_json expected, snapshot
   end
 
@@ -247,7 +300,7 @@ class GraphViewTest < Minitest::Test
     attempt_id, artifact_id = complete_triage
     done = [{"attempt_id" => attempt_id, "iteration" => 1, "state" => "closed", "start_seq" => 2, "done_seq" => 3}]
     held = [{"artifact_id" => artifact_id, "family" => "triage_brief", "candidate_sha" => nil, "status" => "current", "perspective" => "author",
-             "content_sha256" => Digest::SHA256.hexdigest(JSON.generate(triage_brief)), "covered_outcomes" => []}]
+             "content_sha256" => Digest::SHA256.hexdigest(JSON.generate(triage_brief)), "covered_outcomes" => [], "stale" => false}]
     statuses = {"TRIAGE" => "completed", "INVESTIGATE" => "runnable", "WORKTREE" => "runnable"}
     snapshot = Giraffe::GraphView.new(@run).snapshot
     assert_same_json expected_snapshot(statuses: statuses, attempts: {"TRIAGE" => done}, artifacts: {"TRIAGE" => held}), snapshot
@@ -328,7 +381,7 @@ class GraphViewTest < Minitest::Test
      "status" => @run.state["status"], "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)), "definition" => definition,
      "candidate_sha" => view["projection"]["current_candidate"], "terminal" => view["projection"]["terminal"], "nodes" => nodes, "validation_error" => nil,
      "questions" => @run.state["questions"], "error" => @run.state["error"], "storage" => {"mode" => "local", "synced" => false},
-     "commands" => COMMANDS, "graph_editing" => false}
+     "commands" => COMMANDS, "graph_editing" => false, "pr_mismatch" => nil}
   end
 
   def triage_brief

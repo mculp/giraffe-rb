@@ -8,23 +8,28 @@ require_relative "mutation_runner"
 require_relative "screen_checks"
 require_relative "runners"
 require_relative "services"
+require_relative "review_app"
+require_relative "../../scripts/github_feedback"
 require_relative "step_context"
+require_relative "replay"
 require_relative "steps"
 require_relative "workflows/schedule"
 
 module Giraffe
-  # First vertical slice: the existing graph owns transitions through PUBLISH. Later gates remain
-  # visibly incomplete. No model chooses a node, runs a check, commits or publishes.
+  # The graph owns transitions from intake through delivery. The harness executes each admitted step.
   class Harness
     Steps.mixins.each { |mixin| include mixin }
-    ORDER = Workflows::Contract::STAGES
+    ORDER = Workflows::Contract.stages("DONE")
 
-    def initialize(run, runner: nil, checks: nil, github: nil)
+    # github and feedback are what the steps and DONE's gates read the pull request, CI and review feedback with, so
+    # they are given to the run's coordinator as well. review_app deploys and seeds; by default it is the repository's
+    # review_app_command, if it names one.
+    def initialize(run, runner: nil, **given)
       @run, @runner = run, runner
       @command = Command.new(cancelled: -> { run.cancel_requested? })
       @git = Git.new(command: @command)
-      @checks = checks || Checks.new(run.config, command: @command)
-      @github = github || PrGraph::GitHubPrCi.new
+      @checks, @github, @feedback, @review_app = adapters(given)
+      run.adapters = {pr_ci_adapter: @github, feedback_adapter: @feedback}
     end
 
     def run(expected_revision: nil, &ready)
@@ -37,6 +42,13 @@ module Giraffe
 
     private
 
+    # What the steps read and do outside the harness, as given or the real ones: checks:, github:, feedback:, review_app:.
+    def adapters(given)
+      argv = @run.config["review_app_command"]
+      [given[:checks] || Checks.new(@run.config, command: @command), given[:github] || PrGraph::GitHubPrCi.new,
+       given[:feedback] || PrGraph::GitHubFeedback.new, given[:review_app] || (argv && Giraffe::ReviewApp.new(argv, command: @command))]
+    end
+
     def execute
       return @run.state if Workflows::Contract::GOALS.value?(@run.state["status"]) || @run.state["questions"].any?
       attempt_steps
@@ -48,7 +60,7 @@ module Giraffe
     # uses the reloaded script position, including on a resumed attempt.
     def prepare_services
       @model = Model.new(@run, @runner || Runners.for(@run, command: @command), git: @git)
-      @services = Services.new(git: @git, checks: @checks, github: @github, model: @model)
+      @services = Services.new(git: @git, checks: @checks, github: @github, model: @model, feedback: @feedback, review_app: @review_app)
       @schedule = Workflows::Schedule.new(@run, @services)
     end
 
@@ -123,24 +135,16 @@ module Giraffe
     # The graph after finishing any result a crash left half recorded.
     def replayed_projection
       @run.check_cancelled!
-      projection = @run.coordinator.check(offline: true)
+      projection = replay_pending(@run.coordinator.resume(offline: true))
+      projection["open_attempts"].empty? ? @run.coordinator.check(offline: true) : projection
+    end
+
+    def replay_pending(projection)
       partial = projection.dig("recovery", "partial_results")
       partial.each { |result| replay(result) }
-      partial.empty? ? projection : @run.coordinator.check(offline: true)
+      partial.empty? ? projection : @run.coordinator.resume(offline: true)
     end
 
-    def replay(result)
-      arguments = result.fetch("retry")
-      return replay_publish(result) if result["node"] == "PUBLISH" && arguments["command"] == "complete"
-      options = arguments.except("command").transform_keys(&:to_sym)
-      @run.coordinator.public_send(arguments.fetch("command"), result.fetch("node"), result.fetch("attempt_id"), **options)
-    end
-
-    # A saved result can outlive the draft. Repeat the read-only checks before
-    # the missing events are committed, without pushing or creating another PR.
-    def replay_publish(result)
-      context = StepContext.new(@run, @services, result.fetch("node"), result.fetch("attempt_id"))
-      Steps::Publish.new.call(context, replay: true)
-    end
+    def replay(result) = Replay.new(@run, @services).call(result)
   end
 end
