@@ -3385,6 +3385,20 @@ class HarnessTest < Minitest::Test
     assert_equal "ambiguous recovered BUILD commit", error.message
   end
 
+  def test_build_crash_recovery_ignores_commits_whose_unit_trailer_only_starts_with_the_unit
+    resumed, runner = build_crashed_after_a_commit
+    tree, attempt = build_worktree(resumed), build_attempt(resumed)
+    File.write(File.join(tree, "docs.txt"), "docs\n")
+    @git.commit(tree, "Document greeting\n\nGiraffe-Unit: build:#{attempt}:greeting-docs")
+    File.write(File.join(tree, "tests.txt"), "tests\n")
+    @git.commit(tree, "Test greeting\n\nGiraffe-Unit: build:#{attempt}:greeting-tests")
+    execute(resumed, runner)
+    assert_equal "draft_pr", resumed.state["status"]
+    assert_equal 1, calls_to("build").length
+    commit = @git.call(tree, "log", "--format=%H", "--grep=Giraffe-Unit: build:#{attempt}:greeting$").lines.first.strip
+    assert_equal({"build:#{attempt}:greeting" => commit}, resumed.state.dig("runtime", "build_commits"))
+  end
+
   def test_build_runs_no_autocorrect_over_changes_to_protected_files
     marker = File.join(@tmp, "autocorrect-ran")
     data = script

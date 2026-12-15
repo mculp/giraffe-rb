@@ -35,7 +35,12 @@ module Giraffe
         # Past the base, because the trailer is the only trace a crash leaves of a batch it did not checkpoint.
         def left_by_a_crash
           range = "#{context.base_sha}..HEAD"
-          git.call(worktree, "log", "--format=%H", "--fixed-strings", "--grep=#{trailer}", range).lines.map(&:strip)
+          candidates = git.call(worktree, "log", "--format=%H", "--fixed-strings", "--grep=#{trailer}", range).lines.map(&:strip)
+          candidates.select { |sha| exact_trailer?(sha) }
+        end
+
+        def exact_trailer?(sha)
+          git.call(worktree, "log", "-1", "--format=%(trailers:key=Giraffe-Unit,valueonly)", sha).lines.map(&:strip).include?(key)
         end
 
         def adopt(commits)
