@@ -563,8 +563,12 @@ Dir.mktmpdir("giraffe-panel") do |dir|
   File.write(wrapper, '<!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>')
   flags = %W[--headless=new --mute-audio --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
              --allow-file-access-from-files --virtual-time-budget=6000 --dump-dom]
-  dom, errors, status = Open3.capture3(ScreenFit.chrome, *flags, "file://#{wrapper}")
-  abort("Chrome failed: #{errors}") unless status.success?
+  begin
+    dom, errors, status = ScreenFit.run_chrome([*flags, "file://#{wrapper}"])
+  rescue ScreenFit::TimeoutError => e
+    abort("Chrome timed out: #{e.message}")
+  end
+  abort("Chrome failed: #{errors}") unless status&.success?
   result = dom[/<body data-result="(.*?)">/, 1]
   abort("Orca panel check failed: #{result || 'no response from the frame'}") unless result == "pass"
   puts "ok: 270px Orca sidebar supports inspection, artifact reads, Studio, preview, launch, retry, answers, approval, resume, cancellation and draft PRs"

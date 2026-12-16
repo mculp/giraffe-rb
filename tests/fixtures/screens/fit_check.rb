@@ -2,15 +2,21 @@
 
 require "cgi"
 require "json"
+require "open3"
 require "tmpdir"
 
 # A screen check of the kind a repository declares, with nothing to install: draws a page on two narrow screens in
 # real Chrome, keeps each picture, and fails if any text runs past the screen's edge. Headless Chrome will not make a
 # window narrower than 500, so the page goes in a frame the size of the screen.
 module ScreenFit
+  class TimeoutError < StandardError; end
+
   SCREENS = [[390, 844], [320, 568]].freeze
   CHROMES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].freeze
   MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  DEFAULT_TIMEOUT = 60
+  REAP_GRACE = 0.25
+  REAP_POLL = 0.025
 
   # A range measures the text itself, which runs on past any box that holds it.
   MEASURE = <<~JS
@@ -32,8 +38,105 @@ module ScreenFit
   module_function
 
   def chrome
+    override = ENV["GIRAFFE_CHROME_BIN"].to_s
+    return override if !override.empty? && File.executable?(override)
     return MAC_CHROME if File.executable?(MAC_CHROME)
     CHROMES.find { |name| ENV["PATH"].to_s.split(File::PATH_SEPARATOR).any? { |dir| File.executable?(File.join(dir, name)) } }
+  end
+
+  def chrome_timeout
+    raw = ENV["GIRAFFE_CHROME_TIMEOUT"].to_s
+    value = raw.empty? ? DEFAULT_TIMEOUT : Float(raw)
+    value.positive? ? value : DEFAULT_TIMEOUT
+  rescue ArgumentError
+    DEFAULT_TIMEOUT
+  end
+
+  def process_group_alive?(pgid)
+    Process.kill(0, -pgid)
+    true
+  rescue Errno::ESRCH
+    false
+  rescue Errno::EPERM
+    true
+  end
+
+  # Stops Chrome and any renderer/GPU/network children in its process group: TERM, a short grace window, then KILL.
+  def reap_process_group(pgid, grace: REAP_GRACE)
+    return unless pgid && pgid.positive? && process_group_alive?(pgid)
+
+    begin
+      Process.kill("TERM", -pgid)
+    rescue Errno::ESRCH, Errno::EPERM
+      return
+    end
+    wait_for_group_exit(pgid, grace)
+  ensure
+    if pgid && pgid.positive? && process_group_alive?(pgid)
+      begin
+        Process.kill("KILL", -pgid)
+      rescue Errno::ESRCH, Errno::EPERM
+        nil
+      end
+      wait_for_group_exit(pgid, REAP_GRACE)
+    end
+  end
+
+  def wait_for_group_exit(pgid, limit)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + limit
+    while process_group_alive?(pgid) && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+      sleep REAP_POLL
+    end
+  end
+
+  # Runs Chrome in its own process group with a hard timeout and guaranteed child-tree reaping on exit, error, timeout, or signal.
+  def run_chrome(args, timeout: chrome_timeout, binary: chrome)
+    raise "Chrome not installed" unless binary
+
+    stdout_data = +""
+    stderr_data = +""
+    status = nil
+    pgid = nil
+    out_thread = nil
+    err_thread = nil
+    wait_thr = nil
+
+    Open3.popen3(binary, *args, pgroup: true) do |stdin, stdout, stderr, thr|
+      wait_thr = thr
+      pgid = thr.pid
+      stdin.close
+      stdout.set_encoding("UTF-8")
+      stderr.set_encoding("UTF-8")
+      out_thread = Thread.new { stdout.read }
+      err_thread = Thread.new { stderr.read }
+
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      loop do
+        break unless thr.alive?
+        raise TimeoutError, "Chrome timed out after #{timeout}s" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+        thr.join(0.05)
+      end
+
+      status = thr.value
+      reap_process_group(pgid)
+      stdout_data = out_thread.value.to_s
+      stderr_data = err_thread.value.to_s
+    ensure
+      reap_process_group(pgid)
+      begin
+        stdin.close unless stdin.closed?
+      rescue IOError
+        nil
+      end
+      [out_thread, err_thread].each do |thread|
+        next unless thread
+        thread.join(0.5)
+        thread.kill if thread.alive?
+      end
+      wait_thr&.join(0.5)
+    end
+
+    [stdout_data, stderr_data, status]
   end
 
   # The text off the screen, once a picture of the screen is at `picture`.
@@ -42,9 +145,11 @@ module ScreenFit
       wrapper = File.join(dir, "screen.html")
       File.write(wrapper, %(<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="display:block;border:0;width:#{width}px;height:#{height}px" srcdoc="#{CGI.escapeHTML(page)}"></iframe><pre id="fit" hidden></pre><script>#{MEASURE}</script>))
       # No sandbox of its own: Chrome's cannot start inside the harness's, and Playwright turns it off the same way.
-      flags = ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir=#{File.join(dir, 'profile')}", "--window-size=#{width},#{height}"]
-      system(chrome, *flags, "--screenshot=#{picture}", "file://#{wrapper}", out: File::NULL, err: File::NULL) or abort("Chrome could not draw the page")
-      dom = IO.popen([chrome, *flags, "--dump-dom", "file://#{wrapper}"], err: File::NULL, external_encoding: "UTF-8", &:read)
+      flags = ["--headless=new", "--mute-audio", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir=#{File.join(dir, 'profile')}", "--window-size=#{width},#{height}"]
+      _, _, shot_status = run_chrome([*flags, "--screenshot=#{picture}", "file://#{wrapper}"])
+      abort("Chrome could not draw the page") unless shot_status&.success?
+      dom, _, dom_status = run_chrome([*flags, "--dump-dom", "file://#{wrapper}"])
+      abort("Chrome could not measure the page") unless dom_status&.success?
       found = dom[%r{<pre id="fit" hidden="">(.*?)</pre>}m, 1] or abort("Chrome did not measure the page")
       JSON.parse(CGI.unescapeHTML(found))
     end
