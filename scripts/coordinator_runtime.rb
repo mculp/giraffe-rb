@@ -1920,19 +1920,21 @@ module PrGraph
     def runnable_nodes(state)
       return [[], {}] if state.fetch("terminal")
 
-      runnable = []
-      blocked = {}
-      policy.fetch("nodes").each_key do |node|
-        next if skipped_for_run?(node, state)
+      PinnedGraph.with_cache do
+        runnable = []
+        blocked = {}
+        policy.fetch("nodes").each_key do |node|
+          next if skipped_for_run?(node, state)
 
-        errors = start_errors(node, state)
-        if errors.empty?
-          runnable << node
-        else
-          blocked[node] = errors
+          errors = start_errors(node, state)
+          if errors.empty?
+            runnable << node
+          else
+            blocked[node] = errors
+          end
         end
+        [runnable, blocked]
       end
-      [runnable, blocked]
     end
   end
 end

@@ -26,12 +26,30 @@ module Giraffe
         Progress.new(state, graph).assert_ready!(stage)
       end
 
+      CACHE_LIMIT = 16
+
       def self.latest(path, id)
+        raw = read_journal(path)
+        cached_state([id, raw]) { RunState.latest(raw.each_line.map { |line| JSON.parse(line) }, id) }
+      end
+
+      def self.read_journal(path)
         File.open(path, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |file|
           raise Invalid, "Invalid workflow journal." unless file.stat.file?
           file.flock(File::LOCK_SH)
-          RunState.latest(file.each_line.map { |line| JSON.parse(line) }, id)
+          file.read
         end
+      end
+
+      def self.cached_state(key, &parse)
+        (@cache_lock ||= Mutex.new).synchronize { lookup_or_store(key, &parse) }
+      end
+
+      def self.lookup_or_store(key)
+        cache = (@cache ||= {})
+        return cache[key] if cache.key?(key)
+        cache.clear if cache.size >= CACHE_LIMIT
+        cache[key] = yield
       end
     end
   end

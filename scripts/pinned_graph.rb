@@ -8,8 +8,31 @@ module PrGraph
   module PinnedGraph
     module_function
 
+    def with_cache
+      return yield if Thread.current[:pr_graph_pinned_cache]
+      run_with_cache { yield }
+    end
+
+    def run_with_cache
+      Thread.current[:pr_graph_pinned_cache] = {}
+      yield
+    ensure
+      Thread.current[:pr_graph_pinned_cache] = nil
+    end
+
     def state_for(execution_path, run_id)
       return nil unless (journal = journal_for(execution_path))
+      cached_state(journal, run_id) { load_state(journal, run_id) }
+    end
+
+    def cached_state(journal, run_id)
+      cache = Thread.current[:pr_graph_pinned_cache]
+      return yield unless cache
+      key = [journal, run_id]
+      cache.key?(key) ? cache[key] : (cache[key] = yield)
+    end
+
+    def load_state(journal, run_id)
       require_relative "../lib/giraffe/workflows/admission"
       Giraffe::Workflows::Admission.latest(journal, run_id)
     rescue StandardError => e
