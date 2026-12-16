@@ -3,6 +3,7 @@
   "impact_statuses": ["advanced", "contradicted", "unchanged", "uncovered"],
   "terminal_statuses": [
     "covered",
+    "waived",
     "deliberately_excluded",
     "inexpressible",
     "explicitly_unexamined"

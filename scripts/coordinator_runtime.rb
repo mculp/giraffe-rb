@@ -818,14 +818,14 @@ module PrGraph
       outcome_context(state)
     rescue SystemCallError, ContractError
       raise if verify_blobs
-      {"clauses" => [], "planned_uncovered" => []}
+      {"clauses" => [], "planned_uncovered" => [], "waived" => {}}
     end
 
     def safe_outcome_coverage(state, verify_blobs)
       ctx = state["outcome_context"]
-      @outcome_coverage.project!(clauses: ctx["clauses"], attempts: state["attempts"], manifests: state["manifests"], artifacts: state["artifacts"], planned_uncovered: ctx["planned_uncovered"])
+      @outcome_coverage.project!(clauses: ctx["clauses"], attempts: state["attempts"], manifests: state["manifests"], artifacts: state["artifacts"], planned_uncovered: ctx["planned_uncovered"], waived: ctx.fetch("waived", {}))
     rescue ContractError
-      verify_blobs ? raise : {"outcome_coverage_version" => @outcome_coverage.version, "clauses" => {}, "conflicts" => [], "uncovered" => [], "history" => []}
+      verify_blobs ? raise : {"outcome_coverage_version" => @outcome_coverage.version, "clauses" => {}, "conflicts" => [], "uncovered" => [], "waived" => [], "history" => []}
     end
 
     def start_errors(node, state, refresh: false)
@@ -1327,14 +1327,15 @@ module PrGraph
 
     def outcome_context(state)
       triage = current_artifacts(state, "triage_brief")
-      return {"clauses" => [], "planned_uncovered" => []} if triage.empty?
+      return {"clauses" => [], "planned_uncovered" => [], "waived" => {}} if triage.empty?
       error!("outcome coverage requires exactly one current triage brief") unless triage.one?
 
       triage_content = read_structured_artifact!(triage.first)
       register = @outcome_contract.validate_register!(triage_content)
       context = {
         "clauses" => register.fetch("clause_ids"),
-        "planned_uncovered" => []
+        "planned_uncovered" => [],
+        "waived" => AuditScope.new(investigation_scope(state)).waivers
       }
       implementation = current_artifacts(state, "implementation_plan")
       test_plan = current_artifacts(state, "test_plan")

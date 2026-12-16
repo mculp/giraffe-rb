@@ -40,6 +40,7 @@ without erasing the old witness. The current state is:
 - `covered` for support without contradiction;
 - `contradicted` for contradiction without support;
 - `conflicting` when both current forms exist;
+- `waived` when an operator waived the clause in INVESTIGATE, retaining any recorded witnesses and the operator waiver attribution;
 - `uncovered` when neither exists.
 
 Conflicting evidence is returned with both witness lists. It is never resolved by event order.
@@ -72,6 +73,7 @@ ruby "$PR_GRAPH_SCRIPTS/coordinate.rb" finish "$SESSION_ID" DONE "$ATTEMPT_ID" \
 Allowed statuses are:
 
 - `covered`, only when current evidence is covered and non-conflicting;
+- `waived`, only when an operator scope ruling waived the clause, with reason and operator attribution;
 - `deliberately_excluded`, only when PLAN marked the clause uncovered, with a reason;
 - `inexpressible`, with a reason;
 - `explicitly_unexamined`, with a reason.

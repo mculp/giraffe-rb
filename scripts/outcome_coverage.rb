@@ -56,7 +56,8 @@ module PrGraph
       impact
     end
 
-    def project!(clauses:, attempts:, manifests:, artifacts:, planned_uncovered: [])
+    def project!(clauses:, attempts:, manifests:, artifacts:, planned_uncovered: [], waived: {})
+      validate_waivers!(waived, clauses)
       artifacts_by_id = artifacts.to_h { |artifact| [artifact.fetch("artifact_id"), artifact] }
       supports = Hash.new { |hash, key| hash[key] = [] }
       contradictions = Hash.new { |hash, key| hash[key] = [] }
@@ -105,22 +106,14 @@ module PrGraph
       clause_projection = clauses.to_h do |outcome_id|
         positive = unique_evidence(supports[outcome_id])
         negative = unique_evidence(contradictions[outcome_id])
-        state = if positive.any? && negative.any?
-                  "conflicting"
-                elsif positive.any?
-                  "covered"
-                elsif negative.any?
-                  "contradicted"
-                else
-                  "uncovered"
-                end
-        [outcome_id, {"state" => state, "supports" => positive, "contradictions" => negative}]
+        [outcome_id, project_clause(positive, negative, waived[outcome_id])]
       end
       projection = {
         "outcome_coverage_version" => version,
         "clauses" => clause_projection,
         "conflicts" => clause_projection.select { |_id, value| value["state"] == "conflicting" }.keys,
         "uncovered" => clause_projection.select { |_id, value| value["state"] == "uncovered" }.keys,
+        "waived" => clause_projection.select { |_id, value| value["state"] == "waived" }.keys,
         "history" => history
       }
       validate_terminal_results!(
@@ -161,17 +154,7 @@ module PrGraph
             "evidence" => current.fetch("supports")
           }
         else
-          require_exact_fields!(item, %w[outcome_id status reason], label)
-          require_text!(item["reason"], "#{label} reason")
-          if status == "deliberately_excluded" && !planned_uncovered.include?(outcome_id)
-            error!("#{outcome_id} was not deliberately excluded by PLAN")
-          end
-          {
-            "outcome_id" => outcome_id,
-            "status" => status,
-            "reason" => item.fetch("reason"),
-            "evidence" => unique_evidence(current.fetch("supports") + current.fetch("contradictions"))
-          }
+          finalize_non_covered(item, current, planned_uncovered, label)
         end
       end
       duplicates = seen.group_by(&:itself).select { |_id, values| values.length > 1 }.keys
@@ -241,8 +224,51 @@ module PrGraph
     def validate_contract!
       error!("outcome_coverage_version must be 1") unless contract["outcome_coverage_version"] == 1
       error!("impact statuses are invalid") unless contract["impact_statuses"] == %w[advanced contradicted unchanged uncovered]
-      expected = %w[covered deliberately_excluded inexpressible explicitly_unexamined]
+      expected = %w[covered waived deliberately_excluded inexpressible explicitly_unexamined]
       error!("terminal statuses are invalid") unless contract["terminal_statuses"] == expected
+    end
+
+    def validate_waivers!(waived, clauses)
+      error!("waived clauses must be a JSON object") unless waived.is_a?(Hash)
+      waived.each do |outcome_id, waiver|
+        error!("waiver names unknown outcome clause #{outcome_id.inspect}") unless clauses.include?(outcome_id)
+        validate_waiver!(outcome_id, waiver)
+      end
+    end
+
+    def validate_waiver!(outcome_id, waiver)
+      error!("waiver for #{outcome_id} must be a JSON object") unless waiver.is_a?(Hash)
+      require_text!(waiver["reason"], "waiver #{outcome_id} reason")
+      require_text!(waiver["question_id"], "waiver #{outcome_id} question_id")
+    end
+
+    def project_clause(positive, negative, waiver)
+      return {"state" => "waived", "supports" => positive, "contradictions" => negative, "waiver" => waiver} if waiver
+      {"state" => evidence_state(positive, negative), "supports" => positive, "contradictions" => negative}
+    end
+
+    def evidence_state(positive, negative)
+      return "conflicting" if positive.any? && negative.any?
+      return "covered" if positive.any?
+      negative.any? ? "contradicted" : "uncovered"
+    end
+
+    def finalize_non_covered(item, current, planned_uncovered, label)
+      require_exact_fields!(item, %w[outcome_id status reason], label)
+      require_text!(item["reason"], "#{label} reason")
+      validate_non_covered!(item.fetch("outcome_id"), item.fetch("status"), current, planned_uncovered)
+      non_covered_record(item, current)
+    end
+
+    def validate_non_covered!(outcome_id, status, current, planned_uncovered)
+      error!("#{outcome_id} was not deliberately excluded by PLAN") if status == "deliberately_excluded" && !planned_uncovered.include?(outcome_id)
+      error!("#{outcome_id} was not waived by an operator scope ruling") if status == "waived" && current.fetch("state") != "waived"
+    end
+
+    def non_covered_record(item, current)
+      record = {"outcome_id" => item.fetch("outcome_id"), "status" => item.fetch("status"),
+                "reason" => item.fetch("reason"), "evidence" => unique_evidence(current.fetch("supports") + current.fetch("contradictions"))}
+      item["status"] == "waived" ? record.merge("waiver" => current.fetch("waiver")) : record
     end
 
     def evidence_reference(artifact)

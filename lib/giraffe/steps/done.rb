@@ -33,6 +33,7 @@ module Giraffe
 
       def clause_disposition(id, info, excluded)
         return {"outcome_id" => id, "status" => "covered"} if info["state"] == "covered"
+        return {"outcome_id" => id, "status" => "waived", "reason" => info.dig("waiver", "reason")} if info["state"] == "waived"
         return {"outcome_id" => id, "status" => "deliberately_excluded", "reason" => "Excluded in PLAN"} if excluded.include?(id)
         {"outcome_id" => id, "status" => "explicitly_unexamined", "reason" => "No current evidence at DONE"}
       end

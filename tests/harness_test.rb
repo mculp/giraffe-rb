@@ -281,6 +281,14 @@ class HarnessTest < Minitest::Test
     assert_equal [ruling], verification.dig("ac_audit", "scope_rulings")
     verification_record = run.coordinator.snapshot.fetch("artifacts").find { |row| row["family"] == "verification" }
     assert_equal [clauses.first], verification_record.fetch("covered_outcomes")
+    coverage = run.coordinator.snapshot.fetch("outcome_coverage")
+    assert_equal [clauses.last], coverage.fetch("waived")
+    assert_empty coverage.fetch("uncovered")
+    assert_equal "covered", coverage.dig("clauses", clauses.first, "state")
+    waived_coverage = coverage.dig("clauses", clauses.last)
+    assert_equal "waived", waived_coverage.fetch("state")
+    assert_equal ruling.slice("reason", "question_id", "attempt_id", "answer_revision"), waived_coverage.fetch("waiver")
+    assert_equal ["BUILD"], waived_coverage.fetch("supports").map { |row| row.fetch("node") }.uniq
 
     forged = copy(verification)
     forged.dig("ac_audit", "clauses").last["question_id"] = "different-answer"

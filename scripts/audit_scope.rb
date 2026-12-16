@@ -39,6 +39,12 @@ module PrGraph
         audit.fetch("clauses").select { |row| row["verdict"] == "waived" } == waiver_rows
     end
 
+    def waivers
+      @waivers ||= @rulings.each_with_object({}) do |row, map|
+        map[row.fetch("clause_id")] = row.slice("reason", "question_id", "attempt_id", "answer_revision") if row["action"] == "waive"
+      end
+    end
+
     private
 
     def waiver_rows

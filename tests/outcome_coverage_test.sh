@@ -52,13 +52,14 @@ def add_attempt(contract, attempts, manifests, artifacts, clauses, prior, node, 
   artifacts << output
 end
 
-def projection(contract, clauses, attempts, manifests, artifacts, planned_uncovered = [])
+def projection(contract, clauses, attempts, manifests, artifacts, planned_uncovered = [], waived = {})
   contract.project!(
     clauses: clauses,
     attempts: attempts,
     manifests: manifests,
     artifacts: artifacts,
-    planned_uncovered: planned_uncovered
+    planned_uncovered: planned_uncovered,
+    waived: waived
   )
 end
 
@@ -197,6 +198,78 @@ rejected("PLAN must not introduce concrete outcome evidence") do
 end
 tests += 1
 puts "ok #{tests} - PLAN cannot fabricate a concrete outcome witness"
+
+waive_attempt = "66666666-6666-4666-8666-666666666666"
+waive_build = artifact(
+  "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "BUILD",
+  waive_attempt,
+  ["outcome:ship"],
+  "author"
+)
+waiver = {
+  "reason" => "Operator waived this clause in INVESTIGATE.",
+  "question_id" => "q-waive-1",
+  "attempt_id" => "77777777-7777-4777-8777-777777777777",
+  "answer_revision" => 3
+}
+add_attempt(contract, attempts, manifests, artifacts, clauses, current, "BUILD", waive_attempt, waive_build, "advanced", "completed")
+waived_projection = projection(contract, clauses, attempts, manifests, artifacts, [], {"outcome:ship" => waiver})
+waived_clause = waived_projection.dig("clauses", "outcome:ship")
+assert(waived_clause.fetch("state") == "waived", "waived clause was reported as #{waived_clause['state']} instead of waived")
+assert(waived_projection.fetch("waived") == ["outcome:ship"], "waived list did not include waived clause")
+assert(waived_projection.fetch("uncovered").empty?, "waived clause was listed as uncovered")
+assert(waived_clause.fetch("waiver") == waiver, "operator waiver attribution was lost")
+assert(waived_clause.fetch("supports").map { |item| item.fetch("artifact_id") } == [waive_build.fetch("artifact_id")], "previous witness was not preserved for inspection")
+rejected("cannot be covered while current evidence is waived") do
+  contract.finalize!(
+    {
+      "clauses" => [
+        {"outcome_id" => "outcome:ship", "status" => "covered"},
+        {"outcome_id" => "constraint:no-regression", "status" => "covered"}
+      ]
+    },
+    clauses: clauses,
+    projection: waived_projection,
+    planned_uncovered: []
+  )
+end
+rejected("was not waived by an operator scope ruling") do
+  contract.finalize!(
+    {
+      "clauses" => [
+        {"outcome_id" => "outcome:ship", "status" => "waived", "reason" => waiver["reason"]},
+        {"outcome_id" => "constraint:no-regression", "status" => "waived", "reason" => "Not actually waived."}
+      ]
+    },
+    clauses: clauses,
+    projection: waived_projection,
+    planned_uncovered: []
+  )
+end
+waived_final = contract.finalize!(
+  {
+    "clauses" => [
+      {"outcome_id" => "outcome:ship", "status" => "waived", "reason" => waiver["reason"]},
+      {"outcome_id" => "constraint:no-regression", "status" => "covered"}
+    ]
+  },
+  clauses: clauses,
+  projection: waived_projection,
+  planned_uncovered: []
+)
+waived_disposition = waived_final.fetch("clauses").first
+assert(waived_disposition.fetch("status") == "waived", "terminal disposition did not preserve waived status")
+assert(waived_disposition.fetch("waiver") == waiver, "terminal disposition did not preserve operator attribution")
+assert(waived_disposition.fetch("evidence").map { |item| item.fetch("artifact_id") } == [waive_build.fetch("artifact_id")], "terminal disposition dropped previous witness")
+done_attempt = "88888888-8888-4888-8888-888888888888"
+attempts[done_attempt] = {"node" => "DONE", "state" => "closed"}
+done_impact = contract.build_impact!(node: "DONE", attempt_id: done_attempt, outputs: [], clauses: clauses, prior: waived_projection, polarity: "advanced")
+manifests[done_attempt] = {"result" => {"node" => "DONE", "state" => "completed", "outcome_impact" => done_impact, "outcome_disposition" => waived_final}}
+replayed = projection(contract, clauses, attempts, manifests, artifacts, [], {"outcome:ship" => waiver})
+assert(replayed.dig("clauses", "outcome:ship", "state") == "waived", "replayed DONE projection did not keep waived state")
+tests += 1
+puts "ok #{tests} - operator waivers stay distinct from covered and uncovered while preserving witnesses and attribution"
 
 puts "1..#{tests}"
 RUBY
