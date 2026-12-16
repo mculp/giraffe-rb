@@ -20,6 +20,6 @@ module Giraffe
       partial.empty? ? projection : @run.coordinator.resume(offline: true)
     end
 
-    def replay(result) = Replay.new(@run, @services).call(result)
+    def replay(result) = Replay.new(run: @run, services: @services).call(result)
   end
 end

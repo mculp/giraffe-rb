@@ -263,7 +263,7 @@ class ObserverTest < Minitest::Test
     partials = []
     polls = 0
     coordinator = Struct.new(:partials) do
-      def partial(node, attempt, note:) = partials << [node, attempt, note]
+      def partial(node, attempt_id:, note:) = partials << [node, attempt_id, note]
     end.new(partials)
     run = Struct.new(:coordinator) do
       def check_cancelled! = nil
