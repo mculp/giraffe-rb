@@ -123,6 +123,11 @@ cannot be paid to work in one that lacks what the hook provides. BUILD may not e
 `core.hooksPath` inside the tree, though a hook calling other project files will run BUILD's versions of
 them. Harness commits and pushes run no hooks.
 
+Set `"checkout_hooks": "refuse"` in the trusted config to turn off native Git hooks when creating or
+removing run and proof worktrees, including retry cleanup and branch deletion. After checkout, Giraffe
+checks the new tree's `post-checkout` hook path and pauses the run if that file is executable. Leave the
+key out to keep the default behavior.
+
 A changed file counts as a spec, and owes a mutation audit, by each language's naming convention: `*_spec.rb`;
 `*_test.rb` and `test_*.rb` under `test/` or `tests/`; `*.test.*`, `*.spec.*`, `*_test.*`, `*.cy.*` and anything
 in `__tests__/` for JavaScript and TypeScript; `*_test.go`, `*_test.py`, `test_*.py`, `*_test.exs`; `FooTest` or

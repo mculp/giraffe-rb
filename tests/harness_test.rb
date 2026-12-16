@@ -5083,6 +5083,31 @@ class HarnessTest < Minitest::Test
     end
   end
 
+  def test_detached_adoption_pauses_without_running_a_checkout_hook_from_the_pr
+    require_relative "../lib/giraffe/controller"
+    base = @git.head(@repo)
+    @git.call(@repo, "checkout", "-b", "topic")
+    hook = File.join(@repo, "hooks/post-checkout")
+    Dir.mkdir(File.dirname(hook))
+    File.write(hook, "#!/bin/sh\ntouch hook-ran\n")
+    File.chmod(0o755, hook)
+    head = @git.commit(@repo, "add project hook")
+    @git.call(@repo, "checkout", "main")
+    @git.call(@repo, "config", "core.hooksPath", "hooks")
+    replies = File.join(@tmp, "replies.json")
+    File.write(replies, JSON.generate(script))
+    conf = config(base: head, checkout_hooks: "refuse", script: replies)
+    workflow = Giraffe::Workflows::Library.new(conf).resolve("adopt-pr")
+    pr = ticket.merge("id" => "PR-42", "pull_request" => {"base_sha" => base, "head_sha" => head})
+    handle = Giraffe::Controller.new(background: true).start(conf.pinned(workflow), pr)
+    directory = File.dirname(handle.fetch("path"))
+    Timeout.timeout(15) { File.open(File.join(directory, "harness.lock")) { |lock| lock.flock(File::LOCK_SH) } }
+    state = Giraffe::Run.load(handle.fetch("path")).state
+    assert_equal "paused", state["status"]
+    assert_includes state["error"], "post-checkout"
+    refute_path_exists File.join(directory, "worktree/hook-ran")
+  end
+
   def test_adopt_pr_pins_pr_diff_emits_adopt_entry_and_keeps_raw_diff_out_of_journal
     base_sha = @git.head(@repo)
     @git.call(@repo, "checkout", "-b", "feat/pr-42")

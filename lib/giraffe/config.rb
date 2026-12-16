@@ -56,9 +56,10 @@ module Giraffe
     private
 
     def validate!
-      unknown = data.keys - DEFAULTS.keys - %w[repo runs_dir context database github_repo script profiles] - PostPublicationConfig::KEYS - Workflows::Settings::KEYS
+      unknown = data.keys - DEFAULTS.keys - %w[repo runs_dir context database github_repo script profiles checkout_hooks] - PostPublicationConfig::KEYS - Workflows::Settings::KEYS
       unknown.delete("workflow_snapshot") if @resolved
       raise Error, "unknown configuration key(s): #{unknown.join(', ')}" if unknown.any?
+      raise Error, "checkout_hooks must be refuse" if data.key?("checkout_hooks") && data["checkout_hooks"] != "refuse"
       Workflows::Settings.validate!(@data).tap { PostPublicationConfig.validate!(data) }
       # A run started before backend existed has none, and stays readable.
       backend = data.fetch("backend", Backends::DEFAULT)

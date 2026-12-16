@@ -27,7 +27,7 @@ module Giraffe
     def initialize(run, runner: nil, **given)
       @run, @runner = run, runner
       @command = Command.new(cancelled: -> { run.cancel_requested? })
-      @git = Git.new(command: @command)
+      @git = Git.new(command: @command, checkout_hooks: run.config["checkout_hooks"])
       @checks, @github, @feedback, @review_app = adapters(given)
       run.adapters = {pr_ci_adapter: @github, feedback_adapter: @feedback}
     end

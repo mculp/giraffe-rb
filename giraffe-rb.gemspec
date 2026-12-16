@@ -19,11 +19,6 @@ Gem::Specification.new do |spec|
   # The library reads its prompts, schemas and contracts from beside lib/, and requires parts of scripts/.
   spec.files = Dir["lib/**/*.rb", "scripts/*.rb", "prompts/*.md", "schemas/*.json", "references/*", "bin/giraffe",
                    "README.md", "docs/*.md", "docs/giraffe-local.json"]
-  # The plugin repository can also assemble the combined distribution from a pinned archive of this library.
-  if File.file?("plugins/giraffe/orca-plugin.json")
-    spec.files += Dir["plugins/giraffe/orca-plugin.json", "plugins/giraffe/worker.mjs", "plugins/giraffe/bridge.mjs",
-                      "plugins/giraffe/panel/*.{html,css,mjs}", "docs/orca-*.png", "scripts/orca_preview.mjs"]
-  end
   spec.bindir = "bin"
   spec.executables = ["giraffe"]
 
