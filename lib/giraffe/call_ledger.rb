@@ -33,9 +33,9 @@ module Giraffe
     end
 
     def finish_attempt(node)
-      runtime = @run.state.fetch("runtime")
-      kept = entries.select { |_key, entry| entry.key?("charge") }
-      @run.update(runtime: runtime.merge("last_step" => node, "calls" => kept))
+      @run.checkpoint("last_step", node) do
+        {"calls" => entries.select { |_key, entry| entry.key?("charge") }}
+      end
     end
 
     # Returns the reservation, an entry of its own so that asking again keeps any earlier unknown charge.

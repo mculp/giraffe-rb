@@ -128,7 +128,12 @@ module Giraffe
 
     def update(**fields) = save!(state.merge(fields.transform_keys(&:to_s)))
 
-    def checkpoint(key, value) = update(runtime: state.fetch("runtime").merge(key => value))
+    # Companion runtime fields can share the same journal revision as the checkpoint.
+    def checkpoint(key, value)
+      companion = block_given? ? yield : {}
+      update(runtime: state.fetch("runtime").merge(companion, key => value))
+    end
+
     def checkpoint_entry(section, key, value) = checkpoint(section, state.fetch("runtime").fetch(section, {}).merge(key => value))
 
     def lock(expected_revision: nil, &block) = WriterLock.new(self).synchronize(expected_revision, &block)
