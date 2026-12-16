@@ -30,7 +30,7 @@ module Giraffe
 
       def self.latest(path, id:)
         raw = read_journal(path)
-        cached_state([id, raw]) { RunState.latest(raw.each_line.map { |line| JSON.parse(line) }, id) }
+        cached_state([id, raw]) { RunState.latest(raw.each_line.map { |line| JSON.parse(line) }, id: id) }
       end
 
       def self.read_journal(path)

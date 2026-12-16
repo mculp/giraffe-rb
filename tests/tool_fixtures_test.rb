@@ -36,7 +36,7 @@ class ToolFixturesTest < Minitest::Test
                                                "nodes" => nodes, "steps" => steps}
     end
 
-    def checkpoint_entry(section, key, record) = (@state["runtime"][section] ||= {})[key] = record
+    def checkpoint_entry(section, key:, value:) = (@state["runtime"][section] ||= {})[key] = value
     def check_cancelled! = nil
   end
 

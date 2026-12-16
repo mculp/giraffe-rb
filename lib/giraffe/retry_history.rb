@@ -6,15 +6,15 @@ module Giraffe
   module RetryHistory
     module_function
 
-    def call(events, plan)
+    def call(events, plan:)
       held, seen = budgets(plan), Hash.new(0)
       returns(events).filter_map do |event|
-        entry = budget_for(held, event["from"], plan)
-        row(event, entry, seen[entry ? entry["trigger"] : event["from"]] += 1)
+        entry = budget_for(held, trigger: event["from"], plan: plan)
+        row(event, entry: entry, attempt: seen[entry ? entry["trigger"] : event["from"]] += 1)
       end
     end
 
-    def budget_for(held, trigger, plan)
+    def budget_for(held, trigger:, plan:)
       return held[trigger] if held.key?(trigger)
       before = Array(plan.is_a?(Hash) ? plan["nodes"] : nil).find { |n| n.is_a?(Hash) && n["id"] == trigger }&.fetch("before", nil)
       held[before] if before
@@ -29,15 +29,15 @@ module Giraffe
       Array(events).select { |event| event["e"] == "edge" && event["to"] == "BUILD" }
     end
 
-    def row(event, entry, attempt)
+    def row(event, entry:, attempt:)
       reason = event["reason"].to_s.strip
       return if reason.empty?
       trigger = event["from"]
       {"loop" => entry ? "#{trigger} -> BUILD" : "#{trigger} repair", "trigger" => trigger, "attempt" => attempt,
-       "remaining" => remaining(entry, attempt), "reason" => reason, "seq" => event["seq"]}
+       "remaining" => remaining(entry, attempt: attempt), "reason" => reason, "seq" => event["seq"]}
     end
 
-    def remaining(entry, attempt)
+    def remaining(entry, attempt:)
       [entry["retries"] - attempt, 0].max if entry && entry["retries"].is_a?(Integer)
     end
   end

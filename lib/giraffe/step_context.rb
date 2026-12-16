@@ -28,9 +28,9 @@ module Giraffe
     def spec_audit_contract = @services.spec_audit_contract
 
     def runtime = @run.state.fetch("runtime")
-    def checkpoint(key, value) = @run.checkpoint(key, value)
+    def checkpoint(key, value) = @run.checkpoint(key, value: value)
     # Keeps why this attempt passed or blocked, as a bounded list of requirements with met/unmet and a reason.
-    def record_requirements(rows) = Requirements.record(@run, @attempt, rows)
+    def record_requirements(rows) = Requirements.record(@run, attempt: @attempt, rows: rows)
     def worktree = File.join(@run.directory, "worktree")
     def base_sha = runtime.fetch("base_sha") { git.resolve_commit(@run.config["repo"], ref: @run.config["base"]) }
     def clause_ids = state.dig("outcome_context", "clauses")
@@ -43,7 +43,7 @@ module Giraffe
     def artifact_record(family)
       records = state.fetch("artifacts").select { |row| row["family"] == family && row["status"] == "current" }
       raise Error, "expected one current #{family}" unless records.one?
-      AttemptProvenance.record_read(@run, @attempt, records.first)
+      AttemptProvenance.record_read(@run, attempt: @attempt, record: records.first)
       records.first
     end
 
@@ -96,7 +96,7 @@ module Giraffe
 
     # What an outside effect has recorded, by key, in the run's state: intended before it is made, done after.
     def effect(key) = @run.state.fetch("runtime").fetch("effects", {})[key]
-    def record_effect(key, record) = @run.checkpoint_entry("effects", key, record)
+    def record_effect(key, record) = @run.checkpoint_entry("effects", key: key, value: record)
 
     # The scope says where and how the model may work: cwd: (default the worktree), writable: (default false) and
     # unit: (default "main").

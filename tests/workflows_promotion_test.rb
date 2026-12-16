@@ -126,7 +126,7 @@ class WorkflowsPromotionTest < Minitest::Test
     github = FakeGitHub.new
     feedback = CleanFeedback.new
     pinned = @config.pinned(@draft_plan)
-    run = Giraffe::Run.start(pinned, ticket)
+    run = Giraffe::Run.start(pinned, ticket: ticket)
     runner = Giraffe::Runners::Scripted.new(script)
     Giraffe::Harness.new(run, runner: runner, github: github, feedback: feedback).run
     [Giraffe::Run.load(run.path), github, feedback]
@@ -148,8 +148,8 @@ class WorkflowsPromotionTest < Minitest::Test
             ]}}}
     chain = Giraffe::RunState.workflow_chain([row1, row2])
     assert_equal 2, chain.size
-    assert_equal @draft_plan, Giraffe::RunState.workflow_at([row1, row2], 0)
-    assert_equal promoted, Giraffe::RunState.workflow_at([row1, row2], 1)
+    assert_equal @draft_plan, Giraffe::RunState.workflow_at([row1, row2], position: 0)
+    assert_equal promoted, Giraffe::RunState.workflow_at([row1, row2], position: 1)
     assert_equal 2, Giraffe::RunState.restore_rows(row2).size
 
     # Gate progress subjects stay anchored to revision 1's digest across promotion.
@@ -257,7 +257,7 @@ class WorkflowsPromotionTest < Minitest::Test
     File.unlink(Giraffe::LocalStore.sibling(run.path, ".inspected.json"))
 
     # CLI refuses promote on an already-DONE / unfinished run without claiming the request receipt.
-    unfinished = Giraffe::Run.start(@config.pinned(@done_plan), ticket)
+    unfinished = Giraffe::Run.start(@config.pinned(@done_plan), ticket: ticket)
     _out, err, status = Open3.capture3(RbConfig.ruby, CLI, "promote", unfinished.path, "--request-id", "req-bad")
     refute status.success?
     assert_match(/already continues to Done/, err)

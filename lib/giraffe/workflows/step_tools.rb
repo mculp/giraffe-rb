@@ -48,11 +48,11 @@ module Giraffe
       end
 
       def met_row(label, tool:)
-        Requirements.row("Registered tool #{label} completed", true, "v#{tool['version']} exited ok")
+        Requirements.row("Registered tool #{label} completed", met: true, reason: "v#{tool['version']} exited ok")
       end
 
       def block!(label, rows:, reason:)
-        context.record_requirements(rows + [Requirements.row("Registered tool #{label} completed", false, reason)])
+        context.record_requirements(rows + [Requirements.row("Registered tool #{label} completed", met: false, reason: reason)])
         raise Error, "#{node} tool #{label}: #{reason}"
       end
     end

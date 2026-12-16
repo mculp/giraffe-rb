@@ -166,7 +166,7 @@ class ProjectDriverAndControlTest < Minitest::Test
   end
 
   def test_pre_upgrade_run_keeps_orca_controls_without_project_cap_keys
-    legacy_run = Giraffe::Run.start(@config, {"id" => "OLD-1", "title" => "Pre-upgrade issue"}, deferred: true)
+    legacy_run = Giraffe::Run.start(@config, ticket: {"id" => "OLD-1", "title" => "Pre-upgrade issue"}, deferred: true)
     legacy_cfg = legacy_run.state["config"].except("max_active_milestones", "max_active_issues", "per_milestone_cap")
     legacy_run.update(config: legacy_cfg, status: "paused")
     snapshot = Giraffe::GraphView.new(legacy_run).snapshot

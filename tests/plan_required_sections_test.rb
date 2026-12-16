@@ -75,7 +75,7 @@ class PlanRequiredSectionsTest < Minitest::Test
   end
 
   def test_requirements_are_bounded_and_empty_never_passes
-    rows = Giraffe::Requirements.bound(Array.new(60) { Giraffe::Requirements.row("r", true, "x" * 900) })
+    rows = Giraffe::Requirements.bound(Array.new(60) { Giraffe::Requirements.row("r", met: true, reason: "x" * 900) })
     assert_equal Giraffe::Requirements::MAX_ROWS, rows.size
     assert_operator rows.first["reason"].bytesize, :<=, Giraffe::Requirements::MAX_TEXT
     assert_equal "blocked", Giraffe::Requirements.outcome([])

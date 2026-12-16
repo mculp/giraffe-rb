@@ -66,17 +66,17 @@ class AnswerCliTest < Minitest::Test
     q3 = {"id" => "q3", "text" => "Third?"}
     state = {"status" => "waiting_for_answers", "questions" => [q1, q2, q3], "answers" => {}, "error" => nil}
 
-    first = Giraffe::RunState.answer(state, "q1", "One")
+    first = Giraffe::RunState.answer(state, id: "q1", text: "One")
     assert_equal "waiting_for_answers", first[:status]
     assert_equal [q2, q3], first[:questions]
 
     state = state.merge(first.transform_keys(&:to_s))
-    second = Giraffe::RunState.answer(state, "q2", "Two")
+    second = Giraffe::RunState.answer(state, id: "q2", text: "Two")
     assert_equal "waiting_for_answers", second[:status]
     assert_equal [q3], second[:questions]
 
     state = state.merge(second.transform_keys(&:to_s))
-    third = Giraffe::RunState.answer(state, "q3", "Three")
+    third = Giraffe::RunState.answer(state, id: "q3", text: "Three")
     assert_equal "paused", third[:status]
     assert_empty third[:questions]
     assert_equal %w[q1 q2 q3], third[:answers].keys
@@ -88,18 +88,18 @@ class AnswerCliTest < Minitest::Test
     q3 = {"id" => "q3", "text" => "Third?"}
     state = {"status" => "waiting_for_answers", "questions" => [q1, q2, q3], "answers" => {}, "error" => nil}
 
-    partial = Giraffe::RunState.answer_batch(state, [["q1", "One"], ["q2", "Two"]])
+    partial = Giraffe::RunState.answer_batch(state, pairs: [["q1", "One"], ["q2", "Two"]])
     assert_equal "waiting_for_answers", partial[:status]
     assert_equal [q3], partial[:questions]
     assert_equal %w[q1 q2], partial[:answers].keys
 
-    complete = Giraffe::RunState.answer_batch(state, [["q1", "One"], ["q2", "Two"], ["q3", "Three"]])
+    complete = Giraffe::RunState.answer_batch(state, pairs: [["q1", "One"], ["q2", "Two"], ["q3", "Three"]])
     assert_equal "paused", complete[:status]
     assert_empty complete[:questions]
 
-    assert_match(/duplicate question q1/, assert_raises(Giraffe::Error) { Giraffe::RunState.answer_batch(state, [["q1", "One"], ["q1", "Again"]]) }.message)
-    assert_match(/no open question missing/, assert_raises(Giraffe::Error) { Giraffe::RunState.answer_batch(state, [["q1", "One"], ["missing", "Two"]]) }.message)
-    assert_match(/cannot be empty/, assert_raises(Giraffe::Error) { Giraffe::RunState.answer_batch(state, [["q1", "One"], ["q2", "   "]]) }.message)
+    assert_match(/duplicate question q1/, assert_raises(Giraffe::Error) { Giraffe::RunState.answer_batch(state, pairs: [["q1", "One"], ["q1", "Again"]]) }.message)
+    assert_match(/no open question missing/, assert_raises(Giraffe::Error) { Giraffe::RunState.answer_batch(state, pairs: [["q1", "One"], ["missing", "Two"]]) }.message)
+    assert_match(/cannot be empty/, assert_raises(Giraffe::Error) { Giraffe::RunState.answer_batch(state, pairs: [["q1", "One"], ["q2", "   "]]) }.message)
   end
 
   def test_cli_answer_flags_validate_command_and_mutual_exclusion

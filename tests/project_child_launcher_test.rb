@@ -15,7 +15,7 @@ class ProjectChildLauncherTest < Minitest::Test
       "checks" => [["true"]], "spec_command" => ["ruby", "{spec}"]
     )
     @config = Giraffe::Config.new(base)
-    @parent = Giraffe::Run.start(@config, {"id" => "PROJ", "title" => "p"}, deferred: true, kind: "milestone")
+    @parent = Giraffe::Run.start(@config, ticket: {"id" => "PROJ", "title" => "p"}, deferred: true, kind: "milestone")
     @spawned = []
   end
 
@@ -110,7 +110,7 @@ class ProjectChildLauncherTest < Minitest::Test
   end
 
   def test_issue_run_cannot_launch_children
-    issue = Giraffe::Run.start(@config, {"id" => "GIR-9", "title" => "i"}, deferred: true, kind: "issue")
+    issue = Giraffe::Run.start(@config, ticket: {"id" => "GIR-9", "title" => "i"}, deferred: true, kind: "issue")
     assert_raises(Giraffe::Error) { Launcher.new(issue, launcher: spawner).launch(node: "x", ticket: ticket) }
   end
 

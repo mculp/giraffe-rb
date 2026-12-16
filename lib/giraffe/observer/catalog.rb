@@ -26,8 +26,8 @@ module Giraffe
         path = @paths.fetch(id) { raise Error, "run not found in this directory" }
         raise Error, "ambiguous run ID in this directory" unless path
         check_files(File.dirname(path))
-        state = RunState.latest(LocalStore.read_states(path), id)
-        Run.new(path, LocalStore.new(path: path, run_id: id), state)
+        state = RunState.latest(LocalStore.read_states(path), id: id)
+        Run.new(path, store: LocalStore.new(path: path, run_id: id), state: state)
       end
 
       private

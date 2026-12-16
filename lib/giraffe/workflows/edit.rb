@@ -68,7 +68,7 @@ module Giraffe
       end
 
       def self.view(run, graph:, rows:, chain:)
-        {"status" => RunState.latest(rows, run.store.run_id)["status"], "snapshot" => chain.last["snapshot"],
+        {"status" => RunState.latest(rows, id: run.store.run_id)["status"], "snapshot" => chain.last["snapshot"],
          "revision" => chain.last["id"], "attempts" => graph["attempts"], "events" => graph["events"]}
       end
 

@@ -19,7 +19,7 @@ class RunHierarchyTest < Minitest::Test
   def config(**changes) = Giraffe::Config.new(@base.merge(changes.transform_keys(&:to_s)))
 
   def start(**hierarchy)
-    Giraffe::Run.start(config, {"id" => "GIR-1", "title" => "t"}, deferred: true, **hierarchy).state
+    Giraffe::Run.start(config, ticket: {"id" => "GIR-1", "title" => "t"}, deferred: true, **hierarchy).state
   end
 
   def test_limit_defaults

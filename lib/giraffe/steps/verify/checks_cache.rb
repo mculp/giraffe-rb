@@ -36,7 +36,7 @@ module Giraffe
         # Only runs where every check exited zero are kept, replacing any earlier candidate so state stays bounded.
         def store(candidate, results)
           return unless results.all? { |result| result["exit_code"].zero? }
-          @run.checkpoint(SECTION, {candidate => {"digest" => digest, "results" => results}})
+          @run.checkpoint(SECTION, value: {candidate => {"digest" => digest, "results" => results}})
         end
       end
     end

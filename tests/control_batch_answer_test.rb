@@ -15,7 +15,7 @@ class ControlBatchAnswerTest < Minitest::Test
       "store" => "local", "repo" => @repo, "runs_dir" => File.join(@tmp, "runs"),
       "github_repo" => "example/app", "checks" => [["true"]], "spec_command" => ["ruby", "{spec}"]
     ))
-    @run = Giraffe::Run.start(@config.pinned, {"id" => "GIR-88", "title" => "Batch answer", "description" => "Answer all."})
+    @run = Giraffe::Run.start(@config.pinned, ticket: {"id" => "GIR-88", "title" => "Batch answer", "description" => "Answer all."})
     @run.update(status: "waiting_for_answers", questions: [
       {"id" => "q1", "role" => "investigate", "text" => "Which endpoint?"},
       {"id" => "q2", "role" => "investigate", "text" => "Keep legacy header?"},

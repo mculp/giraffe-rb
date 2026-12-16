@@ -21,7 +21,7 @@ module Giraffe
       end
 
       def record_manifest(snapshot)
-        manifest = common_fields("delivered").merge("gates" => gates(snapshot), "skipped_gates" => skipped, "retries" => RetryHistory.call(context.run.events, context.run.state.dig("config", "workflow_snapshot")), "outcome_coverage" => snapshot["outcome_coverage"])
+        manifest = common_fields("delivered").merge("gates" => gates(snapshot), "skipped_gates" => skipped, "retries" => RetryHistory.call(context.run.events, plan: context.run.state.dig("config", "workflow_snapshot")), "outcome_coverage" => snapshot["outcome_coverage"])
         context.put("done_manifest", manifest, candidate: candidate, perspective: "external_service")
       end
 

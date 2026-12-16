@@ -30,7 +30,7 @@ module Giraffe
         def key = "build:#{context.attempt}:#{@unit}"
         def trailer = "Giraffe-Unit: #{key}"
         def recorded? = context.runtime.fetch("build_commits", {}).key?(key)
-        def record(sha) = context.run.checkpoint_entry("build_commits", key, sha)
+        def record(sha) = context.run.checkpoint_entry("build_commits", key: key, value: sha)
 
         # Past the base, because the trailer is the only trace a crash leaves of a batch it did not checkpoint.
         def left_by_a_crash

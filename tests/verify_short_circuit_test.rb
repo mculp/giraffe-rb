@@ -128,7 +128,7 @@ class VerifyShortCircuitTest < Minitest::Test
     {"questions" => [], "clauses" => rows, "missed" => [], "screens" => []}
   end
 
-  def start(**overrides) = Giraffe::Run.start(config(**overrides), ticket)
+  def start(**overrides) = Giraffe::Run.start(config(**overrides), ticket: ticket)
 
   def counting_checks(run) = VerifyShortCircuit::CountingChecks.new(Giraffe::Checks.new(run.config, command: @command))
 
@@ -188,7 +188,7 @@ class VerifyShortCircuitTest < Minitest::Test
     run = start
     checks = counting_checks(run)
     execute(run, data, checks)
-    run.answer(run.state.dig("questions", 0, "id"), "No one has run it yet")
+    run.answer(run.state.dig("questions", 0, "id"), text: "No one has run it yet")
     execute(run, @runner, checks)
     assert_equal "Acceptance criteria remain unverifiable", verification_of(run)["reason"]
     assert_equal 2, calls_to("build").length
@@ -223,7 +223,7 @@ class VerifyShortCircuitTest < Minitest::Test
     assert_equal 1, checks.count_of(suite), "a first entry runs the checks before anyone is asked to look"
     candidate = @git.head(File.join(run.directory, "worktree"))
     assert_includes run.state["runtime"]["verify_checks_cache"].keys, candidate
-    run.answer(run.state["questions"].first["id"], "All of it is on the screen")
+    run.answer(run.state["questions"].first["id"], text: "All of it is on the screen")
     execute(run, @runner, checks)
     assert_equal "draft_pr", run.state["status"]
     assert_equal 1, checks.count_of(suite), "the answer resumes VERIFY on the results already in hand"
@@ -236,7 +236,7 @@ class VerifyShortCircuitTest < Minitest::Test
 
     def initialize(config) = (@config, @state = config, {"runtime" => {}})
 
-    def checkpoint(key, value)
+    def checkpoint(key, value:)
       @state["runtime"][key] = value
     end
   end
@@ -286,7 +286,7 @@ class VerifyShortCircuitTest < Minitest::Test
 
   def test_a_failing_entry_that_was_somehow_stored_is_not_reused
     run = FakeRun.new(SETTINGS)
-    run.checkpoint("verify_checks_cache", {"a" * 40 => {"digest" => Giraffe::Steps::Verify::ChecksCache.new(run).digest, "results" => FAILED}})
+    run.checkpoint("verify_checks_cache", value: {"a" * 40 => {"digest" => Giraffe::Steps::Verify::ChecksCache.new(run).digest, "results" => FAILED}})
     assert_nil Giraffe::Steps::Verify::ChecksCache.new(run).fetch("a" * 40)
   end
 end

@@ -10,7 +10,7 @@ class BuildInterruptionsTest < Minitest::Test
 
     def initialize = @state = {"runtime" => {"calls" => {"c1" => {"status" => "error_max_turns"}}}}
 
-    def checkpoint_entry(section, key, value)
+    def checkpoint_entry(section, key:, value:)
       runtime = state.fetch("runtime")
       @state = state.merge("runtime" => runtime.merge(section => runtime.fetch(section, {}).merge(key => value)))
     end

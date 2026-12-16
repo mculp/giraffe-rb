@@ -44,8 +44,8 @@ module Giraffe
       def self.finish_repair(run, worktree:, pending:)
         node = pending["node"].then { |id| id.nil? ? pending.dig("content", "tool_gate", "id") : id }
         run.coordinator.fail_added_node(node, worktree: worktree, repair: pending)
-        run.checkpoint(KEY, nil)
-        run.checkpoint("pending_gate_repair", nil) if run.state.dig("runtime", "pending_gate_repair")
+        run.checkpoint(KEY, value: nil)
+        run.checkpoint("pending_gate_repair", value: nil) if run.state.dig("runtime", "pending_gate_repair")
       end
 
       def initialize(run:, context:, node:, record:)
@@ -54,9 +54,9 @@ module Giraffe
 
       def call(message)
         content = feedback(message)
-        run.checkpoint("verification_feedback", content.merge("answers_seen" => RunState.repair_input_count(run.state)))
+        run.checkpoint("verification_feedback", value: content.merge("answers_seen" => RunState.repair_input_count(run.state)))
         pending = {"node" => node["id"], "content" => content, "failure_id" => failure_id(message), "covered" => context.clause_ids}
-        run.checkpoint(KEY, pending)
+        run.checkpoint(KEY, value: pending)
         self.class.finish_repair(run, worktree: context.worktree, pending: pending)
       end
 

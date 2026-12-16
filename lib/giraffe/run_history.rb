@@ -8,11 +8,11 @@ module Giraffe
   module RunHistory
     module_function
 
-    def of(run, candidate = nil)
-      {"retries" => RetryHistory.call(run.events, run.state.dig("config", "workflow_snapshot")), "skips" => skips(run.state, candidate)}
+    def of(run, candidate: nil)
+      {"retries" => RetryHistory.call(run.events, plan: run.state.dig("config", "workflow_snapshot")), "skips" => skips(run.state, candidate: candidate)}
     end
 
-    def skips(state, candidate = nil)
+    def skips(state, candidate: nil)
       state.fetch("runtime", {}).fetch("skipped_steps", {}).filter_map do |node, row|
         next if row["reason"].to_s.strip.empty?
         {"node" => node, "rule" => row["rule"], "reason" => row["reason"],

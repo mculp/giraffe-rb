@@ -44,7 +44,7 @@ module Giraffe
     private
 
     def read_edit(command, args)
-      ResumeRecovery.check!(command, @recovery)
+      ResumeRecovery.check!(command, raw: @recovery)
       yield if block_given?
       editing.apply(command, args).merge("request_id" => @request_id).compact
     end
@@ -57,18 +57,18 @@ module Giraffe
 
     # Only the stateless check runs here; recovery options are part of what a retried request must repeat.
     def fingerprint(command, args)
-      ResumeRecovery.check!(command, @recovery)
+      ResumeRecovery.check!(command, raw: @recovery)
       [@run.id, command, args, @revision, @background, *[@recovery].reject(&:empty?)]
     end
 
     # State-dependent validation, run only for a new request (a replay returns the saved result instead).
     def admissible!(command)
-      ResumeRecovery.new(@run, @recovery).validate! if @recovery.any?
+      ResumeRecovery.new(@run, options: @recovery).validate! if @recovery.any?
       (@run.reload!.expect!(@revision); Workflows::Promotion.validate!(@run)) if command == "promote"
     end
 
     def create(config, ticket, run_id)
-      @run = Run.start(config, ticket, id: run_id, deferred: @background)
+      @run = Run.start(config, ticket: ticket, id: run_id, deferred: @background)
       execute(initial: true)
       @run.id
     end
@@ -98,7 +98,7 @@ module Giraffe
 
     def answer(args)
       return @run.answer_batch(args, expected_revision: @revision) { @run.sync } if args.first.is_a?(Array)
-      @run.answer(args.first, args.drop(1).join(" "), expected_revision: @revision) { @run.sync }
+      @run.answer(args.first, text: args.drop(1).join(" "), expected_revision: @revision) { @run.sync }
     end
 
     def approve(id) = decide(id, &:accept!)
@@ -121,7 +121,7 @@ module Giraffe
 
     # Recorded under the writer lock, before the harness runs. A background launch records first, then hands over the new revision.
     def recovery
-      recovering = ResumeRecovery.new(@run, @recovery)
+      recovering = ResumeRecovery.new(@run, options: @recovery)
       return unless recovering.pending?
       -> { recovering.call }
     end

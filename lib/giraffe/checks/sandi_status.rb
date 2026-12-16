@@ -49,7 +49,7 @@ module Giraffe
     def self.record(run, attempt:, reports:)
       return unless attempt && !reports.empty?
       return if run.state.dig("runtime", "sandi_checks", attempt) == reports
-      run.checkpoint_entry("sandi_checks", attempt, reports)
+      run.checkpoint_entry("sandi_checks", key: attempt, value: reports)
     end
 
     def self.tool_report(outputs)

@@ -48,7 +48,7 @@ module Giraffe
       def validate_plan!(output)
         complete!(output)
         @context.run.coordinator.validate_plan!(output["implementation_plan"], test_plan: output["test_plan"])
-        @requirements = Array(@tool_rows) + [Requirements.row(PLAN_CONTRACT, true, "The coordinator accepted the plan and test plan")]
+        @requirements = Array(@tool_rows) + [Requirements.row(PLAN_CONTRACT, met: true, reason: "The coordinator accepted the plan and test plan")]
       rescue PrGraph::ContentError => error
         unmet!(error)
       end
@@ -59,7 +59,7 @@ module Giraffe
       end
 
       def unmet!(error)
-        @context.record_requirements([Requirements.row(PLAN_CONTRACT, false, error.message)])
+        @context.record_requirements([Requirements.row(PLAN_CONTRACT, met: false, reason: error.message)])
         raise error
       end
 
@@ -83,7 +83,7 @@ module Giraffe
 
       def section_requirement(row)
         met = row["status"] == "pass"
-        Requirements.row("Plan includes the section #{row['section']}", met, met ? "Found as a heading or field in the plan" : "Not found as a heading or field in the plan")
+        Requirements.row("Plan includes the section #{row['section']}", met: met, reason: met ? "Found as a heading or field in the plan" : "Not found as a heading or field in the plan")
       end
 
       # A section is present when the plan has a field named for it, or a heading or label line for it ("## Rollback",

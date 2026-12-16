@@ -106,7 +106,7 @@ module Giraffe
         return Run.load(path) if File.file?(path)
         dir = File.dirname(path)
         Dir.rmdir(dir) if File.directory?(dir) && Dir.empty?(dir)
-        Run.start(@parent.config, ticket, id: id, deferred: true, kind: kind, parent_run_id: @parent.id)
+        Run.start(@parent.config, ticket: ticket, id: id, deferred: true, kind: kind, parent_run_id: @parent.id)
       end
 
       def launcher

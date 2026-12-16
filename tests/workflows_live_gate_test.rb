@@ -107,7 +107,7 @@ class WorkflowsLiveGateTest < Minitest::Test
     nodes = [{"id" => "w-question", "kind" => "question", "name" => "Question", "before" => "PUBLISH",
               "after" => [], "prompt" => "Anything to add?"}]
     workflow = {"nodes" => nodes}.merge(overrides.delete(:workflow) || {})
-    run = Giraffe::Run.start(config(workflow: workflow, **overrides), ticket)
+    run = Giraffe::Run.start(config(workflow: workflow, **overrides), ticket: ticket)
     execute(run)
     run
   end
@@ -125,7 +125,7 @@ class WorkflowsLiveGateTest < Minitest::Test
 
   def answer_question(run)
     question = run.state["questions"].find { |q| q["kind"] != "approval" }
-    run.answer(question["id"], "No")
+    run.answer(question["id"], text: "No")
   end
 
   # Gate in place, the other question answered, and the harness parked on the gate.
@@ -230,7 +230,7 @@ class WorkflowsLiveGateTest < Minitest::Test
     assert_equal({"before" => "PUBLISH", "node_id" => GATE}, marker["insertion_point"])
     assert_equal marker["id"] - 1, marker["parent_revision_id"]
     rows.each_index do |i|
-      plan = Giraffe::RunState.workflow_at(rows, i)
+      plan = Giraffe::RunState.workflow_at(rows, position: i)
       if i < index
         assert_equal base, plan, "row #{i} predates the gate"
       else
@@ -346,7 +346,7 @@ class WorkflowsLiveGateTest < Minitest::Test
   # ---- enforcement & mid-run active harness ----
 
   def test_mid_run_insertion_while_harness_is_active_parks_cleanly_before_publish
-    run = Giraffe::Run.start(config(workflow: {"finish" => "DONE"}), ticket)
+    run = Giraffe::Run.start(config(workflow: {"finish" => "DONE"}), ticket: ticket)
     inserted = false
     runner = Giraffe::Runners::Scripted.new(script)
     run_path = run.path
@@ -399,7 +399,7 @@ class WorkflowsLiveGateTest < Minitest::Test
     assert_empty publish_attempts(restarted)
 
     # Comments, answers, model output and ordinary resume cannot approve.
-    assert_raises(Giraffe::Error) { reload(run).answer(question["id"], "Approved, go ahead") }
+    assert_raises(Giraffe::Error) { reload(run).answer(question["id"], text: "Approved, go ahead") }
     execute(reload(run), script)
     assert_empty @github.calls
     refute progress(reload(run)).to_h.key?("approved_at")
@@ -515,7 +515,7 @@ class WorkflowsLiveGateTest < Minitest::Test
   # ---- invalid transitions and the race with Publish ----
 
   def test_an_edit_after_publication_is_refused_and_changes_nothing
-    run = Giraffe::Run.start(config, ticket)
+    run = Giraffe::Run.start(config, ticket: ticket)
     execute(run)
     assert_equal "draft_pr", run.state["status"]
     before = journal(run)
@@ -526,7 +526,7 @@ class WorkflowsLiveGateTest < Minitest::Test
   def test_an_edit_is_too_late_once_a_publish_attempt_is_open
     data = script
     data.delete("pr_body")
-    run = Giraffe::Run.start(config, ticket)
+    run = Giraffe::Run.start(config, ticket: ticket)
     begin
       execute(run, data)
     rescue StandardError

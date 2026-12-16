@@ -83,7 +83,7 @@ module Giraffe
 
     def record_stop(error)
       return @run.update(status: "cancelled", error: error.message) if error.is_a?(Cancelled)
-      @run.update(status: "paused", **RunAnswer.stop_fields(@run, error))
+      @run.update(status: "paused", **RunAnswer.stop_fields(@run, error: error))
       @run.sync
       raise error
     end
@@ -109,7 +109,7 @@ module Giraffe
       @run.sync
     end
 
-    def checkpoint(key, value) = @run.checkpoint(key, value)
+    def checkpoint(key, value) = @run.checkpoint(key, value: value)
     def worktree = File.join(@run.directory, "worktree")
 
     # A node with a step object is done by it. The mixins are not steps yet, so any other node runs as its own method,
@@ -118,7 +118,7 @@ module Giraffe
       @node, @attempt = node, attempt
       @context = StepContext.new(@run, @services, node, attempt)
       @model.begin_attempt(attempt, @schedule.options(node))
-      AttemptProvenance.record(@run, node, attempt, @schedule.options(node))
+      AttemptProvenance.record(@run, node: node, attempt: attempt, settings: @schedule.options(node))
       (Steps.for(node) || legacy_step(node)).call(@context)
     end
 

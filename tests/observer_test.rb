@@ -18,7 +18,7 @@ class ObserverTest < Minitest::Test
 
   def start
     ticket = {"id" => "DEMO-1", "title" => "A greeting", "description" => "Private ticket details"}
-    Giraffe::Run.start(@config, ticket)
+    Giraffe::Run.start(@config, ticket: ticket)
   end
 
   def read(id = nil, after: nil) = Giraffe::Observer.new(@root).read(id, after: after)
@@ -149,7 +149,7 @@ class ObserverTest < Minitest::Test
     restored = Giraffe::Run.load(run.path)
     restored.sync
     restored = Giraffe::Run.load(run.path)
-    restored.answer("q", "Private answer")
+    restored.answer("q", text: "Private answer")
     restored.update(status: "running")
     events = restored.events.drop(1)
     assert_equal %w[question pause answer resume], events.map { |event| event.fetch("e") }
@@ -160,7 +160,7 @@ class ObserverTest < Minitest::Test
 
   def test_a_long_tail_record_does_not_hide_an_active_run
     run = start
-    run.checkpoint("large", "x" * 200_000)
+    run.checkpoint("large", value: "x" * 200_000)
     assert_equal run.state["revision"], read.fetch("runs").first.fetch("revision")
   end
 
@@ -359,7 +359,7 @@ class ObserverTest < Minitest::Test
 
   def test_projects_workflow_revision_chain_and_diffs_for_mid_run_edits
     snap1 = Giraffe::Workflows::Library.new(@config).resolve("default")
-    run = Giraffe::Run.start(@config.pinned(snap1), {"id" => "DEMO-1", "title" => "A greeting", "description" => "Desc"})
+    run = Giraffe::Run.start(@config.pinned(snap1), ticket: {"id" => "DEMO-1", "title" => "A greeting", "description" => "Desc"})
     Giraffe::Workflows::Revision.confirm!(run, actor: "alice", request_id: SecureRandom.uuid,
                                                node_type: "approval", before: "PUBLISH", expected_revision: 1)
 

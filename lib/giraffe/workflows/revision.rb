@@ -50,7 +50,7 @@ module Giraffe
 
       def self.seal(rows, parent:, proposal:, intent:)
         row = next_row(rows, parent: parent, proposal: proposal, intent: intent)
-        RunState.latest(rows + [row], row["run_id"]) # must still replay; otherwise nothing is written
+        RunState.latest(rows + [row], id: row["run_id"]) # must still replay; otherwise nothing is written
         [row, accepted(row["workflow_revision"], snapshot: proposal["snapshot"], path: proposal["path"])]
       end
 

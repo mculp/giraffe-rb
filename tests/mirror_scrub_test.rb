@@ -103,7 +103,7 @@ class MirrorScrubTest < Minitest::Test
             }
           }
         ))
-        run = Giraffe::Run.start(config, {"id" => "GIR-112", "title" => "Scrub test", "description" => "Check mirroring."})
+        run = Giraffe::Run.start(config, ticket: {"id" => "GIR-112", "title" => "Scrub test", "description" => "Check mirroring."})
         status = run.sync
         assert status["synced"], "expected sync to succeed: #{status.inspect}"
 

@@ -22,7 +22,7 @@ class WorkflowsRepairLoopTest < ToolGateRepairTest
                          "capabilities" => {"network" => false, "writes" => false},
                          "limits" => {"timeout_seconds" => 60, "max_output_bytes" => 20_000}}}
     sandi = {"id" => "w-sandi", "name" => "Sandi", "kind" => "tool", "tool" => "Sandi", "inputs" => {}, "after" => [], "before" => "VERIFY"}
-    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), TICKET)
+    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), ticket: TICKET)
     builds = [
       {"output" => {"questions" => [], "summary" => "First draft"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"#{'x' * 90}\"\n  end\nend\n"}},
       {"output" => {"questions" => [], "summary" => "Fixed line length"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}
@@ -55,7 +55,7 @@ class WorkflowsRepairLoopTest < ToolGateRepairTest
       "edges" => [{"from" => "WORKTREE", "to" => "INVESTIGATE"}]
     }
     repo = fixture_repo
-    run = Giraffe::Run.start(config_for(repo, tools: {}, nodes: []), TICKET)
+    run = Giraffe::Run.start(config_for(repo, tools: {}, nodes: []), ticket: TICKET)
     builds = [{"output" => {"questions" => [], "summary" => "Clean change"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}]
 
     state = Giraffe::Harness.new(run, runner: Giraffe::Runners::Scripted.new(script(builds))).run
@@ -87,7 +87,7 @@ class WorkflowsRepairLoopTest < ToolGateRepairTest
                          "capabilities" => {"network" => false, "writes" => false},
                          "limits" => {"timeout_seconds" => 60, "max_output_bytes" => 20_000}}}
     sandi = {"id" => "w-sandi", "name" => "Sandi", "kind" => "tool", "tool" => "Sandi", "inputs" => {}, "after" => [], "before" => "VERIFY"}
-    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), TICKET)
+    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), ticket: TICKET)
     long = ->(summary, width) { {"output" => {"questions" => [], "summary" => summary}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"#{'x' * width}\"\n  end\nend\n"}} }
     builds = [long.call("First", 90), long.call("Second", 91), long.call("Third", 92)]
     state = begin
@@ -109,7 +109,7 @@ class WorkflowsRepairLoopTest < ToolGateRepairTest
                          "capabilities" => {"network" => false, "writes" => false},
                          "limits" => {"timeout_seconds" => 60, "max_output_bytes" => 20_000}}}
     sandi = {"id" => "w-sandi", "name" => "Sandi", "kind" => "tool", "tool" => "Sandi", "inputs" => {}, "after" => [], "before" => "VERIFY"}
-    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), TICKET)
+    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), ticket: TICKET)
     long = ->(summary, width) { {"output" => {"questions" => [], "summary" => summary}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"#{'x' * width}\"\n  end\nend\n"}} }
     builds = [long.call("First", 90), long.call("Second", 91)]
     state = begin

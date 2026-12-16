@@ -52,7 +52,7 @@ module Giraffe
       end
 
       def stop_on_mismatch(live, problems)
-        context.run.checkpoint_entry("mismatches", context.node, mismatch_record(live, problems))
+        context.run.checkpoint_entry("mismatches", key: context.node, value: mismatch_record(live, problems))
         context.wake_id(wake_kind) if wake_kind
         raise Error, "#{context.node} stopped before any outside action: #{problems.join('; ')}"
       end
@@ -65,7 +65,7 @@ module Giraffe
       # A pull request that matches again clears what an earlier read of it recorded for this step.
       def resolved(live)
         held = context.run.state.fetch("runtime").fetch("mismatches", {})
-        context.run.checkpoint("mismatches", held.except(context.node)) if held.key?(context.node)
+        context.run.checkpoint("mismatches", value: held.except(context.node)) if held.key?(context.node)
         live
       end
 

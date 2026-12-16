@@ -39,7 +39,7 @@ module Giraffe
         config = load_config
         raise Error, "this configuration only permits a dry run" if config["dry_run"]
         raise Error, "project snapshot exceeds #{PinnedSnapshot::MAX_GRAPH_BYTES} bytes" unless PinnedSnapshot.fits?(graph)
-        Run.start(config, ticket_for(graph), deferred: true, kind: "project").tap { |run| PinnedSnapshot.pin(run, graph) }
+        Run.start(config, ticket: ticket_for(graph), deferred: true, kind: "project").tap { |run| PinnedSnapshot.pin(run, graph) }
       end
 
       def tick

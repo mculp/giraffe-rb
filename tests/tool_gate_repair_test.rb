@@ -65,7 +65,7 @@ class ToolGateRepairTest < Minitest::Test
                          "capabilities" => {"network" => false, "writes" => false},
                          "limits" => {"timeout_seconds" => 60, "max_output_bytes" => 20_000}}}
     sandi = {"id" => "w-sandi", "name" => "Sandi", "kind" => "tool", "tool" => "Sandi", "inputs" => {}, "after" => [], "before" => "VERIFY"}
-    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), TICKET)
+    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), ticket: TICKET)
     builds = [
       {"output" => {"questions" => [], "summary" => "First draft"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"#{'x' * 90}\"\n  end\nend\n"}},
       {"output" => {"questions" => [], "summary" => "Fixed line length"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}
@@ -103,7 +103,7 @@ class ToolGateRepairTest < Minitest::Test
                 "inputs" => {"blob" => {"from" => {"node" => "w-big", "output" => "blob"}},
                              "summary" => {"from" => {"node" => "w-big", "output" => "summary"}}},
                 "after" => ["w-big"], "before" => "VERIFY"}
-    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [producer, consumer]), TICKET)
+    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [producer, consumer]), ticket: TICKET)
     builds = [{"output" => {"questions" => [], "summary" => "Clean"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}]
 
     state = Giraffe::Harness.new(run, runner: Giraffe::Runners::Scripted.new(script(builds))).run
@@ -124,7 +124,7 @@ class ToolGateRepairTest < Minitest::Test
                          "capabilities" => {"network" => false, "writes" => false},
                          "limits" => {"timeout_seconds" => 60, "max_output_bytes" => 20_000}}}
     sandi = {"id" => "w-sandi", "name" => "Sandi", "kind" => "tool", "tool" => "Sandi", "inputs" => {}, "after" => [], "before" => "VERIFY"}
-    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), TICKET)
+    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), ticket: TICKET)
     builds = [
       {"output" => {"questions" => [], "summary" => "First draft"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"#{'x' * 90}\"\n  end\nend\n"}},
       {"output" => {"questions" => [], "summary" => "Fixed line length"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}

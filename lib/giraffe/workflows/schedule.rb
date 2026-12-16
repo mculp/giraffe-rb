@@ -84,7 +84,7 @@ module Giraffe
 
       def record_skip(node, reason:)
         row = reason.merge("candidate_sha" => candidate_for(node))
-        run.checkpoint_entry("skipped_steps", node, row) unless run.state.dig("runtime", "skipped_steps", node) == row
+        run.checkpoint_entry("skipped_steps", key: node, value: row) unless run.state.dig("runtime", "skipped_steps", node) == row
         true
       end
 

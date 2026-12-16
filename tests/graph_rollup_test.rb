@@ -16,9 +16,9 @@ class GraphRollupTest < Minitest::Test
     @repo = File.join(@tmp, "app")
     Dir.mkdir(@repo)
     @issue_id, @late_id, @milestone_id = 3.times.map { SecureRandom.uuid }
-    @project = Giraffe::Run.start(config, {"id" => "PRJ", "title" => "Project"}, kind: "project")
-    @milestone = Giraffe::Run.start(config, {"id" => "MS-1", "title" => "Milestone"}, id: @milestone_id, kind: "milestone", parent_run_id: @project.id)
-    @issue = Giraffe::Run.start(config, {"id" => "ISS-1", "title" => "Issue"}, id: @issue_id, kind: "issue", parent_run_id: @milestone_id)
+    @project = Giraffe::Run.start(config, ticket: {"id" => "PRJ", "title" => "Project"}, kind: "project")
+    @milestone = Giraffe::Run.start(config, ticket: {"id" => "MS-1", "title" => "Milestone"}, id: @milestone_id, kind: "milestone", parent_run_id: @project.id)
+    @issue = Giraffe::Run.start(config, ticket: {"id" => "ISS-1", "title" => "Issue"}, id: @issue_id, kind: "issue", parent_run_id: @milestone_id)
     @milestone.update(children: {"ISS-1" => child(@issue_id, nil), "ISS-2" => child(@late_id, nil)})
     @project.update(children: {"MS-1" => child(@milestone_id, ["verified"])})
   end
@@ -83,7 +83,7 @@ class GraphRollupTest < Minitest::Test
   end
 
   def test_a_plain_issue_run_has_no_rollup_keys
-    refute_includes Giraffe::GraphView.new(Giraffe::Run.start(config, {"id" => "X-1", "title" => "x"})).snapshot.keys, "needs_attention"
+    refute_includes Giraffe::GraphView.new(Giraffe::Run.start(config, ticket: {"id" => "X-1", "title" => "x"})).snapshot.keys, "needs_attention"
   end
 
   private

@@ -38,7 +38,7 @@ module Giraffe
       def begin_attempt
         check_candidate! if record["candidate_sha"]
         save(record)
-        AttemptProvenance.record(run, node["id"], record["attempt_id"], node)
+        AttemptProvenance.record(run, node: node["id"], attempt: record["attempt_id"], settings: node)
       end
 
       def attempt
@@ -61,7 +61,7 @@ module Giraffe
         raise Invalid, "The worktree changed after the build."
       end
 
-      def save(entry) = run.checkpoint_entry("workflow_progress", node["id"], entry)
+      def save(entry) = run.checkpoint_entry("workflow_progress", key: node["id"], value: entry)
 
       def finish(status, result:)
         save(record.merge("status" => status, "result" => result, "finished_at" => Time.now.utc.iso8601(6)))
@@ -82,7 +82,7 @@ module Giraffe
       end
 
       def explain(met, reason:)
-        context.record_requirements([Requirements.row("#{node['name']} #{node['kind']} completes with no blockers", met, reason)])
+        context.record_requirements([Requirements.row("#{node['name']} #{node['kind']} completes with no blockers", met: met, reason: reason)])
       end
 
       def wait_for_person

@@ -296,8 +296,8 @@ class WorkflowsTest < Minitest::Test
   def test_revision_chain_replays_and_progress_digest_is_stable
     rows, _, base, grown = chain_rows
     assert_equal 4, Giraffe::RunState.latest(rows)["revision"]
-    assert_equal base, Giraffe::RunState.workflow_at(rows, 1)
-    assert_equal grown, Giraffe::RunState.workflow_at(rows, 2)
+    assert_equal base, Giraffe::RunState.workflow_at(rows, position: 1)
+    assert_equal grown, Giraffe::RunState.workflow_at(rows, position: 2)
     graph = {"artifacts" => [], "attempts" => {}, "edges" => []}
     node = {"id" => "w-x", "before" => "BUILD"}
     old = Giraffe::Workflows::Progress.new(state: rows[0]["config"].then { |c| {"config" => c} }, graph: graph).subject(node)

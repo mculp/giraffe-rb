@@ -18,7 +18,7 @@ class BuildInterruptionRecoveryUiTest < Minitest::Test
       "github_repo" => "example/app", "checks" => [["true"]], "spec_command" => ["ruby", "{spec}"],
       "max_turns" => 30
     ))
-    @run = Giraffe::Run.start(@config.pinned, {"id" => "GIR-102", "title" => "Dirty worktree recovery", "description" => "Recover edits."})
+    @run = Giraffe::Run.start(@config.pinned, ticket: {"id" => "GIR-102", "title" => "Dirty worktree recovery", "description" => "Recover edits."})
   end
 
   def teardown = FileUtils.remove_entry(@tmp)

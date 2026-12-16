@@ -15,7 +15,7 @@ module Giraffe
 
     def self.for_run(*args)
       run = Run.new(*args)
-      initial = -> { RunState.initial(LocalStore.read_states(run.path), run.run_id).fetch("config") }
+      initial = -> { RunState.initial(LocalStore.read_states(run.path), id: run.run_id).fetch("config") }
       guard(initial, run.backend, fallback: run.fallback)
     end
 

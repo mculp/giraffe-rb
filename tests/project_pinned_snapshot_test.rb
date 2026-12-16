@@ -14,7 +14,7 @@ class ProjectPinnedSnapshotTest < Minitest::Test
     @tmp = Dir.mktmpdir("giraffe-pin-test-")
     @repo = File.join(@tmp, "app")
     Dir.mkdir(@repo)
-    @project = Giraffe::Run.start(config, {"id" => "PRJ", "title" => "Project"}, kind: "project")
+    @project = Giraffe::Run.start(config, ticket: {"id" => "PRJ", "title" => "Project"}, kind: "project")
   end
 
   def teardown = FileUtils.remove_entry(@tmp)
@@ -55,7 +55,7 @@ class ProjectPinnedSnapshotTest < Minitest::Test
   end
 
   def test_only_a_project_run_pins
-    issue = Giraffe::Run.start(config, {"id" => "ISS-1", "title" => "Issue"}, kind: "issue")
+    issue = Giraffe::Run.start(config, ticket: {"id" => "ISS-1", "title" => "Issue"}, kind: "issue")
     assert_raises(Giraffe::Error) { Pinned.pin(issue, graph) }
   end
 

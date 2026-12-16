@@ -30,13 +30,13 @@ module Giraffe
       raise Error, "unknown interruption reason: #{reason}" unless REASONS.include?(reason)
       entry = {"unit_key" => key, "head" => head, "reason" => reason,
                "modified" => Array(edits["modified"]), "untracked" => Array(edits["untracked"]), "status" => "open"}
-      write(INTERRUPTIONS, key, edits["assignment"] ? entry.merge("assignment" => edits["assignment"]) : entry)
+      write(INTERRUPTIONS, key: key, entry: edits["assignment"] ? entry.merge("assignment" => edits["assignment"]) : entry)
     end
 
     # action is "kept" or "discarded"; the open entry is replaced by a resolved one under the same key.
     def resolve!(key, action:, resume: nil)
       entry = interruption(key) or raise Error, "no interruption recorded for #{key}"
-      write(INTERRUPTIONS, key, entry.merge("status" => "resolved", "action" => action, "resume" => resume))
+      write(INTERRUPTIONS, key: key, entry: entry.merge("status" => "resolved", "action" => action, "resume" => resume))
     end
 
     # Granted turns accumulate per unit; the marker names the resume that granted them.
@@ -44,12 +44,14 @@ module Giraffe
       raise Error, "extra turns must be a positive integer" unless amount.is_a?(Integer) && amount.positive?
       prior = turn_grant(key)
       grants = (prior ? prior["grants"] : []) + [{"amount" => amount, "resume" => resume}]
-      write(TURN_GRANTS, key, "unit_key" => key, "amount" => grants.sum { |grant| grant["amount"] }, "grants" => grants)
+      write(TURN_GRANTS, key: key, entry: {"unit_key" => key, "amount" => grants.sum { |grant| grant["amount"] }, "grants" => grants})
     end
 
     private
 
-    def section(name) = @run.state.fetch("runtime", {}).fetch(name, {})
-    def write(name, key, entry) = @run.checkpoint_entry(name, key, entry)
+    attr_reader :run
+
+    def section(name) = run.state.fetch("runtime", {}).fetch(name, {})
+    def write(name, key:, entry:) = run.checkpoint_entry(name, key: key, value: entry)
   end
 end

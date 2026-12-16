@@ -29,11 +29,11 @@ module Giraffe
     # earlier attempts leave the state. Whatever carries a charge stays.
     def retire_outcomes(attempt)
       current = entries.select { |_key, entry| entry.key?("charge") || entry["attempt"] == attempt }
-      @run.checkpoint("calls", current) unless current.size == entries.size
+      @run.checkpoint("calls", value: current) unless current.size == entries.size
     end
 
     def finish_attempt(node)
-      @run.checkpoint("last_step", node) do
+      @run.checkpoint("last_step", value: node) do
         {"calls" => entries.select { |_key, entry| entry.key?("charge") }}
       end
     end
@@ -78,6 +78,6 @@ module Giraffe
       write(reservation, entry.merge("usage" => entry["usage"].to_h.merge(tokens)))
     end
 
-    def write(key, entry) = @run.checkpoint_entry("calls", key, entry)
+    def write(key, entry) = @run.checkpoint_entry("calls", key: key, value: entry)
   end
 end

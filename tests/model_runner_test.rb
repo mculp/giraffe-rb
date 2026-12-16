@@ -37,7 +37,7 @@ class ModelRunnerTest < Minitest::Test
     Giraffe::Run.start(Giraffe::Config.new(Giraffe::Config::DEFAULTS.merge(
       "store" => "local", "repo" => @tmp, "runs_dir" => File.join(@tmp, "runs"), "context" => "+test/runs", "github_repo" => "example/app",
       "checks" => [[RbConfig.ruby, "-e", "1"]], "spec_command" => [RbConfig.ruby, "{spec}"], "runner" => "scripted").merge(overrides.transform_keys(&:to_s))),
-                       {"id" => "DEMO-1", "title" => "Show a greeting", "description" => "Say hello."})
+                       ticket: {"id" => "DEMO-1", "title" => "Show a greeting", "description" => "Say hello."})
   end
 
   def asked(role, unit: "main", writable: false, inputs: {"files" => ["app.rb"]})

@@ -76,7 +76,7 @@ module Giraffe
       raise Error, "--workflow requires start" if @options[:workflow] && !%w[start project_start].include?(@command)
       raise Error, "--background requires start, resume or promote" if @options[:background] && !%w[start resume promote project_start].include?(@command)
       raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
-      ResumeRecovery.check!(@command, @options)
+      ResumeRecovery.check!(@command, raw: @options)
       CliAnswer.check!(@command, @options)
     end
 

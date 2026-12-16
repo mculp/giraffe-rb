@@ -15,7 +15,7 @@ module Giraffe
 
     def self.scripted(run)
       positions = run.state.fetch("runtime").fetch("script_positions", {})
-      Scripted.new(run.config["script"], positions: positions, on_advance: ->(kept) { run.checkpoint("script_positions", kept) })
+      Scripted.new(run.config["script"], positions: positions, on_advance: ->(kept) { run.checkpoint("script_positions", value: kept) })
     end
     private_class_method :scripted
   end

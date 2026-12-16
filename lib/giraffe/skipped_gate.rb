@@ -6,7 +6,7 @@ module Giraffe
   module SkippedGate
     module_function
 
-    def mark(run, row, candidate)
+    def mark(run, row:, candidate:)
       record = run.state.fetch("runtime", {}).fetch("skipped_steps", {})[row["id"]]
       # A skip decided before any candidate existed (INVESTIGATE, REPRODUCE) is not tied to one and holds for all.
       return row unless record && (record["candidate_sha"].nil? || record["candidate_sha"] == candidate)

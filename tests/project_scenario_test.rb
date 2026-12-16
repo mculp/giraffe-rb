@@ -41,7 +41,7 @@ class ProjectScenarioTest < Minitest::Test
       "checks" => [["true"]], "spec_command" => ["ruby", "{spec}"]
     )
     @config = Giraffe::Config.new(base)
-    @project_path = Giraffe::Run.start(@config, {"id" => "PROJ-1", "title" => "Platform"}, deferred: true, kind: "project").path
+    @project_path = Giraffe::Run.start(@config, ticket: {"id" => "PROJ-1", "title" => "Platform"}, deferred: true, kind: "project").path
     @preview = Giraffe::Project::Preview.build(LINEAR_PROJECT)
     @spawned = []
     @world = Hash.new("running") # run_id => running | parked | complete

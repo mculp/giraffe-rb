@@ -140,8 +140,8 @@ class WorkflowsEditTest < Minitest::Test
     marker = rows.last["workflow_revision"]
     assert_equal({"id" => 2, "parent_revision_id" => 1, "actor" => "operator", "request_id" => "req-1", "run_id" => RUN_ID,
                   "insertion_point" => {"before" => "PUBLISH", "node_id" => "w-human-approval-before-publish"}}, marker)
-    assert_equal @plan, Giraffe::RunState.workflow_at(rows, 0)
-    assert_includes Giraffe::RunState.workflow_at(rows, 1)["steps"], "w-human-approval-before-publish"
+    assert_equal @plan, Giraffe::RunState.workflow_at(rows, position: 0)
+    assert_includes Giraffe::RunState.workflow_at(rows, position: 1)["steps"], "w-human-approval-before-publish"
     plan = Giraffe::RunState.latest(rows)["config"]["workflow_snapshot"]
     gate = plan["nodes"].find { |n| n["kind"] == "approval" }
     assert_equal "PUBLISH", gate["before"]
@@ -188,7 +188,7 @@ class WorkflowsEditTest < Minitest::Test
   # continue from the revision in force, and the journal must always replay.
   def test_harness_saves_racing_an_edit_keep_the_journal_loadable
     run = live_run
-    harness = Giraffe::Run.new(File.join(@dir, "run.jsonl"), run.store, run.store.read_states.last)
+    harness = Giraffe::Run.new(File.join(@dir, "run.jsonl"), store: run.store, state: run.store.read_states.last)
     saver = Thread.new { 40.times { |i| harness.save!(harness.state.merge("status" => "step-#{i}")) } }
     sleep 0.001
     result = confirm(run, "race-edit")

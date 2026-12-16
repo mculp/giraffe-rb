@@ -49,7 +49,7 @@ module Giraffe
       def remember_approved_seed(seed)
         approve!(seed)
         store_approved_copy(seed)
-        context.run.checkpoint_entry("approved_review_app_seeds", candidate, seed[:sha256])
+        context.run.checkpoint_entry("approved_review_app_seeds", key: candidate, value: seed[:sha256])
         seed[:sha256]
       end
 

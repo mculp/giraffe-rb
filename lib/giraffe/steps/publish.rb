@@ -58,7 +58,7 @@ module Giraffe
         id = manifest.dig("pull_request", "id")
         return if @context.runtime.dig("description_baselines", id)
         baseline = {"diff_sha256" => Digest::SHA256.hexdigest(diff), "body_sha256" => Digest::SHA256.file(file).hexdigest, "title" => title}
-        @context.run.checkpoint_entry("description_baselines", id, baseline)
+        @context.run.checkpoint_entry("description_baselines", key: id, value: baseline)
       end
 
       # Publication is a harness capability. A retried publish reuses a matching open PR and

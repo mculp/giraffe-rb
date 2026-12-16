@@ -90,10 +90,10 @@ module Giraffe
       end
 
       def self.seal(run, view:, rows:, intent:)
-        latest = RunState.latest(rows, run.store.run_id)
+        latest = RunState.latest(rows, id: run.store.run_id)
         validate_latest!(run, latest: latest, view: view)
         row = build_row(latest, parent: RunState.workflow_chain(rows).last, intent: intent)
-        RunState.latest(rows + [row], row["run_id"])
+        RunState.latest(rows + [row], id: row["run_id"])
         [row, accepted(row["workflow_revision"], snapshot: row.dig("config", "workflow_snapshot"))]
       end
 

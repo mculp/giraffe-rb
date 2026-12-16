@@ -29,7 +29,7 @@ class RunGraphTest < Minitest::Test
     @tmp = Dir.mktmpdir("giraffe-run-graph-test-")
     @repo = File.join(@tmp, "app")
     Dir.mkdir(@repo)
-    @run = Giraffe::Run.start(config, {"id" => "DEMO-1", "title" => "Show a greeting", "description" => "Show hello."})
+    @run = Giraffe::Run.start(config, ticket: {"id" => "DEMO-1", "title" => "Show a greeting", "description" => "Show hello."})
   end
 
   def teardown = FileUtils.remove_entry(@tmp)

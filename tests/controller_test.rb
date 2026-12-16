@@ -122,7 +122,7 @@ class ControllerTest < Minitest::Test
   end
 
   def test_a_stale_background_resume_cannot_pause_a_queued_run
-    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)), deferred: true)
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), ticket: JSON.parse(File.read(@ticket)), deferred: true)
     assert_equal "queued", run.state["status"]
     assert_match(/stale revision/, rejected("resume", run.path, "--background", "--expected-revision", "0"))
     assert_equal run.state, Giraffe::Run.load(run.path).state
@@ -146,7 +146,7 @@ class ControllerTest < Minitest::Test
   end
 
   def test_the_writer_must_deliver_its_acknowledgement_before_starting
-    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)), deferred: true)
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), ticket: JSON.parse(File.read(@ticket)), deferred: true)
     IO.pipe do |reader, writer|
       reader.close
       Process.stub(:setsid, 1) do
@@ -159,7 +159,7 @@ class ControllerTest < Minitest::Test
   def test_cancel_during_the_sync_after_a_question_is_settled_when_the_writer_exits
     database = File.join(@dir, "runs.sqlite3")
     File.write(@config, JSON.generate(@settings.merge(store: "mirrored", backend: "sqlite", database: database)))
-    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)))
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), ticket: JSON.parse(File.read(@ticket)))
     run.define_singleton_method(:sync) do
       Giraffe::Run.load(path).cancel(expected_revision: state["revision"]) if state["status"] == "waiting_for_answers"
       super()
@@ -186,7 +186,7 @@ class ControllerTest < Minitest::Test
   def test_direct_cli_mutations_against_a_restored_run_fail_without_creating_files
     database = File.join(@dir, "runs.sqlite3")
     File.write(@config, JSON.generate(@settings.merge(store: "mirrored", backend: "sqlite", database: database)))
-    run = Giraffe::Run.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket)))
+    run = Giraffe::Run.start(Giraffe::Config.load(@config), ticket: JSON.parse(File.read(@ticket)))
     Giraffe::Harness.new(run).run
     assert_equal "waiting_for_answers", run.state["status"]
     assert run.sync["synced"]

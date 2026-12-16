@@ -19,7 +19,7 @@ module Giraffe
       private
 
       def report(reports)
-        rulings = InvestigationScope.effective(@context.run, @context.attempt)
+        rulings = InvestigationScope.effective(@context.run, attempt_id: @context.attempt)
         result = {"reports" => reports}
         rulings.empty? ? result : result.merge("scope_rulings" => rulings)
       end

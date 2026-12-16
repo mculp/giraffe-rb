@@ -5,7 +5,7 @@ require_relative "../lib/giraffe/steps"
 
 class ChecksCacheTest < Minitest::Test
   FakeRun = Struct.new(:config, :state) do
-    def checkpoint(key, value)
+    def checkpoint(key, value:)
       state.fetch("runtime")[key] = value
     end
   end

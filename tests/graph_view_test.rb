@@ -42,7 +42,7 @@ class GraphViewTest < Minitest::Test
     @tmp = Dir.mktmpdir("giraffe-graph-view-test-")
     @repo = File.join(@tmp, "app")
     Dir.mkdir(@repo)
-    @run = Giraffe::Run.start(config, {"id" => "DEMO-1", "title" => "Show a greeting", "description" => "Show hello."})
+    @run = Giraffe::Run.start(config, ticket: {"id" => "DEMO-1", "title" => "Show a greeting", "description" => "Show hello."})
   end
 
   def teardown = FileUtils.remove_entry(@tmp)
@@ -201,7 +201,7 @@ class GraphViewTest < Minitest::Test
 
   def test_every_row_says_whether_it_is_running_pending_out_of_scope_or_skipped_and_why
     candidate = "c" * 40
-    @run.checkpoint_entry("skipped_steps", "VALIDATE", {"rule" => "validate_named", "reason" => "no proof command named", "candidate_sha" => candidate})
+    @run.checkpoint_entry("skipped_steps", key: "VALIDATE", value: {"rule" => "validate_named", "reason" => "no proof command named", "candidate_sha" => candidate})
     held = [artifact("BUILD", "r1", family: "self_review", candidate_sha: "d" * 40), artifact("BUILD", "r2", family: "self_review", candidate_sha: candidate)]
     snapshot = view_of(state_of(attempts: [attempt("VERIFY", "a1", 4)], artifacts: held), "current_candidate" => candidate, "runnable" => ["PLAN"]).snapshot
     assert_equal %w[running attempt\ in\ progress], row(snapshot, "VERIFY").values_at("run_state", "reason")
@@ -222,7 +222,7 @@ class GraphViewTest < Minitest::Test
     %w[VERIFY PUBLISH].each do |finish|
       plan = library.validate("id" => "shorter", "parent" => "default", "scope" => "personal",
                               "name" => "Shorter run", "version" => 0, "finish" => finish, "nodes" => [], "settings" => {})
-      run = Giraffe::Run.start(config.pinned(plan), @run.state.fetch("ticket"))
+      run = Giraffe::Run.start(config.pinned(plan), ticket: @run.state.fetch("ticket"))
       snapshot = Giraffe::GraphView.new(run).snapshot
       remaining = snapshot["nodes"].select { |step| step["run_state"] == "out_of_scope" }
       expected = Giraffe::Workflows::Contract::STAGES.drop_while { |id| id != finish }.drop(1)

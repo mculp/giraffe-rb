@@ -39,7 +39,7 @@ class StateJournalTest < Minitest::Test
 
     assert_equal 0, parses, "expected 0 JSON re-parses across 50 sequential appends on the same LocalStore"
     assert_equal 50, @store.read_states.length
-    assert_equal 50, Giraffe::RunState.latest(@store.read_states, @run_id)["revision"]
+    assert_equal 50, Giraffe::RunState.latest(@store.read_states, id: @run_id)["revision"]
     assert_equal 50, Giraffe::LocalStore.read_states(@path).length
   ensure
     JSON.singleton_class.define_method(:parse, original) if original

@@ -10,14 +10,14 @@ module Giraffe
 
     def initialize(run) = @run = run
 
-    def attach(changes, ids)
+    def attach(changes, ids:)
       answers = changes.fetch(:answers)
-      updates = ids.filter_map { |id| attributed_answer(id, answers.fetch(id)) }.to_h
+      updates = ids.filter_map { |id| attributed_answer(id, answer: answers.fetch(id)) }.to_h
       validate_unique!(updates)
       changes.merge(answers: answers.merge(updates))
     end
 
-    def self.effective(run, attempt_id)
+    def self.effective(run, attempt_id:)
       history = run.state.fetch("answers").values.flat_map { |answer| answer.fetch("scope_rulings", []) }
       for_attempt = history.select { |ruling| ruling["attempt_id"] == attempt_id }
       for_attempt.group_by { |ruling| ruling["clause_id"] }.values.map { |rows| rows.max_by { |row| row["answer_revision"] } }
@@ -26,17 +26,19 @@ module Giraffe
 
     private
 
-    def attributed_answer(id, answer)
+    attr_reader :run
+
+    def attributed_answer(id, answer:)
       directives = answer.fetch("answer").to_s.lines.map(&:strip).grep(DIRECTIVE)
       return if directives.empty?
-      question = @run.state.fetch("questions").find { |row| row["id"] == id }
+      question = run.state.fetch("questions").find { |row| row["id"] == id }
       attribution = attribution_for(question)
       [id, answer.merge("scope_rulings" => directives.map { |line| ruling(line).merge(attribution) })]
     end
 
     def attribution_for(question)
       raise Error, "scope directives require an open INVESTIGATE question" unless investigate_question?(question)
-      {"question_id" => question["id"], "attempt_id" => question["attempt_id"], "answer_revision" => @run.state.fetch("revision") + 1}
+      {"question_id" => question["id"], "attempt_id" => question["attempt_id"], "answer_revision" => run.state.fetch("revision") + 1}
     end
 
     def investigate_question?(question)
@@ -45,18 +47,18 @@ module Giraffe
     end
 
     def ruling(line)
-      return choose(*line.match(CHOICE).captures) if line.match?(CHOICE)
-      return waive(*line.match(WAIVER).captures) if line.match?(WAIVER)
+      if (match = line.match(CHOICE)) then return choose(match[1], option: match[2]) end
+      if (match = line.match(WAIVER)) then return waive(match[1], reason: match[2]) end
       raise Error, "use scope choose CLAUSE OPTION or scope waive CLAUSE -- REASON on its own line"
     end
 
-    def choose(id, option)
+    def choose(id, option:)
       alternatives = clause!(id).fetch("alternatives", [])
       raise Error, "unknown alternative #{option} for clause #{id}" unless alternatives.any? { |row| row["id"] == option }
       {"action" => "choose", "clause_id" => id, "alternative_id" => option}
     end
 
-    def waive(id, reason)
+    def waive(id, reason:)
       clause!(id)
       {"action" => "waive", "clause_id" => id, "reason" => reason}
     end
@@ -67,12 +69,12 @@ module Giraffe
 
     def clauses
       @clauses ||= begin
-        register = PrGraph::OutcomeContract.new.read_artifact!(current_triage, artifact_path: @run.path).fetch("outcome_register")
+        register = PrGraph::OutcomeContract.new.read_artifact!(current_triage, artifact_path: run.path).fetch("outcome_register")
         register.fetch("positive_postconditions") + register.fetch("negative_face")
       end
     end
 
-    def snapshot = @snapshot ||= @run.coordinator.snapshot
+    def snapshot = @snapshot ||= run.coordinator.snapshot
 
     def current_triage
       rows = snapshot.fetch("artifacts").select { |row| row.values_at("family", "status") == %w[triage_brief current] }

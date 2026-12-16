@@ -16,7 +16,7 @@ module Giraffe
     def self.options(raw) = raw.slice(*FLAGS).compact
 
     # What can be said about a request before any run is read.
-    def self.check!(command, raw)
+    def self.check!(command, raw:)
       given = options(raw)
       given.each_key { |key| raise Error, "--#{key.to_s.tr('_', '-')} requires resume" unless command == "resume" }
       raise Error, "--keep-edits and --discard-edits cannot be used together" if given.key?(:keep_edits) && given.key?(:discard_edits)
@@ -29,56 +29,58 @@ module Giraffe
       raise Error, "--extra-turns would raise turns above #{MAX_TURNS}" if amount > MAX_TURNS
     end
 
-    def initialize(run, options)
+    def initialize(run, options:)
       @run, @options = run, self.class.options(options)
     end
 
     def validate!
-      self.class.check!("resume", @options)
-      check_grant! if @options[:extra_turns]
+      self.class.check!("resume", raw: options)
+      check_grant! if options[:extra_turns]
     end
 
     # Whether there is anything to record: flags were given, or an earlier discard must not outlive the resume that chose it.
     def pending?
-      @options.any? || @run.state.fetch("runtime").fetch(SECTION, {})["mode"] == "discard"
+      options.any? || run.state.fetch("runtime").fetch(SECTION, {})["mode"] == "discard"
     end
 
     def call
       validate!
-      resume = @run.state.fetch("revision") + 1
+      resume = run.state.fetch("revision") + 1
       record_mode(resume)
-      grant(resume) if @options[:extra_turns]
+      grant(resume) if options[:extra_turns]
     end
 
     private
 
+    attr_reader :run, :options
+
     def check_grant!
       raise Error, "--extra-turns requires a unit paused on max_turns" if exhausted.empty?
-      exhausted.each { |entry| check_cap!(entry["unit_key"], @options[:extra_turns]) }
+      exhausted.each { |entry| check_cap!(entry["unit_key"], amount: options[:extra_turns]) }
     end
 
     def grant(resume)
-      exhausted.each { |entry| log.grant_turns!(entry["unit_key"], amount: @options[:extra_turns], resume: resume) }
+      exhausted.each { |entry| log.grant_turns!(entry["unit_key"], amount: options[:extra_turns], resume: resume) }
     end
 
-    def log = BuildInterruptions.new(@run)
+    def log = BuildInterruptions.new(run)
     def exhausted = log.open_entries.select { |entry| entry["reason"] == "max_turns" }
-    def pinned = Integer(@run.config["max_turns"])
+    def pinned = Integer(run.config["max_turns"])
 
-    def check_cap!(key, amount)
+    def check_cap!(key, amount:)
       effective = pinned + (log.turn_grant(key)&.fetch("amount") || 0) + amount
       raise Error, "--extra-turns would raise turns to #{effective}; the limit is #{MAX_TURNS}" if effective > MAX_TURNS
     end
 
     # A choice is recorded with the resume that made it. A plain resume after a discard goes back to keeping.
     def record_mode(resume)
-      current = @run.state.fetch("runtime").fetch(SECTION, {})
+      current = run.state.fetch("runtime").fetch(SECTION, {})
       return unless explicit? || current["mode"] == "discard" || log.open_entries.any?
       history = current.fetch("history", []) + [{"mode" => mode, "resume" => resume}]
-      @run.checkpoint(SECTION, "mode" => mode, "resume" => resume, "history" => history)
+      run.checkpoint(SECTION, value: {"mode" => mode, "resume" => resume, "history" => history})
     end
 
-    def explicit? = @options[:keep_edits] || @options[:discard_edits]
-    def mode = @options[:discard_edits] ? "discard" : "keep"
+    def explicit? = options.values_at(:keep_edits, :discard_edits).any?
+    def mode = options[:discard_edits] ? "discard" : "keep"
   end
 end

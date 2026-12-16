@@ -10,7 +10,7 @@ module Giraffe
 
     # `hierarchy` holds optional `kind`, `parent_run_id` and `children` for project/milestone/issue runs.
     # A plain single-ticket run passes none of them and its state is unchanged.
-    def initialize(config, ticket, id, options = {})
+    def initialize(config:, ticket:, id:, options: {})
       raise Error, "invalid run ID" unless id.match?(PrGraph::EventLog::UUID)
       @config, @ticket, @id, @deferred = config, ticket, id, options.fetch(:deferred, false)
       @hierarchy = build_hierarchy(options)
@@ -18,30 +18,32 @@ module Giraffe
     end
 
     def create
-      FileUtils.mkdir_p(@config["runs_dir"], mode: 0o700)
-      Dir.mkdir(File.dirname(@path), 0o700)
-      run = yield(@path, state)
+      FileUtils.mkdir_p(config["runs_dir"], mode: 0o700)
+      Dir.mkdir(File.dirname(path), 0o700)
+      run = yield(path, state)
       run.save!
       emit_start(run)
     end
 
     private
 
+    attr_reader :config, :ticket, :id, :deferred, :hierarchy, :path
+
     def state
-      {"version" => 1, "run_id" => @id, "session" => "giraffe-#{@id}", "revision" => 0,
-       "config" => @config.data, "ticket" => @ticket, "status" => @deferred ? "queued" : "running",
-       "questions" => [], "answers" => {}, "runtime" => {}, "created_at" => Time.now.utc.iso8601(6), "error" => nil}.merge(@hierarchy)
+      {"version" => 1, "run_id" => id, "session" => "giraffe-#{id}", "revision" => 0,
+       "config" => config.data, "ticket" => ticket, "status" => deferred ? "queued" : "running",
+       "questions" => [], "answers" => {}, "runtime" => {}, "created_at" => Time.now.utc.iso8601(6), "error" => nil}.merge(hierarchy)
     end
 
     def build_hierarchy(raw)
       kind, parent_run_id, children = raw.values_at(:kind, :parent_run_id, :children)
       return {} if kind.nil? && parent_run_id.nil? && children.nil?
       kind ||= "issue"
-      validate_hierarchy!(kind, parent_run_id)
+      validate_hierarchy!(kind, parent_run_id: parent_run_id)
       {"kind" => kind, "parent_run_id" => parent_run_id, "children" => normalize_children(children || {})}
     end
 
-    def validate_hierarchy!(kind, parent_run_id)
+    def validate_hierarchy!(kind, parent_run_id:)
       raise Error, "run kind must be #{KINDS.join(', ')}" unless KINDS.include?(kind)
       unless parent_run_id.nil? || (parent_run_id.is_a?(String) && parent_run_id.match?(PrGraph::EventLog::UUID))
         raise Error, "invalid parent run ID"
@@ -67,9 +69,9 @@ module Giraffe
       {"child_run_id" => validate_child_id(row["child_run_id"]), "request_id" => validate_request_id(row["request_id"]), "outcome" => normalize_outcome(row["outcome"])}
     end
 
-    def validate_child_id(id)
-      raise Error, "invalid child run ID" unless id.is_a?(String) && id.match?(PrGraph::EventLog::UUID)
-      id
+    def validate_child_id(child_id)
+      raise Error, "invalid child run ID" unless child_id.is_a?(String) && child_id.match?(PrGraph::EventLog::UUID)
+      child_id
     end
 
     def validate_request_id(request)
@@ -85,8 +87,8 @@ module Giraffe
     end
 
     def emit_start(run)
-      payload = {"e" => "run_start", "entry" => "ticket", "ticket" => @ticket.fetch("id")}
-      run.store.event_log.emit(@path, run_id: @id, session: run.state["session"], payload: payload)
+      payload = {"e" => "run_start", "entry" => "ticket", "ticket" => ticket.fetch("id")}
+      run.store.event_log.emit(path, run_id: id, session: run.state["session"], payload: payload)
       run
     end
   end

@@ -56,7 +56,7 @@ module Giraffe
         missing = proof.missing
         reason = "#{proof.rows.size - missing.size} of #{proof.rows.size} criteria have proof for head #{candidate}"
         reason += "; marked MISSING PROOF, not satisfied: #{missing.join(', ')}" unless missing.empty?
-        Requirements.row("Every acceptance criterion is proven for this head or marked MISSING PROOF", true, reason)
+        Requirements.row("Every acceptance criterion is proven for this head or marked MISSING PROOF", met: true, reason: reason)
       end
 
       def sync

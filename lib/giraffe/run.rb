@@ -10,6 +10,7 @@ require_relative "local_store"
 require_relative "config"
 require_relative "current_destination"
 require_relative "run_creation"
+require_relative "run_restore"
 require_relative "run_answer"
 require_relative "run_activity"
 require_relative "run_state"
@@ -19,57 +20,35 @@ module Giraffe
   class Run
     attr_reader :path, :store, :state
 
-    def self.start(config, ticket, **options)
+    def self.start(config, ticket:, **options)
       id, deferred = options.fetch(:id, SecureRandom.uuid), options.fetch(:deferred, false)
-      RunCreation.new(config.pinned, ticket, id, options.slice(:deferred, :kind, :parent_run_id, :children)).create do |path, state|
-        new(path, deferred ? LocalStore.new(path: path, run_id: id) : store_for(path, state), state)
+      creation = RunCreation.new(config: config.pinned, ticket: ticket, id: id, options: options.slice(:deferred, :kind, :parent_run_id, :children))
+      creation.create do |path, state|
+        new(path, store: deferred ? LocalStore.new(path: path, run_id: id) : store_for(path, state: state), state: state)
       end
     end
 
     def self.load(path)
-      path = File.expand_path(path)
-      raise Error, "run path must end in .jsonl" unless path.end_with?(".jsonl")
+      expanded = File.expand_path(path)
+      raise Error, "run path must end in .jsonl" unless expanded.end_with?(".jsonl")
+      open_loaded(expanded)
+    rescue KeyError => error
+      raise Error, "invalid run locator: #{error.message}"
+    end
+
+    def self.open_loaded(path)
       latest = RunState.latest(LocalStore.read_states(path))
-      new(path, store_for(path, latest), latest).tap { |run| run.config unless inspected?(path) }
-    rescue KeyError => e
-      raise Error, "invalid run locator: #{e.message}"
+      new(path, store: store_for(path, state: latest), state: latest).tap { |run| run.config unless inspected?(path) }
     end
+    private_class_method :open_loaded
 
-    # Installs a run's last fully synced checkpoint under `destination`, read from `home` (a Backends::Home).
-    # Returns its path and state.
-    # `where` is the restore's flags, {context:} or {database:}, which name the backend it reads from.
     def self.restore(id, where:, destination:, ticket: nil)
-      raise Error, "invalid run ID" unless id.match?(PrGraph::EventLog::UUID)
-      home = Backends::Home.from(**where)
-      destination = File.expand_path(destination)
-      raise Error, "restore destination must be empty" if File.exist?(destination) && Dir.children(destination).any?
-      remote = PrGraph::Store.new(backend: Backends.reader(home.settings, run_id: id, ticket: ticket), run_id: id)
-      state = remote.latest_checkpoint || raise(Error, "no fully synced checkpoint")
-      raise Error, "checkpoint identity mismatch" unless state["run_id"] == id && home.named_by?(state["config"])
-      rows = RunState.restore_rows(state)
-      FileUtils.mkdir_p(destination, mode: 0o700)
-      path = File.join(destination, "run.jsonl")
-      remote.hydrate(path)
-      mark_inspected(path)
-      # The state came from the backend, so there is nothing to mirror back.
-      local = LocalStore.new(path: path, run_id: id)
-      rows.each { |row| local.append_state(row) }
-      [path, rows.last]
+      RunRestore.call(id, where: where, destination: destination, ticket: ticket)
     end
 
-    # A restored run is marked as inspected evidence: the machine that restored it may not have the repository or
-    # worktree, and Orca reports that. The marker holds no paths and no credentials.
-    def self.inspected?(path) = File.file?(LocalStore.sibling(path, ".inspected.json"))
+    def self.inspected?(path) = RunRestore.inspected?(path)
 
-    def self.mark_inspected(path)
-      target = LocalStore.sibling(path, ".inspected.json")
-      tmp = "#{target}.tmp"
-      File.open(tmp, "w", 0o600) { |file| file.write(JSON.generate("read_only" => true, "restored_at" => Time.now.utc.iso8601)); file.flush; file.fsync }
-      File.rename(tmp, target)
-    end
-    private_class_method :mark_inspected
-
-    def self.store_for(path, state)
+    def self.store_for(path, state:)
       run_id = state.fetch("run_id")
       return LocalStore.new(path: path, run_id: run_id) unless state.dig("config", "store") == "mirrored" && !inspected?(path)
       backend = Backends.mirror(state["config"], run_id: run_id, ticket: state.dig("ticket", "id"))
@@ -77,48 +56,40 @@ module Giraffe
     end
     private_class_method :store_for
 
-    def initialize(path, store, state = nil)
+    def initialize(path, store:, state: nil)
       @path, @store, @state = File.expand_path(path), store, state
+      @adapters = {}
+      @delivery_targets = []
     end
 
     def reload!(records = store.read_states)
-      @state = RunState.latest(records, store.run_id)
+      @state = RunState.latest(records, id: store.run_id)
       @config = Config.new(state.fetch("config"), resolved: true) unless Run.inspected?(path)
       self
     end
 
     def sync = activity.sync
-
     def config = @config ||= Config.new(state.fetch("config"), resolved: true)
     def id = state.fetch("run_id")
     def directory = File.dirname(path)
-    def coordinator = @coordinator ||= store.coordinator(session: state.fetch("session"), **@adapters.to_h)
+    def coordinator = @coordinator ||= build_coordinator
 
-    # The services DONE reconciles with, as pr_ci_adapter: and feedback_adapter:. A harness sets the ones it runs
-    # with, so that what the steps read from GitHub and what the coordinator checks at DONE are the same.
-    def adapters=(adapters)
-      @adapters = adapters
-      # A coordinator already made is kept, not rebuilt: whatever was set up on it stays, and it reads these instead.
-      @coordinator&.replace_delivery(**adapters)
+    def adapters=(value)
+      @adapters = value
+      delivery_targets.each { |target| target.replace_delivery(**value) }
     end
-    def events = store.event_log.read(path)
 
-    # The graph this run follows, from its event log's contract. Callers ask the run, so none of them needs to know where it is kept.
+    def events = store.event_log.read(path)
     def graph = store.event_log.contract.fetch("graph")
     def workflow = state.dig("config", "workflow_snapshot")
-    def workflow_revision_id = state.dig("workflow_revision", "id") || 1
+    def workflow_revision_id = state.dig("workflow_revision", "id").then { |rev| rev.nil? ? 1 : rev }
 
-    # The read of the latest row and the append happen under the journal's exclusive lock, so a
-    # workflow edit (which appends under the same lock) cannot land between them.
     def save!(proposed = state)
       check_writable!
       @state = activity.append_state(proposed)
       @config = nil
-      @state.tap { |saved| activity.flush(saved) }
+      state.tap { |saved| activity.flush(saved) }
     end
-
-    def activity = @activity ||= RunActivity.new(self)
-    private :activity
 
     def check_writable!
       return unless Run.inspected?(path)
@@ -128,13 +99,14 @@ module Giraffe
 
     def update(**fields) = save!(state.merge(fields.transform_keys(&:to_s)))
 
-    # Companion runtime fields can share the same journal revision as the checkpoint.
-    def checkpoint(key, value)
+    def checkpoint(key, value:)
       companion = block_given? ? yield : {}
       update(runtime: state.fetch("runtime").merge(companion, key => value))
     end
 
-    def checkpoint_entry(section, key, value) = checkpoint(section, state.fetch("runtime").fetch(section, {}).merge(key => value))
+    def checkpoint_entry(section, key:, value:)
+      checkpoint(section, value: state.fetch("runtime").fetch(section, {}).merge(key => value))
+    end
 
     def lock(expected_revision: nil, &block) = WriterLock.new(self).synchronize(expected_revision, &block)
     def cancel(expected_revision: nil) = WriterLock.new(self).cancel(expected_revision)
@@ -145,11 +117,28 @@ module Giraffe
       raise Error, "stale revision: expected #{revision}, current #{state['revision']}"
     end
 
-    def answer(question_id, text, expected_revision: nil, &after) = RunAnswer.new(self).answer(question_id, text, expected_revision: expected_revision, &after)
-    def answer_batch(pairs, expected_revision: nil, &after) = RunAnswer.new(self).answer_batch(pairs, expected_revision: expected_revision, &after)
+    def answer(question_id, text:, expected_revision: nil, &after)
+      RunAnswer.new(self).answer(question_id, text: text, expected_revision: expected_revision, &after)
+    end
+
+    def answer_batch(pairs, expected_revision: nil, &after)
+      RunAnswer.new(self).answer_batch(pairs, expected_revision: expected_revision, &after)
+    end
 
     def check_cancelled!
       raise Cancelled, "run cancelled" if state["status"] == "cancelled" || cancel_requested?
+    end
+
+    private
+
+    attr_reader :adapters, :delivery_targets
+
+    def activity = @activity ||= RunActivity.new(self)
+
+    def build_coordinator
+      built = store.coordinator(session: state.fetch("session"), **adapters.to_h)
+      delivery_targets << built
+      built
     end
   end
 end

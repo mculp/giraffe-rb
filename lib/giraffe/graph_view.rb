@@ -32,7 +32,7 @@ module Giraffe
       graph = Workflows::Projection.new(run: @run, view: view).apply(position(view, definition).merge(projected(view, definition)).merge(controls))
       confirmed = confirm_publication(graph, view).merge("pr_mismatch" => latest_mismatch(graph["candidate_sha"]))
       confirmed.merge("nodes" => confirmed.fetch("nodes").map { |row| scoped(annotate_attempts(row)) })
-                .merge(@run.state.slice("kind", "parent_run_id").compact).merge(RunHistory.of(@run, confirmed["candidate_sha"]))
+                .merge(@run.state.slice("kind", "parent_run_id").compact).merge(RunHistory.of(@run, candidate: confirmed["candidate_sha"]))
     end
     private :build_own
 
@@ -98,12 +98,12 @@ module Giraffe
        "commands" => commands, "graph_editing" => false}
     end
 
-    def annotate_attempts(row) = Requirements.expose(@run, AttemptProvenance.expose(@run, row))
+    def annotate_attempts(row) = Requirements.expose(@run, row: AttemptProvenance.expose(@run, row: row))
 
     def nodes(view, definition)
       progress = NodeView::Progress.new(run_status: @run.state["status"], questions: @run.state["questions"], state: view["state"], projection: view["projection"])
       rows = definition["nodes"].map { |name, rules| NodeView.new(name, rules, definition["dependencies"].fetch(name), progress).to_h }
-      rows.map { |row| SkippedGate.mark(@run, row, view["projection"]["current_candidate"]) }
+      rows.map { |row| SkippedGate.mark(@run, row: row, candidate: view["projection"]["current_candidate"]) }
     end
 
     RUNNING = %w[active waiting_for_answers paused cancelled].freeze

@@ -157,7 +157,7 @@ class HarnessTest < Minitest::Test
     PrGraph::Store.new(backend: @remote_backend, run_id: run.id)
   end
 
-  def start(**overrides) = Giraffe::Run.start(config(**overrides), ticket)
+  def start(**overrides) = Giraffe::Run.start(config(**overrides), ticket: ticket)
   def execute(run, data = script, **kwargs)
     @runner = data.is_a?(Giraffe::Runners::Scripted) ? data : Giraffe::Runners::Scripted.new(data)
     Giraffe::Harness.new(run, runner: @runner, github: @github, **kwargs).run
@@ -216,7 +216,7 @@ class HarnessTest < Minitest::Test
     execute(run, runner)
     assert_equal "waiting_for_answers", run.state["status"]
     refute File.directory?(File.join(run.directory, "worktree"))
-    run.answer(run.state["questions"].first["id"], "Use fixed")
+    run.answer(run.state["questions"].first["id"], text: "Use fixed")
     execute(run, runner)
     assert_equal "investigate", run.state["questions"].first["role"]
     calls = runner.calls.select { |call| call[:step] == "triage" }
@@ -231,7 +231,7 @@ class HarnessTest < Minitest::Test
     question = run.state.fetch("questions").first
     assert_equal "investigate", question["role"]
     yield run, question if block_given?
-    run.answer(question.fetch("id"), directive)
+    run.answer(question.fetch("id"), text: directive)
     resumed = Giraffe::Run.load(run.path)
     execute(resumed, runner)
     [resumed, question]
@@ -244,7 +244,7 @@ class HarnessTest < Minitest::Test
     data["triage"][0].dig("outcome_register", "positive_postconditions").first["alternatives"] = alternatives
     run, question = investigate_scope(start, data, "scope choose outcome:greeting A") do |parked, open_question|
       id = open_question.fetch("id")
-      error = assert_raises(Giraffe::Error) { parked.answer(id, "scope choose outcome:greeting C") }
+      error = assert_raises(Giraffe::Error) { parked.answer(id, text: "scope choose outcome:greeting C") }
       assert_includes error.message, "unknown alternative C"
       refute parked.state.fetch("answers").key?(id)
     end
@@ -325,12 +325,12 @@ class HarnessTest < Minitest::Test
     previous_signature = "9415ed914ccb923b0ed53843ac01e56d6a247df46779e2a6a4f28751b003703b"
     pin = settings.pinned["workflow_snapshot"].except("digest").merge("contract" => previous_signature)
     pin["digest"] = Giraffe::Workflows::Contract.digest(pin)
-    run = Giraffe::Run.start(settings.pinned(pin), ticket)
+    run = Giraffe::Run.start(settings.pinned(pin), ticket: ticket)
     data = script
     data["triage"].unshift("questions" => ["Which greeting?"])
     runner = Giraffe::Runners::Scripted.new(data)
     execute(run, runner)
-    run.answer(run.state["questions"].first["id"], "Keep it friendly")
+    run.answer(run.state["questions"].first["id"], text: "Keep it friendly")
     resumed = Giraffe::Run.load(run.path)
     execute(resumed, runner)
     assert_equal "planned", resumed.state["status"]
@@ -349,7 +349,7 @@ class HarnessTest < Minitest::Test
     execute(run, runner)
     question = run.state["questions"].first
     assert_equal "Preferred greeting?", question["text"]
-    run.answer(question.fetch("id"), "Keep it friendly")
+    run.answer(question.fetch("id"), text: "Keep it friendly")
     run = Giraffe::Run.load(run.path)
     execute(run, runner)
     assert_equal "verified", run.state["status"]
@@ -377,7 +377,7 @@ class HarnessTest < Minitest::Test
     tree = File.join(run.directory, "worktree")
     assert_equal @git.head(tree), question.fetch("candidate_sha")
     assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("PUBLISH", worktree: tree) }
-    assert_raises(Giraffe::Error) { run.answer(question["id"], "Yes") }
+    assert_raises(Giraffe::Error) { run.answer(question["id"], text: "Yes") }
     execute(Giraffe::Run.load(run.path), {})
     assert_empty @github.calls
     revision = run.state["revision"]
@@ -526,7 +526,7 @@ class HarnessTest < Minitest::Test
       execute(run, runner)
       question = run.state["questions"].fetch(0)
       assert_equal "w-question", question["node_id"]
-      run.answer(question["id"], answer)
+      run.answer(question["id"], text: answer)
     end
     execute(run, runner)
     run
@@ -540,7 +540,7 @@ class HarnessTest < Minitest::Test
     assert_equal 1, calls_to("audit").size
     assert_equal 1, calls_to("review").size
     assert_empty @github.calls
-    run.answer(question["id"], "Verified the requested greeting locally.")
+    run.answer(question["id"], text: "Verified the requested greeting locally.")
     execute(run, @runner)
     assert_equal "verified", run.state["status"]
   end
@@ -585,7 +585,7 @@ class HarnessTest < Minitest::Test
       define_method(:call) do |given|
         context = given
         given.put("triage_brief", brief)
-        given.checkpoint("probe", "seen")
+        given.checkpoint("probe", value: "seen")
         given.finish
       end
     end
@@ -705,7 +705,7 @@ class HarnessTest < Minitest::Test
   end
 
   def test_state_carrying_a_secret_is_refused_as_a_harness_error
-    error = assert_raises(Giraffe::Error) { Giraffe::Run.start(config, ticket.merge("description" => "token ghp_#{'a' * 36}")) }
+    error = assert_raises(Giraffe::Error) { Giraffe::Run.start(config, ticket: ticket.merge("description" => "token ghp_#{'a' * 36}")) }
     assert_match(/secret pattern/, error.message)
   end
 
@@ -924,7 +924,7 @@ class HarnessTest < Minitest::Test
     ticket_file = File.join(@tmp, "ticket.json")
     File.write(config_file, JSON.generate(config(store: "mirrored").data))
     File.write(ticket_file, JSON.generate(ticket))
-    code = 'require "json"; require ARGV[0]; run = Giraffe::Run.start(Giraffe::Config.load(ARGV[1]), JSON.parse(File.read(ARGV[2]))); ' \
+    code = 'require "json"; require ARGV[0]; run = Giraffe::Run.start(Giraffe::Config.load(ARGV[1]), ticket: JSON.parse(File.read(ARGV[2]))); ' \
            'run.sync; puts $LOADED_FEATURES.grep(/sqlite3/).inspect'
     output = @command.run!([RbConfig.ruby, "-e", code, File.join(ROOT, "lib/giraffe/harness"), config_file, ticket_file], cwd: @tmp)
     assert_equal "[]", output.lines.last.strip
@@ -1085,7 +1085,7 @@ class HarnessTest < Minitest::Test
   def test_runs_frozen_on_temper_keep_syncing_to_temper_after_giraffe_json_is_edited_to_sqlite
     path = sqlite_path
     temper = start(store: "mirrored")
-    older = Giraffe::Run.start(Giraffe::Config.new(config(store: "mirrored").data.except("backend")), ticket.merge("id" => "DEMO-2"))
+    older = Giraffe::Run.start(Giraffe::Config.new(config(store: "mirrored").data.except("backend")), ticket: ticket.merge("id" => "DEMO-2"))
     refute older.state["config"].key?("backend")
     edited = File.join(@tmp, "giraffe.json")
     File.write(edited, JSON.generate(config(store: "mirrored", backend: "sqlite", database: path).data))
@@ -1192,7 +1192,7 @@ class HarnessTest < Minitest::Test
 
   def test_run_started_without_a_backend_still_loads_and_mirrors_to_temper
     older = Giraffe::Config.new(config(store: "mirrored").data.except("backend"))
-    run = Giraffe::Run.start(older, ticket)
+    run = Giraffe::Run.start(older, ticket: ticket)
     refute run.state["config"].key?("backend")
     assert Giraffe::Run.load(run.path).sync["synced"]
     held = JSON.parse(File.read(ENV["FAKE_TEMPER_CONTEXT"]))["rows"].map { |row| row.dig("open_meta", "giraffe_run_id") }
@@ -1235,7 +1235,7 @@ class HarnessTest < Minitest::Test
   def test_an_old_sqlite_run_and_an_old_run_without_a_backend_still_load_and_run_after_giraffe_json_changes
     path = sqlite_path
     sqlite = start(store: "mirrored", backend: "sqlite", database: path)
-    older = Giraffe::Run.start(Giraffe::Config.new(config(store: "mirrored").data.except("backend")), ticket.merge("id" => "DEMO-2"))
+    older = Giraffe::Run.start(Giraffe::Config.new(config(store: "mirrored").data.except("backend")), ticket: ticket.merge("id" => "DEMO-2"))
     refute older.state["config"].key?("backend")
     File.write(File.join(@tmp, "giraffe.json"), JSON.generate(config(store: "local").data))
     loaded = Giraffe::Run.load(sqlite.path)
@@ -1265,7 +1265,7 @@ class HarnessTest < Minitest::Test
      "access_denied" => "403 forbidden token=#{secret} Authorization: Bearer #{secret}"}.each do |code, message|
       ENV["FAKE_TEMPER_FAIL"] = "resource"
       ENV["FAKE_TEMPER_MESSAGE"] = message
-      run = Giraffe::Run.start(config(store: "mirrored"), ticket.merge("id" => "DEMO-#{code}"))
+      run = Giraffe::Run.start(config(store: "mirrored"), ticket: ticket.merge("id" => "DEMO-#{code}"))
       status = run.sync
       refute status["synced"]
       assert_equal code, status["code"]
@@ -2250,7 +2250,7 @@ class HarnessTest < Minitest::Test
     assert_includes question["text"], "Cannot tell from here"
     assert_includes question["text"], @git.head(build_worktree(run))
     assert_equal 1, runner.calls.count { |call| call[:step] == "audit" }
-    run.answer(question["id"], "The browser suite passed on this candidate")
+    run.answer(question["id"], text: "The browser suite passed on this candidate")
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
     assert_includes runner.calls.select { |call| call[:step] == "audit" }.last[:prompt], "browser suite passed"
@@ -2269,7 +2269,7 @@ class HarnessTest < Minitest::Test
     execute(run, runner)
     question = run.state["questions"].first
     assert_equal "Can someone run the browser suite?", question["text"]
-    run.answer(question["id"], "It passed on this candidate")
+    run.answer(question["id"], text: "It passed on this candidate")
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
   end
@@ -2347,7 +2347,7 @@ class HarnessTest < Minitest::Test
     4.times do
       execute(run, runner)
       assert_equal "waiting_for_answers", run.state["status"]
-      run.answer(run.state["questions"].first["id"], "Please keep verifying")
+      run.answer(run.state["questions"].first["id"], text: "Please keep verifying")
     end
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
@@ -2367,7 +2367,7 @@ class HarnessTest < Minitest::Test
     execute(second_run, batch_runner)
     assert_equal "waiting_for_answers", second_run.state["status"]
     assert_equal 2, second_run.coordinator.snapshot.dig("failure_queue", "processed").length
-    second_run.answer(second_run.state["questions"].first["id"], "Try adjusting clause 1 wording")
+    second_run.answer(second_run.state["questions"].first["id"], text: "Try adjusting clause 1 wording")
     assert_equal 2, second_run.coordinator.snapshot.dig("failure_queue", "cleared_batch_ids").length
     error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(second_run, batch_runner) }
     assert_match(/recurring failure/, error.message)
@@ -2378,7 +2378,7 @@ class HarnessTest < Minitest::Test
     require_relative "../lib/giraffe/control"
     db_path = sqlite_path
     cfg = config(store: "mirrored", backend: "sqlite", database: db_path)
-    run = Giraffe::Run.start(cfg, ticket)
+    run = Giraffe::Run.start(cfg, ticket: ticket)
     data = distinct_edits_script(8)
     green_audit = copy(script["audit"][0])
     data["audit"] = ([unmet_audit(data)] * 4) + [green_audit]
@@ -2391,7 +2391,7 @@ class HarnessTest < Minitest::Test
 
     failures_file = Giraffe::LocalStore.sibling(run.path, ".failures.jsonl")
     before_failures = File.binread(failures_file)
-    assert_raises(Giraffe::UnstorableContent) { run.answer(stop_id, "ghp_#{'a' * 36}") }
+    assert_raises(Giraffe::UnstorableContent) { run.answer(stop_id, text: "ghp_#{'a' * 36}") }
     assert_equal before_failures, File.binread(failures_file)
 
     cli("answer", run.path, stop_id, "Verify the greeting directly against app.rb")
@@ -2421,7 +2421,7 @@ class HarnessTest < Minitest::Test
     assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(bare_run, bare_runner) }
     first_stop = bare_run.coordinator.snapshot.dig("failure_queue", "active_stops").first.fetch("stop_id")
     bare_run.update(questions: [])
-    bare_run.answer(first_stop, "Try a different fix")
+    bare_run.answer(first_stop, text: "Try a different fix")
     refute bare_run.coordinator.snapshot.dig("failure_queue", "stopped")
     second_error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(bare_run, bare_runner) }
     assert_match(/recurring failure/, second_error.message)
@@ -2525,7 +2525,7 @@ class HarnessTest < Minitest::Test
     question = run.state["questions"].first
     assert_includes question["text"], "The line runs off the right edge"
     assert_includes question["text"], picture
-    run.answer(question["id"], "That is a known leftover, fine for this ticket")
+    run.answer(question["id"], text: "That is a known leftover, fine for this ticket")
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
     assert_includes calls_to("audit").last[:prompt], "known leftover"
@@ -2563,14 +2563,14 @@ class HarnessTest < Minitest::Test
     first = run.state["questions"].first
     worktree = File.join(run.directory, "worktree")
     assert_includes first["text"], @git.head(worktree)
-    run.answer(first["id"], "It runs off the right edge at 390 wide")
+    run.answer(first["id"], text: "It runs off the right edge at 390 wide")
     execute(run, runner)
     assert_includes calls_to("audit").first[:prompt], "runs off the right edge"
     assert_equal "waiting_for_answers", run.state["status"]
     second = run.state["questions"].first
     assert_includes second["text"], @git.head(worktree), "what was seen on one candidate says nothing about the next"
     refute_equal first["id"], second["id"]
-    run.answer(second["id"], "All of it is on the screen now")
+    run.answer(second["id"], text: "All of it is on the screen now")
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
     assert_equal 1, @github.calls.length
@@ -2657,7 +2657,7 @@ class HarnessTest < Minitest::Test
 
   def test_a_run_started_before_screen_checks_existed_still_runs
     old = Giraffe::Config.new(config.data.reject { |key, _| key == "screen_checks" }, resolved: true)
-    run = Giraffe::Run.start(old, ticket)
+    run = Giraffe::Run.start(old, ticket: ticket)
     execute(run)
     assert_equal "draft_pr", run.state["status"]
   end
@@ -2806,7 +2806,7 @@ class HarnessTest < Minitest::Test
 
     run = Giraffe::Run.load(run.path)
     run.update(status: "waiting_for_answers", questions: [{"id" => "q", "text" => "Which greeting?"}])
-    run.answer("q", "Use fixed")
+    run.answer("q", text: "Use fixed")
     assert run.sync["synced"]
     data = JSON.parse(File.read(path))
     assert_equal old_shape, data.dig("shapes", legacy, "schema"), "the pinned enforcing schema stays valid"
@@ -3182,9 +3182,9 @@ class HarnessTest < Minitest::Test
   def test_orca_can_finalize_a_recorded_publish_after_the_writer_stops
     require_relative "../lib/giraffe/control"
     run = start
-    run.define_singleton_method(:checkpoint) do |key, value|
+    run.define_singleton_method(:checkpoint) do |key, value:, &block|
       raise Crash if key == "last_step" && value == "PUBLISH"
-      super(key, value)
+      super(key, value: value, &block)
     end
     assert_raises(Crash) { execute(run) }
     control = Giraffe::Control.new(run.config)
@@ -3226,7 +3226,7 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(data)
     run = start
     execute(run, runner)
-    run.answer(run.state["questions"].first["id"], "All of it is on the screen")
+    run.answer(run.state["questions"].first["id"], text: "All of it is on the screen")
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
     assert_equal [true], inputs_of_calls_to("pr_body").map { |inputs| inputs["ui_proof_pending"] }
@@ -3408,7 +3408,7 @@ class HarnessTest < Minitest::Test
   def test_a_delivery_workflow_runs_every_post_publication_gate_once_and_records_what_it_skipped
     @github, feedback = PostGitHub.new, CleanFeedback.new
     settings = Giraffe::Config.new(config.data.except("workflow"), resolved: true)
-    run = Giraffe::Run.start(settings, ticket)
+    run = Giraffe::Run.start(settings, ticket: ticket)
     execute(run, post_publication_script, feedback: feedback)
     assert_equal "delivered", run.state["status"]
     nodes = Giraffe::GraphView.new(Giraffe::Run.load(run.path)).snapshot.fetch("nodes").to_h { |node| [node["id"], node["status"]] }
@@ -3581,7 +3581,7 @@ class HarnessTest < Minitest::Test
     assert interruption.fetch("unit_key").end_with?(":post-publication-fix")
     assert_equal ["open", ["repair.txt"]], interruption.values_at("status", "untracked")
 
-    run.answer(run.state["questions"].first.fetch("id"), "Keep it.")
+    run.answer(run.state["questions"].first.fetch("id"), text: "Keep it.")
     resumed = Giraffe::Run.load(run.path)
     execute(resumed, runner, feedback: feedback)
     assert_equal "delivered", resumed.state["status"]
@@ -3799,7 +3799,7 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(data)
     run = start(workflow: {"finish" => "DONE"}, **overrides)
     execute(run, runner, feedback: feedback, review_app: review_app)
-    run.answer(run.state["questions"].first["id"], "All of it is on the screen")
+    run.answer(run.state["questions"].first["id"], text: "All of it is on the screen")
     [run, runner]
   end
 
@@ -3899,7 +3899,7 @@ class HarnessTest < Minitest::Test
     assert_includes question.fetch("text"), bytes
     assert_includes question.fetch("id"), digest
     refute File.exist?(log)
-    run.answer(question.fetch("id"), "yes")
+    run.answer(question.fetch("id"), text: "yes")
     crash_as_artifact_is_put(run, "browser_review")
     assert_raises(Crash) { execute(run, runner, feedback: feedback) }
     assert_equal 1, File.readlines(log).length
@@ -3917,7 +3917,7 @@ class HarnessTest < Minitest::Test
 
   def test_review_app_seed_refusal_prevents_deployment_and_seeding
     run, runner, feedback, bytes, log = seed_runner
-    run.answer(run.state.fetch("questions").fetch(0).fetch("id"), "no")
+    run.answer(run.state.fetch("questions").fetch(0).fetch("id"), text: "no")
     error = assert_raises(Giraffe::Error) { execute(run, runner, feedback: feedback) }
     assert_includes error.message, "was not approved"
     assert_equal bytes, File.binread(File.join(run.directory, "worktree", "seed.rb"))
@@ -4508,13 +4508,13 @@ class HarnessTest < Minitest::Test
     end
     data = script.merge("build" => [stopping, script["build"].first])
     run = start
-    run.checkpoint("build_recovery", {"mode" => mode}) if mode
+    run.checkpoint("build_recovery", value: {"mode" => mode}) if mode
     runner = Giraffe::Runners::Scripted.new(data)
     if how == :max_turns
       assert_raises(Giraffe::MaxTurns) { execute(run, runner) }
     else
       execute(run, runner)
-      run.answer(run.state["questions"].first["id"], "Use fixed")
+      run.answer(run.state["questions"].first["id"], text: "Use fixed")
     end
     [Giraffe::Run.load(run.path), runner]
   end
@@ -4556,12 +4556,12 @@ class HarnessTest < Minitest::Test
     resumed, runner = build_paused_with_edits(:questions)
     tree = build_worktree(resumed)
     key = resumed.state.dig("runtime", "interruptions").keys.first
-    resumed.checkpoint_entry("interruptions", key, resumed.state.dig("runtime", "interruptions", key).merge("head" => "0" * 40))
+    resumed.checkpoint_entry("interruptions", key: key, value: resumed.state.dig("runtime", "interruptions", key).merge("head" => "0" * 40))
     error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(resumed.path), runner) }
     assert_equal "worktree is dirty; inspect or restore interrupted work before resuming: #{tree}", error.message
   end
 
-  def recover(run, **options) = Giraffe::ResumeRecovery.new(run, options).call
+  def recover(run, **options) = Giraffe::ResumeRecovery.new(run, options: options).call
   def dirty_refusal(tree) = "worktree is dirty; inspect or restore interrupted work before resuming: #{tree}"
 
   def test_extra_turns_after_max_turns_grant_a_larger_limit_under_a_new_call_key_without_touching_earlier_calls
@@ -4612,7 +4612,7 @@ class HarnessTest < Minitest::Test
   def test_a_dirty_tree_with_no_interruption_record_is_still_refused
     resumed, runner = build_paused_with_edits(:questions)
     tree = build_worktree(resumed)
-    resumed.checkpoint("interruptions", {})
+    resumed.checkpoint("interruptions", value: {})
     error = assert_raises(Giraffe::Error) { execute(Giraffe::Run.load(resumed.path), runner) }
     assert_equal dirty_refusal(tree), error.message
     assert_equal "puts 'partial'\n", File.read(File.join(tree, "app.rb"))
@@ -4644,7 +4644,7 @@ class HarnessTest < Minitest::Test
                      {"output" => {"questions" => [], "summary" => "Second unit"}, "writes" => {"app.rb" => "puts 'fixed'\n"}}]
     run = start
     execute(run, data)
-    run.answer(run.state["questions"].first["id"], "Use fixed")
+    run.answer(run.state["questions"].first["id"], text: "Use fixed")
     resumed = Giraffe::Run.load(run.path)
     tree = build_worktree(resumed)
     committed = @git.head(tree)
@@ -4814,7 +4814,7 @@ class HarnessTest < Minitest::Test
     run = start
     runner = Giraffe::Runners::Scripted.new(data)
     execute(run, runner)
-    run.answer(run.state["questions"].first["id"], "Use fixed")
+    run.answer(run.state["questions"].first["id"], text: "Use fixed")
     resumed = Giraffe::Run.load(run.path)
     tree = build_worktree(resumed)
     File.write(File.join(tree, "local.log"), "keep ignored file\n")
@@ -4842,7 +4842,7 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(data)
     execute(run, runner)
     FileUtils.rm_f(marker)
-    run.answer(run.state["questions"].first["id"], "Revert it")
+    run.answer(run.state["questions"].first["id"], text: "Revert it")
     resumed = Giraffe::Run.load(run.path)
     tree = build_worktree(resumed)
     entry = resumed.state.dig("runtime", "interruptions").values.first
@@ -4874,7 +4874,7 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(data)
     execute(run, runner)
     assert_equal "waiting_for_answers", run.state["status"]
-    run.answer(run.state["questions"].first["id"], "No extra log")
+    run.answer(run.state["questions"].first["id"], text: "No extra log")
 
     resumed = Giraffe::Run.load(run.path)
     execute(resumed, runner)
@@ -4906,7 +4906,7 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(data)
     execute(run, runner)
     assert_equal "waiting_for_answers", run.state["status"]
-    run.answer(run.state["questions"].first["id"], "Use fixed")
+    run.answer(run.state["questions"].first["id"], text: "Use fixed")
 
     resumed = Giraffe::Run.load(run.path)
     error = assert_raises(Giraffe::Error) { execute(resumed, runner) }
@@ -4939,7 +4939,7 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(data)
     execute(run, runner)
     assert_equal "waiting_for_answers", run.state["status"]
-    run.answer(run.state["questions"].first["id"], "Use fixed")
+    run.answer(run.state["questions"].first["id"], text: "Use fixed")
 
     resumed = Giraffe::Run.load(run.path)
     execute(resumed, runner)
@@ -4966,7 +4966,7 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(data)
     execute(run, runner)
     assert_equal "waiting_for_answers", run.state["status"]
-    run.answer(run.state["questions"].first["id"], "Leave it alone")
+    run.answer(run.state["questions"].first["id"], text: "Leave it alone")
 
     resumed = Giraffe::Run.load(run.path)
     error = assert_raises(Giraffe::Error) { execute(resumed, runner) }
@@ -4993,13 +4993,13 @@ class HarnessTest < Minitest::Test
     run = start(max_fix_rounds: 1)
     runner = Giraffe::Runners::Scripted.new(data)
     execute(run, runner)
-    run.answer(run.state["questions"].first["id"], "Use fixed")
+    run.answer(run.state["questions"].first["id"], text: "Use fixed")
 
     resumed = Giraffe::Run.load(run.path)
     execute(resumed, runner)
     assert_equal "waiting_for_answers", resumed.state["status"]
     refute_nil resumed.state.dig("runtime", "pending_final_review")
-    resumed.answer(resumed.state["questions"].first["id"], "Yes")
+    resumed.answer(resumed.state["questions"].first["id"], text: "Yes")
 
     after_question = Giraffe::Run.load(run.path)
     error = assert_raises(Giraffe::Error) { execute(after_question, runner) }
@@ -5051,9 +5051,9 @@ class HarnessTest < Minitest::Test
   # A BUILD killed after the writer's commit, before it was checkpointed. The commit is the only trace of the batch.
   def build_crashed_after_a_commit
     run = start
-    run.define_singleton_method(:checkpoint_entry) do |section, key, value|
+    run.define_singleton_method(:checkpoint_entry) do |section, key:, value:|
       raise Crash if section == "build_commits"
-      super(section, key, value)
+      super(section, key: key, value: value)
     end
     runner = Giraffe::Runners::Scripted.new(script)
     assert_raises(Crash) { execute(run, runner) }
@@ -5206,7 +5206,7 @@ class HarnessTest < Minitest::Test
     run = start
     assert_raises(Giraffe::Error) { execute(run, runner) }
     key, kept = Giraffe::CallLedger.new(run).entries.find { |_key, entry| entry["role"] == "investigate" && entry["output"] }
-    run.checkpoint_entry("calls", key, kept.merge("output" => {"questions" => []}))
+    run.checkpoint_entry("calls", key: key, value: kept.merge("output" => {"questions" => []}))
     asked = runner.calls.length
     assert_match(/missing required properties: summary/, assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }.message)
     assert_equal asked, runner.calls.length

@@ -47,7 +47,7 @@ module Giraffe
       def exhausted_fix(plan, before)
         raise Error, RoundProgress::LIMIT_REASON if git.head(worktree) == before
         index = next_review_offset
-        context.run.checkpoint("pending_final_review", {"attempt" => context.attempt, "head" => git.head(worktree), "index" => index})
+        context.run.checkpoint("pending_final_review", value: {"attempt" => context.attempt, "head" => git.head(worktree), "index" => index})
         run_final_review(plan, index)
       end
 
@@ -59,7 +59,7 @@ module Giraffe
 
       def run_final_review(plan, index)
         reviewed = examine_candidate(plan, index)
-        context.run.checkpoint("pending_final_review", nil)
+        context.run.checkpoint("pending_final_review", value: nil)
         return reviewed if reviewed.passes?
         raise Error, RoundProgress::LIMIT_REASON
       end
