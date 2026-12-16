@@ -190,9 +190,7 @@ class WorkflowsToolsTest < Minitest::Test
   def test_plans_signed_before_the_tool_kind_stay_compatible
     contract = Giraffe::Workflows::Contract
     refute_equal contract::SIGNATURE, contract::PRE_TOOL_SIGNATURE
-    assert contract.compatible?({"contract" => contract::PRE_TOOL_SIGNATURE, "finish" => "DONE"})
-    assert contract.compatible?({"contract" => contract::SIGNATURE, "finish" => "DONE"})
-    assert contract.compatible?({"contract" => contract::FOUR_OPTIONAL_SIGNATURE, "finish" => "DONE"})
+    %w[PRE_TOOL_SIGNATURE SIGNATURE FOUR_OPTIONAL_SIGNATURE].each { |name| assert contract.compatible?({"contract" => contract.const_get(name), "finish" => "DONE"}), name }
     refute contract.compatible?({"contract" => "bogus", "finish" => "DONE"})
   end
 

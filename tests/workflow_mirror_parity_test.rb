@@ -119,12 +119,10 @@ class WorkflowMirrorGraphParityTest < Minitest::Test
   end
 
   def test_any_stage_but_the_ending_can_be_removed_or_skipped
-    %w[VERIFY BUILD PUBLISH].each do |id|
-      assert ruby_graph_outcome("skips" => [{"node" => id, "reason" => "Not needed"}])["ok"], id
-      assert ruby_graph_outcome("removed" => [id])["ok"], id
+    outcomes = %w[VERIFY BUILD PUBLISH DONE].to_h do |id|
+      [id, [ruby_graph_outcome("removed" => [id])["ok"], ruby_graph_outcome("skips" => [{"node" => id, "reason" => "Not needed"}])["ok"]]]
     end
-    refute ruby_graph_outcome("skips" => [{"node" => "DONE", "reason" => "Not needed"}])["ok"]
-    refute ruby_graph_outcome("removed" => ["DONE"])["ok"]
+    assert_equal({"VERIFY" => [true, true], "BUILD" => [true, true], "PUBLISH" => [true, true], "DONE" => [false, false]}, outcomes)
     refute ruby_graph_outcome("loops" => [WorkflowMirrorFixtures::LOOP.merge("retries" => 0)])["ok"]
   end
 
