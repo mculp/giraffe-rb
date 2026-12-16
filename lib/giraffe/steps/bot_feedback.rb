@@ -41,10 +41,11 @@ module Giraffe
         context.feedback.reconcile(**arguments.merge(previous: manifest, decisions: {"decisions" => decisions}))
       end
 
-      # One reply and, for review threads, a resolution for each automated finding this candidate addresses,
-      # however often the step is run. Fixed, declined and not_actionable decisions are all answered.
+      # One reply per addressed automated finding and one resolution per settled thread, however often the step is run.
+      # Fixed, declined and not_actionable decisions are all answered; a thread with any open finding stays unresolved.
       def answer_automated(manifest)
         assessed(manifest).each { |entry| answer(manifest, entry) }
+        resolve_settled_threads(manifest)
       end
 
       def assessed(manifest)
@@ -55,9 +56,29 @@ module Giraffe
 
       def answer(manifest, entry)
         item = manifest["feedback"].find { |row| row["feedback_id"] == entry["feedback_id"] && row["revision"] == entry["revision"] }
-        return unless item && item.dig("author", "classification") == "automated" && item["remote_state"] == "active"
+        return unless item && automated_active?(item)
         reply(item, entry)
-        resolve(item) if item["thread_id"]
+      end
+
+      def resolve_settled_threads(manifest)
+        manifest["feedback"].filter_map { |item| item["thread_id"] if automated_active?(item) }.uniq.each do |thread_id|
+          resolve_item(manifest["feedback"].find { |item| item["thread_id"] == thread_id }) unless open_thread?(manifest, thread_id)
+        end
+      end
+
+      def open_thread?(manifest, thread_id)
+        manifest["feedback"].any? do |item|
+          next false unless item["thread_id"] == thread_id && automated_active?(item)
+          decision = ledger_decision(manifest, item)
+          decision.nil? || decision == "finding"
+        end
+      end
+
+      def automated_active?(item) = item.dig("author", "classification") == "automated" && item["remote_state"] == "active"
+
+      def ledger_decision(manifest, item)
+        entry = manifest["ledger"].find { |row| row["feedback_id"] == item["feedback_id"] && row["revision"] == item["revision"] }
+        entry && entry["decision"]
       end
 
       def reply(item, entry)
@@ -74,8 +95,8 @@ module Giraffe
         "#{label}: #{entry['reason']}"
       end
 
-      def resolve(item)
-        return unless context.feedback.respond_to?(:resolve_review_thread)
+      def resolve_item(item)
+        return unless item && context.feedback.respond_to?(:resolve_review_thread)
         context.feedback.resolve_review_thread(repo: repo, pr_number: pr_number, thread_id: item["thread_id"])
       end
 

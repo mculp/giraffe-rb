@@ -11,13 +11,15 @@ require_relative "services"
 require_relative "review_app"
 require_relative "../../scripts/github_feedback"
 require_relative "step_context"
-require_relative "replay"
+require_relative "harness_recovery"
+require_relative "attempt_provenance"
 require_relative "steps"
 require_relative "workflows/schedule"
 
 module Giraffe
   # The graph owns transitions from intake through delivery. The harness executes each admitted step.
   class Harness
+    include HarnessRecovery
     Steps.mixins.each { |mixin| include mixin }
     ORDER = Workflows::Contract.stages("DONE")
 
@@ -116,6 +118,7 @@ module Giraffe
       @node, @attempt = node, attempt
       @context = StepContext.new(@run, @services, node, attempt)
       @model.begin_attempt(attempt, @schedule.options(node))
+      AttemptProvenance.record(@run, node, attempt, @schedule.options(node))
       (Steps.for(node) || legacy_step(node)).call(@context)
     end
 
@@ -133,20 +136,5 @@ module Giraffe
     def put(...) = @context.put(...)
     def finish(...) = @context.finish(...)
     def ask(...) = @context.ask(...)
-
-    # The graph after finishing any result a crash left half recorded.
-    def replayed_projection
-      @run.reload!.check_cancelled!
-      projection = replay_pending(@run.coordinator.resume(offline: true))
-      projection["open_attempts"].empty? ? @run.coordinator.check(offline: true) : projection
-    end
-
-    def replay_pending(projection)
-      partial = projection.dig("recovery", "partial_results")
-      partial.each { |result| replay(result) }
-      partial.empty? ? projection : @run.coordinator.resume(offline: true)
-    end
-
-    def replay(result) = Replay.new(@run, @services).call(result)
   end
 end

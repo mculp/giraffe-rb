@@ -47,7 +47,7 @@ module Giraffe
       end
 
       def project_items(run, graph)
-        mode = Workflows::Contract.project_mode(run.workflow&.dig("id"))
+        mode = Workflows::Contract.project_mode(run.workflow)
         return [] if mode == "prototype"
         return Array(graph["issues"]) if mode == "stack"
         Array(graph["milestones"]) + unassigned_issues(graph)

@@ -3,6 +3,7 @@
 require "json"
 require "digest"
 require_relative "../errors"
+require_relative "declarations"
 require_relative "../../../scripts/content_scan"
 
 module Giraffe
@@ -19,6 +20,22 @@ module Giraffe
       GOALS = {"PLAN" => "planned", "VERIFY" => "verified", "PUBLISH" => "draft_pr", "DONE" => "delivered"}.freeze
       SCOPES = %w[repository project personal].freeze
       MODEL_STAGES = %w[TRIAGE INVESTIGATE REPRODUCE PLAN BUILD VERIFY PUBLISH].freeze
+      OPTION_TYPES = Declarations::OPTION_TYPES
+      Declaration = Declarations::Declaration
+      DECLARATIONS = Declarations.build(MODEL_STAGES)
+      DECLARED_NODES = DECLARATIONS.map(&:node).uniq.freeze
+
+      def self.declarations(node) = DECLARATIONS.select { |d| d.node == node }
+
+      # With settings, only the declarations those settings use are digested, so an engine upgrade that adds or changes
+      # an unrelated option does not invalidate a run that never used it.
+      def self.declarations_digest(settings = nil)
+        used = settings ? DECLARATIONS.select { |d| settings.is_a?(Hash) && settings[d.node].is_a?(Hash) && settings[d.node].key?(d.key) } : DECLARATIONS
+        digest(used.map(&:to_h))
+      end
+
+      def self.declaration(node, key) = DECLARATIONS.find { |d| d.node == node && d.key == key }
+
       GRAPH = JSON.parse(File.read("#{ROOT}/execution-contract-v1.json")).fetch("graph")
       POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
       DEPENDENCIES = GRAPH.fetch("dependencies").slice(*STAGES).freeze
@@ -27,6 +44,7 @@ module Giraffe
       PROTOTYPE_PRESET = "giraffe-project-prototype"
       STACK_PRESET = "giraffe-project-stack"
       PROJECT_PRESETS = {PROTOTYPE_PRESET => "prototype", STACK_PRESET => "stack"}.freeze
+      PROJECT_MODES = %w[prototype stack].freeze
       PRE_CUSTOM_BEFORE = BEFORE.except("custom").freeze
       PRE_TOOL_BEFORE = PRE_CUSTOM_BEFORE.except("tool").freeze
       NODE_ID = /\Aw-[a-z0-9-]{1,48}\z/
@@ -49,7 +67,11 @@ module Giraffe
       PRE_DELIVERY_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE.merge("approval" => DRAFT_STAGES, "question" => DRAFT_STAGES,
                                                                             "check" => DRAFT_STAGES.drop(3)), DRAFT_STAGES]).freeze
 
-      def self.project_mode(workflow_id) = PROJECT_PRESETS[workflow_id]
+      CONDITIONAL_STAGES = GRAPH.fetch("conditional_gates", {}).values.flatten.map { |gate| gate.fetch("node") }.uniq.freeze
+
+      def self.project_mode(workflow)
+        workflow.is_a?(Hash) ? workflow["project_mode"] : PROJECT_PRESETS[workflow]
+      end
 
       def self.compatible?(plan)
         plan["contract"] == SIGNATURE || plan["contract"] == PRE_CUSTOM_SIGNATURE || plan["contract"] == PRE_TOOL_SIGNATURE ||
@@ -101,7 +123,8 @@ module Giraffe
         {"schema_version" => 1, "stages" => STAGES, "dependencies" => DEPENDENCIES, "before" => BEFORE,
          "goals" => GOALS.keys, "max_nodes" => MAX_NODES, "checks" => check_names(config),
          "tools" => tools(config).values,
-         "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES}
+         "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES,
+         "declarations" => DECLARATIONS.map { |d| Declarations.entry(d) }}
       end
     end
   end

@@ -11,7 +11,7 @@ module Giraffe
 
     def self.complete(result, run)
       summary = RunSummary.for(run)
-      result["completion"] = summary if summary["complete"]
+      result["completion"] = summary if summary["complete"] || summary["status"] == "cancelled"
     end
 
     def self.payload(run, graph)

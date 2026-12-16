@@ -14,7 +14,7 @@ module Giraffe
       end
 
       def tick(preview)
-        preset = Workflows::Contract.project_mode(@project.workflow&.dig("id")) == "prototype" ? Prototype : Stack
+        preset = Workflows::Contract.project_mode(@project.workflow) == "prototype" ? Prototype : Stack
         preset.new(@project, @launcher, @outcomes).tick(preview)
       end
     end

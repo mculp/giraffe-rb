@@ -372,6 +372,23 @@ require_relative "../lib/giraffe/run_summary"
     refute_includes JSON.generate(row), proof
   end
 
+  def test_a_past_attempt_exposes_its_definition_settings_and_evidence
+    run = start(workflow: {"finish" => "PUBLISH", "settings" => {"PLAN" => {"prompt" => "Be brief"}}})
+    execute(run)
+    nodes = Giraffe::GraphView.new(run).snapshot["nodes"].to_h { |node| [node["id"], node] }
+    plan = nodes.fetch("PLAN")["attempts"].last
+    assert_equal run.workflow["id"], plan.dig("definition", "id")
+    assert_equal run.workflow["digest"], plan.dig("definition", "digest")
+    assert_equal Giraffe::Workflows::Contract.digest({"prompt" => "Be brief"}), plan["settings_sha256"]
+    build = nodes.fetch("BUILD")["attempts"].last
+    assert_equal Giraffe::Workflows::Contract.digest({}), build["settings_sha256"]
+    assert_equal 64, build["evidence_digests"].fetch("implementation_plan").size
+    assert_equal 64, plan["evidence_digests"].fetch("triage_brief").size
+    assert_equal 64, plan["evidence_digests"].fetch("investigation_report").size
+    assert_equal 64, plan["evidence_digests"].fetch("repro_report").size
+    assert_empty plan["evidence_digests"].keys & %w[implementation_plan]
+  end
+
   def repair_runner(edit: true)
     data = script
     first = copy(data["audit"].first)
@@ -531,6 +548,27 @@ require_relative "../lib/giraffe/run_summary"
     assert_equal 1, run.coordinator.snapshot["artifacts"].count { |row| row["family"] == "triage_brief" }
     error = assert_raises(Giraffe::Error) { context.put("triage_brief", brief.merge("summary" => "changed")) }
     assert_equal "recovery would replace triage_brief with different evidence", error.message
+  end
+
+  def test_extra_evidence_is_bound_to_the_current_candidate
+    run = start
+    services = Giraffe::Services.new(git: @git, checks: nil, github: @github, model: nil)
+    open_attempt = run.coordinator.start("TRIAGE").fetch("attempt_id")
+    at = lambda do |candidate, attempt = open_attempt|
+      Class.new(Giraffe::StepContext) { define_method(:current_candidate) { candidate } }
+        .new(run, services, "TRIAGE", attempt)
+    end
+    brief = triage.merge("ticket" => ticket)
+    error = assert_raises(Giraffe::Error) { at.call("b" * 40).put("triage_brief", brief, extra: true, candidate: "a" * 40) }
+    assert_match(/not the current candidate/, error.message)
+    assert_empty run.coordinator.snapshot["artifacts"].select { |row| row["family"] == "triage_brief" }
+
+    at.call("a" * 40).put("triage_brief", brief, extra: true, candidate: "a" * 40)
+    # A later attempt only reads, so it needs no open attempt of its own.
+    later = at.call("b" * 40, "a-later-attempt")
+    assert_nil later.previous_artifact("triage_brief", extra: true), "proof for the earlier candidate was reused"
+    assert_equal brief, later.previous_artifact("triage_brief")
+    assert_equal brief, at.call("a" * 40, "a-later-attempt").previous_artifact("triage_brief", extra: true)
   end
 
   def test_dirty_source_fails_before_any_model
@@ -3014,7 +3052,7 @@ require_relative "../lib/giraffe/run_summary"
               "prompt" => "Summarize constraints."},
              {"id" => "w-release", "kind" => "custom", "name" => "Release note", "before" => "VERIFY", "after" => ["w-intake"],
               "prompt" => "Note risks."}]
-    run = start(workflow: {"finish" => "PUBLISH", "nodes" => nodes})
+    run = start(workflow_models: ["haiku"], workflow: {"finish" => "PUBLISH", "settings" => {"PLAN" => {"model" => "haiku", "budget" => 0.5}}, "nodes" => nodes})
     execute(run, data)
     assert_equal "draft_pr", run.state["status"]
     progress = run.state.dig("runtime", "workflow_progress")
@@ -3022,6 +3060,15 @@ require_relative "../lib/giraffe/run_summary"
     calls = @runner.calls.select { |call| call[:step] == "custom" }
     assert_equal ["Summarize constraints.", "Note risks."],
                  calls.map { |call| JSON.parse(call[:prompt].lines.last).dig("inputs", "instruction") }
+    calls.each { |call| assert_nil call[:model]; assert_equal 3.0, call[:budget_usd] }
+  end
+
+  def test_a_cross_stage_link_cannot_bypass_a_conditional_stage_without_a_proof_command
+    approval = workflow_node("approval", "VALIDATE", prompt: "Approve?")
+    custom = {"id" => "w-release", "kind" => "custom", "name" => "Release note", "before" => "DONE", "after" => ["w-approval"],
+              "prompt" => "Note risks."}
+    error = assert_raises(Giraffe::Workflows::Invalid) { start(workflow: {"finish" => "DONE", "nodes" => [approval, custom]}) }
+    assert_match(/conditional stage/, error.message)
   end
 
   def test_ui_proof_uploads_screenshots_and_links_them_in_the_description
@@ -3062,6 +3109,27 @@ require_relative "../lib/giraffe/run_summary"
     assert_equal({"thread_id" => "PRRT_1", "is_resolved" => true},
                  feedback.resolve_review_thread(repo: "example/app", pr_number: 12, thread_id: "PRRT_1"))
     assert_includes runner.calls.first.join(" "), "resolveReviewThread"
+  end
+
+  def test_bot_feedback_resolves_a_thread_only_when_no_comment_in_it_is_an_open_finding
+    feedback = Class.new do
+      attr_reader :resolved
+      def initialize = @resolved = []
+      def resolve_review_thread(**args) = @resolved << args[:thread_id]
+    end.new
+    context = Struct.new(:feedback).new(feedback)
+    step = Giraffe::Steps::BotFeedback.new
+    step.instance_variable_set(:@context, context)
+    step.instance_variable_set(:@published, {"repository" => {"name_with_owner" => "example/app"}, "pull_request" => {"id" => "PR_1", "number" => 12}})
+    item = ->(id, rev) { {"feedback_id" => id, "revision" => rev, "thread_id" => "PRRT_1", "remote_state" => "active",
+                          "author" => {"classification" => "automated"}} }
+    ledger = ->(id, rev, decision) { {"feedback_id" => id, "revision" => rev, "decision" => decision} }
+    step.send(:resolve_settled_threads, {"feedback" => [item.("c:1", "a" * 64), item.("c:2", "b" * 64)],
+                                         "ledger" => [ledger.("c:1", "a" * 64, "not_actionable"), ledger.("c:2", "b" * 64, "finding")]})
+    assert_empty feedback.resolved
+    step.send(:resolve_settled_threads, {"feedback" => [item.("c:1", "a" * 64), item.("c:2", "b" * 64)],
+                                         "ledger" => [ledger.("c:1", "a" * 64, "not_actionable"), ledger.("c:2", "b" * 64, "fixed")]})
+    assert_equal ["PRRT_1"], feedback.resolved
   end
 
   def test_the_pull_request_text_is_asked_for_knowing_that_ui_proof_is_pending

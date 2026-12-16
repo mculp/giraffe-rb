@@ -53,7 +53,7 @@ module Giraffe
       end
 
       def limits = @project.config.data.slice("max_active_milestones", "max_active_issues", "per_milestone_cap")
-      def preset_mode = Workflows::Contract.project_mode(@project.workflow&.dig("id"))
+      def preset_mode = Workflows::Contract.project_mode(@project.workflow)
 
       def dispatch(decision, preview)
         return launch_milestone(decision["milestone"], preview) if decision["action"] == "start_milestone"

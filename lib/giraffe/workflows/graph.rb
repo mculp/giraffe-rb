@@ -44,7 +44,10 @@ module Giraffe
 
       def check_link!(node, id)
         target = @nodes[id] || raise(Invalid, "Connect a node to an existing node.")
-        raise Invalid, "Connect a node only to an earlier step or the same step." if @stages.index(target["before"]) > @stages.index(node["before"])
+        stage = @stages.index(node["before"])
+        raise Invalid, "Connect a node only to an earlier step or the same step." if @stages.index(target["before"]) > stage
+        return if target["before"] == node["before"] || !Contract::CONDITIONAL_STAGES.include?(target["before"])
+        raise Invalid, "A step cannot wait for a step before a conditional stage from another stage."
       end
 
       def next_node(remaining, group)

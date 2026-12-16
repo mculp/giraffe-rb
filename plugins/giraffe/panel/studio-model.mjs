@@ -2,6 +2,7 @@
 // template or resolve the snapshot used to run it.
 export const endings = { PLAN: 'Plan only', VERIFY: 'Local verification', PUBLISH: 'Draft PR', DONE: 'Deliver through CI and review' }
 export const scopes = ['repository', 'project', 'personal']
+export const conditionalStages = ['VALIDATE', 'REVIEW-APP']
 export const kinds = {
   approval: ['Human approval', 'Require an explicit decision before continuing.', 'Approve this step before Giraffe continues.'],
   check: ['Repository check', 'Run a trusted check against the worktree. Pause on failure.'],
@@ -77,15 +78,96 @@ export const choices = library => library.entries.map(({ plan }) => ({
 export function duplicate(template, extend = false) {
   const base = isBuiltin(template)
   const fork = base || extend
+  const keepPresetSettings = base && !extend && template.project_mode
   return { ...copy(template), id: uuid(), parent: extend ? template.id : template.parent, version: 0,
     name: base ? 'My workflow' : (template.name.slice(0, 54) + (extend ? ' · Custom' : ' · Copy')),
-    nodes: fork ? [] : copy(template.nodes), settings: fork ? {} : copy(template.settings),
+    nodes: fork ? [] : copy(template.nodes), settings: fork && !keepPresetSettings ? {} : copy(template.settings),
     scope: fork ? 'personal' : template.scope }
+}
+
+// Options a node declares as changeable. The server owns the declarations; the editor only reads them.
+export const declared = (catalog, node) => (catalog.declarations || []).filter(item => item.node === node)
+export const declaration = (catalog, node, key) => declared(catalog, node).find(item => item.key === key)
+
+// Mirrors the engine's merge rules so a weakening override is explained before it is saved.
+export function combine(node, key, rule, old, value) {
+  const refuse = why => { throw new Error(node + ' ' + key + ' cannot be weakened: the override ' + why + '.') }
+  switch (rule) {
+    case 'concat': return [old, value].join('\n')
+    case 'union':
+      if (!value.length && old.length) refuse('removes inherited requirements (' + old.join(', ') + ')')
+      return [...new Set([...old, ...value])]
+    case 'or':
+      if (value || !old) return old || value
+      return refuse('turns off a requirement an inherited workflow turned on')
+    case 'pin':
+      if (JSON.stringify(old) === JSON.stringify(value)) return old
+      return refuse('changes ' + JSON.stringify(old) + ', which an inherited workflow pinned, to ' + JSON.stringify(value))
+    case 'cap':
+      if (!(value > old)) return value
+      return refuse('raises the inherited limit of ' + old + ' to ' + value)
+    default: return refuse('uses an unknown merge rule')
+  }
+}
+
+function impliedDefaults(catalog, node, inherited = {}, own = {}) {
+  if (node === 'DESC-SYNC' && inherited.attach_proof === true && !('evidence_sources' in inherited) && 'evidence_sources' in own) {
+    const choices = declaration(catalog, 'DESC-SYNC', 'evidence_sources')?.limits?.choices
+    if (choices) return { ...inherited, evidence_sources: [...choices] }
+  }
+  return inherited
+}
+
+function mergeSettings(catalog, node, inherited = {}, own = {}) {
+  if (catalog.declarations) {
+    for (const key of Object.keys(own)) if (!declaration(catalog, node, key)) throw new Error(node + ' ' + key + ' cannot be customized.')
+  }
+  const base = impliedDefaults(catalog, node, inherited, own)
+  const result = { ...base }
+  for (const [key, value] of Object.entries(own)) {
+    const rule = declaration(catalog, node, key)?.merge
+    result[key] = key in base && rule ? combine(node, key, rule, base[key], value) : value
+  }
+  return result
+}
+
+// Templates that contribute to a template's inherited settings, broadest first.
+export function ancestors(library, template) {
+  if (template.id === 'default') return []
+  const parent = entry(library, template.parent)
+  if (!parent) return []
+  const older = (parent.plan.lineage || []).map(item => entry(library, item.id)?.template).filter(Boolean)
+  return [...older, parent.template]
+}
+
+// One declared option: the inherited value, who set it, and the value after the override.
+export function optionState(library, draft, decl, own) {
+  const parent = draft.id === 'default' ? null : entry(library, draft.parent)
+  const implied = decl.node === 'DESC-SYNC' && decl.key === 'evidence_sources' &&
+    parent?.plan.settings['DESC-SYNC']?.attach_proof === true && parent.plan.settings['DESC-SYNC'].evidence_sources === undefined
+  const inherited = implied ? [...(decl.limits?.choices || [])] : parent?.plan.settings[decl.node]?.[decl.key]
+  const origins = ancestors(library, draft)
+    .filter(template => template.settings?.[decl.node]?.[decl.key] !== undefined ||
+      (implied && template.settings?.['DESC-SYNC']?.attach_proof === true))
+    .map(template => ({ scope: template.scope, name: template.name }))
+  if (own !== undefined) origins.push({ scope: isBuiltin(draft) ? 'personal' : draft.scope, name: draft.name })
+  const effective = own === undefined ? inherited : inherited === undefined ? own : combine(decl.node, decl.key, decl.merge, inherited, own)
+  return { inherited, effective, origins }
+}
+
+// Finds the declared option a server message names, e.g. "PLAN required_sections cannot be weakened…".
+export function locate(catalog, message) {
+  const [node, key] = String(message).replace(/^(\w[\w-]*):/, '$1 ').split(/\s+/)
+  return declaration(catalog, node, key) ? { node, key } : null
 }
 
 export function layout(library, draft) {
   const { catalog } = library
   const parent = draft.id === 'default' ? null : entry(library, draft.parent)?.plan
+  const parentMode = parent?.project_mode
+  if (parentMode && draft.project_mode && parentMode !== draft.project_mode) throw new Error('A workflow cannot change its project mode.')
+  const projectMode = draft.project_mode || parentMode
+  if (projectMode && draft.finish !== 'DONE') throw new Error('Project workflows must finish with delivery.')
   const active = stages(catalog, draft.finish)
   const locked = (parent?.nodes || []).filter(node => active.includes(node.before))
   const nodes = [...locked, ...draft.nodes]
@@ -97,6 +179,9 @@ export function layout(library, draft) {
       if (catalog.stages.indexOf(source.before) > catalog.stages.indexOf(node.before)) {
         throw new Error('Connect a node only to an earlier step or the same step.')
       }
+      if (source.before !== node.before && conditionalStages.includes(source.before)) {
+        throw new Error('A step cannot wait for a step before a conditional stage from another stage.')
+      }
     }
   }
   const dependencies = {}
@@ -106,8 +191,7 @@ export function layout(library, draft) {
     const inherited = parent?.settings[id]
     const own = draft.settings[id]
     if (!inherited && !own) continue
-    settings[id] = { ...inherited, ...own }
-    if (inherited?.prompt && own?.prompt) settings[id].prompt = inherited.prompt + '\n' + own.prompt
+    settings[id] = mergeSettings(catalog, id, inherited, own)
   }
   for (const stage of active) {
     const inputs = catalog.dependencies[stage]
@@ -125,8 +209,8 @@ export function layout(library, draft) {
   }
   if (nodes.some(n => !steps.includes(n.id))) throw new Error('Move or remove later nodes before changing this stopping point.')
   if (nodes.length > catalog.max_nodes) throw new Error('This workflow has reached its node limit.')
-  const lineage = parent ? [...parent.lineage, { name: parent.name, version: parent.version }] : []
-  return { ...draft, steps, nodes, dependencies, settings, lineage }
+  const lineage = parent ? [...parent.lineage, { id: parent.id, name: parent.name, version: parent.version, scope: parent.scope }] : []
+  return { ...draft, ...(projectMode ? { project_mode: projectMode } : {}), steps, nodes, dependencies, settings, lineage }
 }
 
 // Sample workflows are confined to this panel. No worker or local storage.
@@ -136,6 +220,20 @@ export function sampleLibrary() {
   const catalog = {
     stages: all, goals: Object.keys(endings), checks: ['Test suite', 'Sandi'], max_nodes: 24,
     models: ['sonnet', 'opus', 'haiku'], model_stages: core.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
+    declarations: [
+      ...core.filter(id => id !== 'WORKTREE').flatMap(node => [
+        { node, key: 'prompt', label: 'Instructions', type: 'instructions', limits: { max: 2000 }, merge: 'concat', additive: true },
+        { node, key: 'model', label: 'Model', type: 'input', limits: { models: true }, merge: 'pin', additive: false },
+        { node, key: 'budget', label: 'Budget (USD)', type: 'input', limits: { budget: true }, merge: 'cap', additive: false }]),
+      { node: 'PLAN', key: 'required_sections', label: 'Required sections', type: 'validation_rule', limits: { max: 8, item_max: 80 }, merge: 'union', additive: true },
+      { node: 'PLAN', key: 'output_format', label: 'Output format', type: 'output_format', limits: { choices: ['standard', 'detailed'] }, merge: 'pin', additive: false },
+      { node: 'PLAN', key: 'tools', label: 'Registered tools', type: 'tool', limits: { tools: true, read_only: true, max: 4 }, merge: 'union', additive: true },
+      { node: 'DESC-SYNC', key: 'prompt', label: 'Instructions', type: 'instructions', limits: { max: 2000 }, merge: 'concat', additive: true },
+      { node: 'DESC-SYNC', key: 'attach_proof', label: 'Attach proof', type: 'extra_evidence', limits: { boolean: true }, merge: 'or', additive: true },
+      { node: 'DESC-SYNC', key: 'evidence_sources', label: 'Evidence inputs', type: 'input', limits: { choices: ['verification', 'validation', 'browser_review'], multi: true }, merge: 'union', additive: true },
+      { node: 'DESC-SYNC', key: 'proof_format', label: 'Proof format', type: 'output_format', limits: { choices: ['bullets', 'checklist'] }, merge: 'pin', additive: false },
+      { node: 'DESC-SYNC', key: 'tools', label: 'Registered tools', type: 'tool', limits: { tools: true, read_only: true, max: 4 }, merge: 'union', additive: true }
+    ],
     before: { approval: all, question: all, check: core.slice(3), review: ['VERIFY', 'PUBLISH'], tool: ['VERIFY', 'PUBLISH'], custom: all.slice(2) },
     tools: [
       { label: 'Test selector', version: '1.2.0', inputs: ['candidate'], outputs: ['tests'],
@@ -154,8 +252,14 @@ export function sampleLibrary() {
   const first = { id: 'default', name: 'Giraffe', scope: 'repository', parent: 'default', version: 1,
     finish: 'DONE', settings: {}, nodes: [] }
   const draft = { ...first, id: 'giraffe-draft-pr', name: 'Draft PR', finish: 'PUBLISH' }
-  const prototype = { ...first, id: 'giraffe-project-prototype', name: 'Project Prototype' }
-  const stack = { ...first, id: 'giraffe-project-stack', name: 'Project Stack' }
+  const prototype = { ...first, id: 'giraffe-project-prototype', name: 'Project Prototype', project_mode: 'prototype',
+    settings: {
+      TRIAGE: { prompt: 'This run implements every issue in the Linear project in one pull request.' },
+      PLAN: { prompt: 'Plan one coordinated change covering every project issue.' },
+      BUILD: { prompt: 'Implement every project issue in this one working tree and pull request.' }
+    } }
+  const stack = { ...first, id: 'giraffe-project-stack', name: 'Project Stack', project_mode: 'stack',
+    settings: { TRIAGE: { prompt: 'This issue is one pull request in a Linear project stack.' } } }
   const gated = { ...draft, id: 'example', name: 'Storefront release', scope: 'project', version: 3,
     nodes: [{ id: 'w-ux', name: 'Review on mobile', kind: 'approval', prompt: 'Is the cart total visible on mobile?', before: 'PUBLISH', after: [] }] }
   for (const template of [first, draft, prototype, stack, gated]) library.entries.push({ template, plan: layout(library, template) })

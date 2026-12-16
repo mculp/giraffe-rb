@@ -14,6 +14,12 @@ module Giraffe
       publish(context, shots, branch, candidate) && markdown(shots, repo, branch)
     end
 
+    def self.with_evidence(context, repo, proof: nil)
+      parts = [render(context, context.artifact("verification"), repo: repo), proof]
+      text = parts.compact.reject(&:empty?).join("\n\n")
+      text.empty? ? nil : text
+    end
+
     def self.branch_name(context, candidate) = "giraffe-evidence-#{context.run.id[0, 12]}-#{candidate[0, 12]}"
 
     def self.publish(context, shots, branch, candidate)

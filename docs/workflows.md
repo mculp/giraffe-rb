@@ -50,13 +50,15 @@ two presets that take a Linear project as input:
 | Preset | What it runs |
 | --- | --- |
 | Project Prototype | One issue run implements every ticket in the project and opens a single PR for the whole project. |
-| Project Stack | One issue run per ticket, in blocker order, with one PR per Linear ticket. Each PR targets the previous ticket's delivered branch (the first targets `pr_base`). |
+| Project Stack | One issue run per ticket, in blocker order, with one PR per Linear ticket. Each PR targets the previous ticket's delivered branch (the first targets `pr_base`), checking out that PR's pinned commit. |
 
 Both presets use the delivery ending, so each opened PR passes the same CI,
 automated feedback, description sync and Done gates, and UI screenshots are
 linked from its description. Project Prototype and Project Stack are built in
-and cannot be edited directly; duplicate one to make a custom workflow. Project
-runs without either preset keep the milestone/issue hierarchy.
+and cannot be edited directly; duplicate or extend one to make a custom workflow.
+The validated `project_mode` is pinned with the workflow, preserved by copies and
+extensions, and project workflows must end with delivery. Project runs without a
+project mode keep the milestone/issue hierarchy.
 
 A failed verification follows the existing repair path back to Build. Local
 verification ends **only after a successful Verify**. Review inside Build is
@@ -104,8 +106,9 @@ only the saved command. A rerun or replay cannot duplicate a deployment, a
 reply or a PR description edit. Bot Feedback judges automated comments against
 the candidate and examines the repair diff before marking a previous finding
 fixed. It answers every automated finding (fixed, declined or not actionable)
-and resolves its review thread. Open automated inline threads still need to
-satisfy GitHub's thread gate before Done. Description Sync compares the
+and resolves a review thread only when no current comment in it remains an open
+finding. Open automated inline threads still need to satisfy GitHub's thread
+gate before Done. Description Sync compares the
 candidate diff with the last published summary and changes only the text
 between Giraffe's summary markers. Leave reviewer notes outside those markers.
 When verification captured UI screenshots, description sync uploads them to a
@@ -159,18 +162,53 @@ earlier step, forming your own graph. Nodes without a connection share the core
 step's prerequisites. Every branch must finish before the core step can start.
 The current harness executes eligible nodes one at a time, in a stable order.
 Cycles, missing links, unknown commands and illegal placements are rejected.
-Move a dependent node or clear its link before moving its prerequisite. Removing
-a node clears its local links.
+A cross-stage link cannot depend on a node before a conditional stage
+(`Validate` or `Review App`) because that stage can be skipped. Move a dependent
+node or clear its link before moving its prerequisite. Removing a node clears its
+local links.
 
 Choose **New blank workflow** in the library to create your own graph from an
 empty set of added nodes, or **Custom step** in the palette to add a read-only
 model instruction that records a summary and can ask a person a question. A
-custom step can be placed before any stage and linked across stages. As with
-every added node, it cannot edit code, publish or name an executable command.
+custom step can be placed before Investigate or any later stage and linked across
+stages. As with every added node, it cannot edit code, publish or name an
+executable command.
 
 A custom check is additional to the normal Build and Verify checks. Keep those
 mandatory checks in `checks`. The panel can choose a configured label and
 cannot supply executables, shell text, credentials or a working directory.
+
+### Customize existing nodes
+
+Each core stage declares what a workflow may vary (`instructions`, `input`, `tool`,
+`validation_rule`, `output_format`, `extra_evidence`), along with its limits and
+inheritance merge rule (`concat`, `union`, `or`, `pin`, `cap`). Workflow Studio reads
+those declarations directly from the catalog and renders every customizable step through
+one generic editor: effective value and origin across `default`, `repository`, `project`,
+and `personal` scopes, a live diff against inherited behavior, configuration reuse, and
+per-option or full reset.
+
+Required engine policy, permissions, and completion evidence stay under engine control.
+Child workflows can only add or tighten inherited requirements; incompatible inputs,
+unregistered or write-capable tools on read-only steps, invalid overrides, or attempts to
+weaken an inherited option are rejected before launch with the offending node and option
+named. For example:
+
+- **Plan (`PLAN`)** declares `required_sections` (e.g. `Migration` and `Rollback`),
+  `output_format`, and read-only registered `tools`. Missing required sections record an
+  unmet requirement and block advancement without bypassing the engine's plan contract.
+- **Desc Sync (`DESC-SYNC`)** declares `attach_proof`, `evidence_sources` (earlier-step
+  `verification`, `validation`, `browser_review` inputs), `proof_format` (`bullets` or
+  `checklist`), and read-only registered `tools`. Proof is bound strictly to the current
+  PR head (stale head evidence is ignored and named), criteria without proof are marked
+  `**MISSING PROOF**`, `bin/giraffe preview_proof <run>` previews the section without
+  editing the PR, human edits to itemized lines survive refreshes, and replays never
+  duplicate the external PR edit.
+
+Launch pins the effective settings and used declarations inside the workflow snapshot
+digest so a resumed run stays on the reviewed version. Every attempt records its
+definition ID/digest, effective settings digest, input evidence digests, and a bounded
+list of met/unmet requirements inspectable in Orca.
 
 For the architectural decision on when an operation is a graph node versus part
 of a named stage, see [Workflow Node Granularity (ADR)](adr-node-granularity.md).

@@ -199,7 +199,8 @@ bin/giraffe sync /absolute/path/to/run.jsonl
 
 `status` and a foreground `start` include a `completion` object with `complete`,
 `message`, `pr_url`, run statistics and `run_jsonl` once the run reaches a
-terminal outcome. A delivered run prints `Run complete. PR: <url>`.
+terminal outcome. A cancelled run includes the same statistics with
+`complete: false`. A delivered run prints `Run complete. PR: <url>`.
 
 Omit `--workflow` to use the configured repository definition. A named workflow
 must already exist in this configuration's library. See [Workflow Studio](workflows.md)

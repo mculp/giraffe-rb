@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require_relative "errors"
 
 module Giraffe
@@ -8,13 +9,11 @@ module Giraffe
     START = "<!-- giraffe:summary:start -->"
     FINISH = "<!-- giraffe:summary:end -->"
 
-    def self.generate(context, diff, proof: "")
+    # proof: is an optional, already generated evidence section appended to the written summary inside the markers.
+    def self.generate(context, diff, proof: nil, tool_outputs: nil)
       inputs = {"diff" => diff, "verification" => context.artifact("verification"), "ui_proof_pending" => context.runtime["ui"]}
-      context.ask("pr_body", inputs) { |output| [output, wrap(with_proof(output.fetch("body").strip, proof))] }
-    end
-
-    def self.with_proof(body, proof)
-      proof && !proof.empty? ? "#{body}\n\n#{proof}" : body
+      inputs = inputs.merge("tool_outputs" => tool_outputs) if tool_outputs && !tool_outputs.empty?
+      context.ask("pr_body", inputs) { |output| [output, wrap([output.fetch("body").strip, proof].compact.join("\n\n"))] }
     end
 
     def self.wrap(text)
@@ -24,11 +23,66 @@ module Giraffe
 
     def self.replace(body, summary)
       return body.empty? ? summary : "#{body}\n\n#{summary}" unless marked?(body)
-
-      start = body.index(START)
-      finish = body.index(FINISH)
+      start, finish = body.index(START), body.index(FINISH)
       raise Error, "The PR description has incomplete or duplicate Giraffe summary markers." unless valid?(body, start, finish)
-      body[0...start] + summary + body[(finish + FINISH.length)..]
+      body[0...start] + merge(body[(start + START.length)...finish], summary) + body[(finish + FINISH.length)..]
+    end
+
+    # One Giraffe-owned line, tagged with a stable id and a digest of its text. A line whose text no longer matches its
+    # digest was edited by a person, and a refresh leaves it alone.
+    def self.item(id, text)
+      text = text.strip
+      "#{text} <!-- giraffe:item:#{id.to_s.gsub(/[^\w.-]/, '_')}:#{digest(text)} -->"
+    end
+
+    ITEM = /\A(?<text>.*?) ?<!-- giraffe:item:(?<id>[\w.-]+):(?<digest>\h{8}) -->\s*\z/
+    HEAD_SHA = /\bhead `(?<sha>[0-9a-f]{7,40})`/i
+
+    def self.digest(text) = Digest::SHA256.hexdigest(text.strip)[0, 8]
+    def self.parse_lines(text) = text.lines.map { |line| line.chomp.then { |raw| [raw, ITEM.match(raw)] } }
+
+    # Refreshes the Giraffe-owned items of the existing region by id. On the same candidate head, edited items survive
+    # in place. When the candidate head changes, fresh proof items are never replaced by older edited proof lines; prior
+    # human edits are preserved separately with their original head visible.
+    def self.merge(current, summary)
+      old, fresh = parse_lines(current), parse_lines(summary)
+      edited, lines = edited_items(old), summary.lines.map(&:chomp)
+      old_head, new_head = head_sha(old), head_sha(fresh)
+      return merge_new_head(old, lines, edited, old_head) if old_head && new_head && old_head != new_head
+      place(lines.map { |line| edited.fetch(ITEM.match(line)&.[](:id), line) }, unreplaced_edits(edited, lines) + extras(old, summary))
+    end
+
+    def self.merge_new_head(old, lines, edited, old_head)
+      notes = edited.values.map { |line| archived_note(old_head, line) }
+      place(lines, notes + extras(old, lines.join("\n")))
+    end
+
+    def self.archived_note(head, line) = "> Previous note (head `#{head[0, 8]}`): #{ITEM.match(line)[:text]}"
+
+    def self.head_sha(rows)
+      entry = rows.find { |_, m| m && m[:id] == "head" }
+      entry && HEAD_SHA.match(entry.last[:text])&.[](:sha)
+    end
+
+    def self.unreplaced_edits(edited, lines)
+      ids = lines.filter_map { |line| ITEM.match(line)&.[](:id) }
+      edited.reject { |id, _| ids.include?(id) }.values
+    end
+
+    def self.edited_items(old) = old.select { |_, m| m && digest(m[:text]) != m[:digest] }.to_h { |text, m| [m[:id], text] }
+
+    # Lines a person added after the first item, other than ones Giraffe is writing anyway.
+    def self.extras(old, summary)
+      first = old.index { |_, m| m }
+      return [] unless first
+      generated = summary.lines.filter_map { |raw| ITEM.match(raw.chomp)&.[](:text)&.strip }
+      old[first..].select { |text, m| !m && !text.strip.empty? && !generated.include?(text.strip) }.map(&:first)
+    end
+
+    def self.place(lines, kept)
+      return lines.join("\n") if kept.empty?
+      at = lines.rindex { |line| ITEM.match?(line) } || lines.length - 2
+      lines.insert(at + 1, *kept).join("\n")
     end
 
     def self.valid?(body, start, finish) = start && finish && start < finish && body.scan(START).one? && body.scan(FINISH).one?

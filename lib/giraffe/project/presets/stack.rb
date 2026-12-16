@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../../git"
 require_relative "../child_launcher"
 
 module Giraffe
@@ -37,9 +38,20 @@ module Giraffe
       end
 
       def launch_issue(issue, previous)
-        overrides = previous && {"base" => branch_for(previous["child_run_id"]), "pr_base" => branch_for(previous["child_run_id"])}
+        overrides = previous && {"base" => delivered_sha(previous), "pr_base" => branch_for(previous["child_run_id"])}
         outcome = ChildLauncher.new(@project, launcher: @launcher).launch(node: issue["id"], ticket: issue_ticket(issue), kind: "issue", config_overrides: overrides)
         result(decisions: [{"action" => "start_issue", "issue" => issue["id"], "milestone" => nil}], launched: [outcome])
+      end
+
+      def delivered_sha(record)
+        publication_sha(record) || Git.new.resolve_commit(@project.config["repo"], branch_for(record["child_run_id"]))
+      end
+
+      def publication_sha(record)
+        child = @outcomes.load_child(record["child_run_id"])
+        child&.coordinator&.recorded_view(verify_blobs: false)&.dig("publication", "head_sha")
+      rescue StandardError
+        nil
       end
 
       def issue_ticket(issue)
