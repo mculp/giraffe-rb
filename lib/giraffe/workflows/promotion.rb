@@ -36,7 +36,7 @@ module Giraffe
 
       def self.grow(snapshot)
         base = snapshot.values_at("base_digest", "digest").compact.first
-        form = snapshot.except("digest", "steps", "dependencies").merge("finish" => TO, "base_digest" => base)
+        form = snapshot.except("digest", "steps", "dependencies").merge("finish" => TO, "base_digest" => base).tap { |f| f["removed"] -= [TO] if f["removed"] }
         graph = Graph.new(form)
         plan = form.merge("steps" => graph.steps, "dependencies" => graph.dependencies)
         plan.merge("digest" => Contract.digest(plan))
