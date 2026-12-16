@@ -67,8 +67,9 @@ module Giraffe
       attr_reader :context, :calls, :resource
 
       def call_options(options)
-        base = options.except(:versioned)
-        base.merge(sleeper: base.fetch(:sleeper, nil).then { |given| given.nil? ? ->(delay) { sleep(delay) } : given })
+        base = options.except(:versioned, :clock)
+        clock = options.fetch(:clock, Kernel)
+        base.merge(sleeper: base.fetch(:sleeper, nil).then { |given| given.nil? ? clock.method(:sleep) : given })
       end
     end
   end

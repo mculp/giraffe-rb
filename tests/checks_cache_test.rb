@@ -47,12 +47,17 @@ class ChecksCacheTest < Minitest::Test
 
   def test_storing_a_new_candidate_evicts_the_previous_one
     run = run_with
+    second = replace_cached_candidate(run: run)
+    assert_equal ["def"], run.state["runtime"][Giraffe::Steps::Verify::ChecksCache::SECTION].keys
+    assert_nil cache(run).fetch("abc")
+    assert_equal second, cache(run).fetch("def")
+  end
+
+  private def replace_cached_candidate(run:)
     first = [{"exit_code" => 0, "excerpt" => "first"}]
     second = [{"exit_code" => 0, "excerpt" => "second"}]
     cache(run).store("abc", results: first)
     cache(run).store("def", results: second)
-    assert_equal ["def"], run.state["runtime"][Giraffe::Steps::Verify::ChecksCache::SECTION].keys
-    assert_nil cache(run).fetch("abc")
-    assert_equal second, cache(run).fetch("def")
+    second
   end
 end

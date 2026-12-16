@@ -5,27 +5,17 @@ require "tmpdir"
 require "fileutils"
 require_relative "../lib/giraffe/runners/scripted"
 require_relative "../lib/giraffe/runners/task"
+require_relative "support/core_scripted_fixture"
 
 class ScriptedRunnerTest < Minitest::Test
-  # The runner works in a directory of its own inside another, so that a write which escapes lands somewhere the test cleans up.
-  def setup
-    @parent = Dir.mktmpdir("giraffe-scripted-test-")
-    @tmp = File.join(@parent, "work")
-    Dir.mkdir(@tmp)
-  end
-
-  def teardown = FileUtils.remove_entry(@parent)
-
-  # Hands a runner a request the way Model does, filling in what a test does not care about.
-  def ask(runner, **request) = runner.call(Giraffe::Runners::Task.new(**{step: "build", prompt: "p", schema: {}, cwd: @tmp, writable: false, budget_usd: 1.0}.merge(request)))
-  def script(*entries) = Giraffe::Runners::Scripted.new({"build" => entries})
+  include CoreScriptedFixture
 
   def test_each_call_is_kept_as_a_hash_of_what_was_asked
     runner = script({"summary" => "a"}, {"summary" => "b"})
     ask(runner, prompt: "first", schema: {"type" => "object"})
     ask(runner, prompt: "second", writable: true, budget_usd: 0.5)
-    assert_equal [{step: "build", prompt: "first", schema: {"type" => "object"}, cwd: @tmp, writable: false, budget_usd: 1.0},
-                  {step: "build", prompt: "second", schema: {}, cwd: @tmp, writable: true, budget_usd: 0.5}], runner.calls
+    assert_equal [{step: "build", prompt: "first", schema: {"type" => "object"}, cwd: tmp, writable: false, budget_usd: 1.0},
+                  {step: "build", prompt: "second", schema: {}, cwd: tmp, writable: true, budget_usd: 0.5}], runner.calls
   end
 
   def test_a_call_is_kept_even_when_it_is_refused
@@ -40,6 +30,10 @@ class ScriptedRunnerTest < Minitest::Test
     seen = nil
     runner = script(->(request) { seen = request; {"summary" => "made"} })
     result = ask(runner, prompt: "look at this")
+    assert_script_callback_result(runner: runner, seen: seen, result: result)
+  end
+
+  private def assert_script_callback_result(runner:, seen:, result:)
     assert_equal runner.calls.first, seen
     assert_equal "look at this", seen[:prompt]
     assert_equal({"output" => {"summary" => "made"}, "usage" => {"cost_usd" => 0.0, "turns" => 1}}, result)
@@ -69,47 +63,64 @@ class ScriptedRunnerTest < Minitest::Test
 
   def test_positions_start_where_they_are_given_and_are_reported_as_they_advance
     seen = []
-    runner = Giraffe::Runners::Scripted.new({"build" => [{"summary" => "skipped"}, {"summary" => "second"}, {"summary" => "third"}]},
-                                            positions: {"build" => 1}, on_advance: ->(positions) { seen << positions })
+    runner = runner_with_prior_position(seen: seen)
     assert_equal "second", ask(runner)["output"]["summary"]
     assert_equal "third", ask(runner)["output"]["summary"]
     assert_equal [{"build" => 2}, {"build" => 3}], seen
   end
 
+  private def runner_with_prior_position(seen:)
+    Giraffe::Runners::Scripted.new({"build" => [{"summary" => "skipped"}, {"summary" => "second"}, {"summary" => "third"}]},
+                                            positions: {"build" => 1}, on_advance: ->(positions) { seen << positions })
+  end
+
   def test_a_script_can_be_read_from_a_file
-    path = File.join(@tmp, "script.json")
+    path = File.join(tmp, "script.json")
     File.write(path, JSON.generate("build" => [{"summary" => "from the file"}]))
     assert_equal "from the file", ask(Giraffe::Runners::Scripted.new(path))["output"]["summary"]
   end
+end
+
+class ScriptedRunnerWritesTest < Minitest::Test
+  include CoreScriptedFixture
 
   def test_a_writer_gets_the_files_its_entry_names_inside_its_directory
     runner = script({"output" => {"summary" => "wrote"}, "writes" => {"app.rb" => "puts 1\n", "lib/deep/nested.rb" => "x = 1\n"}})
     ask(runner, writable: true)
-    assert_equal "puts 1\n", File.read(File.join(@tmp, "app.rb"))
-    assert_equal "x = 1\n", File.read(File.join(@tmp, "lib/deep/nested.rb"))
+    assert_equal "puts 1\n", File.read(File.join(tmp, "app.rb"))
+    assert_equal "x = 1\n", File.read(File.join(tmp, "lib/deep/nested.rb"))
   end
 
   def test_a_reader_is_not_allowed_fixture_writes
     runner = script({"output" => {"summary" => "wrote"}, "writes" => {"app.rb" => "puts 1\n"}})
     assert_equal "fixture writes are allowed only for BUILD", assert_raises(Giraffe::Error) { ask(runner, writable: false) }.message
-    refute File.exist?(File.join(@tmp, "app.rb"))
+    refute File.exist?(File.join(tmp, "app.rb"))
   end
 
   def test_a_fixture_write_cannot_leave_its_directory
-    ["../outside.txt", File.join(@parent, "absolute.txt"), "lib/../../outside.txt", ".git/config", "lib/.git/hooks/pre-commit"].each do |relative|
-      runner = script({"output" => {"summary" => "wrote"}, "writes" => {relative => "x"}})
-      error = assert_raises(Giraffe::Error, relative) { ask(runner, writable: true) }
-      assert_equal "fixture write escapes its directory", error.message, relative
+    ["../outside.txt", File.join(parent, "absolute.txt"), "lib/../../outside.txt", ".git/config", "lib/.git/hooks/pre-commit"].each do |relative|
+      assert_refuses_fixture_path(relative: relative)
     end
-    assert_equal %w[work], Dir.children(@parent)
+    assert_equal %w[work], Dir.children(parent)
+  end
+
+  private def assert_refuses_fixture_path(relative:)
+    runner = script({"output" => {"summary" => "wrote"}, "writes" => {relative => "x"}})
+    error = assert_raises(Giraffe::Error, relative) { ask(runner, writable: true) }
+    assert_equal "fixture write escapes its directory", error.message, relative
   end
 
   def test_a_fixture_write_cannot_follow_a_link_out_of_its_directory
-    elsewhere = File.join(@parent, "elsewhere")
-    Dir.mkdir(elsewhere)
-    File.symlink(elsewhere, File.join(@tmp, "link"))
+    elsewhere = link_outside_directory
     runner = script({"output" => {"summary" => "wrote"}, "writes" => {"link/planted.txt" => "x"}})
     assert_equal "fixture write follows an escaping symlink", assert_raises(Giraffe::Error) { ask(runner, writable: true) }.message
     assert_empty Dir.children(elsewhere)
+  end
+
+  private def link_outside_directory
+    elsewhere = File.join(parent, "elsewhere")
+    Dir.mkdir(elsewhere)
+    File.symlink(elsewhere, File.join(tmp, "link"))
+    elsewhere
   end
 end

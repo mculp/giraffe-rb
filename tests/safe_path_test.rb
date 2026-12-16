@@ -9,6 +9,8 @@ require_relative "../lib/giraffe/protected_paths"
 # The path a model names must stay inside the checkout it names it in. The tree here sits beside two directories a
 # model must not reach: one nobody could mistake for part of it, and one whose name merely starts like its own.
 class SafePathTest < Minitest::Test
+  private attr_reader :base, :root
+
   LINKS = {"to_file_outside" => "../outside.rb", "to_file_inside" => "lib/x_test.rb", "to_dir_outside" => "../elsewhere",
            "to_neighbour" => "../tree-secrets", "dangling" => "../elsewhere/new.rb"}.freeze
   LEADING_OUT = {"an absolute path" => "/etc/passwd", "a way up" => "../outside.rb", "a way up from inside" => "lib/../../outside.rb",
@@ -18,22 +20,22 @@ class SafePathTest < Minitest::Test
 
   def setup
     @base = Dir.mktmpdir("giraffe-safe-path-test-")
-    @root = File.join(@base, "tree")
+    @root = File.join(base, "tree")
     build_tree
-    LINKS.each { |name, to| File.symlink(to, File.join(@root, name)) }
+    LINKS.each { |name, to| File.symlink(to, File.join(root, name)) }
   end
 
-  def teardown = FileUtils.remove_entry(@base)
+  def teardown = FileUtils.remove_entry(base)
 
   def build_tree
-    FileUtils.mkdir_p([File.join(@root, "lib"), File.join(@base, "elsewhere"), File.join(@base, "tree-secrets")])
-    File.write(File.join(@root, "lib/x_test.rb"), "puts 1\n")
-    %w[outside.rb elsewhere/y.rb tree-secrets/s.rb].each { |name| File.write(File.join(@base, name), "not for the tree\n") }
+    FileUtils.mkdir_p([File.join(root, "lib"), File.join(base, "elsewhere"), File.join(base, "tree-secrets")])
+    File.write(File.join(root, "lib/x_test.rb"), "puts 1\n")
+    %w[outside.rb elsewhere/y.rb tree-secrets/s.rb].each { |name| File.write(File.join(base, name), "not for the tree\n") }
   end
 
-  def safe_path(root = @root) = Giraffe::SafePath.new(root)
-  def real(name) = File.join(File.realpath(@root), name)
-  def refusal(ask, name) = assert_raises(Giraffe::InvalidOutput, "#{ask} accepted #{name.inspect}") { safe_path.public_send(ask, name) }.message
+  def safe_path(root = self.root) = Giraffe::SafePath.new(root)
+  def real(name) = File.join(File.realpath(root), name)
+  def refusal(ask, name:) = assert_raises(Giraffe::InvalidOutput, "#{ask} accepted #{name.inspect}") { safe_path.public_send(ask, name) }.message
 
   def test_a_path_in_the_tree_comes_back_in_full
     assert_equal real("lib/x_test.rb"), safe_path.file("lib/x_test.rb")
@@ -42,13 +44,13 @@ class SafePathTest < Minitest::Test
   end
 
   def test_a_tree_reached_through_a_link_is_the_tree_it_leads_to
-    File.symlink(@root, File.join(@base, "alias"))
-    assert_equal real("lib/x_test.rb"), safe_path(File.join(@base, "alias")).file("lib/x_test.rb")
+    File.symlink(root, File.join(base, "alias"))
+    assert_equal real("lib/x_test.rb"), safe_path(File.join(base, "alias")).file("lib/x_test.rb")
   end
 
   def test_a_name_that_leads_out_of_the_tree_is_refused_whatever_it_is_asked_for
     LEADING_OUT.each do |what, name|
-      %i[file target].each { |ask| assert_equal "invalid relative proof path: #{name}", refusal(ask, name), "#{ask}: #{what}" }
+      %i[file target].each { |ask| assert_equal "invalid relative proof path: #{name}", refusal(ask, name: name), "#{ask}: #{what}" }
     end
   end
 
@@ -58,23 +60,23 @@ class SafePathTest < Minitest::Test
 
   def test_a_file_is_refused_when_it_is_a_link_or_is_reached_through_one_that_leaves_the_tree
     %w[to_file_outside to_file_inside to_dir_outside/y.rb to_neighbour/s.rb].each do |name|
-      assert_equal "proof file is missing or a symlink: #{name}", refusal(:file, name)
+      assert_equal "proof file is missing or a symlink: #{name}", refusal(:file, name: name)
     end
   end
 
   def test_a_new_file_cannot_be_placed_outside_the_tree_by_way_of_a_link
     %w[to_dir_outside/new.rb to_dir_outside/deep/new.rb to_neighbour/new.rb].each do |name|
-      assert_equal "proof path follows a symlink outside the worktree: #{name}", refusal(:target, name)
+      assert_equal "proof path follows a symlink outside the worktree: #{name}", refusal(:target, name: name)
     end
   end
 
   # Writing through a link that points at nothing yet creates what it points at.
   def test_a_link_cannot_stand_where_a_file_is_to_be_written
-    %w[dangling to_file_inside].each { |name| assert_equal "proof target is a symlink: #{name}", refusal(:target, name) }
+    %w[dangling to_file_inside].each { |name| assert_equal "proof target is a symlink: #{name}", refusal(:target, name: name) }
   end
 
   def test_a_file_has_to_be_there_but_a_target_can_be_a_directory
-    %w[lib/missing.rb lib].each { |name| assert_equal "proof file is missing or a symlink: #{name}", refusal(:file, name) }
+    %w[lib/missing.rb lib].each { |name| assert_equal "proof file is missing or a symlink: #{name}", refusal(:file, name: name) }
     assert_equal real("lib"), safe_path.target("lib"), "REPRODUCE asks of a target whether it is a directory"
   end
 end

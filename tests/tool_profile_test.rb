@@ -17,7 +17,7 @@ class ToolProfileTest < Minitest::Test
     end
     def run!(*, **) = "2.1.318 (Claude Code)"
     def capture(argv, **options)
-      @requests << [argv, options]
+      requests << [argv, options]
       {"status" => 0, "stdout" => REPLY, "stderr" => ""}
     end
   end
@@ -26,8 +26,8 @@ class ToolProfileTest < Minitest::Test
   def builder = Profile.new(bash: ["node tools/check.mjs", "git status", "git diff"], subagents: "sonnet", effort: "medium")
   def task(profile = Profile::NONE, writable: true) = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: Dir.pwd, writable: writable, budget_usd: 2, profile: profile)
   def argv(profile = Profile::NONE, **) = Giraffe::Runners::ClaudeArgv.new(config: config, task: task(profile, **)).to_a
-  def list_after(flag, line) = line[(line.index(flag) + 1)..].take_while { |part| !part.start_with?("--") }
-  def denied(line) = list_after("--disallowedTools", line)
+  def list_after(flag, line:) = line[(line.index(flag) + 1)..].take_while { |part| !part.start_with?("--") }
+  def denied(line) = list_after("--disallowedTools", line: line)
 
   def test_no_profile_leaves_the_command_line_as_it_was
     assert_equal argv, Giraffe::Runners::ClaudeArgv.new(config: config, task: Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: Dir.pwd, writable: true, budget_usd: 2)).to_a
@@ -38,10 +38,14 @@ class ToolProfileTest < Minitest::Test
   def test_a_builder_runs_only_the_named_commands
     line = argv(builder)
     assert_equal "Read,Grep,Glob,Edit,Write,Bash,Agent", line[line.index("--tools") + 1]
-    allowed = list_after("--allowedTools", line)
+    assert_builder_permissions(line: line)
+    assert_equal "dontAsk", line[line.index("--permission-mode") + 1]
+  end
+
+  private def assert_builder_permissions(line:)
+    allowed = list_after("--allowedTools", line: line)
     assert_equal ["Bash(node tools/check.mjs:*)", "Bash(git status:*)", "Bash(git diff:*)"], allowed.grep(/\ABash/)
     refute_includes allowed, "Bash"
-    assert_equal "dontAsk", line[line.index("--permission-mode") + 1]
   end
 
   def test_opening_the_shell_and_subagents_keeps_every_other_deny
@@ -59,14 +63,22 @@ class ToolProfileTest < Minitest::Test
   def test_commands_run_without_the_model_credential_and_subagents_on_the_named_model
     command = FakeCommand.new
     ENV["CLAUDE_CODE_OAUTH_TOKEN"] = "token"
+    assert_subprocess_environment(command: command)
+  ensure
+    ENV.delete("CLAUDE_CODE_OAUTH_TOKEN")
+  end
+
+  private def assert_subprocess_environment(command:)
     Giraffe::Runners::Claude.new(config, command: command).call(task(builder))
     env = command.requests.last.last[:env]
     assert_equal "1", env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"]
     assert_equal "sonnet", env["CLAUDE_CODE_SUBAGENT_MODEL"]
+    assert_no_env_scrub_without_commands(command)
+  end
+
+  private def assert_no_env_scrub_without_commands(command)
     Giraffe::Runners::Claude.new(config, command: command).call(task)
     refute command.requests.last.last[:env].key?("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
-  ensure
-    ENV.delete("CLAUDE_CODE_OAUTH_TOKEN")
   end
 
   def test_a_prefix_cannot_widen_into_a_shell

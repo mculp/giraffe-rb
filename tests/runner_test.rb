@@ -3,82 +3,40 @@
 require "minitest/autorun"
 require_relative "../lib/giraffe/runners/claude"
 require_relative "../lib/giraffe/runners/task"
+require_relative "support/core_claude_fixture"
 
 class RunnerTest < Minitest::Test
-  class FakeCommand
-    attr_reader :requests, :versions
-    def initialize(document, status: 0, version: "2.1.312 (Claude Code)")
-      @document, @status, @version, @requests, @versions = document, status, version, [], []
-    end
-    def run!(argv, **options)
-      @versions << [argv, options]
-      @version
-    end
-    def capture(argv, **options)
-      @requests << [argv, options]
-      {"status" => @status, "stdout" => @document.is_a?(String) ? @document : JSON.generate(@document), "stderr" => ""}
-    end
-  end
-
-  # What the test schema becomes on the way to the API: its shape one level down, in this key order.
-  ENVELOPED_SCHEMA = '{"type":"object","properties":{"output":{"type":"object","required":["answer"],"properties":{"answer":{"type":"string"}},"additionalProperties":false}},"required":["output"],"additionalProperties":false}'
-  # The whole command line of a call that may only read, and of one that may write. Nothing else gets through.
-  READER_ARGV = ["claude", "-p", "--output-format", "json", "--json-schema", ENVELOPED_SCHEMA,
-                 "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-                 "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob",
-                 "--disallowedTools", "Bash", "Agent", "Task", "WebFetch", "WebSearch", "mcp__*",
-                 "Edit(/**/.git/**)", "Edit(/.git)", "Edit(/**/.claude/**)", "Edit(/**/.cursor/**)",
-                 "Edit(/**/.env*)", "Edit(/**/AGENTS.md)", "Edit(/**/CLAUDE.md)",
-                 "--disable-slash-commands", "--no-session-persistence", "--max-turns", "10",
-                 "--max-budget-usd", "1.5", "--model", "sonnet"].freeze
-  WRITER_ARGV = ["claude", "-p", "--output-format", "json", "--json-schema", ENVELOPED_SCHEMA,
-                 "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-                 "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Edit,Write", "--allowedTools", "Read", "Grep", "Glob", "Edit(/**)",
-                 "--disallowedTools", "Bash", "Agent", "Task", "WebFetch", "WebSearch", "mcp__*",
-                 "Edit(/**/.git/**)", "Edit(/.git)", "Edit(/**/.claude/**)", "Edit(/**/.cursor/**)",
-                 "Edit(/**/.env*)", "Edit(/**/AGENTS.md)", "Edit(/**/CLAUDE.md)",
-                 "--disable-slash-commands", "--no-session-persistence", "--max-turns", "10",
-                 "--max-budget-usd", "1.5", "--model", "sonnet"].freeze
-  # A parent environment holding both what a call may inherit and what it may not.
-  PARENT_ENV = {"PATH" => "/usr/bin", "HOME" => "/home/giraffe", "TMPDIR" => "/tmp/giraffe", "LANG" => "en_US.UTF-8", "LC_ALL" => "en_US.UTF-8",
-                "USER" => "giraffe", "ANTHROPIC_API_KEY" => "model-key", "CLAUDE_CODE_OAUTH_TOKEN" => "model-token",
-                "GH_TOKEN" => "never", "LINEAR_API_KEY" => "never", "SHELL" => "/bin/zsh", "GEM_HOME" => "/gems"}.freeze
-
-  def schema = {"type" => "object", "required" => ["answer"], "properties" => {"answer" => {"type" => "string"}}, "additionalProperties" => false}
-  def config = {"claude_bin" => "claude", "max_turns" => 10, "call_timeout" => 60, "model" => "sonnet"}
-  # Hands a runner a request the way Model does.
-  def ask(runner, **request) = runner.call(Giraffe::Runners::Task.new(**request))
-  def call(document, writable: false, status: 0, settings: config, step: "review", budget: 1.5)
-    @command = FakeCommand.new(document, status: status)
-    ask(Giraffe::Runners::Claude.new(settings, command: @command), step: step, prompt: "private prompt", schema: schema, cwd: Dir.pwd, writable: writable, budget_usd: budget)
-  end
-  # A call with nothing in it that matters, for the tests about everything around a call.
-  def plain(runner) = ask(runner, step: "review", prompt: "p", schema: schema, cwd: "/work", writable: false, budget_usd: 1)
-  def success = {"type" => "result", "subtype" => "success", "is_error" => false, "structured_output" => {"output" => {"answer" => "ok"}}, "total_cost_usd" => 0.12, "num_turns" => 2}
-  def argv_after(**options) = (call(success, **options); @command.requests.last.first)
-  def value_after(flag, **options) = (argv = argv_after(**options); argv[argv.index(flag) + 1])
-
-  def with_env(variables)
-    saved = ENV.to_h
-    ENV.replace(variables)
-    yield
-  ensure
-    ENV.replace(saved)
-  end
+  include CoreClaudeFixture
 
   def test_cli_flags_remove_unneeded_capabilities_and_keep_prompt_on_stdin
     result = call(success)
     assert_equal({"answer" => "ok"}, result["output"])
-    argv, options = @command.requests.last
+    assert_safe_cli_request(command.requests.last)
+  end
+
+  private def assert_safe_cli_request(request)
+    argv, options = request
+    assert_cli_permissions(argv: argv)
+    assert_cli_schema_and_limits(argv: argv)
+    assert_stdin_and_clean_environment(options: options)
+  end
+
+  private def assert_cli_permissions(argv:)
     tools = argv[argv.index("--tools") + 1].split(",")
     assert_empty tools & %w[Bash Edit Write Agent Task WebFetch WebSearch]
     assert_equal "dontAsk", argv[argv.index("--permission-mode") + 1]
     assert_equal "", argv[argv.index("--setting-sources") + 1]
     assert_includes argv, "--strict-mcp-config"
+  end
+
+  private def assert_cli_schema_and_limits(argv:)
     assert_includes argv, "--disable-slash-commands"
     assert_includes argv, "--json-schema"
     assert_equal "1.5", argv[argv.index("--max-budget-usd") + 1]
     refute_includes argv, "private prompt"
+  end
+
+  private def assert_stdin_and_clean_environment(options:)
     assert_equal "private prompt", options[:input]
     assert options[:clean_env]
     refute options[:env].key?("GH_TOKEN")
@@ -90,13 +48,17 @@ class RunnerTest < Minitest::Test
     doc = success.merge("usage" => tokens.merge("extra" => "ignored"))
     expected = {"cost_usd" => 0.12, "turns" => 2}.merge(tokens)
     assert_equal expected, call(doc).fetch("usage")
+    assert_max_turns_token_usage(doc: doc, expected: expected)
+  end
+
+  private def assert_max_turns_token_usage(doc:, expected:)
     error = assert_raises(Giraffe::MaxTurns) { call(doc.merge("subtype" => "error_max_turns")) }
     assert_equal expected, error.usage
   end
 
   def test_writer_has_scoped_edits_but_no_shell_tool
     call(success, writable: true)
-    argv = @command.requests.last.first
+    argv = command.requests.last.first
     assert_empty argv[argv.index("--tools") + 1].split(",") & %w[Bash Agent Task WebFetch WebSearch]
     assert_includes argv, "Edit(/**)"
     assert_includes argv, "Edit(/.git)"
@@ -127,6 +89,10 @@ class RunnerTest < Minitest::Test
     assert_equal "Read,Grep,Glob", argv[argv.index("--tools") + 1]
     refute_includes argv, "Edit(/**)"
   end
+end
+
+class ClaudeTaskSettingsTest < Minitest::Test
+  include CoreClaudeFixture
 
   def test_a_step_runs_on_the_model_the_config_names_for_it_and_otherwise_on_the_default
     named = config.merge("models" => {"review" => "opus"})
@@ -149,11 +115,19 @@ class RunnerTest < Minitest::Test
 
   def test_a_task_turn_limit_overrides_the_config_without_changing_it_and_is_capped
     settings = config.merge("max_turns" => 7)
-    turns = lambda do |limit|
+    turns = request_turn_limit(settings: settings)
+    assert_requested_and_pinned_turns(turns: turns, settings: settings)
+  end
+
+  private def request_turn_limit(settings:)
+    lambda do |limit|
       task = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: schema, cwd: "/work", budget_usd: 1, max_turns: limit)
       argv = Giraffe::Runners::ClaudeArgv.new(config: settings, task: task).to_a
       argv[argv.index("--max-turns") + 1]
     end
+  end
+
+  private def assert_requested_and_pinned_turns(turns:, settings:)
     assert_equal "20", turns.call(20)
     assert_equal "200", turns.call(500)
     assert_equal "7", turns.call(nil)
@@ -166,13 +140,17 @@ class RunnerTest < Minitest::Test
     inherited = {"PATH" => "/usr/bin", "HOME" => "/home/giraffe", "TMPDIR" => "/tmp/giraffe", "LANG" => "en_US.UTF-8", "LC_ALL" => "en_US.UTF-8",
                  "USER" => "giraffe", "ANTHROPIC_API_KEY" => "model-key", "CLAUDE_CODE_OAUTH_TOKEN" => "model-token",
                  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1"}
-    assert_equal({cwd: Dir.pwd, env: inherited, clean_env: true, input: "private prompt", timeout: 60}, @command.requests.last.last)
+    assert_equal({cwd: Dir.pwd, env: inherited, clean_env: true, input: "private prompt", timeout: 60}, command.requests.last.last)
   end
 
   def test_what_the_parent_does_not_have_is_not_invented
     with_env("PATH" => "/usr/bin") { call(success) }
-    assert_equal({"PATH" => "/usr/bin", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1"}, @command.requests.last.last[:env])
+    assert_equal({"PATH" => "/usr/bin", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1"}, command.requests.last.last[:env])
   end
+end
+
+class ClaudeVersionTest < Minitest::Test
+  include CoreClaudeFixture
 
   def test_the_version_is_asked_of_the_binary_once_from_the_calls_directory
     command = FakeCommand.new(success)
@@ -184,15 +162,21 @@ class RunnerTest < Minitest::Test
 
   def test_a_version_below_the_minimum_or_unreadable_stops_the_call_and_is_asked_again
     ["2.1.311 (Claude Code)", "no version here"].each do |version|
-      command = FakeCommand.new(success, version: version)
-      runner = Giraffe::Runners::Claude.new(config, command: command)
-      2.times do
-        error = assert_raises(Giraffe::Error) { plain(runner) }
-        assert_equal "Claude Code 2.1.312 or newer is required", error.message
-      end
-      assert_equal 2, command.versions.length, "a refusal is not remembered"
-      assert_empty command.requests, "no call is paid for under a version that is too old"
+      assert_unsupported_version_rechecked(version: version)
     end
+  end
+
+  private def assert_unsupported_version_rechecked(version:)
+    command = FakeCommand.new(success, version: version)
+    runner = Giraffe::Runners::Claude.new(config, command: command)
+    2.times { assert_version_refused(runner) }
+    assert_equal 2, command.versions.length, "a refusal is not remembered"
+    assert_empty command.requests, "no call is paid for under a version that is too old"
+  end
+
+  private def assert_version_refused(runner)
+    error = assert_raises(Giraffe::Error) { plain(runner) }
+    assert_equal "Claude Code 2.1.312 or newer is required", error.message
   end
 
   def test_the_minimum_version_and_newer_ones_are_accepted
@@ -202,6 +186,10 @@ class RunnerTest < Minitest::Test
       assert_equal 1, command.requests.length, version
     end
   end
+end
+
+class ClaudeOutputTest < Minitest::Test
+  include CoreClaudeFixture
 
   def test_success_is_the_unwrapped_output_and_what_it_cost_and_nothing_else
     assert_equal({"output" => {"answer" => "ok"}, "usage" => {"cost_usd" => 0.12, "turns" => 2}}, call(success))
@@ -220,15 +208,23 @@ class RunnerTest < Minitest::Test
 
   def test_every_role_schema_is_sent_with_a_top_level_the_api_accepts
     Dir[File.expand_path("../schemas/*.json", __dir__)].each do |path|
-      role_schema = JSON.parse(File.read(path))
-      command = FakeCommand.new(success)
-      ask(Giraffe::Runners::Claude.new(config, command: command), step: "review", prompt: "p", schema: role_schema, cwd: Dir.pwd, budget_usd: 1)
-      argv = command.requests.last.first
-      sent = JSON.parse(argv[argv.index("--json-schema") + 1])
-      assert_equal "object", sent["type"], path
-      assert_empty sent.keys & %w[oneOf anyOf allOf], path
-      assert_equal role_schema, sent.dig("properties", "output"), path
+      role_schema, sent = sent_schema_for(path: path)
+      assert_api_envelope(sent: sent, path: path, role_schema: role_schema)
     end
+  end
+
+  private def sent_schema_for(path:)
+    role_schema = JSON.parse(File.read(path))
+    command = FakeCommand.new(success)
+    ask(Giraffe::Runners::Claude.new(config, command: command), step: "review", prompt: "p", schema: role_schema, cwd: Dir.pwd, budget_usd: 1)
+    argv = command.requests.last.first
+    [role_schema, JSON.parse(argv[argv.index("--json-schema") + 1])]
+  end
+
+  private def assert_api_envelope(sent:, path:, role_schema:)
+    assert_equal "object", sent["type"], path
+    assert_empty sent.keys & %w[oneOf anyOf allOf], path
+    assert_equal role_schema, sent.dig("properties", "output"), path
   end
 
   def test_plan_schema_offers_only_the_evidence_roles_the_contract_accepts
@@ -238,6 +234,10 @@ class RunnerTest < Minitest::Test
     evidence = plan.dig("properties", "implementation_plan", "properties", "steps", "items", "properties", "evidence", "items", "oneOf")
     assert_equal contract.fetch("roles") - ["gap"], evidence.first.dig("properties", "role", "enum")
   end
+end
+
+class ClaudeFailureTest < Minitest::Test
+  include CoreClaudeFixture
 
   def test_a_failed_call_says_why_in_claudes_own_words
     error = assert_raises(Giraffe::Error) { call(success.merge("is_error" => true, "result" => "You've hit your 5-hour limit")) }

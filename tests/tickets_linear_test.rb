@@ -7,6 +7,8 @@ require_relative "../lib/giraffe/tickets/validated"
 
 # The Linear path with the network replaced, so what is asked and how each answer is read can be checked.
 class TicketsLinearTest < Minitest::Test
+  private attr_reader :http
+
   Reply = Giraffe::Tickets::Https::Reply
   ENDPOINT = "https://api.linear.app/graphql"
   KEY = "not-a-real-key"
@@ -17,13 +19,15 @@ class TicketsLinearTest < Minitest::Test
 
   # Answers what it was given, and remembers what it was asked to post.
   class FakeHttp
+    private attr_reader :reply
+
     attr_reader :posts
 
     def initialize(reply) = (@reply, @posts = reply, [])
 
     def post(url, headers:, body:)
-      @posts << [url, headers, body]
-      @reply
+      posts << [url, headers, body]
+      reply
     end
   end
 
@@ -48,7 +52,7 @@ class TicketsLinearTest < Minitest::Test
 
   def test_it_asks_linear_once_for_that_issue_with_the_key_it_was_given
     linear(found).fetch
-    assert_equal [[ENDPOINT, {"Authorization" => KEY, "Content-Type" => "application/json"}, BODY]], @http.posts
+    assert_equal [[ENDPOINT, {"Authorization" => KEY, "Content-Type" => "application/json"}, BODY]], http.posts
   end
 
   def test_an_http_error_names_its_status
@@ -67,7 +71,7 @@ class TicketsLinearTest < Minitest::Test
 
   def test_a_missing_key_is_refused_before_anything_is_posted
     assert_equal "LINEAR_API_KEY is required", refused(found, env: {})
-    assert_empty @http.posts
+    assert_empty http.posts
   end
 
   def test_what_linear_answers_meets_the_rules_every_ticket_does
@@ -81,41 +85,45 @@ end
 
 # The real collaborator, with Net::HTTP replaced: the connection and the request are what a fetch has always sent.
 class TicketsHttpsTest < Minitest::Test
+  private attr_reader :net
+
   Response = Struct.new(:code, :body)
   URL = "https://api.linear.app/graphql"
   HEADERS = {"Authorization" => "a-key", "Content-Type" => "application/json"}.freeze
 
   # Remembers how a connection was opened and what went over it.
   class FakeNet
+    private attr_reader :response
+
     attr_reader :opened, :sent
 
     def initialize(response) = (@response, @sent = response, [])
 
-    def start(host, port, **options)
-      @opened = [host, port, options]
+    def start(*address, **options)
+      @opened = [*address, options]
       yield self
     end
 
     def request(request)
-      @sent << request
-      @response
+      sent << request
+      response
     end
   end
 
   def post(response = Response.new("200", "{}"))
     @net = FakeNet.new(response)
-    Giraffe::Tickets::Https.new(net: @net).post(URL, headers: HEADERS, body: '{"a":1}')
+    Giraffe::Tickets::Https.new(net: net).post(URL, headers: HEADERS, body: '{"a":1}')
   end
 
   def test_it_connects_over_tls_with_the_limits_a_fetch_has_always_had
     post
-    assert_equal ["api.linear.app", 443, {use_ssl: true, open_timeout: 15, read_timeout: 30}], @net.opened
+    assert_equal ["api.linear.app", 443, {use_ssl: true, open_timeout: 15, read_timeout: 30}], net.opened
   end
 
   def test_it_sends_one_post_with_the_headers_and_body_it_was_given
     post
-    request, = @net.sent
-    assert_equal 1, @net.sent.size
+    request, = net.sent
+    assert_equal 1, net.sent.size
     assert_equal ["POST", "/graphql", "a-key", "application/json", '{"a":1}'], [request.method, request.path, request["Authorization"], request["Content-Type"], request.body]
   end
 

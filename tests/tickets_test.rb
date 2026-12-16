@@ -10,6 +10,8 @@ require_relative "../lib/giraffe/tickets"
 # route to Linear stops before it could send anything; the one test that sets it replaces Net::HTTP.start. The
 # Linear path has its own tests.
 class TicketsTest < Minitest::Test
+  private attr_reader :old_env, :tmp
+
   TICKET = {"id" => "DEMO-1", "title" => "Show the greeting", "description" => "Say fixed."}.freeze
   ISSUE = {"identifier" => "DEMO-1", "title" => "Show the greeting", "description" => "Say fixed.", "url" => "https://linear.app/x/DEMO-1"}.freeze
   LIMIT = 131_072
@@ -17,13 +19,15 @@ class TicketsTest < Minitest::Test
 
   # What Net::HTTP.start hands its block: remembers the request and answers as Linear would.
   class FakeConnection
+    private attr_reader :response
+
     attr_reader :sent
 
     def initialize(body) = @response = Response.new("200", body)
 
     def request(request)
       @sent = request
-      @response
+      response
     end
   end
 
@@ -34,11 +38,11 @@ class TicketsTest < Minitest::Test
   end
 
   def teardown
-    ENV.replace(@old_env)
-    FileUtils.remove_entry(@tmp)
+    ENV.replace(old_env)
+    FileUtils.remove_entry(tmp)
   end
 
-  def write(document) = File.join(@tmp, "ticket.json").tap { |path| File.write(path, document.is_a?(String) ? document : JSON.generate(document)) }
+  def write(document) = File.join(tmp, "ticket.json").tap { |path| File.write(path, document.is_a?(String) ? document : JSON.generate(document)) }
   def load_file(document) = Giraffe::Tickets.load(file: write(document))
   def refused(**source) = assert_raises(Giraffe::Error) { Giraffe::Tickets.load(**source) }.message
   def refused_file(document) = refused(file: write(document))
@@ -98,6 +102,6 @@ class TicketsTest < Minitest::Test
   end
 
   def test_a_file_that_is_not_there_is_the_systems_own_error
-    assert_raises(Errno::ENOENT) { Giraffe::Tickets.load(file: File.join(@tmp, "missing.json")) }
+    assert_raises(Errno::ENOENT) { Giraffe::Tickets.load(file: File.join(tmp, "missing.json")) }
   end
 end

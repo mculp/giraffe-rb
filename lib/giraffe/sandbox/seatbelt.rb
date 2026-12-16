@@ -32,13 +32,14 @@ module Giraffe
       end
 
       # `resolver` is a callable returning the per-user temporary directory or nil; tests inject one.
-      def initialize(resolver = nil)
+      def initialize(resolver = nil, etc: Etc)
+        @etc = etc
         @resolver = resolver || method(:resolve_darwin_temp)
       end
 
       private
 
-      attr_reader :resolver
+      attr_reader :resolver, :etc
 
       # BSD mktemp targets this directory whatever TMPDIR says. Asked afresh for every profile, never remembered.
       def darwin_temp
@@ -47,8 +48,8 @@ module Giraffe
       end
 
       def resolve_darwin_temp
-        return nil unless Etc.respond_to?(:confstr)
-        path = Etc.confstr(CS_DARWIN_USER_TEMP_DIR)
+        return nil unless etc.respond_to?(:confstr)
+        path = etc.confstr(CS_DARWIN_USER_TEMP_DIR)
         path.to_s.empty? || !File.directory?(path) ? nil : File.realpath(path)
       rescue SystemCallError
         nil

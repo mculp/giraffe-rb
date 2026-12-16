@@ -9,7 +9,11 @@ class StepsTest < Minitest::Test
     constants.each { |name, value| Giraffe::Steps.const_set(name, value) }
     yield
   ensure
-    constants.each_key { |name| Giraffe::Steps.send(:remove_const, name) if Giraffe::Steps.const_defined?(name, false) }
+    clear_steps(constants.keys)
+  end
+
+  private def clear_steps(names)
+    Giraffe::Steps.module_eval { names.each { |name| remove_const(name) if const_defined?(name, false) } }
   end
 
   def test_a_node_is_done_by_the_step_class_named_for_it
