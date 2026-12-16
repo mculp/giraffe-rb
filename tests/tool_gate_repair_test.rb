@@ -80,7 +80,8 @@ class ToolGateRepairTest < Minitest::Test
     assert_nil rec["history"].first["evidence"]
     refute_equal rec["history"].first["candidate_sha"], rec["candidate_sha"]
     edges = run.coordinator.snapshot.fetch("edges")
-    assert edges.any? { |e| e["from"] == "VERIFY" && e["to"] == "BUILD" && e["reason"].include?("tool_blocked: Sandi failed") }
+    assert edges.any? { |e| e["from"] == "w-sandi" && e["to"] == "BUILD" && e["reason"].include?("tool_blocked: Sandi failed") }
+    refute edges.any? { |e| e["from"] == "VERIFY" && e["to"] == "BUILD" }, "native tool-node repair must not emit a synthetic VERIFY edge"
   end
 
   def test_large_tool_outputs_over_1mb_offload_out_of_state_journal_and_link_downstream
@@ -128,27 +129,28 @@ class ToolGateRepairTest < Minitest::Test
       {"output" => {"questions" => [], "summary" => "First draft"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"#{'x' * 90}\"\n  end\nend\n"}},
       {"output" => {"questions" => [], "summary" => "Fixed line length"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}
     ]
-    # Simulate a crash right after the synthetic VERIFY start event is emitted, before put_artifact / fail runs.
+    # Simulate a crash right after the native w-sandi start event is emitted, before put_artifact / fail runs.
     coord = run.coordinator
     crashed = false
-    coord.define_singleton_method(:put_gate_artifact) do |*args|
+    coord.define_singleton_method(:put_added_node_artifact) do |*args|
       unless crashed
         crashed = true
-        raise Giraffe::Error, "simulated crash after synthetic VERIFY start"
+        raise Giraffe::Error, "simulated crash after native w-sandi start"
       end
       super(*args)
     end
 
     assert_raises(Giraffe::Error) { Giraffe::Harness.new(run, runner: Giraffe::Runners::Scripted.new(script(builds))).run }
     reloaded = Giraffe::Run.load(run.path)
-    assert reloaded.coordinator.check(offline: true).fetch("open_attempts").any? { |a| a["node"] == "VERIFY" }
-    refute_nil reloaded.state.dig("runtime", "pending_gate_repair")
+    assert reloaded.coordinator.check(offline: true).fetch("open_attempts").any? { |a| a["node"] == "w-sandi" }
+    refute_nil reloaded.state.dig("runtime", "pending_node_repair")
 
     # Resuming must finish the interrupted repair transition back to BUILD instead of dispatching ordinary VERIFY.
     final = Giraffe::Harness.new(reloaded, runner: Giraffe::Runners::Scripted.new(script(builds.drop(1)))).run
     assert_equal "verified", final["status"]
-    assert_nil final.dig("runtime", "pending_gate_repair")
+    assert_nil final.dig("runtime", "pending_node_repair")
     assert_equal 2, final.dig("runtime", "workflow_progress", "w-sandi", "iteration")
     assert_equal ["failed"], final.dig("runtime", "workflow_progress", "w-sandi", "history").map { |row| row["status"] }
+    assert reloaded.coordinator.snapshot.fetch("edges").any? { |e| e["from"] == "w-sandi" && e["to"] == "BUILD" }
   end
 end

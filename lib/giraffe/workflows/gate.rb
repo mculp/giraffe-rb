@@ -2,7 +2,7 @@
 
 require_relative "progress"
 require_relative "gate_view"
-require_relative "gate_repair"
+require_relative "node_repair"
 require_relative "gate_review"
 require_relative "tool_node"
 require_relative "tool_store"
@@ -101,7 +101,7 @@ module Giraffe
         command = Contract.checks(@run.config).fetch(@node["check"])
         result = @context.read_only_checks([command]).first
         code = note(result).fetch("exit_code")
-        fail_gate("Check exited with status #{code}") unless code.zero?
+        return fail_gate("Check exited with status #{code}") unless code.zero?
         "Check passed"
       end
 
@@ -116,13 +116,13 @@ module Giraffe
         @record = blocked.record
         explain(false, blocked.message)
         finish("failed", blocked.message)
-        GateRepair.route?(@run, @context, @node, blocked) ? :repaired : raise(Error, "#{@node['name']} · #{blocked.message}")
+        NodeRepair.route?(@run, @context, @node, blocked) ? :repaired : raise(Error, "#{@node['name']} · #{blocked.message}")
       end
 
       def fail_gate(message)
         explain(false, message)
         finish("failed", message)
-        raise Error, "#{@node['name']} · #{message}"
+        NodeRepair.route_loop?(@run, @context, @node, record: @record, message: message) ? :repaired : raise(Error, "#{@node['name']} · #{message}")
       end
 
       def note(result)

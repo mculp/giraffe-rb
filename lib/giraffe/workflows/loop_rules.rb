@@ -28,12 +28,19 @@ module Giraffe
         reaches!(entry["trigger"])
       end
 
+      BLOCKING_KINDS = %w[tool check review].freeze
+
       def trigger!(entry)
         trigger = entry["trigger"]
-        raise Invalid, "A loop needs a trigger stage." unless trigger.is_a?(String) && Contract::STAGES.include?(trigger)
+        raise Invalid, "A loop needs a trigger stage." unless trigger.is_a?(String) && valid_trigger?(trigger)
         refuse!(trigger, "loop must return to BUILD.") unless entry["target"] == "BUILD"
         refuse!(trigger, "cannot trigger a loop.") if %w[BUILD DONE].include?(trigger)
         refuse!(trigger, "loop was removed from this workflow.") unless @graph.steps.include?(trigger)
+      end
+
+      def valid_trigger?(trigger)
+        Contract::STAGES.include?(trigger) ||
+          Array(@form["nodes"]).any? { |n| n.is_a?(Hash) && n["id"] == trigger && BLOCKING_KINDS.include?(n["kind"]) }
       end
 
       def budget!(entry, trigger)

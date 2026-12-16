@@ -272,10 +272,11 @@ export function history(run) {
 }
 
 const redSources = ['VERIFY', 'CI-WATCH', 'BOT-FEEDBACK', 'VALIDATE', 'REVIEW-APP']
+const redKinds = ['tool', 'check', 'review']
 
 // Steps whose red result sent the run back to Build, with their failure evidence.
 export function loops(run) {
-  return run.nodes.filter(node => redSources.includes(node.id) && stateOf(node, run).state === 'failed')
+  return run.nodes.filter(node => (redSources.includes(node.id) || redKinds.includes(node.kind)) && stateOf(node, run).state === 'failed')
     .map(node => ({ id: node.id, name: node.name || title(node.id),
       evidence: node.blocked_reasons?.[0] || stateOf(node, run).reason || 'Failed',
       sha: node.candidate_sha || node.artifacts?.find(a => a.candidate_sha)?.candidate_sha || null }))

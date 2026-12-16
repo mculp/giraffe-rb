@@ -39,11 +39,12 @@ class WorkflowsRepairLoopTest < ToolGateRepairTest
     refute_equal first["candidate_sha"], rec["candidate_sha"], "the check must run again on a new candidate"
     assert_nil rec["evidence"], "the passing result carries no failure evidence from the earlier candidate"
     edges = run.coordinator.snapshot.fetch("edges")
-    assert edges.any? { |e| e["from"] == "VERIFY" && e["to"] == "BUILD" }
+    assert edges.any? { |e| e["from"] == "w-sandi" && e["to"] == "BUILD" }
+    refute edges.any? { |e| e["from"] == "VERIFY" && e["to"] == "BUILD" }
     assert_equal [LOOP], state.dig("config", "workflow_snapshot", "loops"), "the declared loop is pinned to the run"
     snapshot = Giraffe::GraphView.new(run).snapshot
     assert_equal 1, snapshot["retries"].size
-    assert_equal "VERIFY", snapshot["retries"].first["trigger"]
+    assert_equal "w-sandi", snapshot["retries"].first["trigger"]
     assert_equal 1, snapshot["retries"].first["remaining"]
     refute_empty snapshot["retries"].first["reason"]
   end
@@ -96,8 +97,31 @@ class WorkflowsRepairLoopTest < ToolGateRepairTest
     end
     refute_equal "verified", state["status"]
     assert_match(/VERIFY repair loop to BUILD exhausted its retry budget of 1/, state.inspect)
-    used = run.coordinator.snapshot.fetch("edges").count { |e| e["from"] == "VERIFY" && e["to"] == "BUILD" }
+    used = run.coordinator.snapshot.fetch("edges").count { |e| e["from"] == "w-sandi" && e["to"] == "BUILD" }
     assert_equal 1, used
+  end
+
+  def test_declared_loop_directly_on_added_tool_node_enforces_its_budget_and_attributes_retries
+    @loop_override = {"trigger" => "w-sandi", "target" => "BUILD", "exit" => "checks_pass", "retries" => 1}
+    repo = fixture_repo
+    tools = {"Sandi" => {"version" => "1.0.0", "role" => "check", "argv" => [RbConfig.ruby, ".tools/sandi.rb", "--report"],
+                         "inputs" => [], "outputs" => %w[pass counts regressed excerpt],
+                         "capabilities" => {"network" => false, "writes" => false},
+                         "limits" => {"timeout_seconds" => 60, "max_output_bytes" => 20_000}}}
+    sandi = {"id" => "w-sandi", "name" => "Sandi", "kind" => "tool", "tool" => "Sandi", "inputs" => {}, "after" => [], "before" => "VERIFY"}
+    run = Giraffe::Run.start(config_for(repo, tools: tools, nodes: [sandi]), TICKET)
+    long = ->(summary, width) { {"output" => {"questions" => [], "summary" => summary}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"#{'x' * width}\"\n  end\nend\n"}} }
+    builds = [long.call("First", 90), long.call("Second", 91)]
+    state = begin
+      Giraffe::Harness.new(run, runner: Giraffe::Runners::Scripted.new(script(builds))).run
+    rescue Giraffe::Error, PrGraph::ContractError => e
+      {"status" => "stopped", "error" => e.message}
+    end
+    refute_equal "verified", state["status"]
+    assert_match(/w-sandi repair loop to BUILD exhausted its retry budget of 1/, state.inspect)
+    snapshot = Giraffe::GraphView.new(run).snapshot
+    assert_equal "w-sandi", snapshot["retries"].first["trigger"]
+    assert_equal 0, snapshot["retries"].first["remaining"]
   end
 
   private
@@ -109,7 +133,7 @@ class WorkflowsRepairLoopTest < ToolGateRepairTest
       "github_repo" => "example/app", "base" => "HEAD", "pr_base" => "main", "runner" => "scripted",
       "sandbox_checks" => false, "checks" => [[RbConfig.ruby, "-e", "exit 0"]],
       "spec_command" => [RbConfig.ruby, "{spec}"], "workflow_tools" => tools,
-      "workflow" => {"name" => "Tool gate", "finish" => "VERIFY", "nodes" => nodes, "loops" => [LOOP.merge("retries" => @retries || LOOP["retries"])]}.merge(@extra_workflow || {})
+      "workflow" => {"name" => "Tool gate", "finish" => "VERIFY", "nodes" => nodes, "loops" => [@loop_override || LOOP.merge("retries" => @retries || LOOP["retries"])]}.merge(@extra_workflow || {})
     ))
   end
 end

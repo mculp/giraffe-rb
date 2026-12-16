@@ -284,9 +284,13 @@ export const LOOP_EXITS = {
 }
 export const loopExitLabel = value => LOOP_EXITS[value] || String(value)
 
+const BLOCKING_KINDS = ['tool', 'check', 'review']
+
 function checkLoop(catalog, entry, form, graph) {
   const { trigger } = entry
-  if (typeof trigger !== 'string' || !catalog.stages.includes(trigger)) throw invalid('A loop needs a trigger stage.')
+  const validTrigger = typeof trigger === 'string' && (catalog.stages.includes(trigger) ||
+    (form.nodes || []).some(node => node && node.id === trigger && BLOCKING_KINDS.includes(node.kind)))
+  if (!validTrigger) throw invalid('A loop needs a trigger stage.')
   const where = stageAt(trigger)
   if (entry.target !== 'BUILD') throw invalid(trigger + ' loop must return to BUILD.', where)
   if (trigger === 'BUILD' || trigger === 'DONE') throw invalid(trigger + ' cannot trigger a loop.', where)

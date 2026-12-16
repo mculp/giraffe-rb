@@ -131,12 +131,14 @@ test('a retired legacy node is in no group and Build keeps its own review', () =
   assert.ok(buildReview(run).length > 0)
 })
 
-test('a failed post-publication step is shown as a loop back to Build', () => {
+test('a failed post-publication step or blocking added tool node is shown as a loop back to Build', () => {
   const nodes = samples[1].nodes.map(n => n.id === 'CI-WATCH' ?
     { ...n, status: 'failed', run_state: 'failed', blocked_reasons: ['lint job failed'] } : n)
-  const [loop] = loops({ ...samples[1], nodes })
-  assert.equal(loop.id, 'CI-WATCH')
-  assert.equal(loop.evidence, 'lint job failed')
+  const sandi = { id: 'w-sandi', kind: 'tool', name: 'Sandi', status: 'failed', run_state: 'failed', blocked_reasons: ['Sandi failed'], attempts: [], artifacts: [], dependencies: ['BUILD'] }
+  const found = loops({ ...samples[1], nodes: [...nodes, sandi] })
+  assert.deepEqual(found.map(l => l.id), ['CI-WATCH', 'w-sandi'])
+  assert.equal(found[0].evidence, 'lint job failed')
+  assert.equal(found[1].name, 'Sandi')
 })
 
 test('retries and skips are listed with their reasons and never without one', () => {

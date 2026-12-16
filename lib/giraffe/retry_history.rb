@@ -8,7 +8,16 @@ module Giraffe
 
     def call(events, plan)
       held, seen = budgets(plan), Hash.new(0)
-      returns(events).filter_map { |event| row(event, held[event["from"]], seen[event["from"]] += 1) }
+      returns(events).filter_map do |event|
+        entry = budget_for(held, event["from"], plan)
+        row(event, entry, seen[entry ? entry["trigger"] : event["from"]] += 1)
+      end
+    end
+
+    def budget_for(held, trigger, plan)
+      return held[trigger] if held.key?(trigger)
+      before = Array(plan.is_a?(Hash) ? plan["nodes"] : nil).find { |n| n.is_a?(Hash) && n["id"] == trigger }&.fetch("before", nil)
+      held[before] if before
     end
 
     def budgets(plan)

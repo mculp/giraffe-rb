@@ -63,16 +63,25 @@ module PrGraph
     # other entry is ignored, so it can never widen the closed edge list. A run with no journal declares
     # none. A journal that exists but cannot be read fails closed: the retry budget is a safety bound, so it
     # is never dropped silently.
-    def declared_loops(path, run_id)
-      journal = path.to_s.sub(/\.jsonl\z/, ".state.jsonl")
-      return [] if journal == path.to_s || !File.file?(journal)
+    BLOCKING_ADDED_KINDS = %w[tool check review].freeze
 
-      plan = pinned_plan(journal, run_id)
+    def declared_loops(path, run_id)
+      plan = pinned_plan_for(path, run_id)
       loops = plan.is_a?(Hash) ? plan["loops"] : nil
-      Array(loops).select { |entry| valid_loop?(entry) }
+      Array(loops).select { |entry| valid_loop?(entry, plan) }
     end
 
-    def validate_event!(event, loop_edges: nil)
+    def added_nodes(path, run_id)
+      plan = pinned_plan_for(path, run_id)
+      blocking_nodes(plan).map { |node| node["id"] }
+    end
+
+    def added_repair_edges(path, run_id)
+      plan = pinned_plan_for(path, run_id)
+      blocking_nodes(plan).select { |node| downstream_of?(node["before"], "BUILD") }.map { |node| [node["id"], "BUILD"] }
+    end
+
+    def validate_event!(event, loop_edges: nil, extra_nodes: nil)
       error!("event must be a JSON object") unless event.is_a?(Hash)
 
       envelope = contract.fetch("envelope")
@@ -91,7 +100,7 @@ module PrGraph
       error!("unknown field(s) for #{event_name}: #{unknown.join(', ')}") if unknown.any?
 
       properties.each do |name, rules|
-        validate_value!(name, event[name], rules) if event.key?(name)
+        validate_value!(name, event[name], rules, extra_nodes: extra_nodes) if event.key?(name)
       end
 
       if event_name == "edge"
@@ -106,7 +115,9 @@ module PrGraph
       return projection_for([], {}, {}) if allow_empty && events.empty?
       error!("event log is empty; recovery: start a new v#{version} run") if events.empty?
 
-      loop_edges = path ? declared_loops(path, events.first["run_id"]).map { |entry| [entry["trigger"], entry["target"]] } : []
+      first_id = events.first["run_id"]
+      extra_nodes = path ? added_nodes(path, first_id) : []
+      loop_edges = path ? (declared_loops(path, first_id).map { |e| [e["trigger"], e["target"]] } | added_repair_edges(path, first_id)) : []
       attempts = {}
       wakes = {}
       run_id = nil
@@ -116,7 +127,7 @@ module PrGraph
 
       events.each_with_index do |event, index|
         position = index + 1
-        validate_event!(event, loop_edges: loop_edges)
+        validate_event!(event, loop_edges: loop_edges, extra_nodes: extra_nodes)
         error!("event after terminal done at sequence #{position}") if terminal
         error!("sequence #{event['seq']} must be #{position}") unless event["seq"] == position
 
@@ -229,6 +240,17 @@ module PrGraph
       @legal_edges ||= contract.fetch("graph").fetch("legal_edges").to_set
     end
 
+    def pinned_plan_for(path, run_id)
+      journal = path.to_s.sub(/\.jsonl\z/, ".state.jsonl")
+      return nil if journal == path.to_s || !File.file?(journal)
+      pinned_plan(journal, run_id)
+    end
+
+    def blocking_nodes(plan)
+      return [] unless plan.is_a?(Hash)
+      Array(plan["nodes"]).select { |n| n.is_a?(Hash) && BLOCKING_ADDED_KINDS.include?(n["kind"]) && n["id"].is_a?(String) }
+    end
+
     def pinned_plan(journal, run_id)
       require_relative "../lib/giraffe/workflows/admission"
       Giraffe::Workflows::Admission.latest(journal, run_id)&.dig("config", "workflow_snapshot")
@@ -236,11 +258,17 @@ module PrGraph
       error!("cannot read the declared repair loops of this run (#{e.class}); refusing to run without their retry budgets")
     end
 
-    def valid_loop?(entry)
-      return false unless entry.is_a?(Hash) && entry["target"] == "BUILD" && nodes.include?(entry["trigger"])
+    def valid_loop?(entry, plan = nil)
+      return false unless entry.is_a?(Hash) && entry["target"] == "BUILD"
       return false if %w[BUILD DONE].include?(entry["trigger"]) || !entry["retries"].is_a?(Integer) || !entry["retries"].positive?
+      return false unless %w[trigger_passes checks_pass no_open_findings approval_granted].include?(entry["exit"])
+      loop_downstream?(entry["trigger"], plan)
+    end
 
-      %w[trigger_passes checks_pass no_open_findings approval_granted].include?(entry["exit"]) && downstream_of?(entry["trigger"], "BUILD")
+    def loop_downstream?(trigger, plan)
+      return downstream_of?(trigger, "BUILD") if nodes.include?(trigger)
+      added = blocking_nodes(plan).find { |n| n["id"] == trigger }
+      added && downstream_of?(added["before"], "BUILD")
     end
 
     def downstream_of?(node, ancestor, seen = Set.new)
@@ -301,7 +329,7 @@ module PrGraph
       end
     end
 
-    def validate_value!(name, value, rules)
+    def validate_value!(name, value, rules, extra_nodes: nil)
       allowed_types = Array(rules["type"])
       unless allowed_types.any? { |type| type_matches?(type, value) }
         error!("#{name} must have type #{allowed_types.join(' or ')}")
@@ -314,7 +342,7 @@ module PrGraph
       if rules["min_length"] && value.respond_to?(:length) && value.length < rules["min_length"]
         error!("#{name} must not be empty")
       end
-      validate_format!(name, value, rules["format"]) if rules["format"]
+      validate_format!(name, value, rules["format"], extra_nodes: extra_nodes) if rules["format"]
     end
 
     def type_matches?(type, value)
@@ -328,13 +356,13 @@ module PrGraph
       end
     end
 
-    def validate_format!(name, value, format)
+    def validate_format!(name, value, format, extra_nodes: nil)
       valid = case format
               when "uuid" then value.match?(UUID)
               when "session" then value.match?(SESSION)
               when "git_sha" then value.match?(GIT_SHA)
-              when "node" then nodes.include?(value)
-              when "node_or_orchestrator" then value == "ORCHESTRATOR" || nodes.include?(value)
+              when "node" then nodes.include?(value) || Array(extra_nodes).include?(value)
+              when "node_or_orchestrator" then value == "ORCHESTRATOR" || nodes.include?(value) || Array(extra_nodes).include?(value)
               when "utc_timestamp"
                 value.end_with?("Z") && Time.iso8601(value)
               else

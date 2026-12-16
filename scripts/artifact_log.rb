@@ -320,7 +320,8 @@ module PrGraph
       error!("artifact node #{event['node']} does not match attempt node #{attempt['node']}") unless event["node"] == attempt["node"]
 
       family = families.fetch(event["family"])
-      unless family.fetch("nodes").include?(event["node"])
+      added_verify = event["family"] == "verification" && added_node_id?(event["node"])
+      unless family.fetch("nodes").include?(event["node"]) || added_verify
         error!("artifact family #{event['family']} does not belong to #{event['node']}")
       end
       if family.fetch("quality")
@@ -450,7 +451,7 @@ module PrGraph
               when "session" then value.match?(EventLog::SESSION)
               when "git_sha" then value.match?(EventLog::GIT_SHA)
               when "sha256" then value.match?(SHA256)
-              when "node" then execution_nodes.include?(value)
+              when "node" then execution_nodes.include?(value) || added_node_id?(value)
               when "artifact_family" then families.key?(value)
               when "artifact_ref" then value.match?(%r{\A[A-Za-z0-9_.-]+\.artifacts/[0-9a-f-]{36}\.blob\z}i)
               when "outcome_id" then value.match?(OUTCOME_ID)
@@ -461,6 +462,8 @@ module PrGraph
     rescue ArgumentError
       error!("#{name} has invalid #{format} format")
     end
+
+    def added_node_id?(value) = value.is_a?(String) && value.match?(/\Aw-[a-z0-9-]{1,48}\z/)
 
     def artifact_directory_name(path)
       basename = File.basename(path)

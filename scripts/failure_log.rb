@@ -182,7 +182,7 @@ module PrGraph
       {
         "run_id" => events.first.fetch("run_id"),
         "session" => events.first.fetch("session"),
-        "nodes" => @execution_log.contract.dig("graph", "nodes"),
+        "nodes" => @execution_log.contract.dig("graph", "nodes") | attempts.values,
         "attempts" => attempts
       }
     end
