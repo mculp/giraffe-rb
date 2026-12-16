@@ -12,7 +12,10 @@ module Giraffe
 
       def self.project_parent(config, run)
         id = run.state["parent_run_id"]
-        return nil unless id
+        id && parent_run(config, id)
+      end
+
+      def self.parent_run(config, id)
         path = File.join(config["runs_dir"], id.to_s, "run.jsonl")
         File.file?(path) ? Run.load(path) : nil
       rescue Error
