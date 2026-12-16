@@ -166,7 +166,7 @@ function inspectionNotice(inspection) {
   const repoOk = inspection.repository === 'available'
   const treeOk = inspection.worktree === 'available'
   return el('div', 'notice inspection',
-    el('div', 'between', el('span', 'badge restored-badge', 'Restored · Read-only')),
+    el('div', 'between', el('span', 'badge restored-badge', 'Restored run · Read-only')),
     el('div', 'avail-pills',
       el('span', 'avail-pill ' + (repoOk ? 'ok' : 'missing'), repoOk ? 'Repo available' : 'Repo unavailable'),
       el('span', 'avail-pill ' + (treeOk ? 'ok' : 'missing'), treeOk ? 'Worktree available' : 'Worktree unavailable')),
@@ -227,7 +227,7 @@ function summary({ run, preview, error, draft, tab }) {
     if (!run.actions?.includes(action) || disabled) continue
     controls.append(button('compact ' + action, action, '', text))
   }
-  const cli = !preview && cliCommandFor(run)
+  const cli = !preview && !run.inspection?.read_only && cliCommandFor(run)
   if (cli) {
     const copy = button('compact copy-cli', 'copy-cli', cli, icon('copy'), 'Copy CLI')
     copy.title = cli
