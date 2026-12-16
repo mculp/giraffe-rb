@@ -87,7 +87,11 @@ module Giraffe
         !wanted.empty? && headings(*parts).any? { |heading| normalize(heading) == wanted }
       end
 
-      def normalize(text) = text.to_s.unicode_normalize.downcase.gsub(/[^\p{L}\p{M}\p{N}]+/, " ").strip
+      def normalize(text)
+        cleaned = text.to_s.unicode_normalize.strip.gsub(/\A(?:#+\s+|\*\*)|(?:\*\*|:)+\z/, "").strip
+        words = cleaned.downcase.gsub(/[^\p{L}\p{M}\p{N}]+/, " ").strip
+        words.empty? ? cleaned : words
+      end
 
       def headings(*parts) = parts.flat_map { |part| part_headings(part) }
 

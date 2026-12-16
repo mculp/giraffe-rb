@@ -88,6 +88,13 @@ class PlanRequiredSectionsTest < Minitest::Test
     assert_nil error
   end
 
+  def test_symbol_only_required_section_matches_exact_symbol_only
+    _run, _context, error = save({"PLAN" => {"required_sections" => ["💡"]}}, output("## 🚀\nLaunch"))
+    assert_match(/lacks the required section 💡/, error.message)
+    _run, _context, error = save({"PLAN" => {"required_sections" => ["💡"]}}, output("## 💡\nIdea"))
+    assert_nil error
+  end
+
   def test_step_tool_exiting_zero_with_pass_false_blocks_and_records_unmet_requirement
     tool = {"version" => "1", "argv" => ["check"], "inputs" => [], "outputs" => %w[pass regressed],
             "capabilities" => {"network" => false, "writes" => false},

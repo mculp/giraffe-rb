@@ -92,6 +92,25 @@ class PullRequestSummaryTest < Minitest::Test
     assert_equal out, S.replace(out, fresh_on_b)
   end
 
+  def test_new_head_preserves_fenced_code_blocks_and_head_annotations
+    head_a = "a" * 40
+    head_b = "b" * 40
+    first = S.wrap([
+      "Written text.", "",
+      S.item("head", "Evidence for head `#{head_a}`."),
+      S.item("clause-c1", "- [x] `c1`: ok"),
+      "```", "puts 1", "```"
+    ].join("\n")).sub("Evidence for head `#{head_a}`.", "Evidence for head `#{head_a}`. (reviewed)")
+    fresh_on_b = S.wrap([
+      "Written text.", "",
+      S.item("head", "Evidence for head `#{head_b}`."),
+      S.item("clause-c1", "- [ ] `c1`: **MISSING PROOF**")
+    ].join("\n"))
+    out = S.replace(first, fresh_on_b)
+    assert_equal 2, out.scan(/^```$/).size
+    assert_includes out, "> Previous note (head `#{head_a[0, 8]}`): Evidence for head `#{head_a}`. (reviewed)"
+  end
+
   def test_refusal_of_bad_markers_is_kept
     assert_raises(Giraffe::Error) { S.replace("#{S::START}\nx", summary) }
     assert_raises(Giraffe::Error) { S.replace("#{summary}\n#{summary}", summary) }

@@ -53,8 +53,8 @@ module Giraffe
     end
 
     def self.merge_new_head(old, lines, edited, old_head)
-      notes = edited.reject { |id, _| id == "head" }.values.map { |line| archived_note(old_head, line) }
-      place(lines, (notes + extras(old, lines.join("\n"))).uniq)
+      notes = edited.values.map { |line| archived_note(old_head, line) }
+      place(lines, notes + extras(old, lines.join("\n")))
     end
 
     def self.archived_note(head, line) = "> Previous note (head `#{head[0, 8]}`): #{ITEM.match(line)[:text]}"
