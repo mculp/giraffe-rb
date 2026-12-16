@@ -9,6 +9,10 @@ module Giraffe
   module MirrorScrub
     HOST_CONFIG_KEYS = %w[repo runs_dir script].freeze
     FINGERPRINT_KEYS = %w[fingerprint initial_fingerprint final_fingerprint].freeze
+    ARGV_KEYS = %w[spec_command proof_command review_app_command].freeze
+    COMMAND_LIST_KEYS = %w[checks lint screen_checks].freeze
+    ABS_PATH = %r{\A(?:/|~/|[A-Za-z]:[\\/])}
+    FLAG_ABS_PATH = %r{\A(--?[A-Za-z0-9_.-]+=|-[A-Za-z])((?:/|~/|[A-Za-z]:[\\/])\S+)\z}
 
     module_function
 
@@ -66,8 +70,37 @@ module Giraffe
     def scrub_config(config)
       out = config.except(*HOST_CONFIG_KEYS)
       out["claude_bin"] = File.basename(out["claude_bin"]) if out["claude_bin"].is_a?(String) && out["claude_bin"].include?("/")
-      out["profiles"] = scrub_profiles(out["profiles"]) if out["profiles"].is_a?(Hash)
+      scrub_commands!(out)
+      scrub_inputs!(out)
       out
+    end
+
+    def scrub_commands!(out)
+      ARGV_KEYS.each { |key| out[key] = scrub_argv(out[key]) if out[key].is_a?(Array) }
+      COMMAND_LIST_KEYS.each { |key| out[key] = out[key].map { |argv| scrub_argv(argv) } if out[key].is_a?(Array) }
+      out["workflow_checks"] = out["workflow_checks"].transform_values { |argv| scrub_argv(argv) } if out["workflow_checks"].is_a?(Hash)
+      out["workflow_tools"] = scrub_tools(out["workflow_tools"]) if out["workflow_tools"].is_a?(Hash)
+    end
+
+    def scrub_inputs!(out)
+      out["instructions"] = out["instructions"].map { |path| scrub_path(path) } if out["instructions"].is_a?(Array)
+      out["skills"] = scrub_skills(out["skills"]) if out["skills"].is_a?(Hash)
+      out["profiles"] = scrub_profiles(out["profiles"]) if out["profiles"].is_a?(Hash)
+    end
+
+    def scrub_tools(tools) = tools.transform_values { |entry| entry.is_a?(Hash) ? entry.except("argv") : entry }
+    def scrub_skills(skills) = skills.transform_values { |paths| paths.is_a?(Array) ? paths.map { |path| scrub_path(path) } : paths }
+    def scrub_argv(argv) = argv.is_a?(Array) ? argv.map { |arg| scrub_arg(arg) } : argv
+
+    def scrub_arg(arg)
+      return arg unless arg.is_a?(String)
+      return scrub_path(arg) if arg.match?(ABS_PATH)
+      arg.sub(FLAG_ABS_PATH) { "#{$1}#{scrub_path($2)}" }
+    end
+
+    def scrub_path(path)
+      return path unless path.is_a?(String) && path.match?(ABS_PATH)
+      path.split(/[\\\/]/).reject(&:empty?).last || path
     end
 
     def scrub_profiles(profiles)
