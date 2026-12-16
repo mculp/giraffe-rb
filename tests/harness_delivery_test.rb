@@ -684,54 +684,57 @@ class HarnessReviewAppReplayTest < Minitest::Test
   include HarnessFixture
   extend HarnessSharding
 
+  Replay = Data.define(:run, :runner, :feedback, :review_app)
+
   def test_a_deployment_survives_a_crash_before_it_is_recorded_without_a_second_one
+    replay = prepare_replay(die_after_creating: true)
+    assert_crash_before_recording_deployment(replay)
+    assert_resumed_deployment(replay)
+    assert_replayed_deployment_uses_recorded_result(replay)
+  end
+
+  private def prepare_replay(die_after_creating:)
     @github, feedback, review_app = PostGitHub.new, CleanFeedback.new, KeyedReviewApp.new
-    run, runner = assert_runner_for_deployment_survives_crash_it(review_app: review_app, feedback: feedback)
-    assert_review_app(review_app: review_app, run: run, runner: runner, feedback: feedback)
-    assert_review_app_for_deployment_survives_crash_it(review_app: review_app, run: run, runner: runner, feedback: feedback)
-  end
-
-  private def assert_runner_for_deployment_survives_crash_it(review_app:, feedback:)
+    review_app.die_after_creating = die_after_creating
     run, runner = ui_delivery_runner(post_publication_script, review_app: review_app, feedback: feedback)
-    review_app.die_after_creating = true
-    assert_raises(Crash) { execute(run, data: runner, feedback: feedback, review_app: review_app) }
-    assert_equal 1, review_app.created.length, "the deployment existed when the process died"
-    [run, runner]
+    Replay.new(run: run, runner: runner, feedback: feedback, review_app: review_app)
   end
 
-  private def assert_review_app(review_app:, run:, runner:, feedback:)
-    review_app.die_after_creating = false
-    resumed = Giraffe::Run.load(run.path)
-    execute(resumed, data: runner, feedback: feedback, review_app: review_app)
+  private def run_replay(replay, target: replay.run)
+    execute(target, data: replay.runner, feedback: replay.feedback, review_app: replay.review_app)
+  end
+
+  private def assert_crash_before_recording_deployment(replay)
+    assert_raises(Crash) { run_replay(replay) }
+    assert_equal 1, replay.review_app.created.length, "the deployment existed when the process died"
+  end
+
+  private def assert_resumed_deployment(replay)
+    replay.review_app.die_after_creating = false
+    resumed = Giraffe::Run.load(replay.run.path)
+    run_replay(replay, target: resumed)
     assert_equal "delivered", resumed.state["status"]
-    assert_equal 2, review_app.asked, "only the intent was saved, so the effect was asked for again"
+    assert_equal 2, replay.review_app.asked, "only the intent was saved, so the effect was asked for again"
   end
 
-  private def assert_review_app_for_deployment_survives_crash_it(review_app:, run:, runner:, feedback:)
-    assert_equal 1, review_app.keys.uniq.length, "with the same idempotency key"
-    assert_equal 1, review_app.created.length, "and the service answered with the deployment it already had"
-    3.times { execute(Giraffe::Run.load(run.path), data: runner, feedback: feedback, review_app: review_app) }
-    assert_equal 2, review_app.asked, "a rerun finds the recorded result"
+  private def assert_replayed_deployment_uses_recorded_result(replay)
+    assert_equal 1, replay.review_app.keys.uniq.length, "with the same idempotency key"
+    assert_equal 1, replay.review_app.created.length, "and the service answered with the deployment it already had"
+    3.times { run_replay(replay, target: Giraffe::Run.load(replay.run.path)) }
+    assert_equal 2, replay.review_app.asked, "a rerun finds the recorded result"
   end
 
   def test_a_deployment_recorded_before_the_result_is_stored_is_not_asked_for_again
-    feedback, review_app = read_feedback_for_deployment_recorded_result_stored
-    assert_review_app_for_deployment_recorded_result_stored(review_app: review_app, feedback: feedback)
-    assert_equal 1, review_app.created.length
+    replay = prepare_replay(die_after_creating: false)
+    assert_recorded_deployment_not_asked_again(replay)
+    assert_equal 1, replay.review_app.created.length
   end
 
-  private def read_feedback_for_deployment_recorded_result_stored
-    @github, feedback, review_app = PostGitHub.new, CleanFeedback.new, KeyedReviewApp.new
-    review_app.die_after_creating = false
-    [feedback, review_app]
-  end
-
-  private def assert_review_app_for_deployment_recorded_result_stored(review_app:, feedback:)
-    run, runner = ui_delivery_runner(post_publication_script, review_app: review_app, feedback: feedback)
-    crash_as_artifact_is_put(run, family: "browser_review")
-    assert_raises(Crash) { execute(run, data: runner, feedback: feedback, review_app: review_app) }
-    execute(Giraffe::Run.load(run.path), data: runner, feedback: feedback, review_app: review_app)
-    assert_equal 1, review_app.asked
+  private def assert_recorded_deployment_not_asked_again(replay)
+    crash_as_artifact_is_put(replay.run, family: "browser_review")
+    assert_raises(Crash) { run_replay(replay) }
+    run_replay(replay, target: Giraffe::Run.load(replay.run.path))
+    assert_equal 1, replay.review_app.asked
   end
 end
 

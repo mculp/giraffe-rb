@@ -58,6 +58,8 @@ module Giraffe
         nulls = document.select { |_, value| value.nil? }.keys
         "Tool output(s) must not be null: #{nulls.join(', ')}." if nulls.any?
       end
+
+      private_class_method :parse, :scrub, :problem, :names_problem, :null_problem
     end
   end
 end

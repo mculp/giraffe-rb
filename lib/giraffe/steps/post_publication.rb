@@ -95,7 +95,7 @@ module Giraffe
 
       def conditions = @conditions ||= Workflows::Conditions.new(run: context.run, services: context.services)
 
-      # A conditional step that was started without its prerequisite does nothing: the skip is recorded instead.
+      # Raises when a conditional step is invoked even though its prerequisite is unsatisfied.
       def prerequisite_met?
         reason = conditions.skip_reason(context.node, context: context)
         return true unless reason

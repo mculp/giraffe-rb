@@ -18,6 +18,8 @@ module Giraffe
           argv.is_a?(Array) && argv.any? && argv.all? { |value| value.is_a?(String) && !value.include?("\0") }
         end
       end
+
+      private_class_method :valid?
     end
   end
 end

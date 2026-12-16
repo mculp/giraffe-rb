@@ -18,6 +18,7 @@ module PrGraph
 
     Stream = Data.define(:path, :run_id)
     Write = Data.define(:run_id, :session, :payloads, :unique_by)
+    Snapshot = Data.define(:path, :events)
     DEFAULT_CONTRACT = File.expand_path("../../../references/execution-contract-v1.json", __dir__)
 
     attr_reader :contract
@@ -51,7 +52,7 @@ module PrGraph
       return Logs::EventSequence.empty(version) if allow_empty && events.empty?
       raise ContractError, "event log is empty; recovery: start a new v#{version} run" if events.empty?
 
-      build_sequence(path, run_id: events.first["run_id"]).replay(events)
+      build_sequence(Stream.new(path, events.first["run_id"])).replay(events)
     end
 
     def emit(path, payload:, **identity) = emit_many(path, **identity, payloads: [payload]).first
@@ -69,16 +70,16 @@ module PrGraph
     attr_reader :graph
 
     def append_request(path, request:)
-      events = read(path, allow_empty: true)
-      validate_sequence!(events, allow_empty: true, path: path)
-      additions = envelope(request).additions(unseen(events, request: request), after: events.length)
+      snapshot = Snapshot.new(path, read(path, allow_empty: true))
+      validate_sequence!(snapshot.events, allow_empty: true, path: snapshot.path)
+      additions = envelope(request).additions(unseen(snapshot.events, request: request), after: snapshot.events.length)
       return [] if additions.empty?
-      append_checked(path, events: events, additions: additions)
+      append_checked(snapshot, additions: additions)
     end
 
-    def append_checked(path, events:, additions:)
-      validate_sequence!(events + additions, path: path)
-      append!(path, additions)
+    def append_checked(snapshot, additions:)
+      validate_sequence!(snapshot.events + additions, path: snapshot.path)
+      append!(snapshot.path, additions)
       additions
     end
 
@@ -109,18 +110,18 @@ module PrGraph
     def pinned_plan(stream)
       journal = stream.path.to_s.sub(/\.jsonl\z/, ".state.jsonl")
       return nil if journal == stream.path.to_s || !File.file?(journal)
-      load_plan(journal, run_id: stream.run_id)
+      load_plan(Stream.new(journal, stream.run_id))
     rescue StandardError => error
       raise ContractError, "cannot read the declared repair loops of this run (#{error.class}); refusing to run without their retry budgets"
     end
 
-    def load_plan(path, run_id:)
+    def load_plan(stream)
       require_relative "../../giraffe/workflows/admission"
-      Giraffe::Workflows::Admission.latest(path, id: run_id)&.dig("config", "workflow_snapshot")
+      Giraffe::Workflows::Admission.latest(stream.path, id: stream.run_id)&.dig("config", "workflow_snapshot")
     end
 
-    def build_sequence(path, run_id:)
-      plan = pinned_plan(Stream.new(path, run_id)) if path
+    def build_sequence(stream)
+      plan = pinned_plan(stream) if stream.path
       edges = graph.declared_loops(plan).map { |loop| loop.values_at("trigger", "target") } | graph.added_repair_edges(plan)
       schema = build_schema(extra_nodes: graph.added_nodes(plan))
       Logs::EventSequence.new(version, schema: ->(event) { schema.validate(event, loop_edges: edges) })

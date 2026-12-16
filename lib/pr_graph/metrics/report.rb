@@ -5,6 +5,8 @@ require_relative "tables"
 module PrGraph
   module Metrics
     class Report
+      attr_reader :run, :events, :timeline, :usage
+
       def initialize(run, events:)
         @run, @events = run, events
         @timeline = Timeline.new(events)
@@ -15,21 +17,31 @@ module PrGraph
         {run: run, nodes: timeline.nodes.map { |row| rounded(row) }, usage: usage.by_node, events: events}
       end
 
+      def print = ReportPrinter.new(self).print
+
+      private
+
+      def rounded(row) = row.merge(active: row[:active].round, wait: row[:wait].round, elapsed: row[:elapsed].round)
+    end
+
+    class ReportPrinter
+      def initialize(report)
+        @report = report
+      end
+
       def print
         heading
-        TimelineTable.new(timeline.nodes).print
-        UsageTable.new(usage).print
-        EventSections.new(events).print
+        TimelineTable.new(report.timeline.nodes).print
+        UsageTable.new(report.usage).print
+        EventSections.new(report.events).print
       end
 
       private
 
-      attr_reader :run, :events, :timeline, :usage
-
-      def rounded(row) = row.merge(active: row[:active].round, wait: row[:wait].round, elapsed: row[:elapsed].round)
+      attr_reader :report
 
       def heading
-        puts "# pr-graph run report: #{run}"
+        puts "# pr-graph run report: #{report.run}"
         info = identity
         puts info.join("  ") if info.any?
         wall_time
@@ -37,14 +49,14 @@ module PrGraph
       end
 
       def identity
-        ticket = events.filter_map { |event| event["ticket"] if event["e"] == "run_start" }.first
-        pr = events.filter_map { |event| event["pr"] if event["e"] == "publish" }.first
+        ticket = report.events.filter_map { |event| event["ticket"] if event["e"] == "run_start" }.first
+        pr = report.events.filter_map { |event| event["pr"] if event["e"] == "publish" }.first
         [("Ticket: #{ticket}" if ticket), ("PR: ##{pr}" if pr)].compact
       end
 
       def wall_time
-        stamps = timeline.timestamps
-        puts "Run wall: #{Formatting.duration(stamps.max - stamps.min)} across #{events.size} events" if stamps.size >= 2
+        stamps = report.timeline.timestamps
+        puts "Run wall: #{Formatting.duration(stamps.max - stamps.min)} across #{report.events.size} events" if stamps.size >= 2
       end
     end
 

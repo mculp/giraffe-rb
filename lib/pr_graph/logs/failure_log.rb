@@ -13,7 +13,8 @@ module PrGraph
                                      legacy: "unsupported legacy failure event at line %s",
                                      malformed: "malformed failure JSON at line %s: %s; log was not modified", error: FailureError)
     Write = Data.define(:execution_path, :run_id, :session, :finding, :stop_history)
-    History = Data.define(:paths, :events, :execution)
+    Target = Data.define(:paths, :identity)
+    History = Data.define(:paths, :identity, :events, :execution)
 
     attr_reader :contract
 
@@ -39,18 +40,16 @@ module PrGraph
 
     def record_resume(path, execution_path:, resume:)
       rules.validate_resume!(resume)
-      paths = Logs::JournalPaths.new(path, execution_path)
-      identity = Logs::RunIdentity.new(resume.fetch("run_id"), resume.fetch("session"))
-      journal(path).locked { append_resume(paths, identity: identity, resume: resume) }
+      target = Target.new(Logs::JournalPaths.new(path, execution_path), Logs::RunIdentity.new(resume.fetch("run_id"), resume.fetch("session")))
+      journal(path).locked { append_resume(target, resume: resume) }
     end
 
     # Preserve the separate destination and finding keywords at the external boundary.
     def record(path, finding:, stop_history: nil, **destination)
       request = Write.new(**destination, finding: finding, stop_history: stop_history)
       rules.validate_finding!(finding)
-      paths = Logs::JournalPaths.new(path, request.execution_path)
-      identity = Logs::RunIdentity.new(request.run_id, request.session)
-      journal(path).locked { append_finding(paths, identity: identity, request: request) }
+      target = Target.new(Logs::JournalPaths.new(path, request.execution_path), Logs::RunIdentity.new(request.run_id, request.session))
+      journal(path).locked { append_finding(target, request: request) }
     end
 
     def validate_identity!(*identity) = rules.validate_identity!(Logs::FailureIdentity.new(*identity))
@@ -63,8 +62,8 @@ module PrGraph
       batches.consecutive(processed_batches: processed_batches, failure_id: failure_id, cleared_batch_ids: cleared_batch_ids)
     end
 
-    def stop_history(processed_batches:, failure_id:, cleared_batch_ids: [])
-      history = consecutive_batches(processed_batches: processed_batches, failure_id: failure_id, cleared_batch_ids: cleared_batch_ids)
+    def stop_history(**query)
+      history = consecutive_batches(**query)
       {"batch_ids" => history.map { |batch| batch.fetch("batch_id") }} if history.length >= max_consecutive_cycles
     end
 
@@ -75,32 +74,32 @@ module PrGraph
     def batches = Logs::FailureBatches.new(rules)
     def journal(path) = Logs::JournalFile.new(path, format: FORMAT, directory_mode: 0o700)
 
-    def read_history(paths)
-      events = read(paths.path, allow_empty: true)
-      execution = execution_log.validate_file!(paths.execution_path)
-      History.new(paths, events, execution)
+    def read_history(target)
+      events = read(target.paths.path, allow_empty: true)
+      execution = execution_log.validate_file!(target.paths.execution_path)
+      History.new(target.paths, target.identity, events, execution)
     end
 
-    def writer(history, identity:, projection: {})
-      Logs::FailureWrite.new(history.events, envelope: Logs::EventEnvelope.new(version, identity),
+    def writer(history, projection: {})
+      Logs::FailureWrite.new(history.events, envelope: Logs::EventEnvelope.new(version, history.identity),
                              projection: projection, cap: max_consecutive_cycles)
     end
 
-    def finding_writer(history, identity:)
+    def finding_writer(history)
       projection = validate_sequence!(history.events, execution_events: history.execution)
-      writer(history, identity: identity, projection: projection)
+      writer(history, projection: projection)
     end
 
-    def append_finding(paths, identity:, request:)
-      history = read_history(paths)
-      additions, result = finding_writer(history, identity: identity).finding(request.finding, stop_history: request.stop_history)
+    def append_finding(target, request:)
+      history = read_history(target)
+      additions, result = finding_writer(history).finding(request.finding, stop_history: request.stop_history)
       append_checked(additions, history: history) unless additions.empty?
       result
     end
 
-    def append_resume(paths, identity:, resume:)
-      history = read_history(paths)
-      additions = writer(history, identity: identity).resume(resume)
+    def append_resume(target, resume:)
+      history = read_history(target)
+      additions = writer(history).resume(resume)
       append_checked(additions, history: history)
       additions.first
     end

@@ -35,7 +35,9 @@ module PrGraph
       end
 
       def build_candidate(candidate, index:)
-        TemperCandidate.new(candidate, index: index)
+        return InvalidCandidate.new(index: index) unless candidate.is_a?(Hash)
+
+        TemperCandidate.new(candidate, index: index, rule: TemperKind.for(candidate["kind"]))
       end
 
       def operation(candidate)

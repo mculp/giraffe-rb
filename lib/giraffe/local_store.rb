@@ -26,11 +26,16 @@ module Giraffe
     def self.sibling(*location) = RunFiles.new(*location).path
     def self.read_states(path, &block) = LocalStateFile.new(path).read(&block)
 
-    def initialize(path:, run_id:, backend: nil, guard: nil)
+    def self.mirrored(path:, run_id:, backend:, guard: LiveMirror::DEFAULT_GUARD)
+      mirror = LiveMirror.new(path, run_id: run_id, backend: backend, guard: guard)
+      new(path: path, run_id: run_id, mirror: mirror)
+    end
+
+    def initialize(path:, run_id:, mirror: NoMirror.new(path))
       @path, @run_id = path, run_id
       @files = LocalStateFile.new(path)
       @logs = PrGraph::StoredLogs.new(self)
-      @mirror = LiveMirror.new(path, run_id: run_id, backend: backend, guard: guard)
+      @mirror = mirror
     end
 
     def event_log = logs.event_log
@@ -75,7 +80,7 @@ module Giraffe
   end
 
   class LiveCoordinator
-    PrGraph::StoredWrite.expose_constants(PrGraph::Coordinator, on: self)
+    PrGraph::StoredConstants.expose(PrGraph::Coordinator, on: self)
 
     def self.new(store, **options)
       PrGraph::StoredWrite.wrap(PrGraph::Coordinator.new(**options), hook: :write_manifest!) do |write, path, manifest:|

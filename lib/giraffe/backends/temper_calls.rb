@@ -5,9 +5,8 @@ require "tempfile"
 module Giraffe
   module Backends
     class TemperCalls
-      def initialize(cli: PrGraph::TemperCli.new, backoff: [1, 5, 25], sleeper: nil)
-        @cli, @backoff = cli, backoff
-        @sleeper = sleeper || method(:sleep)
+      def initialize(cli: PrGraph::TemperCli.new, backoff: [1, 5, 25], sleeper: method(:sleep))
+        @cli, @backoff, @sleeper = cli, backoff, sleeper
       end
 
       def call(*args)

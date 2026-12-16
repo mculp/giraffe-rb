@@ -44,12 +44,11 @@ module Giraffe
       File.realpath(File.expand_path(call(repo, "rev-parse", "--git-common-dir"), repo))
     end
 
-    def commit(repo, message:)
-      call(repo, "add", "-A", "--", ".")
-      return unless staged_change?(repo)
-      call(repo, "-c", "core.hooksPath=/dev/null", "commit", "-m", message)
-      clean!(repo)
-      head(repo)
+    def commit(worktree, message:)
+      call(worktree, "add", "-A", "--", ".")
+      return unless staged_change?(worktree)
+      call(worktree, "-c", "core.hooksPath=/dev/null", "commit", "-m", message)
+      head(worktree).tap { clean!(worktree) }
     end
 
     # Without hooks, like a commit: a pre-push hook would run the candidate's code with the credentials a push needs.

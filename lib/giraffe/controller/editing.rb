@@ -45,7 +45,7 @@ module Giraffe
 
     def confirm(args)
       wanted = payload(args)
-      Workflows::Edit.confirm!(run, actor: authority.actor || Workflows::Approval::DEFAULT_ACTOR, request_id: authority.id,
+      Workflows::Edit.confirm!(run, actor: authority.actor, request_id: authority.id,
                                node_type: wanted["node_type"], before: wanted["before"], expected_revision: authority.revision)
     end
 

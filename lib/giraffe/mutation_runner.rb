@@ -9,11 +9,15 @@ module Giraffe
   class MutationRunner
     Target = Data.define(:worktree, :candidate)
 
-    def initialize(git:, checks:, target:, production: nil)
-      @git, @checks, @target = git, checks, target
-      @production = production || ->(path) { PrGraph::SpecAuditContract.production_source?(path, root: target.worktree) }
+    def initialize(git:, checks:, target:, production: default_production(target))
+      @git, @checks, @target, @production = git, checks, target, production
       @baselines = {}
     end
+
+    def default_production(target)
+      ->(path) { PrGraph::SpecAuditContract.production_source?(path, root: target.worktree) }
+    end
+    private :default_production
 
     def prove(patch, command:)
       refuse_new_files!(patch)

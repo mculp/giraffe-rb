@@ -66,9 +66,7 @@ module Giraffe
     end
 
     def begin_run
-      current_run.check_cancelled!
-      current_run.sync if current_run.state["status"] == "queued"
-      current_run.update(status: "running", error: nil)
+      current_run.activate!
       prepare_services
     end
 

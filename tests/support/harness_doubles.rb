@@ -91,56 +91,79 @@ module HarnessDoubles
     attr_reader :publisher, :published
   end
 
-  # A GitHub for the steps after publication: it answers for the pull request it published and for its CI, and
-  # counts every edit it is asked to make.
-  class PostGitHub
-    extend Forwardable
+  class FakeCi
+    AT = "2026-10-31T12:00:00Z"
 
-    def_delegators :recovery, :calls, :asked, :reconcile_pr, :now, :now=, :repository_now, :repository_now=
-    attr_reader :edits, :ci_asked
-    attr_accessor :ci, :body
+    attr_reader :asked
+    attr_accessor :states
 
-    def initialize(recovery: RecoveryGitHub.new)
-      @recovery = recovery
-      @edits, @ci_asked, @ci = [], [], ["passed"]
+    def initialize(states: ["passed"])
+      @states, @asked = states, []
     end
 
-    def publish(**args)
-      self.body = File.read(args.fetch(:body_file)) unless body
-      recovery.publish(**args)
-    end
-
-    def read_pr_body(**) = body
-
-    def reconcile_ci(repo:, pr_number:, candidate_sha:, wake_id:)
-      state, at, check = read_state_for_reconcile_ci(candidate_sha)
-      {"schema_version" => 1, "observed_at" => at, "repository_id" => "repo-1", "pull_request_id" => "pr-1", "pr_number" => pr_number,
-       "candidate_sha" => candidate_sha, "wake_id" => wake_id, "overall" => state, "authoritative_run_ids" => ["check-run:1"], "checks" => [check]}
-    end
-
-    private def read_state_for_reconcile_ci(candidate_sha)
-      state, at = read_state(candidate_sha)
-      check = {"provider" => "github-check", "provider_identity" => "github", "logical_id" => "check:github:ci", "run_id" => "check-run:1", "attempt" => 1,
-               "revision" => "a" * 64, "head_sha" => candidate_sha, "state" => state, "terminal" => true, "supersedes_run_id" => nil,
-               "started_at" => at, "completed_at" => at, "details_url" => "https://example.test/ci"}
-      [state, at, check]
-    end
-
-    private def read_state(candidate_sha)
-      ci_asked << candidate_sha
-      state = ci.length > 1 ? ci.shift : ci.first
-      at = "2026-10-31T12:00:00Z"
-      [state, at]
-    end
-
-    def edit_pr_body(repo:, pr_number:, body_file:)
-      edits << (@body = File.read(body_file))
-      {"pr_number" => pr_number, "edited" => true}
+    def reconcile(repo:, pr_number:, candidate_sha:, wake_id:)
+      state = next_state(candidate_sha)
+      {"schema_version" => 1, "observed_at" => AT, "repository_id" => "repo-1", "pull_request_id" => "pr-1", "pr_number" => pr_number,
+       "candidate_sha" => candidate_sha, "wake_id" => wake_id, "overall" => state, "authoritative_run_ids" => ["check-run:1"],
+       "checks" => [check(candidate_sha, state: state)]}
     end
 
     private
 
-    attr_reader :recovery
+    def next_state(candidate_sha)
+      asked << candidate_sha
+      states.length > 1 ? states.shift : states.first
+    end
+
+    def check(candidate_sha, state:)
+      {"provider" => "github-check", "provider_identity" => "github", "logical_id" => "check:github:ci", "run_id" => "check-run:1",
+       "attempt" => 1, "revision" => "a" * 64, "head_sha" => candidate_sha, "state" => state, "terminal" => true,
+       "supersedes_run_id" => nil, "started_at" => AT, "completed_at" => AT, "details_url" => "https://example.test/ci"}
+    end
+  end
+
+  class FakeDescription
+    attr_reader :edits
+    attr_accessor :body
+
+    def initialize = (@edits = [])
+
+    def seed(body_file)
+      self.body = File.read(body_file) unless body
+    end
+
+    def read(**) = body
+
+    def edit(repo:, pr_number:, body_file:)
+      edits << (@body = File.read(body_file))
+      {"pr_number" => pr_number, "edited" => true}
+    end
+  end
+
+  # Composed GitHub double for post-publication tests.
+  class PostGitHub
+    extend Forwardable
+
+    def_delegators :recovery, :calls, :asked, :reconcile_pr, :now, :now=, :repository_now, :repository_now=
+    def_delegator :ci_double, :reconcile, :reconcile_ci
+    def_delegator :ci_double, :asked, :ci_asked
+    def_delegator :ci_double, :states, :ci
+    def_delegator :ci_double, :states=, :ci=
+    def_delegators :description, :edits, :body, :body=
+    attr_reader :description
+
+    def initialize(recovery: RecoveryGitHub.new, ci_double: FakeCi.new, description: FakeDescription.new)
+      @recovery, @ci_double, @description = recovery, ci_double, description
+    end
+
+    def publish(**args)
+      description.seed(args.fetch(:body_file))
+      recovery.publish(**args)
+    end
+
+    private
+
+    attr_reader :recovery, :ci_double
   end
 
   # Automated review feedback that is, and stays, clean. It counts replies.

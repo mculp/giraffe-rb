@@ -14,11 +14,7 @@ module PrGraph
     end
 
     def restore(path)
-      stage = HydrationStage.new(path)
-      stage.check_targets!
-      snapshot = HydrationRecords.new(records, basename: stage.basename).read
-      stage.install(snapshot) { |execution_path| validate!(execution_path) }
-      snapshot.counts
+      HydrationStage.new(path).hydrate(records) { |execution_path| validate!(execution_path) }
     end
 
     private

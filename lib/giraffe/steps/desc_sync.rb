@@ -107,7 +107,7 @@ module Giraffe
       def proof_candidate = attach_proof? ? {"candidate_sha" => candidate} : {}
 
       def send_edit(file, fields:)
-        body = context.github.read_pr_body(repo: repo, pr_number: pr_number, candidate_sha: candidate)
+        body = context.github.description.read(repo: repo, pr_number: pr_number, candidate_sha: candidate)
         updated = PullRequestSummary.replace(body, summary: File.read(file))
         update_body(updated) unless updated == body
         fields.merge("edited" => updated != body)
@@ -116,7 +116,7 @@ module Giraffe
       def update_body(body)
         file = File.join(context.run.directory, "pr-body-edit.md")
         File.write(file, body, mode: "w", perm: 0o600)
-        context.github.edit_pr_body(repo: repo, pr_number: pr_number, body_file: file)
+        context.github.description.edit(repo: repo, pr_number: pr_number, body_file: file)
       ensure
         FileUtils.rm_f(file) if file
       end

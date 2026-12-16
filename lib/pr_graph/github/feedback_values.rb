@@ -14,6 +14,12 @@ module PrGraph
         Pull.new(repo, parsed)
       end
 
+      def self.pull_from(input)
+        repo = input.fetch(:repo) { raise ArgumentError, "missing keyword: :repo" }
+        number = input.fetch(:pr_number) { raise ArgumentError, "missing keyword: :pr_number" }
+        [pull(repo, number: number), input.except(:repo, :pr_number)]
+      end
+
       def self.identity!(value, label:)
         fail!("#{label} is missing") unless value.is_a?(String) && !value.empty? && !value.match?(/[\r\n]/)
         value
@@ -47,6 +53,7 @@ module PrGraph
 
     class FeedbackAuthors
       DEFAULT_PATH = File.expand_path("../../../references/automated-feedback-authors-v1.json", __dir__)
+      BY_TYPE = {"Bot" => "automated", "User" => "human"}.freeze
 
       def self.load(path)
         new(JSON.parse(File.read(path || DEFAULT_PATH)))
@@ -96,9 +103,8 @@ module PrGraph
 
       # GitHub App bots have complete Bot identities. The allowlist covers automation using User accounts.
       def classification(author)
-        return "automated" if identities.include?(author) || (author.complete? && author.type == "Bot")
-        return "human" if author.complete? && author.type == "User"
-        "unknown"
+        return "automated" if identities.include?(author)
+        author.complete? ? BY_TYPE.fetch(author.type, "unknown") : "unknown"
       end
     end
   end

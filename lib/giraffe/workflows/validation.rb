@@ -21,9 +21,7 @@ module Giraffe
       # `merged: true` marks a form with its parent already combined in, so its graph is always judged.
       def template!(form, merged: false)
         fields!(form, allowed: TEMPLATE_KEYS)
-        identity!(form)
-        validate_size!(form)
-        graph!(form, author: !merged)
+        validate_body!(form, author: !merged)
       end
 
       # The single graph entry point: the editor (Library#validate and #save, through Compiler) and launch
@@ -53,8 +51,11 @@ module Giraffe
 
       attr_reader :config, :nodes
 
-      def fields!(data, allowed:)
-        raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?
+      def fields!(data, allowed:) = (raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?)
+
+      def validate_body!(form, author:)
+        identity!(form)
+        graph!(form, author: author)
       end
 
       def identity!(form)
@@ -62,10 +63,11 @@ module Giraffe
         raise Invalid, "Invalid template ID." unless ids.all? { |id| id.is_a?(String) && Contract::TEMPLATE_ID.match?(id) }
         raise Invalid, "Invalid template revision." unless form["version"].is_a?(Integer) && form["version"] >= 0
         raise Invalid, "Select a workflow scope." unless Contract::SCOPES.include?(form["scope"])
-        name!(form["name"])
+        validate_name_and_size!(form)
       end
 
-      def validate_size!(form)
+      def validate_name_and_size!(form)
+        name!(form["name"])
         json = JSON.generate(form)
         raise Invalid, "Workflow exceeds 48 KB." if json.bytesize > 49_152
         raise Invalid, "Remove credentials from this workflow." if PrGraph::ContentScan.violation(form, json)
@@ -107,9 +109,7 @@ module Giraffe
         raise Invalid, "Select a trusted repository check." unless Contract.checks(config).key?(node["check"])
       end
 
-      def prompt!(text)
-        raise Invalid, "Enter instructions of up to 2,000 characters." unless text.is_a?(String) && !text.strip.empty? && text.size <= 2000
-      end
+      def prompt!(text) = (raise Invalid, "Enter instructions of up to 2,000 characters." unless text.is_a?(String) && !text.strip.empty? && text.size <= 2000)
 
       def settings!(settings, stages:)
         raise Invalid, "Unexpected workflow fields." unless settings.is_a?(Hash)

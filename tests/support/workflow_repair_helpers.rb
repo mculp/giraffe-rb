@@ -30,9 +30,7 @@ module WorkflowRepairFixtures
   end
 
   def push_origin(repo, origin:)
-    git = Giraffe::Git.new
-    git.call(repo, "remote", "add", "origin", origin)
-    git.call(repo, "push", "-u", "origin", "HEAD:refs/heads/main")
+    [["remote", "add", "origin", origin], ["push", "-u", "origin", "HEAD:refs/heads/main"]].each { |args| Giraffe::Git.new.call(repo, *args) }
   end
 
   def sandi_tools

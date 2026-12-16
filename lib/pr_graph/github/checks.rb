@@ -13,16 +13,26 @@ module PrGraph
       end
 
       def reconcile(pull, candidate_sha:, wake_id:)
+        reconcile_observed(pull, candidate_sha: candidate_sha, wake_id: wake_id)
+      rescue KeyError, JSON::ParserError => error
+        fail!("malformed GitHub response: #{error.message}")
+      end
+
+      def reconcile_target(candidate_sha:, wake_id:, **target)
+        reconcile(PrInput.pull(target), candidate_sha: candidate_sha, wake_id: wake_id)
+      end
+
+      private
+
+      attr_reader :transport, :clock, :contract
+
+      def reconcile_observed(pull, candidate_sha:, wake_id:)
         observation = observe(pull, candidate: candidate_sha, wake: wake_id)
         series = CheckLineage.new(check_rows(pull, candidate: candidate_sha))
         result = manifest(observation, series: series)
         contract.validate_ci!(result)
         result
       end
-
-      private
-
-      attr_reader :transport, :clock, :contract
 
       def observe(pull, candidate:, wake:)
         fail!("candidate SHA is invalid") unless candidate.to_s.match?(EventLog::GIT_SHA)

@@ -4,6 +4,7 @@ require_relative "progress"
 require_relative "gate_view"
 require_relative "node_repair"
 require_relative "gate_review"
+require_relative "gate_actions"
 require_relative "tool_node"
 require_relative "tool_store"
 require_relative "../step_context"
@@ -18,6 +19,8 @@ module Giraffe
     class Gate
       include GateReview
 
+      attr_reader :run, :node, :progress, :record, :context
+
       def initialize(run:, services:, node:, progress:)
         @run, @services, @node, @progress = run, services, node, progress
         @record = attempt
@@ -26,14 +29,50 @@ module Giraffe
 
       def execute
         begin_attempt
-        result = perform
+        result = GateActions.for(node.fetch("kind")).call(self)
         run.check_cancelled!
         finish("completed", result: result) unless result == :repaired
       end
 
+      # Records the gate's requirement as met unless the action already routed to repair.
+      def explained
+        result = yield
+        explain(true, reason: result) unless result == :repaired
+        result
+      end
+
+      def run_review = review
+
+      def park_for_person(extra: {})
+        id = "workflow-#{record['attempt_id']}"
+        save(record.merge("status" => "waiting_for_answers", "approval_id" => id))
+        run.update(status: "waiting_for_answers", questions: [question(id, extra: extra)])
+        raise Parked, "A workflow decision is pending."
+      end
+
+      def update_record(updated) = (@record = updated)
+
+      def note(result)
+        @record = record.merge("evidence_sha256" => Contract.digest(result))
+        result
+      end
+
+      def blocked!(blocked)
+        @record = blocked.record
+        explain(false, reason: blocked.message)
+        finish("failed", result: blocked.message)
+        NodeRepair.route?(run, context: context, node: node, blocked: blocked) ? :repaired : raise(Error, "#{node['name']} · #{blocked.message}")
+      end
+
+      def fail_gate(message)
+        explain(false, reason: message)
+        finish("failed", result: message)
+        NodeRepair.route_loop?(run, context: context, node: node, failure: {record: record, message: message}) ? :repaired : raise(Error, "#{node['name']} · #{message}")
+      end
+
       private
 
-      attr_reader :run, :services, :node, :progress, :record, :context
+      attr_reader :services
 
       def begin_attempt
         check_candidate! if record["candidate_sha"]
@@ -67,69 +106,13 @@ module Giraffe
         save(record.merge("status" => status, "result" => result, "finished_at" => Time.now.utc.iso8601(6)))
       end
 
-      def perform
-        kind = node.fetch("kind")
-        return wait_for_person if %w[approval question].include?(kind)
-        return explained(kind) if %w[check review tool].include?(kind)
-        raise Invalid, "Unknown workflow node."
-      end
-
-      # A gate passes only with its requirement met; every block keeps the unmet requirement and its reason.
-      def explained(kind)
-        result = send(kind)
-        explain(true, reason: result) unless result == :repaired
-        result
-      end
-
       def explain(met, reason:)
         context.record_requirements([Requirements.row("#{node['name']} #{node['kind']} completes with no blockers", met: met, reason: reason)])
       end
 
-      def wait_for_person
-        id = "workflow-#{record['attempt_id']}"
-        return "Answered" if node["kind"] == "question" && run.state["answers"].key?(id)
-        save(record.merge("status" => "waiting_for_answers", "approval_id" => id))
-        run.update(status: "waiting_for_answers", questions: [question(id)])
-        raise Parked, "A workflow decision is pending."
-      end
-
-      def question(id)
+      def question(id, extra: {})
         {"id" => id, "kind" => node["kind"], "node_id" => node["id"], "role" => node["name"],
-         "text" => node["prompt"], "attempt_id" => record["attempt_id"], "candidate_sha" => record["candidate_sha"]}
-          .merge(node["kind"] == "approval" ? GateView.new(context: context, record: record).to_h : {}).compact
-      end
-
-      def check
-        command = Contract.checks(run.config).fetch(node["check"])
-        result = context.read_only_checks([command]).first
-        code = note(result).fetch("exit_code")
-        return fail_gate("Check exited with status #{code}") unless code.zero?
-        "Check passed"
-      end
-
-      # The node runs in ToolNode; a block keeps the record it reached so its evidence is saved with the failure.
-      def tool
-        ToolNode.new(run: run, node: node, progress: progress, context: context).call(record).then { |summary, rec| (@record = rec) && summary }
-      rescue ToolBlocked => blocked
-        blocked!(blocked)
-      end
-
-      def blocked!(blocked)
-        @record = blocked.record
-        explain(false, reason: blocked.message)
-        finish("failed", result: blocked.message)
-        NodeRepair.route?(run, context: context, node: node, blocked: blocked) ? :repaired : raise(Error, "#{node['name']} · #{blocked.message}")
-      end
-
-      def fail_gate(message)
-        explain(false, reason: message)
-        finish("failed", result: message)
-        NodeRepair.route_loop?(run, context: context, node: node, failure: {record: record, message: message}) ? :repaired : raise(Error, "#{node['name']} · #{message}")
-      end
-
-      def note(result)
-        @record = record.merge("evidence_sha256" => Contract.digest(result))
-        result
+         "text" => node["prompt"], "attempt_id" => record["attempt_id"], "candidate_sha" => record["candidate_sha"]}.merge(extra).compact
       end
     end
   end

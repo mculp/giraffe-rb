@@ -19,10 +19,17 @@ module PrGraph
         def valid_argument?(value) = value.is_a?(String) && !value.empty? && !value.include?("\0")
       end
 
-      def initialize(runner) = @runner = runner
+      def self.default_runner
+        lambda do |command, script|
+          stdout, stderr, status = Open3.capture3(*command, script)
+          [stdout, stderr, status.exitstatus]
+        end
+      end
+
+      def initialize(runner = self.class.default_runner) = @runner = runner
 
       def call(command, script:)
-        result = runner ? runner.call(command, script) : capture(command, script: script)
+        result = runner.call(command, script)
         raise SeedContract::SeedError, "seed command runner returned an invalid result" unless result.is_a?(Array) && result.length == 3
         receipt = Receipt.new(command, *result, nil)
         validate!(receipt)
@@ -32,11 +39,6 @@ module PrGraph
       private
 
       attr_reader :runner
-
-      def capture(command, script:)
-        stdout, stderr, status = Open3.capture3(*command, script)
-        [stdout, stderr, status.exitstatus]
-      end
 
       def validate!(receipt)
         raise SeedContract::SeedError, "seed command runner stdout must be a string" unless receipt.stdout.is_a?(String)

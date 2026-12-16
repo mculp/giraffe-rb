@@ -1,56 +1,45 @@
 # frozen_string_literal: true
 
+require_relative "temper_kind"
+
 module PrGraph
   module Contracts
+    class InvalidCandidate
+      def initialize(index:) = (@index = index)
+      def refusal = "candidate must be a JSON object"
+      def refusal_record(reason) = {"index" => index, "title" => nil, "reason" => reason}
+
+      private
+
+      attr_reader :index
+    end
+
     class TemperCandidate
-      # Each kind's doc type, and the run records it may come from. Status, PR links, CI results, cost,
-      # and timings have no source record here, so they can never become a candidate.
-      KINDS = {
-        "approach" => ["decision", %w[implementation_plan]],
-        "scope_cut" => ["decision", %w[implementation_plan test_plan]],
-        "declined_finding" => ["decision", %w[bot_feedback self_review]],
-        "answer" => ["decision", %w[program_answer implementation_plan]],
-        "assumption" => ["question", %w[triage_brief implementation_plan test_plan]]
-      }.freeze
-
-      def initialize(candidate, index:)
-        @candidate = candidate
-        @index = index
+      def initialize(candidate, index:, rule:)
+        @candidate, @index, @rule = candidate, index, rule
       end
 
-      def refusal
-        return "candidate must be a JSON object" unless candidate.is_a?(Hash)
-        return "kind must be one of #{KINDS.keys.join(', ')}" unless KINDS.key?(kind)
+      def refusal = rule.unknown_refusal || source_refusal || content_refusal
 
-        source_refusal || content_refusal
-      end
-
-      def refusal_record(reason)
-        {"index" => index, "title" => candidate.is_a?(Hash) ? candidate["title"] : nil, "reason" => reason}
-      end
+      def refusal_record(reason) = {"index" => index, "title" => candidate["title"], "reason" => reason}
 
       def origin_uri(pr)
         "#{pr}#pr-graph:#{source.fetch('record')}:#{source.fetch('key')}"
       end
 
       def operation(pr, existing:)
-        op = operation_fields(pr)
-        op["verdict"] = existing ? "duplicate-skip" : "new"
-        op.merge!("matched_on" => "origin_uri", "existing_ref" => existing) if existing
-        op["facets"] = {"status" => "open"} if doc_type == "question"
-        op
+        verdict = existing ? {"verdict" => "duplicate-skip", "matched_on" => "origin_uri", "existing_ref" => existing} : {"verdict" => "new"}
+        rule.decorate(operation_fields(pr).merge(verdict))
       end
 
       private
 
-      attr_reader :candidate, :index
+      attr_reader :candidate, :index, :rule
 
-      def kind = candidate["kind"]
       def source = candidate["source"]
-      def doc_type = KINDS.fetch(kind).first
 
       def operation_fields(pr)
-        {"local_id" => "c#{index + 1}", "verdict" => nil, "doc_type" => doc_type,
+        {"local_id" => "c#{index + 1}", "verdict" => nil, "doc_type" => rule.doc_type,
          "title" => candidate.fetch("title"), "origin_uri" => origin_uri(pr), "body" => body(pr),
          "textual_or_interpreted" => candidate.fetch("textual_or_interpreted"), "source_span" => candidate.fetch("source_span")}
       end
@@ -58,8 +47,7 @@ module PrGraph
       def source_refusal
         return 'source must be {"record", "key"}' unless source.is_a?(Hash) && !source["key"].to_s.strip.empty?
 
-        records = KINDS.fetch(kind).last
-        "a #{kind} candidate comes from #{records.join(' or ')}, not #{source['record'].inspect}" unless records.include?(source["record"])
+        rule.refusal_for(source["record"])
       end
 
       def content_refusal

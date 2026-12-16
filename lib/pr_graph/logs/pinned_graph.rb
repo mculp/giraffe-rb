@@ -14,19 +14,21 @@ module PrGraph
         run_with_cache(&block)
       end
 
-      def run_with_cache
-        Thread.current[CACHE] = {}
-        yield
-      ensure
-        Thread.current[CACHE] = nil
-      end
-
       def state(key)
         path = journal_for(key.path)
         return unless path
 
         journal = key.with(path: path)
         cached_state(journal) { load_state(journal) }
+      end
+
+      private
+
+      def run_with_cache
+        Thread.current[CACHE] = {}
+        yield
+      ensure
+        Thread.current[CACHE] = nil
       end
 
       def cached_state(key)
@@ -157,11 +159,7 @@ module PrGraph
     module_function
 
     def with_cache(&block) = journal.with_cache(&block)
-    def run_with_cache(&block) = journal.run_with_cache(&block)
     def state_for(*key) = journal.state(Logs::PinnedJournal::Key.new(*key))
-    def cached_state(*key, &block) = journal.cached_state(Logs::PinnedJournal::Key.new(*key), &block)
-    def load_state(*key) = journal.load_state(Logs::PinnedJournal::Key.new(*key))
-    def journal_for(path) = journal.journal_for(path)
     def plan_for(*key) = state_for(*key)&.dig("config", "workflow_snapshot")
 
     def skipped?(*args)

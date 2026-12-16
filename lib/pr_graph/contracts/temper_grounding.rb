@@ -24,7 +24,7 @@ module PrGraph
     TITLE_CHARS = Contracts::TemperText::TITLE_CHARS
     FENCE = Contracts::TemperText::FENCE
     PROJECT_URL = Contracts::TemperContext::PROJECT_URL
-    KINDS = Contracts::TemperCandidate::KINDS
+    KINDS = Contracts::TemperKind::SPECS
     STOPWORDS = Contracts::TemperResources::STOPWORDS
 
     def initialize(cli: TemperCli.new, reader: Contracts::TemperRead.new(cli: cli), proposal_class: Contracts::TemperProposal)

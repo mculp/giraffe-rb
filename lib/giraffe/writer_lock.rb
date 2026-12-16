@@ -80,8 +80,7 @@ module Giraffe
       raise Error, "a finished workflow cannot be cancelled" if %w[planned verified].include?(run.state["status"])
     end
 
-    # A draft is final only for a run that chose to stop there. A run that
-    # continues through the post-PR gates stays cancellable until delivered.
+    # True once the run reached delivered or draft_pr, or emitted a publish event on a non-DONE workflow.
     def published?
       return true if run.state["status"] == "delivered"
       return true if run.state["status"] == "draft_pr"

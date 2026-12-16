@@ -11,14 +11,17 @@ module Giraffe
     # Reconciles recorded child run states and outcomes against the project's pinned snapshot, then launches
     # newly eligible milestone and issue runs within configured caps. Driven strictly by recorded run IDs.
     class Driver
+      DEFAULT_MILESTONE_LAUNCHER = ->(child, _rev, initial:) { child.activate_queued! if initial }
+
       def initialize(project, launcher: nil, pr_adapter: nil)
         @project, @launcher = project, launcher
-        @outcomes = Outcomes.new(project, launcher: launcher, pr_adapter: pr_adapter)
+        @milestone_launcher = [launcher, DEFAULT_MILESTONE_LAUNCHER].compact.first
+        @outcomes = Outcomes.new(project, **({launcher: launcher, pr_adapter: pr_adapter}.compact))
       end
 
       def tick
         preview = Preview.build(read_pinned!["graph"])
-        activate_project!
+        project.activate_queued!
         plan = Scheduler.decide(preview: preview, records: outcomes.collect(preview), limits: limits)
         launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview: preview)
         {"run_id" => project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
@@ -26,7 +29,7 @@ module Giraffe
 
       private
 
-      attr_reader :project, :launcher, :outcomes
+      attr_reader :project, :launcher, :milestone_launcher, :outcomes
 
       def dispatch_all(decisions, preview:)
         project.reload!
@@ -42,13 +45,6 @@ module Giraffe
         pinned
       end
 
-      def activate_project!
-        project.lock do
-          project.check_cancelled!
-          project.update(status: "running") if project.state["status"] == "queued"
-        end
-      end
-
       def limits = project.config.data.slice("max_active_milestones", "max_active_issues", "per_milestone_cap")
 
       def dispatch(decision, preview:)
@@ -61,10 +57,6 @@ module Giraffe
         title = row["name"].then { |value| value ? value : id }
         ticket = {"id" => id, "title" => title, "description" => "Milestone #{id}"}
         ChildLauncher.new(project, launcher: milestone_launcher).launch(node: id, ticket: ticket, kind: "milestone")
-      end
-
-      def milestone_launcher
-        launcher || ->(child, _rev, initial:) { child.lock { child.update(status: "running") if child.state["status"] == "queued" } if initial }
       end
 
       def launch_issue(id, milestone_id:, preview:)

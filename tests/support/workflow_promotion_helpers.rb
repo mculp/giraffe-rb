@@ -25,14 +25,15 @@ module WorkflowPromotionSupport
     end
 
     def reconcile_pr(repo:, pr_number:) = published
-    def read_pr_body(**) = body
+    def description = self
+    def read(**) = body
 
     def reconcile_ci(repo:, pr_number:, candidate_sha:, wake_id:)
       ci_asked << candidate_sha
       ci_payload(pr_number: pr_number, candidate_sha: candidate_sha, wake_id: wake_id)
     end
 
-    def edit_pr_body(repo:, pr_number:, body_file:)
+    def edit(repo:, pr_number:, body_file:)
       edits << (@body = File.read(body_file))
       {"pr_number" => pr_number, "edited" => true}
     end

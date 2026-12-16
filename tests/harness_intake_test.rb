@@ -130,14 +130,19 @@ class HarnessQuestionsTest < Minitest::Test
   end
 
   private def questions_assert_runner(run:, runner:)
+    question_id = pause_for_first_question(run, runner: runner)
+    run.answer(question_id, text: "Use fixed")
+  end
+
+  private def pause_for_first_question(run, runner:)
     execute(run, data: runner)
     assert_equal "waiting_for_answers", run.state["status"]
     refute File.directory?(File.join(run.directory, "worktree"))
-    run.answer(run.state["questions"].first["id"], text: "Use fixed")
-    execute(run, data: runner)
+    run.state["questions"].first["id"]
   end
 
   private def questions_assert_role(run:, runner:)
+    execute(run, data: runner)
     assert_equal "investigate", run.state["questions"].first["role"]
     calls = runner.calls.select { |call| call[:step] == "triage" }
     assert_equal 2, calls.length
@@ -334,14 +339,18 @@ class HarnessStepContextTest < Minitest::Test
 
     def call(given)
       @context = given
-      given.put("triage_brief", content: brief)
-      given.checkpoint("probe", value: "seen")
+      record_triage(given)
       given.finish
     end
 
     private
 
     attr_reader :brief
+
+    def record_triage(given)
+      given.put("triage_brief", content: brief)
+      given.checkpoint("probe", value: "seen")
+    end
   end
 
   private def assert_step(step, probe:)

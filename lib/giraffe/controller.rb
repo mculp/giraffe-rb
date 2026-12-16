@@ -17,7 +17,8 @@ module Giraffe
     def initialize(options)
       @background = options[:background]
       request_id = options.fetch(:request_id, nil) || (SecureRandom.uuid if background)
-      @authority = Request::Authority.new(actor: options[:actor], id: request_id, revision: options[:expected_revision])
+      actor = options.compact.fetch(:actor, Workflows::Approval::DEFAULT_ACTOR)
+      @authority = Request::Authority.new(actor: actor, id: request_id, revision: options[:expected_revision])
       @recovery_options = ResumeRecovery.options(options)
     end
 

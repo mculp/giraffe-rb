@@ -21,8 +21,7 @@ module Giraffe
       attr_reader :run, :authority, :writer, :recovery_options
 
       def promote_workflow!
-        Workflows::Promotion.promote!(run, actor: authority.actor || Workflows::Approval::DEFAULT_ACTOR,
-                                      request_id: authority.id || SecureRandom.uuid)
+        Workflows::Promotion.promote!(run, actor: authority.actor, request_id: authority.to_h.compact.fetch(:id) { SecureRandom.uuid })
       end
 
       def recovery

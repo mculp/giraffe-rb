@@ -22,6 +22,12 @@ module PrGraph
       def self.body!(file)
         raise GitHubPrCi::AdapterError, "pull request body file is missing" unless File.file?(file.to_s)
       end
+
+      def self.pull(target)
+        raise ArgumentError, "expected :repo and :pr_number" unless target.keys.sort == %i[pr_number repo]
+        repo!(target[:repo])
+        Pull.new(target[:repo], number!(target[:pr_number]))
+      end
     end
 
     class Publication
@@ -33,20 +39,34 @@ module PrGraph
       end
 
       def publish(request)
+        publish_validated(request)
+      rescue KeyError, JSON::ParserError => error
+        fail!("malformed GitHub response: #{error.message}")
+      end
+
+      def publish_fields(**fields)
+        publish(Request.new(**{pr_number: nil}.merge(fields)))
+      end
+
+      def reconcile(pull)
+        manifest(transport.get(pull.repository), pr: transport.get(pull.endpoint), action: "reconciled")
+      rescue KeyError, JSON::ParserError => error
+        fail!("malformed GitHub response: #{error.message}")
+      end
+
+      def reconcile_target(**target) = reconcile(PrInput.pull(target))
+
+      private
+
+      attr_reader :transport, :clock, :contract
+
+      def publish_validated(request)
         validate_request!(request)
         candidate = head_sha(request.worktree)
         repository = transport.get("repos/#{request.repo}")
         selection = select(request)
         validate_result(manifest(repository, pr: selection.pull, action: selection.action), request: request, candidate: candidate)
       end
-
-      def reconcile(pull)
-        manifest(transport.get(pull.repository), pr: transport.get(pull.endpoint), action: "reconciled")
-      end
-
-      private
-
-      attr_reader :transport, :clock, :contract
 
       def validate_request!(request)
         PrInput.repo!(request.repo)

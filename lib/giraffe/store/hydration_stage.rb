@@ -19,6 +19,13 @@ module PrGraph
       @staging = File.join(directory, ".#{basename}.hydrate-#{SecureRandom.hex(4)}")
     end
 
+    def hydrate(records, &validate)
+      check_targets!
+      snapshot = HydrationRecords.new(records, basename: basename).read
+      install(snapshot, &validate)
+      snapshot.counts
+    end
+
     def check_targets!
       occupied = TARGETS.map { |suffix| in_directory(suffix) }.find { |target| File.exist?(target) }
       raise Store::Error, "#{occupied} already exists" if occupied

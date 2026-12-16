@@ -25,12 +25,12 @@ module Giraffe
         end
       end
 
-      def self.mirror(settings, run_id:, ticket:)
-        new(context: settings["context"], run_id: run_id, ticket: ticket, backoff: [], versioned: true)
+      def self.mirror(settings, **run)
+        new(context: settings["context"], **run, backoff: [], versioned: true)
       end
 
-      def self.reader(settings, run_id:, ticket:, sleeper: nil)
-        new(context: settings["context"], run_id: run_id, ticket: ticket, sleeper: sleeper)
+      def self.reader(settings, sleeper: Kernel.method(:sleep), **run)
+        new(context: settings["context"], **run, sleeper: sleeper)
       end
 
       def initialize(context:, run_id:, ticket:, **options)
@@ -58,7 +58,7 @@ module Giraffe
         rows.map { |row| resource.kinds.decode(kind, content: row.fetch("content")) }
       end
 
-      def holds_run? = !resource.id.nil?
+      def holds_run? = resource.holds_run?
       def to_s = context
       def settings = {"backend" => "temper", "context" => context}
 
@@ -67,9 +67,8 @@ module Giraffe
       attr_reader :context, :calls, :resource
 
       def call_options(options)
-        base = options.except(:versioned, :clock)
         clock = options.fetch(:clock, Kernel)
-        base.merge(sleeper: base.fetch(:sleeper, nil).then { |given| given.nil? ? clock.method(:sleep) : given })
+        options.except(:versioned, :clock).merge(sleeper: options.compact.fetch(:sleeper) { clock.method(:sleep) })
       end
     end
   end

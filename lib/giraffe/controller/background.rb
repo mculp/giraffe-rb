@@ -26,7 +26,7 @@ module Giraffe
       end
     end
 
-    # A failed handoff should be discoverable without overwriting a concurrent writer or cancellation.
+    # Pauses the run under an optimistic revision lock so a concurrent writer or cancellation is not overwritten.
     def self.pause_unclaimed(run, error:)
       run.lock(expected_revision: run.state["revision"]) do
         run.update(status: "paused", error: PrGraph::ContentScan.redact(error.message))

@@ -29,9 +29,7 @@ class CommandTest < Minitest::Test
   def mark = File.join(tmp, "survived")
   def ready = File.join(tmp, "ready")
 
-  # Starts a descendant that writes `mark` once DESCENDANT_DELAY has gone, says so by writing `ready`, and goes on
-  # as `afterwards` says. The descendant's streams go nowhere, so only its process group can stop it, never the end
-  # of a pipe.
+  # The descendant's streams go to File::NULL so only its process group can stop it, not a closed pipe.
   def leaving_a_descendant(afterwards)
     descendant = "sleep #{DESCENDANT_DELAY}; File.write(ARGV[0], 'survived')"
     ruby(<<~RUBY, mark, ready)

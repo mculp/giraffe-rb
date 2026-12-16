@@ -47,6 +47,8 @@ module Giraffe
         {"runs" => text[/^Ran (\d+) tests? in /, 1].to_i, "skips" => outcome[/skipped=(\d+)/, 1].to_i,
          "failures" => outcome[/failures=(\d+)/, 1].to_i, "errors" => outcome[/errors=(\d+)/, 1].to_i}
       end
+
+      private_class_method :minitest, :other_counts, :python_counts
     end
   end
 end

@@ -70,7 +70,7 @@ module Giraffe
     def launch_failure_item(ctx, node:, child:)
       message = ctx[:run].state.fetch("child_launch_errors", {})[node].to_s
       reason = message.empty? ? "child launch failed" : "child launch failed: #{message}"
-      Attention.entry("failed", reason: reason, target: {"run_ids" => ctx[:path].dup, "node_id" => nil}, run: child || ctx[:run])
+      Attention.entry("failed", reason: reason, target: {"run_ids" => ctx[:path].dup, "node_id" => nil}, run: [child, ctx[:run]].compact.first)
     end
 
     def base_row(ctx, node:, record:, child:)

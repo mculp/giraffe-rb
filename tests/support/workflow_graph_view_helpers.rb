@@ -31,18 +31,15 @@ module WorkflowGraphViewSupport
     def_delegators :subject, :id, :path, :config, :state, :graph, :workflow, :directory, :questions,
                    :execution_path, :events, :status, :kind, :children, :parent_run_id
 
-    def initialize(subject, coordinator: nil, store: nil)
-      @subject = subject
-      @custom_coordinator = coordinator
-      @custom_store = store
-    end
+    attr_reader :coordinator, :store
 
-    def coordinator = custom_coordinator || subject.coordinator
-    def store = custom_store || subject.store
+    def initialize(subject, coordinator: subject.coordinator, store: subject.store)
+      @subject, @coordinator, @store = subject, coordinator, store
+    end
 
     private
 
-    attr_reader :subject, :custom_coordinator, :custom_store
+    attr_reader :subject
   end
 
   # Computes expected run_state, reason, retired, and review_evidence fields from contract rules.

@@ -32,9 +32,8 @@ module Giraffe
       end
 
       # `resolver` is a callable returning the per-user temporary directory or nil; tests inject one.
-      def initialize(resolver = nil, etc: Etc)
-        @etc = etc
-        @resolver = resolver || method(:resolve_darwin_temp)
+      def initialize(resolver = method(:resolve_darwin_temp), etc: Etc)
+        @etc, @resolver = etc, resolver
       end
 
       private

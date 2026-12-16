@@ -74,7 +74,7 @@ module Giraffe
           Array(ruling["evidence"]).map { |entry| entry["ref"].to_s } if ruling && ruling["verdict"] == "met"
         end
 
-        # A passing validation supports a clause only alongside proof the audit tied to that clause.
+        # Includes passing validations only when the clause also has matching screenshot or demo proof.
         def proof_for(refs)
           found = screenshots(refs) + demos(refs)
           found.any? ? found + validations : found

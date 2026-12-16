@@ -216,10 +216,10 @@ class GraphViewSnapshotDefinitionTest < Minitest::Test
   end
 end
 
-module GraphViewLiveFixtures
-  private
+class GraphViewTriageCompleter
+  def initialize(subject) = (@subject = subject)
 
-  def triage_brief
+  def brief
     clauses = %w[outcome:greeting constraint:input]
     {"questions" => [], "summary" => "A requested greeting change", "ui" => false, "bug" => false, "ticket" => subject.state["ticket"], "outcome_register" => {
       "why" => "People need the requested greeting.", "actors" => [{"id" => "actor:user", "situation" => "A person reading a greeting."}],
@@ -227,14 +227,18 @@ module GraphViewLiveFixtures
       "negative_face" => [{"id" => clauses[1], "statement" => "Existing input remains readable."}], "declared_gaps" => []}}
   end
 
-  def complete_triage
+  def complete
     attempt_id = subject.coordinator.start("TRIAGE").fetch("attempt_id")
-    saved = subject.coordinator.put_artifact(triage_meta(attempt_id), content: JSON.generate(triage_brief))
+    saved = subject.coordinator.put_artifact(meta(attempt_id), content: JSON.generate(brief))
     subject.coordinator.complete("TRIAGE", attempt_id: attempt_id)
     [attempt_id, saved.fetch("artifact_id")]
   end
 
-  def triage_meta(attempt_id)
+  private
+
+  attr_reader :subject
+
+  def meta(attempt_id)
     {"family" => "triage_brief", "node" => "TRIAGE", "attempt_id" => attempt_id, "producer" => "giraffe-harness", "input_sha" => "0" * 40,
      "candidate_sha" => nil, "content_type" => "application/json", "wake_id" => nil, "perspective" => "author", "covered_outcomes" => []}
   end
@@ -243,7 +247,6 @@ end
 # End-to-end GraphView snapshots and event cursors against a real run and coordinator.
 class GraphViewLiveTest < Minitest::Test
   include WorkflowGraphViewSupport::Fixtures
-  include GraphViewLiveFixtures
 
   def test_a_fresh_run_has_its_first_node_runnable_and_the_rest_blocked_or_retired
     snapshot = Giraffe::GraphView.new(subject).snapshot
@@ -290,6 +293,9 @@ class GraphViewLiveTest < Minitest::Test
   end
 
   private
+
+  def complete_triage = GraphViewTriageCompleter.new(subject).complete
+  def triage_brief = GraphViewTriageCompleter.new(subject).brief
 
   def assert_lifecycle_statuses(view, attempt_id:, running:)
     assert_same_json expected_snapshot(statuses: {"TRIAGE" => "active"}, attempts: {"TRIAGE" => running}), actual: view.snapshot
@@ -342,7 +348,6 @@ end
 # CLI graph, status, events commands and local vs mirrored command list.
 class GraphViewCliTest < Minitest::Test
   include WorkflowGraphViewSupport::Fixtures
-  include GraphViewLiveFixtures
 
   def test_the_graph_command_prints_the_snapshot_as_pretty_json
     complete_triage
@@ -383,6 +388,8 @@ class GraphViewCliTest < Minitest::Test
   end
 
   private
+
+  def complete_triage = GraphViewTriageCompleter.new(subject).complete
 
   def assert_events_cli_errors
     assert_equal ["", JSON.generate("path" => subject.path, "error" => "event cursor is ahead of the run") + "\n", 1], cli("events", subject.path, "--after", "4")

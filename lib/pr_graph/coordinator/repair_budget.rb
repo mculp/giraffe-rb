@@ -5,21 +5,33 @@ module PrGraph
     class RepairBudget
       include Component
 
-      def loop_exit_holds?(exit_condition, node:, state:, findings:)
-        ctx = {node: node, state: state, findings: findings, execution_path: runtime.execution_path,
-               run_id: runtime.run_id, candidate: runtime.artifact_index.current_candidate(state)}
-        PinnedGraph.loop_exit_holds?(exit_condition, ctx)
+      Attempt = Data.define(:node, :state, :findings)
+
+      def loop_exit_holds?(exit_condition, **context)
+        exit_holds?(exit_condition, attempt: Attempt.new(**context))
       end
 
-      def validate_repair!(node, state:, findings:)
+      def validate_repair!(node, **context)
+        attempt = Attempt.new(node: node, **context)
         edge = [node, runtime.run_policy.writer_node]
         declared = repair_loop_for(node)
-        added = runtime.run_policy.added_node_policy(node) && runtime.event_log.added_repair_edges(runtime.execution_path, runtime.run_id).include?(edge)
-        error!("#{node} has no declared red edge to #{runtime.run_policy.writer_node}") unless runtime.legal_edges.include?(edge) || declared || added
-        check_repair_budget!(declared, node: node, state: state, findings: findings) if declared
+        error!("#{node} has no declared red edge to #{runtime.run_policy.writer_node}") unless repair_edge_legal?(edge, declared: declared)
+        check_repair_budget!(declared, attempt: attempt) if declared
       end
 
       private
+
+      def exit_holds?(exit_condition, attempt:)
+        ctx = {node: attempt.node, state: attempt.state, findings: attempt.findings, execution_path: runtime.execution_path,
+               run_id: runtime.run_id, candidate: runtime.artifact_index.current_candidate(attempt.state)}
+        PinnedGraph.loop_exit_holds?(exit_condition, ctx)
+      end
+
+      def repair_edge_legal?(edge, declared:)
+        added = runtime.run_policy.added_node_policy(edge.first) &&
+                runtime.event_log.added_repair_edges(runtime.execution_path, runtime.run_id).include?(edge)
+        runtime.legal_edges.include?(edge) || declared || added
+      end
 
       def repair_loop_for(node)
         loops = runtime.event_log.declared_loops(runtime.execution_path, runtime.run_id)
@@ -35,19 +47,19 @@ module PrGraph
         direct || (before && loops.find { |entry| entry["trigger"] == before })
       end
 
-      def check_repair_budget!(declared, node:, state:, findings:)
+      def check_repair_budget!(declared, attempt:)
         trigger = declared["trigger"]
-        if loop_exit_holds?(declared["exit"], node: node, state: state, findings: findings)
+        if exit_holds?(declared["exit"], attempt: attempt)
           error!("#{trigger} repair loop exit condition #{declared['exit']} already holds; nothing to repair")
         end
-        validate_remaining!(declared, node: node, state: state)
+        validate_remaining!(declared, attempt: attempt)
       end
 
-      def validate_remaining!(declared, node:, state:)
+      def validate_remaining!(declared, attempt:)
         trigger = declared["trigger"]
         writer = runtime.run_policy.writer_node
-        triggers = [trigger, node]
-        used = state.fetch("edges").count { |recorded| triggers.include?(recorded["from"]) && recorded["to"] == writer }
+        triggers = [trigger, attempt.node]
+        used = attempt.state.fetch("edges").count { |recorded| triggers.include?(recorded["from"]) && recorded["to"] == writer }
         error!("#{trigger} repair loop to #{writer} exhausted its retry budget of #{declared['retries']}") if used >= declared["retries"]
       end
     end

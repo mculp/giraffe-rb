@@ -3,8 +3,28 @@
 require "digest"
 
 module Giraffe
+  # Null mirror used for local-only runs where no remote backend is configured.
+  class NoMirror
+    def initialize(path) = (@status_file = LocalSyncFile.new(path))
+
+    def status = status_file.read(default: unsynced)
+    def destination = nil
+    def commit_state(_content) = nil
+    def commit_events(_batch, evidence:) = nil
+    def commit_manifest(_file) = nil
+    def sync = unsynced
+
+    private
+
+    attr_reader :status_file
+
+    def unsynced = {"mode" => "local", "synced" => false}
+  end
+
   class LiveMirror
-    def initialize(path, run_id:, backend:, guard:)
+    DEFAULT_GUARD = -> { true }
+
+    def initialize(path, run_id:, backend:, guard: DEFAULT_GUARD)
       @status_file = LocalSyncFile.new(path)
       @run_id, @backend, @guard = run_id, backend, guard
     end
@@ -33,11 +53,7 @@ module Giraffe
     end
 
     def publish_manifest(name, text:) = remote.commit_manifest(name, text)
-
-    def sync
-      return unsynced unless mirrored?
-      guarded { status_file.write(yield) }
-    end
+    def sync = guarded { status_file.write(yield) }
 
     def publish_checkpoint(content, revision:)
       remote.commit(kind: PrGraph::Shapes::HARNESS, content: content, precedence: revision, correlation: run_id)
@@ -53,12 +69,10 @@ module Giraffe
 
     attr_reader :status_file, :run_id, :backend, :guard
 
-    def mirrored? = !backend.nil?
-    def unsynced = {"mode" => mirrored? ? "mirrored" : "local", "synced" => false}
+    def unsynced = {"mode" => "mirrored", "synced" => false}
     def remote = @remote ||= PrGraph::Store.new(backend: backend, run_id: run_id).open!
 
     def live
-      return unless mirrored?
       guarded do
         status_file.write(unsynced.merge("pending_checkpoint" => true))
         yield
@@ -73,7 +87,7 @@ module Giraffe
     end
 
     def verify_destination!
-      return if guard.nil? || guard.call
+      return if guard.call
       raise LocalStore::MismatchedDestination.new("destination does not match the backend and context frozen at run start; nothing was written", "incomplete_sync")
     end
 

@@ -6,7 +6,7 @@ require_relative "../../pull_request_summary"
 module Giraffe
   module Steps
     class DescSync
-      # Stores the generated summary outside the worktree so recovery can send the exact recorded bytes.
+      # Builds PR description fields and reuses or stores the generated body outside the worktree for recovery.
       class DescriptionBody
         def initialize(context)
           @context = context

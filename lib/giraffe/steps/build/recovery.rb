@@ -103,7 +103,7 @@ module Giraffe
           raise Error, "worktree is dirty; inspect or restore interrupted work before resuming: #{worktree} (unexpected paths: #{extra.sort.join(', ')})"
         end
 
-        # Inside the worktree only: revert only recorded modified paths and remove only recorded untracked files.
+        # Discards recorded interrupted worktree changes, verifies the tree is clean, and resolves the recovery log entry.
         def discard(entry)
           Discard.new(git, worktree: worktree).call(entry)
           git.clean!(worktree)

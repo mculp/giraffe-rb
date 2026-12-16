@@ -32,6 +32,7 @@ module PrGraph
     TEST_CODE = Contracts::SpecPaths::TEST_CODE
     EXECUTABLE_PATH = Contracts::SpecPaths::EXECUTABLE_PATH
     SHEBANG = Contracts::SpecPaths::SHEBANG
+    Target = Data.define(:candidate_sha, :base_sha, :spec_paths)
 
     def self.spec_path?(path) = Contracts::SpecPaths.spec_path?(path)
     def self.production_source?(path, root: nil) = Contracts::SpecPaths.production_source?(path, root: root)
@@ -45,8 +46,8 @@ module PrGraph
       @checks = checks
     end
 
-    def validate!(verification, candidate_sha:, base_sha:, spec_paths:)
-      audit = validate_shape!(verification, candidate_sha: candidate_sha, base_sha: base_sha, spec_paths: spec_paths)
+    def validate!(verification, **scope)
+      audit = validate_target!(verification, target: Target.new(**scope))
       flagged = flagged_specs(audit["specs"])
       checks.fail!("spec_audit flagged spec(s) that do not pin behavior: #{flagged.join('; ')}") if flagged.any?
       audit
@@ -59,24 +60,27 @@ module PrGraph
 
     # Everything except the pass rule, so a red VERIFY's audit can be saved and a malformed one is refused
     # while it can still be corrected. base_sha and spec_paths are nil when the run cannot derive them yet.
-    def validate_shape!(verification, candidate_sha:, base_sha: nil, spec_paths: nil)
-      audit = audit_from(verification, candidate_sha: candidate_sha, base_sha: base_sha)
-      refs = audited_refs(audit.fetch("specs"))
-      build_coverage.validate_audit!(refs, spec_paths: spec_paths)
-      audit
-    end
+    def validate_shape!(verification, **scope) = validate_target!(verification, target: Target.new(**{base_sha: nil, spec_paths: nil}.merge(scope)))
 
     # Deterministic checks on a proposal before any mutation proof is paid for: it needs no mutation change or result.
-    def validate_proposal!(specs, candidate_sha:, base_sha:, spec_paths:)
-      require_shas!(candidate_sha, base_sha: base_sha)
+    def validate_proposal!(specs, **scope)
+      target = Target.new(**scope)
+      require_shas!(target)
       refs = proposed_refs(specs)
-      build_coverage.validate_proposal!(refs, spec_paths: spec_paths)
+      build_coverage.validate_proposal!(refs, spec_paths: target.spec_paths)
       refs
     end
 
     private
 
     attr_reader :checks
+
+    def validate_target!(verification, target:)
+      audit = audit_from(verification, target: target)
+      refs = audited_refs(audit.fetch("specs"))
+      build_coverage.validate_audit!(refs, spec_paths: target.spec_paths)
+      audit
+    end
 
     def flagged_specs(specs)
       specs.filter_map do |spec|
@@ -85,11 +89,11 @@ module PrGraph
       end
     end
 
-    def audit_from(verification, candidate_sha:, base_sha:)
+    def audit_from(verification, target:)
       checks.object!(verification, label: "verification")
       audit = required_audit(verification)
       checks.exact_fields!(audit, fields: %w[candidate_sha base_sha specs], label: "spec_audit")
-      validate_audit_base!(audit, candidate_sha: candidate_sha, base_sha: base_sha)
+      validate_audit_base!(audit, target: target)
       audit
     end
 
@@ -99,16 +103,14 @@ module PrGraph
       audit
     end
 
-    def build_item_validator
-      Contracts::SpecAuditItem.new(checks: checks, classes: CLASSES, mutation_results: MUTATION_RESULTS)
-    end
+    def build_item_validator = Contracts::SpecAuditItem.new(checks: checks, classes: CLASSES, mutation_results: MUTATION_RESULTS)
 
-    def validate_audit_base!(audit, candidate_sha:, base_sha:)
-      checks.fail!("spec_audit must audit the current candidate #{candidate_sha}") unless audit["candidate_sha"] == candidate_sha
+    def validate_audit_base!(audit, target:)
+      checks.fail!("spec_audit must audit the current candidate #{target.candidate_sha}") unless audit["candidate_sha"] == target.candidate_sha
       require_sha!(audit["base_sha"], label: "spec_audit base_sha")
-      return unless base_sha && audit["base_sha"] != base_sha
+      return unless target.base_sha && audit["base_sha"] != target.base_sha
 
-      checks.fail!("spec_audit must diff against the run's base #{base_sha}, not #{audit['base_sha']}")
+      checks.fail!("spec_audit must diff against the run's base #{target.base_sha}, not #{audit['base_sha']}")
     end
 
     def audited_refs(specs)
@@ -118,9 +120,9 @@ module PrGraph
       end
     end
 
-    def require_shas!(candidate_sha, base_sha:)
-      require_sha!(candidate_sha, label: "spec_audit candidate_sha")
-      require_sha!(base_sha, label: "spec_audit base_sha")
+    def require_shas!(target)
+      require_sha!(target.candidate_sha, label: "spec_audit candidate_sha")
+      require_sha!(target.base_sha, label: "spec_audit base_sha")
     end
 
     def proposed_refs(specs)
@@ -130,12 +132,7 @@ module PrGraph
       end
     end
 
-    def require_sha!(value, label:)
-      checks.fail!("#{label} must be a full 40-character Git SHA") unless value.is_a?(String) && value.match?(/\A\h{40}\z/)
-    end
-
-    def build_coverage
-      Contracts::SpecAuditCoverage.new(checks: checks)
-    end
+    def require_sha!(value, label:) = (checks.fail!("#{label} must be a full 40-character Git SHA") unless value.is_a?(String) && value.match?(/\A\h{40}\z/))
+    def build_coverage = Contracts::SpecAuditCoverage.new(checks: checks)
   end
 end

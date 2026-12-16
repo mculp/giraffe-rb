@@ -32,7 +32,9 @@ module PrGraph
       Programs::Plan.write(initial.plan, directory: initial.directory)
     end
 
-    def initialize(dir:, runs_dir:, pr_adapter: nil, now: -> { Time.now.utc })
+    DEFAULT_PR_ADAPTER = ->(repo, number) { Programs::GitHubPr.new.call(repo, number: number) }
+
+    def initialize(dir:, runs_dir:, pr_adapter: DEFAULT_PR_ADAPTER, now: -> { Time.now.utc })
       @plan = Programs::Plan.validate!(JSON.parse(File.read(File.join(dir, "plan.json"))))
       @journal = Programs::Journal.new(dir, now: now)
       @questions = Programs::Questions.new(journal, default_supervisor: plan["supervisor"])
@@ -80,7 +82,7 @@ module PrGraph
     attr_reader :journal, :questions, :scheduler, :launch
 
     def build_scheduler(runs_dir, pr_adapter:, now:)
-      sources = Programs::State::Sources.new(journal, questions, Programs::ChildRuns.new(runs_dir), pr_adapter || ->(repo, number) { Programs::GitHubPr.new.call(repo, number: number) })
+      sources = Programs::State::Sources.new(journal, questions, Programs::ChildRuns.new(runs_dir), pr_adapter)
       state = Programs::State.new(plan, sources: sources, now: now)
       Programs::Scheduler.new(plan, state: state, now: now, journal: journal)
     end

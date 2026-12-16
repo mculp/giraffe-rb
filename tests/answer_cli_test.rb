@@ -176,11 +176,7 @@ class AnswerCliBatchReceiptTest < Minitest::Test
     args, result = submit_stdin_batch(run: run, before_revision: before_revision, payload: payload)
 
     assert_batch_commit(result: result, ids: ids, before_revision: before_revision)
-
-    # Idempotent replay with same --request-id and payload returns the same summary
     assert_batch_receipt(args: args, payload: payload, result: result, ids: ids)
-
-    # Resuming immediately advances with all 3 answers recorded
     assert_next_question(run)
   end
 
@@ -211,8 +207,6 @@ class AnswerCliBatchReceiptTest < Minitest::Test
   private def assert_batch_receipt(args:, payload:, result:, ids:)
     replayed, = cli(*args, stdin: payload)
     assert_equal result, replayed
-
-    # Different payload with same --request-id is rejected
     changed = JSON.generate(ids[0] => "Different", ids[1] => "English", ids[2] => "Concise")
     assert_match(/different command/, rejected(*args, stdin: changed))
   end
@@ -231,11 +225,7 @@ class AnswerCliBatchInputTest < Minitest::Test
     run = start_run
     ids = run.state.fetch("questions").map { |q| q.fetch("id") }
     before_revision = run.state.fetch("revision")
-
-    # Partial batch via JSON file (array of objects) keeps status waiting_for_answers
     assert_batch_from_file(ids: ids, run: run, before_revision: before_revision)
-
-    # Repeated --answer ID=TEXT (preserving '=' inside value) completes the remaining question
     assert_final_answer_pair(run: run, ids: ids)
   end
 

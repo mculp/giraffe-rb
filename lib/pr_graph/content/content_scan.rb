@@ -19,7 +19,7 @@ module PrGraph
 
     def redact(text) = text.gsub(SECRET, "[REDACTED]")
 
-    # Scan unescaped strings so a newline cannot hide a token behind a JSON escape.
+    # Flattens a JSON-like value into unescaped strings so secrets cannot hide behind JSON escapes when scanned.
     def texts(value)
       case value
       when Hash then value.flat_map { |key, inner| [key.to_s, *texts(inner)] }

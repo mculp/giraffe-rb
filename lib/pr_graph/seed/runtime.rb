@@ -17,7 +17,7 @@ module PrGraph
 
     attr_reader :captured_stderr, :captured_stdout, :contract
 
-    def initialize(contract: SeedContract.new, clock: -> { Time.now.utc }, command_runner: nil)
+    def initialize(contract: SeedContract.new, clock: -> { Time.now.utc }, command_runner: Seed::Invocation.default_runner)
       @contract = contract
       @manifests = Seed::Manifest.new(contract, clock: clock)
       @invoker = Seed::Invocation.new(command_runner)

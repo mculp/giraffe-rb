@@ -44,6 +44,8 @@ module PrGraph
         raise error_class, "active state identity mismatch" unless state["session"] == session
         raise error_class, "active state is missing events or run_id"
       end
+
+      private_class_method :product_dir, :validate_active
     end
   end
 end

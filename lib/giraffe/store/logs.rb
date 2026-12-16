@@ -10,8 +10,11 @@ module PrGraph
       target.singleton_class.class_eval { private hook }
       target
     end
+  end
 
-    def self.expose_constants(source, on:)
+  # Mirrors constants from a wrapped log or coordinator onto its stored proxy class.
+  module StoredConstants
+    def self.expose(source, on:)
       source.constants(false).each { |name| on.const_set(name, source.const_get(name, false)) }
     end
   end
@@ -32,7 +35,7 @@ module PrGraph
 
   class StoredEventLog
     extend Forwardable
-    StoredWrite.expose_constants(EventLog, on: self)
+    StoredConstants.expose(EventLog, on: self)
     def_delegators :log, :contract, :version, :read, :validate_file!, :declared_loops, :added_nodes, :added_repair_edges,
                    :validate_event!, :validate_sequence!, :emit, :emit_many
 
@@ -49,7 +52,7 @@ module PrGraph
 
   class StoredArtifactLog
     extend Forwardable
-    StoredWrite.expose_constants(ArtifactLog, on: self)
+    StoredConstants.expose(ArtifactLog, on: self)
     def_delegators :log, :contract, :version, :read, :validate_event!, :validate_file!, :validate_sequence!,
                    :inspect_sequence!, :store, :check, :emit, :emit_many
 
@@ -72,7 +75,7 @@ module PrGraph
 
   class StoredFailureLog
     extend Forwardable
-    StoredWrite.expose_constants(FailureLog, on: self)
+    StoredConstants.expose(FailureLog, on: self)
     def_delegators :log, :contract, :version, :max_consecutive_cycles, :read, :validate_file!, :validate_sequence!,
                    :record_resume, :record, :validate_identity!, :build_batch, :consecutive_batches, :stop_history
 
@@ -88,7 +91,7 @@ module PrGraph
   end
 
   class StoredCoordinator
-    StoredWrite.expose_constants(Coordinator, on: self)
+    StoredConstants.expose(Coordinator, on: self)
 
     def self.new(store, **options)
       StoredWrite.wrap(Coordinator.new(**options), hook: :write_manifest!) do |write, path, manifest:|

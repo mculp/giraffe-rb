@@ -8,8 +8,7 @@ require "rbconfig"
 require "tmpdir"
 require_relative "../lib/giraffe/graph_view"
 
-# A caller asks a run for the graph it follows. It does not reach through the run's store and event log to the
-# contract, so the contract can move without any caller noticing.
+# Verifies Run#graph returns the contract graph via the event log and GraphView reads Run#graph directly.
 class RunGraphTest < Minitest::Test
   GRAPH = JSON.parse(File.read(File.expand_path("../references/execution-contract-v1.json", __dir__))).fetch("graph")
 

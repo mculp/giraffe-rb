@@ -12,9 +12,8 @@ module Giraffe
       TERMINAL = %w[verified draft_pr delivered planned cancelled].freeze
       PARKED = %w[waiting_for_answers paused].freeze
 
-      def initialize(project, launcher: nil, pr_adapter: nil)
-        @project, @launcher = project, launcher
-        @pr_adapter = pr_adapter || ->(repo, number) { gh_pr(repo, number: number) }
+      def initialize(project, launcher: nil, pr_adapter: ->(repo, number) { gh_pr(repo, number: number) })
+        @project, @launcher, @pr_adapter = project, launcher, pr_adapter
       end
 
       def collect(preview)

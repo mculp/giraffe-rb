@@ -75,12 +75,6 @@ module FakeTemper
       (state["shapes"] ||= {})[kind] = shape
     end
 
-    def lost_commit?(pattern) = state.fetch("lost", []).include?(pattern)
-
-    def record_lost_commit(pattern)
-      state["lost"] = state.fetch("lost", []) + [pattern]
-    end
-
     def save
       File.write(path, JSON.generate(state))
     end
@@ -88,6 +82,30 @@ module FakeTemper
     private
 
     attr_reader :path, :state
+  end
+
+  class Faults
+    def initialize(path, environment:)
+      @path, @environment = path, environment
+    end
+
+    def lost_commit(command_text)
+      pattern = environment.fetch("FAKE_TEMPER_LOSE_ONCE", "")
+      return unless !pattern.empty? && command_text.include?(pattern)
+      state = JSON.parse(File.read(path))
+      return if state.fetch("lost", []).include?(pattern)
+      record(state, pattern: pattern)
+    end
+
+    private
+
+    attr_reader :path, :environment
+
+    def record(state, pattern:)
+      state["lost"] = state.fetch("lost", []) + [pattern]
+      File.write(path, JSON.generate(state))
+      pattern
+    end
   end
 
   class Resources
@@ -136,8 +154,8 @@ module FakeTemper
   end
 
   class Artifacts
-    def initialize(project, command:, environment:, validation:)
-      @project, @command, @environment, @validation = project, command, environment, validation
+    def initialize(project, command:, faults:, validation:)
+      @project, @command, @faults, @validation = project, command, faults, validation
     end
 
     def commit
@@ -157,7 +175,7 @@ module FakeTemper
 
     private
 
-    attr_reader :project, :command, :environment, :validation
+    attr_reader :project, :command, :faults, :validation
 
     def new_artifact
       id = format("02a00000-0000-7000-8000-%012d", project.artifacts.length + 1)
@@ -183,15 +201,8 @@ module FakeTemper
 
     def store(artifact)
       project.add_artifact(artifact)
-      pattern = simulated_loss
-      project.record_lost_commit(pattern) if pattern
       project.save
-      raise Refused, "unavailable" if pattern
-    end
-
-    def simulated_loss
-      pattern = environment.fetch("FAKE_TEMPER_LOSE_ONCE", "")
-      pattern if !pattern.empty? && command.text.include?(pattern) && !project.lost_commit?(pattern)
+      raise Refused, "unavailable" if faults.lost_commit(command.text)
     end
 
     def matching(artifacts)
@@ -369,17 +380,63 @@ module FakeTemper
     end
   end
 
-  class CLI
+  class Router
     RESOURCE_ACTIONS = {"list" => :list, "show" => :show, "create" => :create, "update" => :update}.freeze
     ARTIFACT_ACTIONS = {"commit" => :commit, "list" => :list}.freeze
     SHAPE_ACTIONS = {"declare" => :declare, "show" => :show, "list" => :list}.freeze
 
-    def initialize(command, environment: ENV)
+    def initialize(command, environment:)
       @command, @environment = command, environment
+      @project = Project.new(environment.fetch("FAKE_TEMPER_CONTEXT"))
+    end
+
+    def call
+      File.open(environment.fetch("FAKE_TEMPER_LOG"), "a") { |log| log.puts(command.text) }
+      check_refusal!
+      dispatch
+    end
+
+    private
+
+    attr_reader :project, :command, :environment
+
+    def check_refusal!
+      pattern = environment.fetch("FAKE_TEMPER_FAIL", "")
+      return if pattern.empty? || !command.text.include?(pattern)
+      raise Refused, environment.fetch("FAKE_TEMPER_MESSAGE", "unavailable")
+    end
+
+    def dispatch
+      type, action, schema_action = command.parts
+      return dispatch_resource(action) if type == "resource"
+      raise Unsupported unless type == "data-artifact"
+      return dispatch_schema(schema_action) if action == "schema"
+      dispatch_artifact(action)
+    end
+
+    def dispatch_resource(action)
+      Resources.new(project, command: command).public_send(RESOURCE_ACTIONS.fetch(action) { raise Unsupported })
+    end
+
+    def dispatch_artifact(action)
+      faults = Faults.new(environment.fetch("FAKE_TEMPER_CONTEXT"), environment: environment)
+      Artifacts.new(project, command: command, faults: faults, validation: Validation.new)
+               .public_send(ARTIFACT_ACTIONS.fetch(action) { raise Unsupported })
+    end
+
+    def dispatch_schema(action)
+      Shapes.new(project, command: command, validation: Validation.new).public_send(SHAPE_ACTIONS.fetch(action) { raise Unsupported })
+    end
+  end
+
+  class CLI
+    def initialize(command, environment: ENV)
+      @router = Router.new(command, environment: environment)
+      @command = command
     end
 
     def run
-      puts JSON.generate(result)
+      puts JSON.generate(router.call)
     rescue Refused => error
       refuse(error)
     rescue Unsupported
@@ -388,14 +445,7 @@ module FakeTemper
 
     private
 
-    attr_reader :command, :environment
-
-    def result
-      File.open(environment.fetch("FAKE_TEMPER_LOG"), "a") { |log| log.puts(command.text) }
-      project = Project.new(environment.fetch("FAKE_TEMPER_CONTEXT"))
-      check_refusal!
-      dispatch(project)
-    end
+    attr_reader :router, :command
 
     def refuse(error)
       puts JSON.generate("code" => "api", "message" => "API error: #{error.message}")
@@ -405,33 +455,6 @@ module FakeTemper
     def unsupported
       warn "fake temper: unsupported command #{command.text}"
       exit 2
-    end
-
-    def check_refusal!
-      pattern = environment.fetch("FAKE_TEMPER_FAIL", "")
-      return if pattern.empty? || !command.text.include?(pattern)
-      raise Refused, environment.fetch("FAKE_TEMPER_MESSAGE", "unavailable")
-    end
-
-    def dispatch(project)
-      type, action, schema_action = command.parts
-      return dispatch_resource(project, action: action) if type == "resource"
-      raise Unsupported unless type == "data-artifact"
-      return dispatch_schema(project, action: schema_action) if action == "schema"
-      dispatch_artifact(project, action: action)
-    end
-
-    def dispatch_resource(project, action:)
-      Resources.new(project, command: command).public_send(RESOURCE_ACTIONS.fetch(action) { raise Unsupported })
-    end
-
-    def dispatch_artifact(project, action:)
-      Artifacts.new(project, command: command, environment: environment, validation: Validation.new)
-               .public_send(ARTIFACT_ACTIONS.fetch(action) { raise Unsupported })
-    end
-
-    def dispatch_schema(project, action:)
-      Shapes.new(project, command: command, validation: Validation.new).public_send(SHAPE_ACTIONS.fetch(action) { raise Unsupported })
     end
   end
 

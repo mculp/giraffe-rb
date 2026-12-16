@@ -30,14 +30,17 @@ module PrGraph
       raise AdapterError, "malformed GitHub feedback response: #{error.message}"
     end
 
-    def review_threads(repo:, pr_number:)
-      threads.open(GitHub::FeedbackValues.pull(repo, number: pr_number))
+    def review_threads(**target)
+      pull, extra = GitHub::FeedbackValues.pull_from(target)
+      raise ArgumentError, "unknown keywords: #{extra.keys.join(', ')}" if extra.any?
+      threads.open(pull)
     rescue KeyError, JSON::ParserError => error
       raise AdapterError, "malformed GitHub review thread response: #{error.message}"
     end
 
-    def reply_to_feedback(repo:, pr_number:, item:, **message)
-      reply.send_to(GitHub::FeedbackValues.pull(repo, number: pr_number), item: item, message: message)
+    def reply_to_feedback(item:, **input)
+      pull, message = GitHub::FeedbackValues.pull_from(input)
+      reply.send_to(pull, item: item, message: message)
     rescue KeyError, JSON::ParserError => error
       raise AdapterError, "malformed GitHub reply response: #{error.message}"
     end

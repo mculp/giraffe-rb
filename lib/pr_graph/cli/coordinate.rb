@@ -4,6 +4,7 @@ require "json"
 require_relative "../coordinator/coordinator"
 require_relative "state_store"
 require_relative "coordinate_activation"
+require_relative "coordinate_requests"
 require_relative "coordinate_parser"
 
 module PrGraph
@@ -80,15 +81,15 @@ module PrGraph
 
       def dispatch_transition(coordinator, command:, args:, options:)
         node, attempt_id, kind, wake_state = args
-        return coordinator.wake(node, attempt_id: attempt_id, transition: CoordinateActivation.wake_transition(kind, state: wake_state, wake_id: options[:wake_id])) if command == "wake"
-        return coordinator.complete(node, attempt_id: attempt_id, completion: CoordinateActivation.completion_request(options)) if command == "complete"
-        coordinator.fail(node, attempt_id: attempt_id, failure: CoordinateActivation.failure_request(options), cancel_live_wakes: options.fetch(:cancel_live_wakes, false))
+        return coordinator.wake(node, attempt_id: attempt_id, transition: CoordinateRequests.wake_transition(kind, state: wake_state, wake_id: options[:wake_id])) if command == "wake"
+        return coordinator.complete(node, attempt_id: attempt_id, completion: CoordinateRequests.completion(options)) if command == "complete"
+        coordinator.fail(node, attempt_id: attempt_id, failure: CoordinateRequests.failure(options), cancel_live_wakes: options.fetch(:cancel_live_wakes, false))
       end
 
       def dispatch_maintenance(coordinator, parsed:)
         return coordinator.reap_wakes(reason: parsed.options.fetch(:reason)) if parsed.command == "reap-wakes"
         node, attempt_id, stale, replacement = parsed.positionals
-        correction = CoordinateActivation.replacement_request(stale, replacement: replacement, reason: parsed.options.fetch(:reason))
+        correction = CoordinateRequests.replacement(stale, replacement: replacement, reason: parsed.options.fetch(:reason))
         coordinator.supersede_duplicate(node, attempt_id: attempt_id, replacement: correction)
       end
 

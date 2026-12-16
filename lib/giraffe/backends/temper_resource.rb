@@ -19,6 +19,7 @@ module Giraffe
       end
 
       def id = @id ||= find
+      def holds_run? = !id.nil?
 
       # Locating the resource loads its kind map.
       def physical_kind(kind)

@@ -52,7 +52,7 @@ module Giraffe
       run_id = state.fetch("run_id")
       return LocalStore.new(path: path, run_id: run_id) unless state.dig("config", "store") == "mirrored" && !inspected?(path)
       backend = Backends.mirror(state["config"], run_id: run_id, ticket: state.dig("ticket", "id"))
-      LocalStore.new(path: path, run_id: run_id, backend: backend, guard: CurrentDestination.for_run(path, run_id, backend, state["config"]))
+      LocalStore.mirrored(path: path, run_id: run_id, backend: backend, guard: CurrentDestination.for_run(path, run_id, backend, state["config"]))
     end
     private_class_method :store_for
 
@@ -69,6 +69,8 @@ module Giraffe
     end
 
     def sync = activity.sync
+    def activate! = activity.activate!
+    def activate_queued! = activity.activate_queued!
     def config = @config ||= Config.new(state.fetch("config"), resolved: true)
     def id = state.fetch("run_id")
     def directory = File.dirname(path)

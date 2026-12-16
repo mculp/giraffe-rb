@@ -1,6 +1,10 @@
-# Sandi deterministic POODR rules enforced across all Ruby files via Prism (no API key needed).
-# All 24 Jev guidelines activate in GIR-32 Wave 7 once all Ruby files are POODR-clean, with
-# judgments committed in .sandi-judgments.json for 100% offline CI replay.
+# Sandi deterministic POODR rules (Prism) + 14 calibrated/low-noise Jev guidelines.
+# Judgments are committed in .sandi-judgments.json for 100% offline CI replay with no baseline file.
+#
+# Deferred uncalibrated draft guidelines awaiting mculp/sandi calibration (3,132 findings on clean POODR code):
+#   InjectDependency (765), OneJob (661), CommandQueryMix (485), HiddenStructure (383),
+#   ConceptName (312), FlagParameter (195), Demeter (174), FeatureEnvy (68),
+#   TypeSwitch (48), PrimitiveConcept (41).
 rules:
   - HideInstanceVariables
   - ArgumentOrder
@@ -8,3 +12,19 @@ rules:
   - AvoidSuper
   - ShallowHierarchy
   - NoPrivateTestCalls
+
+guidelines:
+  - WhatComment
+  - StaleComment
+  - TestsHow
+  - SharingSubclass
+  - LiskovViolation
+  - MocksSubject
+  - CohesiveRole
+  - ModuleCoupling
+  - OneResponsibility
+  - EmbeddedType
+  - ExplicitInterface
+  - AskForWhat
+  - DataClump
+  - NullCheck

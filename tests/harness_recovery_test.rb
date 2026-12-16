@@ -709,10 +709,15 @@ class HarnessResumeReviewFixTest < Minitest::Test
 
   private def resume_review_fix_assert_runner(data:, run:)
     runner = Giraffe::Runners::Scripted.new(data)
+    question_id = wait_for_open_question(run, runner: runner)
+    run.answer(question_id, text: "No extra log")
+    runner
+  end
+
+  private def wait_for_open_question(run, runner:)
     execute(run, data: runner)
     assert_equal "waiting_for_answers", run.state["status"]
-    run.answer(run.state["questions"].first["id"], text: "No extra log")
-    runner
+    run.state["questions"].first["id"]
   end
 
   private def assert_resumed_for_kept_review_fix_resumes(run:, runner:)

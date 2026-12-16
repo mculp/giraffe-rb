@@ -230,7 +230,7 @@ class HarnessSyncDestinationTest < Minitest::Test
   end
 
   private def sync_destination_assert_error(run:, other:, guard:)
-    store = Giraffe::LocalStore.new(path: run.path, run_id: run.id, backend: other, guard: guard)
+    store = Giraffe::LocalStore.mirrored(path: run.path, run_id: run.id, backend: other, guard: guard)
     status = store.sync(run.state)
     refute status["synced"]
     assert_equal "incomplete_sync", status["code"]
@@ -493,8 +493,6 @@ class HarnessLegacyMirrorScrubTest < Minitest::Test
 
   private def assert_upgrading_pre_scrub(data:, run:)
     before_checkpoints = assert_synced_for_upgrading_pre_scrub_mirror_2(data: data, run: run)
-
-    # Advancing the run publishes a new checkpoint referencing the legacy remote manifest digests and restores cleanly.
     restored = assert_synced_with_paused(run: run, before_checkpoints: before_checkpoints)
     data, lease_entry = assert_revision_for_upgrading_pre_scrub_mirror(restored: restored, run: run)
     conflict = read_conflict(lease_entry: lease_entry, data: data, run: run)

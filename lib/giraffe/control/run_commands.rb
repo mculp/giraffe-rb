@@ -88,8 +88,7 @@ module Giraffe
         ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
       end
 
-      # A continuing run with a draft but no completed DONE keeps working through the post-PR gates.
-      # A run without a workflow is a legacy run, which ends at its draft.
+      # True when the pinned workflow finishes at DONE and DONE is not yet completed (legacy runs have no workflow).
       def continuing?(run, nodes:) = run.workflow&.dig("finish") == "DONE" && !completed?(nodes, id: "DONE")
 
       def completed?(nodes, id:) = nodes.any? { |n| n["id"] == id && n["status"] == "completed" }

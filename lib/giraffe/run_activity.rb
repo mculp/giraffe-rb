@@ -27,6 +27,19 @@ module Giraffe
       run.store.sync(run.state)
     end
 
+    def activate!
+      run.check_cancelled!
+      sync if run.state["status"] == "queued"
+      run.update(status: "running", error: nil)
+    end
+
+    def activate_queued!
+      run.lock do
+        run.check_cancelled!
+        run.update(status: "running") if run.state["status"] == "queued"
+      end
+    end
+
     def flush(state)
       pending = state.dig("runtime", OUTBOX)
       return if pending.nil? || pending == flushed

@@ -160,11 +160,13 @@ end
 class VerifyLookResumeTest < Minitest::Test
   include ControlVerifyFixture
 
+  Session = Data.define(:run, :checks, :suite)
+
   def test_answering_look_runs_no_check_a_second_time
     data = scripted_ui
-    run, checks, suite = run_ui_verification(data)
-    assert_checks_cached(run: run, checks: checks, suite: suite)
-    assert_resumed_ui_verification(run: run, checks: checks, suite: suite)
+    session = run_ui_verification(data)
+    assert_checks_cached(session)
+    assert_resumed_ui_verification(session)
   end
 
   private def scripted_ui
@@ -179,21 +181,21 @@ class VerifyLookResumeTest < Minitest::Test
     checks = counting_checks(run)
     suite = run.config["checks"] + run.config["lint"]
     execute(run, data: data, checks: checks)
-    [run, checks, suite]
+    Session.new(run: run, checks: checks, suite: suite)
   end
 
-  private def assert_checks_cached(run:, checks:, suite:)
-    assert_equal "waiting_for_answers", run.state["status"]
-    assert_equal 1, checks.count_of(suite), "a first entry runs the checks before anyone is asked to look"
-    candidate = git.head(File.join(run.directory, "worktree"))
-    assert_includes run.state["runtime"]["verify_checks_cache"].keys, candidate
+  private def assert_checks_cached(session)
+    assert_equal "waiting_for_answers", session.run.state["status"]
+    assert_equal 1, session.checks.count_of(session.suite), "a first entry runs the checks before anyone is asked to look"
+    candidate = git.head(File.join(session.run.directory, "worktree"))
+    assert_includes session.run.state["runtime"]["verify_checks_cache"].keys, candidate
   end
 
-  private def assert_resumed_ui_verification(run:, checks:, suite:)
-    run.answer(run.state["questions"].first["id"], text: "All of it is on the screen")
-    execute(run, data: runner, checks: checks)
-    assert_equal "draft_pr", run.state["status"]
-    assert_equal 1, checks.count_of(suite), "the answer resumes VERIFY on the results already in hand"
+  private def assert_resumed_ui_verification(session)
+    session.run.answer(session.run.state["questions"].first["id"], text: "All of it is on the screen")
+    execute(session.run, data: runner, checks: session.checks)
+    assert_equal "draft_pr", session.run.state["status"]
+    assert_equal 1, session.checks.count_of(session.suite), "the answer resumes VERIFY on the results already in hand"
     assert_equal 1, calls_to("audit").length
   end
 

@@ -101,12 +101,8 @@ class InterruptedToolGateRepairTest < Minitest::Test
   def test_interrupted_gate_repair_after_verify_start_recovers_back_to_build_instead_of_bypassing_gate
     run = start_sandi_gate_run
     builds = sandi_repair_builds
-    # Simulate a crash right after the native w-sandi start event is emitted, before put_artifact / fail runs.
     interrupt_first_gate_artifact(run: run)
-
     reloaded = assert_gate_was_interrupted(run: run, builds: builds)
-
-    # Resuming must finish the interrupted repair transition back to BUILD instead of dispatching ordinary VERIFY.
     assert_resumed_repair(reloaded: reloaded, builds: builds)
   end
 

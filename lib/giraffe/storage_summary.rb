@@ -7,6 +7,8 @@ module Giraffe
   # What the panel may say about where a run is stored: the mode, backend, a destination label and a redacted failure
   # code. Raw error text, host paths and credentials never pass through here.
   class StorageSummary
+    DESTINATIONS = {"sqlite" => ->(_) { "SQLite database" }}.freeze
+
     def initialize(raw:, config:)
       @raw = raw || {}
       @config = config || {}
@@ -22,14 +24,8 @@ module Giraffe
     attr_reader :raw, :config
 
     def local? = config["store"] == "local"
-
     def backend = local? ? "local" : config.fetch("backend", Backends::DEFAULT)
-
-    # A label, never a host path or credential.
-    def destination
-      return "This machine" if local?
-      config["backend"] == "sqlite" ? "SQLite database" : config["context"].to_s
-    end
+    def destination = local? ? "This machine" : DESTINATIONS.fetch(config["backend"], ->(cfg) { cfg["context"].to_s }).call(config)
 
     def code
       return raw["code"] if SyncFailure::CODES.include?(raw["code"])

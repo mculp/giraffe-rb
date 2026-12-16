@@ -348,27 +348,27 @@ class SandiCommandFixtureTest < Minitest::Test
     assert_equal ["Sandi"], registry(sandi)["workflow_tools"].keys
   end
 
+  Fixture = Data.define(:dir, :config, :checks)
+
   def test_the_required_sandi_check_blocks_a_regression_and_passes_the_baseline
-    dir, config, checks = open_required_sandi_fixture
-    assert_required_sandi_blocks(checks: checks, dir: dir, config: config)
-    assert_required_sandi_passes(dir: dir, checks: checks, config: config)
+    fixture = open_required_sandi_fixture
+    assert_required_sandi_blocks(fixture)
+    assert_required_sandi_passes(fixture)
   end
 
   private def open_required_sandi_fixture
     dir = build("tool-sandi")
-    config = registry(dir)
-    checks = Giraffe::Checks.new({"sandbox_checks" => false, "check_timeout" => 60})
-    [dir, config, checks]
+    Fixture.new(dir: dir, config: registry(dir), checks: Giraffe::Checks.new({"sandbox_checks" => false, "check_timeout" => 60}))
   end
 
-  private def assert_required_sandi_blocks(checks:, dir:, config:)
-    assert_equal [1], checks.run(dir, commands: config["checks"]).map { |row| row["exit_code"] }
-    assert_equal config["checks"].first, config["workflow_checks"]["Sandi"]
+  private def assert_required_sandi_blocks(fixture)
+    assert_equal [1], fixture.checks.run(fixture.dir, commands: fixture.config["checks"]).map { |row| row["exit_code"] }
+    assert_equal fixture.config["checks"].first, fixture.config["workflow_checks"]["Sandi"]
   end
 
-  private def assert_required_sandi_passes(dir:, checks:, config:)
-    File.write(File.join(dir, "lib/acme/report.rb"), "module Acme\n  class Report; end\nend\n")
-    assert_equal [0], checks.run(dir, commands: config["checks"]).map { |row| row["exit_code"] }
+  private def assert_required_sandi_passes(fixture)
+    File.write(File.join(fixture.dir, "lib/acme/report.rb"), "module Acme\n  class Report; end\nend\n")
+    assert_equal [0], fixture.checks.run(fixture.dir, commands: fixture.config["checks"]).map { |row| row["exit_code"] }
   end
 
   def test_the_existing_sandi_configuration_is_unchanged_and_needs_no_tool_registration
