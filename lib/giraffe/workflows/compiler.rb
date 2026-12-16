@@ -57,7 +57,7 @@ module Giraffe
         validation.template!(form)
         effective = form["id"] == "default" ? form : extend_parent(form)
         validation.template!(effective, merged: true)
-        pin(form: in_scope(effective), graph: Graph.new(effective))
+        pin(form: effective, graph: Graph.new(effective))
       end
 
       def extend_parent(form)
@@ -103,12 +103,6 @@ module Giraffe
       end
 
       def refuse(node:, key:, why:) = raise(Invalid, "#{node} #{key} cannot be weakened: the override #{why}.")
-
-      # A removal beyond the ending wires nothing, and a run must still see the stage after its ending to finish.
-      def in_scope(form)
-        return form unless form.key?("removed")
-        form.merge("removed" => form["removed"] & Contract.stages(form["finish"]))
-      end
 
       def pin(form:, graph:)
         plan = form.merge("schema_version" => 1, "contract" => Contract::SIGNATURE, "execution" => execution,

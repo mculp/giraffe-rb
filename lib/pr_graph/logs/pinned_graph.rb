@@ -69,7 +69,13 @@ module PrGraph
 
       def skipped?(node)
         return false unless plan.is_a?(Hash) && Giraffe::Workflows::Contract::OPTIONAL_STAGES.include?(node)
-        Array(plan["removed"]).include?(node) || Array(plan["skips"]).any? { |entry| entry.is_a?(Hash) && entry["node"] == node }
+        removed?(node) || Array(plan["skips"]).any? { |entry| entry.is_a?(Hash) && entry["node"] == node }
+      end
+
+      # A removal past the ending stays pinned for promotion but wires nothing yet, so a shorter run still sees
+      # the stage after its ending and can finish.
+      def removed?(node)
+        Array(plan["removed"]).include?(node) && Giraffe::Workflows::Contract.stages(plan.fetch("finish", "DONE")).include?(node)
       end
 
       def approval_nodes(trigger)

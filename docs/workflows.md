@@ -157,9 +157,8 @@ prerequisites each edit adds, removes or changes before you save.
   before it must have them moved first. To remove the ending, choose another ending.
 - **Skips.** `skips` is a list of `{node, reason}`. The stage stays in the graph
   and is stepped over, and the reason (one line, up to 200 characters) is
-  required. Each stage may be skipped once, except the ending. Like a removal, a
-  skip needs the nodes placed before the stage moved first, so an approval is never
-  stepped over. The reason appears in the run history.
+  required. Each stage may be skipped once, except the ending. The reason appears
+  in the run history.
 - **Dropped requirements.** A stage reads what earlier stages produce, and some
   of it must pass (for example, `DONE` requires a passing verification, CI result
   and bot feedback). Once every stage that produces an input is removed or

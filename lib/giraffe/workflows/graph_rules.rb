@@ -73,7 +73,6 @@ module Giraffe
 
       def skip!(entry, graph:)
         id = skip_target!(entry, graph: graph)
-        raise Invalid.at("Move the nodes placed before #{id} first.", location: Invalid.stage(id)) if form.fetch("nodes", []).any? { |node| node["before"] == id }
         return if Contract.line?(entry["reason"])
         raise Invalid.at("Skipping #{id} needs a reason of up to 200 characters on a single line.", location: Invalid.stage(id))
       end

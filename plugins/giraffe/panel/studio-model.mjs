@@ -301,7 +301,7 @@ function checkLoops(catalog, form, graph) {
   if (unique(triggers).length !== triggers.length) throw invalid('Declare at most one loop per trigger stage.')
 }
 
-function checkSkips(catalog, form, graph, nodes) {
+function checkSkips(catalog, form, graph) {
   const skips = form.skips || []
   const limit = optionalStages(catalog).length
   if (skips.length > limit) throw invalid('Use up to ' + limit + ' skips.')
@@ -309,11 +309,10 @@ function checkSkips(catalog, form, graph, nodes) {
     if (typeof node !== 'string') throw invalid('A skip needs a stage name.')
     skippable(catalog, node, form.finish)
     if (!graph.steps.includes(node)) throw invalid(node + ' is not in this workflow, so it cannot be skipped.', stageAt(node))
-    if (nodes.some(added => added.before === node)) throw invalid('Move the nodes placed before ' + node + ' first.', stageAt(node))
     if (!lineOf(reason)) throw invalid('Skipping ' + node + ' needs a reason of up to 200 characters on a single line.', stageAt(node))
   }
-  const skipped = skips.map(entry => entry.node)
-  if (unique(skipped).length !== skipped.length) throw invalid('Skip each stage only once.')
+  const nodes = skips.map(entry => entry.node)
+  if (unique(nodes).length !== nodes.length) throw invalid('Skip each stage only once.')
 }
 
 // The checks the server runs after the stages are wired, in the same order.
@@ -321,7 +320,7 @@ export function shapeGraph(catalog, form, nodes, base) {
   shape(catalog, form)
   const graph = generalize(catalog, nodes, base, form.finish, form.edges || [], form.removed || [])
   checkLoops(catalog, form, graph)
-  checkSkips(catalog, form, graph, nodes)
+  checkSkips(catalog, form, graph)
   return graph
 }
 
