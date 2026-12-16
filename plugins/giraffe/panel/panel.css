@@ -343,6 +343,15 @@ select.entry { min-width: 0; text-overflow: ellipsis; cursor: pointer }
 .wf-note { padding: 9px 12px; border-left: 2px solid var(--gold); background: color-mix(in srgb, var(--gold) 6%, var(--bg)) }
 .wf-spec { justify-content: space-between; text-align: right }
 .wf-spec + .wf-spec { margin-top: -9px }
+.wf-origin { margin-top: 6px; font-size: 11px; color: var(--dim); text-align: left; justify-content: flex-start; overflow-wrap: anywhere }
+.wf-option-error { margin-top: 6px; font-size: 11px; color: var(--red, #c0392b); overflow-wrap: anywhere }
+.wf-option-error:empty { display: none }
+.wf-choices { display: grid; gap: 6px }
+.wf-choices label { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; overflow-wrap: anywhere }
+.wf-diff { display: grid; gap: 6px; padding: 9px 12px; border-left: 2px solid var(--gold); min-width: 0 }
+.wf-diff-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: 12px; overflow-wrap: anywhere }
+.wf-diff-row del { color: var(--dim) }
+.wf-diff-row ins { text-decoration: none; font-weight: 550 }
 .wf-model { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px }
 .wf-field { min-width: 0 }
 .wf-links { margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; min-width: 0 }

@@ -1,6 +1,6 @@
 import { button, el, icon, money } from './view.mjs'
 import { title } from './model.mjs'
-import { adoptPrId, builtins, endings, entry, isBuiltin, kinds, scopes, stages, toolOf } from './studio-model.mjs'
+import { adoptPrId, builtins, declaration, declared, endings, entry, isBuiltin, kinds, optionState, scopes, stages, toolOf } from './studio-model.mjs'
 
 export function tool(action, label, glyph, value = '') {
   const b = button('tool', action, value, icon(glyph))
@@ -100,11 +100,122 @@ export function symbol(kind, glyph = kind) {
   return el('span', 'wf-symbol ' + kind, icon(glyph === 'check' || glyph === 'tool' ? 'terminal' : glyph))
 }
 
+const show = value => Array.isArray(value) ? value.join(', ') : value === true ? 'On' : value === false ? 'Off' : String(value)
+const scopeName = origin => title(origin.scope) + ' · ' + origin.name
+const optionName = key => 'opt:' + key
+
+// One control for one declared option. The declaration, not the node, decides what is offered.
+function checklist(name, items, own = [], inherited = [], empty = 'None available') {
+  const box = el('fieldset', 'wf-links wf-choices')
+  const owned = Array.isArray(own) ? own : []
+  const locked = Array.isArray(inherited) ? inherited : []
+  if (!items.length) {
+    box.append(el('p', 'wf-help', empty))
+    return box
+  }
+  for (const [value, text] of items) {
+    const input = el('input', '')
+    input.type = 'checkbox'
+    input.name = name
+    input.value = value
+    input.checked = owned.includes(value) || locked.includes(value)
+    input.disabled = locked.includes(value)
+    box.append(el('label', '', input, text))
+  }
+  return box
+}
+
+function choiceSelect(name, choices, own, inherited, merge) {
+  const pinned = inherited !== undefined && merge === 'pin'
+  const input = select(name, pinned ? '' : own || '',
+    pinned ? [['', title(inherited) + ' · Required']] : [['', 'Default'], ...choices.map(c => [c, title(c)])])
+  if (pinned) input.disabled = true
+  return input
+}
+
+function optionInput(catalog, decl, own, inherited) {
+  const { limits } = decl
+  const name = optionName(decl.key)
+  let input
+  if (limits.boolean) {
+    input = el('input', '')
+    input.type = 'checkbox'
+    input.checked = own === true || inherited === true
+    input.disabled = inherited === true
+  } else if (limits.models) {
+    return choiceSelect(name, catalog.models || [], own, inherited, decl.merge)
+  } else if (limits.tools) {
+    const allowed = (catalog.tools || []).filter(t => !limits.read_only || !t.capabilities?.writes)
+    return checklist(name, allowed.map(t => [t.label, t.label + ' · v' + t.version]), own, inherited,
+      'No compatible registered tools in this repository.')
+  } else if (limits.choices && limits.multi) {
+    return checklist(name, limits.choices.map(c => [c, title(c)]), own, inherited)
+  } else if (limits.choices) {
+    return choiceSelect(name, limits.choices, own, inherited, decl.merge)
+  } else if (limits.budget) {
+    input = textField(name, own)
+    input.type = 'number'
+    input.step = 'any'
+    input.min = '0.01'
+    input.required = false
+    input.max = String(inherited ?? catalog.call_budget_usd)
+    input.placeholder = money(Number(input.max))
+  } else {
+    input = textField(name, Array.isArray(own) ? own.join('\n') : own, true)
+    input.required = false
+    input.maxLength = limits.max * (limits.item_max ? limits.item_max + 1 : 1)
+    input.placeholder = limits.item_max ? 'One per line…' : 'Optional guidance for this step…'
+  }
+  input.name = name
+  return input
+}
+
+function optionRow(studio, decl, own) {
+  const { library, draft } = studio
+  const inherited = optionState(library, draft, decl, undefined)
+  const hint = inherited.origins.length ? ' Inherited · ' + show(inherited.inherited) : ''
+  const row = field(decl.label, optionInput(library.catalog, decl, own, inherited.inherited),
+    (decl.additive ? 'Can add to inherited values; cannot remove them.' : 'Cannot be raised or changed past the inherited value.') + hint)
+  row.classList.add('wf-option')
+  row.dataset.key = decl.key
+  const origin = el('p', 'wf-spec wf-wrap-text wf-origin')
+  const alert = el('p', 'wf-option-error')
+  alert.setAttribute('role', 'alert')
+  alert.dataset.error = decl.key
+  row.append(origin, alert)
+  if (own !== undefined) row.append(tool('reset-option', 'Reset ' + decl.label + ' to inherited', 'undo', decl.key))
+  return row
+}
+
+// Fills the effective values, their origins, the inline errors and the diff against the inherited behaviour.
+export function annotate(area, studio, node, own) {
+  const { library, draft } = studio
+  const rows = []
+  for (const decl of declared(library.catalog, node)) {
+    const row = area.querySelector('[data-key="' + decl.key + '"]')
+    let state
+    let problem = studio.optionError?.node === node && studio.optionError.key === decl.key ? studio.optionError.message : ''
+    try { state = optionState(library, draft, decl, own[decl.key]) } catch (error) { problem = error.message }
+    const text = !state ? 'Blocked · Override rejected' : state.effective === undefined ? 'Effective · Default · Built in' :
+      'Effective · ' + show(state.effective) + ' · ' + (state.origins.map(scopeName).join(', ') || 'Built in')
+    row.querySelector('.wf-origin').textContent = text
+    row.querySelector('[data-error]').textContent = problem
+    const before = optionState(library, draft, decl, undefined).inherited
+    if (state && JSON.stringify(before) !== JSON.stringify(state.effective)) rows.push([decl.label, before, state.effective])
+  }
+  const preview = area.querySelector('.wf-diff')
+  preview.replaceChildren(el('strong', 'caption', 'Changes from inherited'), ...(rows.length ?
+    rows.map(([label, before, after]) => el('div', 'wf-diff-row', el('span', 'muted', label),
+      el('del', '', before === undefined ? 'Not set' : show(before)), el('ins', '', show(after)))) :
+    [el('p', 'wf-help', 'No difference from the inherited behavior.')]))
+}
+
+// Every node with declarations uses this one editor: its options, their origin, a diff, reuse and reset.
 export function coreFields(studio) {
-  const { library, selected, plan, draft } = studio
+  const { library, selected, plan, draft, pending } = studio
   const [glyph, description] = builtins[selected]
-  const inherited = entry(library, draft.parent)?.plan.settings[selected]
-  const options = isBuiltin(draft) ? {} : draft.settings[selected] || {}
+  const decls = declared(library.catalog, selected)
+  const own = pending || (isBuiltin(draft) ? {} : draft.settings[selected] || {})
   const deps = plan.dependencies[selected].map(id => plan.nodes.find(n => n.id === id)?.name || title(id))
   const area = el('div', 'wf-fields', el('div', 'wf-description', symbol('core', glyph), el('span', '', description)),
     el('div', 'wf-spec', el('span', 'muted', 'Requires'), deps.join(' + ') || 'A reviewed issue'),
@@ -118,14 +229,66 @@ export function coreFields(studio) {
     area.append(el('p', 'wf-help', 'Adopt PR is a read-only built-in workflow.'))
     return area
   }
+  if (!decls.length) return area
   if (isBuiltin(draft)) area.append(el('p', 'wf-help', 'Applying changes creates a personal copy.'))
-  if (inherited?.prompt) area.append(el('p', 'wf-note', 'Inherited instructions · ' + inherited.prompt))
-  const prompt = textField('prompt', options.prompt, true)
-  prompt.required = false
-  prompt.placeholder = 'Optional guidance for this step…'
-  area.append(field('Additional instructions', prompt, 'Giraffe still enforces the step’s required outputs.'),
-    modelFields(library.catalog, options, inherited || {}))
+  for (const decl of decls) area.append(optionRow(studio, decl, own[decl.key]))
+  area.append(el('div', 'wf-diff'))
+  const sources = reusable(studio, selected)
+  if (sources.length) {
+    area.append(el('div', 'wf-field', el('label', 'caption', 'Reuse a configuration'),
+      select('reuse', sources[0][0], sources), button('compact', 'reuse', '', icon('copy'), 'Copy settings here'),
+      el('p', 'wf-help', 'Fills this step with another step’s saved options. Review the changes, then apply.')))
+  }
+  annotate(area, studio, selected, own)
   return area
+}
+
+// Saved customizations in any workflow (or another step in this draft) that this step could also declare.
+function reusable(studio, node) {
+  const keys = declared(studio.library.catalog, node).map(item => item.key)
+  const found = []
+  const seen = new Set()
+  const templates = [...studio.library.entries.map(item => item.template), studio.draft]
+  for (const template of templates) {
+    for (const [from, options] of Object.entries(template.settings || {})) {
+      const id = template.id + '|' + from
+      if (seen.has(id) || (template.id === studio.draft.id && from === node)) continue
+      if (!Object.keys(options).some(key => declaration(studio.library.catalog, node, key))) continue
+      seen.add(id)
+      found.push([id, template.name + ' · ' + title(from)])
+    }
+  }
+  return found.filter(([, label]) => label && keys.length)
+}
+
+export function reuseFrom(studio, node, value) {
+  const [id, from] = value.split('|')
+  const source = id === studio.draft.id ? studio.draft : entry(studio.library, id)?.template
+  const options = source?.settings?.[from] || {}
+  return Object.fromEntries(Object.entries(options).filter(([key]) => declaration(studio.library.catalog, node, key)))
+}
+
+// Reads exactly the options a node declares; anything else in the form is ignored.
+export function settingsFrom(data, decls) {
+  const options = {}
+  for (const { key, limits } of decls) {
+    const name = optionName(key)
+    if (limits.tools || (limits.choices && limits.multi)) {
+      const picked = typeof data.getAll === 'function' ? data.getAll(name) : [data.get(name)].filter(Boolean)
+      const items = [...new Set(picked.map(v => String(v).trim()).filter(Boolean))]
+      if (items.length) options[key] = items
+      continue
+    }
+    const raw = data.get(name)
+    if (limits.boolean) { if (raw !== null) options[key] = true; continue }
+    if (!raw?.trim()) continue
+    if (limits.budget) options[key] = Number(raw)
+    else if (limits.item_max) {
+      const items = [...new Set(raw.split('\n').map(line => line.trim()).filter(Boolean))]
+      if (items.length) options[key] = items
+    } else options[key] = raw.trim()
+  }
+  return options
 }
 
 export function nodeFields(studio) {

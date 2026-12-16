@@ -149,6 +149,38 @@ A custom check is additional to the normal Build and Verify checks. Keep those
 mandatory checks in `checks`. The panel can choose a configured label and
 cannot supply executables, shell text, credentials or a working directory.
 
+### Customize existing nodes
+
+Each core stage declares what a workflow may vary (`instructions`, `input`, `tool`,
+`validation_rule`, `output_format`, `extra_evidence`), along with its limits and
+inheritance merge rule (`concat`, `union`, `or`, `pin`, `cap`). Workflow Studio reads
+those declarations directly from the catalog and renders every customizable step through
+one generic editor: effective value and origin across `default`, `repository`, `project`,
+and `personal` scopes, a live diff against inherited behavior, configuration reuse, and
+per-option or full reset.
+
+Required engine policy, permissions, and completion evidence stay under engine control.
+Child workflows can only add or tighten inherited requirements; incompatible inputs,
+unregistered or write-capable tools on read-only steps, invalid overrides, or attempts to
+weaken an inherited option are rejected before launch with the offending node and option
+named. For example:
+
+- **Plan (`PLAN`)** declares `required_sections` (e.g. `Migration` and `Rollback`),
+  `output_format`, and read-only registered `tools`. Missing required sections record an
+  unmet requirement and block advancement without bypassing the engine's plan contract.
+- **Desc Sync (`DESC-SYNC`)** declares `attach_proof`, `evidence_sources` (earlier-step
+  `verification`, `validation`, `browser_review` inputs), `proof_format` (`bullets` or
+  `checklist`), and read-only registered `tools`. Proof is bound strictly to the current
+  PR head (stale head evidence is ignored and named), criteria without proof are marked
+  `**MISSING PROOF**`, `bin/giraffe preview_proof <run>` previews the section without
+  editing the PR, human edits to itemized lines survive refreshes, and replays never
+  duplicate the external PR edit.
+
+Launch pins the effective settings and used declarations inside the workflow snapshot
+digest so a resumed run stays on the reviewed version. Every attempt records its
+definition ID/digest, effective settings digest, input evidence digests, and a bounded
+list of met/unmet requirements inspectable in Orca.
+
 For the architectural decision on when an operation is a graph node versus part
 of a named stage, see [Workflow Node Granularity (ADR)](adr-node-granularity.md).
 

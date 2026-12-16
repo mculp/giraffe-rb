@@ -59,7 +59,8 @@ module Giraffe
         node.slice("id", "kind", "name", "before", "tool").merge(fields(node, result, status)).merge(tool_report(node, result))
       end
 
-      REPORT = %w[tool_version resolved_inputs selection required_checks evidence reason_code warnings].freeze
+      REPORT = %w[tool_version resolved_inputs selection required_checks evidence reason_code warnings
+                  definition settings_sha256 evidence_digests].freeze
 
       # What a reviewer may read of a tool attempt: whitelisted fields of the gate's own record, never argv.
       def tool_report(node, record)

@@ -1,4 +1,4 @@
-import { buildReview, describe, draftFor, evidenceState, groups, loops, names, stateOf, states, timeline, title, toolReport } from './model.mjs'
+import { buildReview, describe, draftFor, evidenceState, groups, loops, names, stateOf, states, timeline, requirementsView, title, toolReport } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 import { canEdit, connection, editView } from './gate.mjs'
 import { breadcrumb, childrenView } from './project-view.mjs'
@@ -282,7 +282,20 @@ function detail(node, state) {
     if (attempt.note) box.append(label('Note', attempt.note))
     if (prior && attempt.candidate_sha) box.append(label('Candidate', short(attempt.candidate_sha)))
     if (attempt.finished_at && !attempt.approved_at) box.append(label('Finished', when(attempt.finished_at)))
+    if (attempt.definition?.id) {
+      box.append(label('Definition', attempt.definition.id + ' · ' + short(attempt.definition.digest)))
+    }
+    if (attempt.settings_sha256) box.append(label('Settings', el('code', 'identifier', short(attempt.settings_sha256))))
+    const evidenceKeys = Object.entries(attempt.evidence_digests || {})
+    if (evidenceKeys.length) {
+      box.append(label('Inputs used', evidenceKeys.map(([k, v]) => title(k) + ' ' + short(v)).join(', ')))
+    }
     if (attempt.evidence_sha256) box.append(label('SHA-256', el('code', 'identifier', attempt.evidence_sha256)))
+    const why = requirementsView(attempt)
+    if (why) {
+      box.append(el('strong', 'tool-head', why.outcome === 'passed' ? 'Requirements · all met' : 'Requirements · blocked'),
+        list(why.rows.map(row => [row.met ? 'Met · ' : 'Unmet · ', row.name, row.reason ? ' — ' + row.reason : '']), ''))
+    }
   }
   for (const item of node.artifacts) box.append(proof(item, state.run, state))
   const report = toolReport(node)

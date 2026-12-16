@@ -4,6 +4,8 @@ require "digest"
 require "json"
 require_relative "run"
 require_relative "node_view"
+require_relative "attempt_provenance"
+require_relative "requirements"
 require_relative "graph_rollup"
 require_relative "workflows/projection"
 require_relative "workflows/contract"
@@ -27,7 +29,7 @@ module Giraffe
       definition = definition_of(@run.graph, @run.coordinator.policy)
       graph = Workflows::Projection.new(@run, view).apply(position(view, definition).merge(projected(view, definition)).merge(controls))
       confirmed = confirm_publication(graph, view).merge("pr_mismatch" => latest_mismatch(graph["candidate_sha"]))
-      confirmed.merge("nodes" => confirmed.fetch("nodes").map { |row| scoped(row) }).merge(@run.state.slice("kind", "parent_run_id").compact)
+      confirmed.merge("nodes" => confirmed.fetch("nodes").map { |row| scoped(annotate_attempts(row)) }).merge(@run.state.slice("kind", "parent_run_id").compact)
     end
     private :build_own
 
@@ -90,6 +92,8 @@ module Giraffe
       {"questions" => @run.state["questions"], "error" => @run.state["error"], "storage" => @run.store.sync_status,
        "commands" => %w[answer resume cancel sync], "graph_editing" => false}
     end
+
+    def annotate_attempts(row) = Requirements.expose(@run, AttemptProvenance.expose(@run, row))
 
     def nodes(view, definition)
       progress = NodeView::Progress.new(run_status: @run.state["status"], questions: @run.state["questions"], state: view["state"], projection: view["projection"])

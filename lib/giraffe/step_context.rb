@@ -3,6 +3,8 @@
 require "json"
 require_relative "errors"
 require_relative "model"
+require_relative "attempt_provenance"
+require_relative "requirements"
 
 module Giraffe
   # What a step is handed: the attempt it is doing, the harness's services, and the helpers that read and write the
@@ -26,6 +28,8 @@ module Giraffe
 
     def runtime = @run.state.fetch("runtime")
     def checkpoint(key, value) = @run.checkpoint(key, value)
+    # Keeps why this attempt passed or blocked, as a bounded list of requirements with met/unmet and a reason.
+    def record_requirements(rows) = Requirements.record(@run, @attempt, rows)
     def worktree = File.join(@run.directory, "worktree")
     def base_sha = runtime.fetch("base_sha") { git.resolve_commit(@run.config["repo"], @run.config["base"]) }
     def clause_ids = state.dig("outcome_context", "clauses")
@@ -34,14 +38,18 @@ module Giraffe
     def artifact_record(family)
       records = state.fetch("artifacts").select { |row| row["family"] == family && row["status"] == "current" }
       raise Error, "expected one current #{family}" unless records.one?
+      AttemptProvenance.record_read(@run, @attempt, records.first)
       records.first
     end
 
     def artifact(family) = evidence(artifact_record(family))
 
     # The latest evidence of a family that an earlier attempt left, current or since superseded.
-    def previous_artifact(family)
+    # With extra: true the family is evidence a customization declared, which is about one candidate: proof left for
+    # another candidate is not returned, so it has to be gathered again.
+    def previous_artifact(family, extra: false)
       record = state.fetch("artifacts").select { |row| row["family"] == family && row["attempt_id"] != @attempt }.max_by { |row| row["seq"] }
+      return if record && extra && record["candidate_sha"] != current_candidate
       record && evidence(record)
     end
 
@@ -51,7 +59,9 @@ module Giraffe
     end
 
     # candidate: is the commit the evidence is about, perspective: whose view it is, and covered: the outcomes it covers.
-    def put(family, content, **claim)
+    # extra: true marks evidence a customization declared; it must be about the current candidate.
+    def put(family, content, extra: false, **claim)
+      bind_to_candidate!(family, claim[:candidate]) if extra
       existing = attempted_record(family)
       return replayed(existing, content, claim[:candidate]) if existing
       @run.coordinator.put_artifact(metadata(family, **claim), JSON.generate(content))
@@ -96,6 +106,15 @@ module Giraffe
     private
 
     def state = @run.coordinator.snapshot
+
+    def bind_to_candidate!(family, candidate)
+      return if candidate == current_candidate
+      raise Error, "#{family} is extra evidence for candidate #{candidate.inspect}, not the current candidate #{current_candidate.inspect}; gather it again"
+    end
+
+    def current_candidate
+      state.fetch("artifacts").select { |row| row["family"] == "build_manifest" && row["status"] == "current" }.max_by { |row| row["seq"] }&.fetch("candidate_sha")
+    end
     def evidence(record) = @services.outcome_contract.read_artifact!(record, artifact_path: @run.path)
     def attempted_record(family) = state["artifacts"].find { |row| row["family"] == family && row["attempt_id"] == @attempt }
 
