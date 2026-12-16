@@ -600,11 +600,11 @@ Dir.mktmpdir("giraffe-panel") do |dir|
   end
   FileUtils.cp_r("plugins/giraffe/panel", dir)
   page = File.join(dir, "panel/index.html")
-  File.write(page, File.read(page).sub(%r{<script type="module".*?</script>}) { check })
+  File.write(page, File.read(page, encoding: "UTF-8").sub(%r{<script type="module".*?</script>}) { check }, encoding: "UTF-8")
   wrapper = File.join(dir, "test.html")
   # The panel reports directly when its last assertion settles. Sampling it
   # on a timer in the parent can miss a late module import in the frame.
-  File.write(wrapper, '<!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>')
+  File.write(wrapper, '<!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>', encoding: "UTF-8")
   flags = %W[--headless=new --mute-audio --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
              --allow-file-access-from-files --virtual-time-budget=6000 --dump-dom]
   begin

@@ -143,7 +143,7 @@ module ScreenFit
   def off_screen(page, width, height, picture)
     Dir.mktmpdir("screen-fit-") do |dir|
       wrapper = File.join(dir, "screen.html")
-      File.write(wrapper, %(<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="display:block;border:0;width:#{width}px;height:#{height}px" srcdoc="#{CGI.escapeHTML(page)}"></iframe><pre id="fit" hidden></pre><script>#{MEASURE}</script>))
+      File.write(wrapper, %(<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="display:block;border:0;width:#{width}px;height:#{height}px" srcdoc="#{CGI.escapeHTML(page)}"></iframe><pre id="fit" hidden></pre><script>#{MEASURE}</script>), encoding: "UTF-8")
       # No sandbox of its own: Chrome's cannot start inside the harness's, and Playwright turns it off the same way.
       flags = ["--headless=new", "--mute-audio", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir=#{File.join(dir, 'profile')}", "--window-size=#{width},#{height}"]
       _, _, shot_status = run_chrome([*flags, "--screenshot=#{picture}", "file://#{wrapper}"])
