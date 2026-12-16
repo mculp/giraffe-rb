@@ -69,7 +69,7 @@ module Giraffe
         return [nil, "selection_unavailable"] unless source
         upstream = hydrated(@run.state.dig("runtime", "workflow_progress", from["node"]))
         current = {"candidate_sha" => @candidate_sha, "subject" => @progress.subject(source)}
-        Selection.judge(upstream, from["output"], current: current, worktree: @worktree)
+        Selection.judge(upstream, name: from["output"], current: current, worktree: @worktree)
       end
 
       def hydrated(record)

@@ -68,7 +68,7 @@ module Giraffe
       library = Workflows::Library.new(@config)
       return library.index if input["action"] == "workflows"
       return library.validate(input["template"]) if input["action"] == "validate_workflow"
-      library.save(input["template"], input["revision"])
+      library.save(input["template"], expected: input["revision"])
     end
 
     def observe(input)

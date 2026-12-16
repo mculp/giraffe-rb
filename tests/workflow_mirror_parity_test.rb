@@ -71,7 +71,7 @@ class WorkflowMirrorParityTest < Minitest::Test
     end
     templates = {"proj" => form.call("proj", "project", "default", fixture[:parent]),
                  "me" => form.call("me", "personal", "proj", fixture[:own])}
-    plan = Giraffe::Workflows::Compiler.new(@config, templates).compile("me")
+    plan = Giraffe::Workflows::Compiler.new(config: @config, templates: templates).compile("me")
     {"ok" => true, "settings" => plan.dig("settings", fixture[:node])}
   rescue Invalid => e
     {"ok" => false, "message" => e.message}
@@ -159,7 +159,7 @@ class WorkflowMirrorParityTest < Minitest::Test
   def ruby_graph_outcome(fixture)
     form = Giraffe::Workflows::Compiler::BASE.merge("id" => "me", "name" => "me", "scope" => "personal",
                                                     "parent" => "default", "version" => 0).merge(fixture)
-    plan = Giraffe::Workflows::Compiler.new(@config, {"me" => form}).compile("me")
+    plan = Giraffe::Workflows::Compiler.new(config: @config, templates: {"me" => form}).compile("me")
     {"ok" => true, "steps" => plan["steps"], "dependencies" => plan["dependencies"], "plan" => plan, "form" => form}
   rescue Invalid => e
     {"ok" => false, "message" => e.message, "location" => e.location, "form" => form}
@@ -232,7 +232,7 @@ class WorkflowMirrorParityTest < Minitest::Test
                                                       "parent" => "default", "version" => 0)
     grandchild = Giraffe::Workflows::Compiler::BASE.merge("id" => "child", "name" => "Team child", "scope" => "personal",
                                                           "parent" => "direct", "version" => 0)
-    compiler = Giraffe::Workflows::Compiler.new(@config, {"direct" => direct, "child" => grandchild})
+    compiler = Giraffe::Workflows::Compiler.new(config: @config, templates: {"direct" => direct, "child" => grandchild})
     direct_plan = compiler.compile("direct")
     child_plan = compiler.compile("child")
 

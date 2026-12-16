@@ -51,11 +51,11 @@ class WorkflowsLaunchValidationTest < Minitest::Test
   end
 
   def test_a_saved_edit_changes_future_launches_and_leaves_a_pinned_run_untouched
-    @library.save(form, @library.index["revision"])
+    @library.save(form, expected: @library.index["revision"])
     earlier = @library.resolve("mine")
     run_config = @config.pinned(earlier)
     loops = [{"trigger" => "VERIFY", "target" => "BUILD", "exit" => "checks_pass", "retries" => 2}]
-    @library.save(form(version: 1, name: "Renamed", loops: loops), @library.index["revision"])
+    @library.save(form(version: 1, name: "Renamed", loops: loops), expected: @library.index["revision"])
 
     later = @library.resolve("mine")
     assert_equal ["Mine", 1, nil], earlier.values_at("name", "version", "loops")
@@ -64,6 +64,6 @@ class WorkflowsLaunchValidationTest < Minitest::Test
     # The run keeps the exact version it was validated and pinned at, and it still verifies.
     assert_equal earlier, run_config["workflow_snapshot"]
     assert_equal earlier["digest"], run_config["workflow_snapshot"]["digest"]
-    Giraffe::Workflows::Settings.verify!(run_config["workflow_snapshot"], @config)
+    Giraffe::Workflows::Settings.verify!(run_config["workflow_snapshot"], config: @config)
   end
 end

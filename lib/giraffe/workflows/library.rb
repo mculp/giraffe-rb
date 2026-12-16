@@ -12,11 +12,11 @@ module Giraffe
       end
 
       def resolve(id = nil)
-        Compiler.new(@config, id.nil? || id == "default" ? {} : @store.read).compile(id || "default")
+        Compiler.new(config: config, templates: id.nil? || id == "default" ? {} : store.read).compile(id || "default")
       end
 
-      def index(forms = @store.read)
-        response = {"catalog" => editor_catalog, "revision" => revision(forms), "entries" => Compiler.new(@config, forms).entries}
+      def index(forms = store.read)
+        response = {"catalog" => editor_catalog, "revision" => revision(forms), "entries" => Compiler.new(config: config, templates: forms).entries}
         raise Invalid, "The workflow library is too large for the panel." if JSON.generate(response).bytesize > 900_000
         response
       end
@@ -31,73 +31,75 @@ module Giraffe
       # The editor's check. Returns the compiled draft plus a "preview" of how its prerequisites differ from
       # the saved template (or, for a new one, from its parent), per downstream stage. Nothing is saved.
       def validate(form)
-        forms = @store.read
-        plan = admit(form, forms)
-        plan.merge("preview" => {"changes" => prerequisite_changes(form, forms, plan)})
+        forms = store.read
+        plan = admit(form, forms: forms)
+        plan.merge("preview" => {"changes" => prerequisite_changes(form: form, forms: forms, plan: plan)})
       end
 
-      def save(form, expected)
-        forms = @store.edit { |old| updated(old, form, expected) }
+      def save(form, expected:)
+        forms = store.edit { |old| updated(old: old, form: form, expected: expected) }
         index(forms)
       end
 
       private
 
+      attr_reader :config, :store
+
       # The panel mirrors the graph rules for instant feedback; these are the limits it mirrors.
       def editor_catalog
-        Contract.catalog(@config).merge("optional_stages" => Contract::OPTIONAL_STAGES,
-                                        "required_stages" => GraphRules.required_stages,
-                                        "conditional_gates" => {"DONE" => Contract.gates("DONE")},
-                                        "max_edges" => Contract::MAX_EDGES, "max_loops" => Contract::MAX_LOOPS)
+        Contract.catalog(config).merge("optional_stages" => Contract::OPTIONAL_STAGES,
+                                       "required_stages" => GraphRules.required_stages,
+                                       "conditional_gates" => {"DONE" => Contract.gates("DONE")},
+                                       "max_edges" => Contract::MAX_EDGES, "max_loops" => Contract::MAX_LOOPS)
       end
 
       def revision(forms)
-        identity = @config.data.slice("github_repo", "repo", "runs_dir", "workflow")
-        Contract.digest([identity, Contract.catalog(@config), Contract.execution(@config), forms])
+        identity = config.data.slice("github_repo", "repo", "runs_dir", "workflow")
+        Contract.digest([identity, Contract.catalog(config), Contract.execution(config), forms])
       end
 
       # The one validation entry point for the editor's check and for save. It reads only the template store
       # and never touches a run's pinned snapshot.
-      def admit(form, forms)
-        check!(form, forms)
-        build(form, forms).compile(form["id"])
+      def admit(form, forms:)
+        check!(form, forms: forms)
+        build(form, forms: forms).compile(form["id"])
       end
 
-      def check!(form, forms)
-        Validation.new(@config).template!(form)
-        raise Invalid, "Copy the repository workflow to edit it." if builtin?(form["id"], forms)
+      def check!(form, forms:)
+        Validation.new(config).template!(form)
+        raise Invalid, "Copy the repository workflow to edit it." if builtin?(form["id"], forms: forms)
         previous = forms[form["id"]]
         raise Invalid, "Use up to 32 saved workflows per repository." unless previous || forms.size < 32
         raise Conflict unless form["version"] == (previous ? previous["version"] : 0)
       end
 
-      def prerequisite_changes(form, forms, plan)
+      def prerequisite_changes(form:, forms:, plan:)
         base = forms.key?(form["id"]) ? form["id"] : form["parent"]
-        before = Compiler.new(@config, forms).compile(base)["dependencies"]
-        plan["steps"].filter_map { |stage| change(stage, before[stage], plan["dependencies"][stage]) }
+        before = Compiler.new(config: config, templates: forms).compile(base)["dependencies"]
+        plan["steps"].filter_map { |stage| change(stage: stage, old: before[stage], fresh: plan["dependencies"][stage]) }
       rescue Invalid
         # No saved baseline to compare with; the draft is still valid.
         []
       end
 
-      def change(stage, old, new)
-        return if old.nil? && new.empty?
-        gained, lost = new - (old || []), (old || []) - new
+      def change(stage:, old:, fresh:)
+        return if old.nil? && fresh.empty?
+        gained, lost = fresh - (old || []), (old || []) - fresh
         return if gained.empty? && lost.empty?
         {"stage" => stage, "change" => gained.empty? ? "lost" : lost.empty? ? "gained" : "changed", "gained" => gained, "lost" => lost}
       end
 
-      def builtin?(id, forms) = id == "default" || (id == Compiler::DRAFT_PRESET && !forms.key?(id))
+      def builtin?(id, forms:) = id == "default" || (id == Compiler::DRAFT_PRESET && !forms.key?(id))
 
-      def updated(old, form, expected)
+      def updated(old:, form:, expected:)
         raise Conflict unless expected == revision(old)
-        admit(form, old)
+        admit(form, forms: old)
         new_forms = old.merge(form["id"] => form.merge("version" => form["version"] + 1))
         index(new_forms)
         new_forms
       end
 
-      def build(form, forms) = Compiler.new(@config, forms.merge(form["id"] => form))
+      def build(form, forms:) = Compiler.new(config: config, templates: forms.merge(form["id"] => form))
     end
   end
 end

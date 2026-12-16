@@ -105,7 +105,7 @@ class WorkflowsGraphParityTest < Minitest::Test
   # A child of a non-default parent must be judged on the merged graph, exactly like a child of the default.
   def test_a_child_of_a_saved_parent_gets_the_same_graph_verdicts
     parent = form({}).merge("id" => "base", "name" => "Base", "scope" => "repository")
-    @library.save(parent, @library.index["revision"])
+    @library.save(parent, expected: @library.index["revision"])
     child = ->(changes) { form(changes).merge("parent" => "base") }
     # A stage the saved parent kept unskipped is part of its policy, so a child cannot remove or skip it.
     kept, free = VALID.partition { |_, changes| changes.key?("removed") || changes.key?("skips") }

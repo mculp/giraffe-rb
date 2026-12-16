@@ -11,15 +11,11 @@ module Giraffe
     # +location+ names what the message is about, as {"stage" => id} or {"edge" => "from->to"}, so a panel never
     # has to parse the message text.
     class Invalid < Error
-      attr_reader :location
+      attr_accessor :location
 
-      def initialize(message = nil, location: nil)
-        super(message)
-        @location = location
-      end
-
+      def self.at(message, location:) = new(message).tap { |error| error.location = location }
       def self.stage(id) = {"stage" => id}
-      def self.edge(from, to) = {"edge" => "#{from}->#{to}"}
+      def self.edge(from:, to:) = {"edge" => "#{from}->#{to}"}
     end
     class Conflict < Error; end
 
@@ -46,7 +42,7 @@ module Giraffe
         digest(used.map(&:to_h))
       end
 
-      def self.declaration(node, key) = DECLARATIONS.find { |d| d.node == node && d.key == key }
+      def self.declaration(node, key:) = DECLARATIONS.find { |d| d.node == node && d.key == key }
 
       GRAPH = JSON.parse(File.read("#{ROOT}/execution-contract-v1.json")).fetch("graph")
       POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
@@ -58,7 +54,7 @@ module Giraffe
       TEMPLATE_ID = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
       MAX_NODES = 24
 
-      def self.fields!(data, allowed)
+      def self.fields!(data, allowed:)
         raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?
       end
 
@@ -97,12 +93,14 @@ module Giraffe
 
       # Trusted tools as the UI may see them: never argv.
       def self.tools(config)
-        (config["workflow_tools"] || {}).to_h do |label, tool|
+        workflow_tools(config).to_h do |label, tool|
           [label, {"label" => label, "version" => tool["version"], "role" => tool["role"],
                    "inputs" => tool["inputs"], "outputs" => tool["outputs"],
                    "capabilities" => tool["capabilities"], "limits" => tool["limits"]}.compact]
         end
       end
+
+      def self.workflow_tools(config) = config["workflow_tools"].is_a?(Hash) ? config["workflow_tools"] : {}
 
       # A catalog label can stay the same while its trusted executable changes.
       # Bind the actual checks and model limits without disclosing argv to the UI.
@@ -126,14 +124,16 @@ module Giraffe
 
       def self.checks(config)
         configured = config["checks"].each_with_index.to_h { |args, i| ["Check #{i + 1}", args] }
-        configured.merge(config["workflow_checks"] || {})
+        configured.merge(workflow_checks(config))
       end
 
       def self.check_names(config)
         names = checks(config)
-        named = (config["workflow_checks"] || {}).values
+        named = workflow_checks(config).values
         names.reject { |label, argv| label.match?(/\ACheck \d+\z/) && named.include?(argv) }.keys
       end
+
+      def self.workflow_checks(config) = config["workflow_checks"].is_a?(Hash) ? config["workflow_checks"] : {}
 
       def self.models(config) = [config["model"], *config["models"]&.values, *config["workflow_models"]].compact.uniq
 

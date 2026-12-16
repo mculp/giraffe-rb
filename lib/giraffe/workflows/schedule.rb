@@ -74,7 +74,7 @@ module Giraffe
       # A conditional gate whose prerequisite is unmet is not started, so the coordinator never sees an attempt for it.
       # The skip, with its rule and reason, is kept in the run's skipped_steps for the candidate it was decided for.
       def skipped?(node)
-        reason = Conditions.new(@run, @services).skip_reason(node)
+        reason = Conditions.new(run: @run, services: @services).skip_reason(node)
         return false unless reason
         raise Invalid, "Skipping #{node} needs a reason." if reason["reason"].to_s.strip.empty?
         record_skip(node, reason)

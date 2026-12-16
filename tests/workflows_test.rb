@@ -28,7 +28,7 @@ class WorkflowsTest < Minitest::Test
     Giraffe::Workflows::Compiler::BASE.merge("id" => "local", "scope" => "personal", "version" => 0, "name" => "My flow").merge(changes.transform_keys(&:to_s))
   end
 
-  def save(template) = @lib.save(template, @lib.index["revision"])
+  def save(template) = @lib.save(template, expected: @lib.index["revision"])
   def invalid(**fields) = assert_raises(Invalid) { @lib.validate(form(**fields)) }
 
   def compiled(**changes) = @lib.validate(form(**changes))
@@ -105,13 +105,13 @@ class WorkflowsTest < Minitest::Test
 
   def test_declared_skip_is_read_from_the_pinned_plan_only_for_optional_stages
     run = Struct.new(:workflow).new(compiled(skips: [{"node" => "REPRODUCE", "reason" => "No bug"}]))
-    conditions = Giraffe::Workflows::Conditions.new(run, nil)
-    assert_equal({"rule" => "template_skip", "reason" => "No bug"}, conditions.skip_reason("REPRODUCE", nil))
-    assert_nil conditions.skip_reason("INVESTIGATE", nil)
+    conditions = Giraffe::Workflows::Conditions.new(run: run, services: nil)
+    assert_equal({"rule" => "template_skip", "reason" => "No bug"}, conditions.skip_reason("REPRODUCE", context: nil))
+    assert_nil conditions.skip_reason("INVESTIGATE", context: nil)
     forged = Struct.new(:workflow).new({"skips" => [{"node" => "VERIFY", "reason" => "x"}, {"node" => "INVESTIGATE", "reason" => ""}]})
-    conditions = Giraffe::Workflows::Conditions.new(forged, nil)
-    assert_nil conditions.skip_reason("VERIFY", nil)
-    assert_nil conditions.skip_reason("INVESTIGATE", nil)
+    conditions = Giraffe::Workflows::Conditions.new(run: forged, services: nil)
+    assert_nil conditions.skip_reason("VERIFY", context: nil)
+    assert_nil conditions.skip_reason("INVESTIGATE", context: nil)
   end
 
   def repair_loop(**over) = {"trigger" => "VERIFY", "target" => "BUILD", "exit" => "checks_pass", "retries" => 2}.merge(over)
@@ -394,7 +394,7 @@ class WorkflowsTest < Minitest::Test
     library = Giraffe::Workflows::Library.new(Giraffe::Config.new(altered, resolved: true))
     refute_equal original["digest"], library.resolve("local")["digest"]
     refute_includes library.index.to_json, "new-binary"
-    assert_raises(Conflict) { library.save(saved["entries"].last["template"], saved["revision"]) }
+    assert_raises(Conflict) { library.save(saved["entries"].last["template"], expected: saved["revision"]) }
     assert_raises(Invalid) { Giraffe::Config.new(current.data.merge("checks" => [["new-binary"]]), resolved: true) }
     assert_raises(Invalid) { Giraffe::Config.new(current.data.merge("call_budget_usd" => 8), resolved: true) }
     assert_raises(Invalid) { Giraffe::Config.new(@config.data.merge("workflow" => false), resolved: true) }
@@ -434,14 +434,14 @@ class WorkflowsTest < Minitest::Test
     unrelated = Giraffe::Workflows::Contract.declarations_digest({"DESC-SYNC" => {"attach_proof" => true}})
     refute_equal unrelated, plan["declarations"]
     config = @config.data.merge("workflow_snapshot" => plan)
-    Giraffe::Workflows::Settings.verify!(plan, config)
+    Giraffe::Workflows::Settings.verify!(plan, config: config)
 
     edited = plan.merge("settings" => {"PLAN" => {"required_sections" => []}})
-    error = assert_raises(Invalid) { Giraffe::Workflows::Settings.verify!(edited, config) }
+    error = assert_raises(Invalid) { Giraffe::Workflows::Settings.verify!(edited, config: config) }
     assert_match(/settings changed/, error.message)
 
     stale = plan.merge("declarations" => "0" * 64)
-    error = assert_raises(Invalid) { Giraffe::Workflows::Settings.verify!(stale, config) }
+    error = assert_raises(Invalid) { Giraffe::Workflows::Settings.verify!(stale, config: config) }
     assert_match(/settings changed/, error.message)
   end
 
@@ -449,7 +449,7 @@ class WorkflowsTest < Minitest::Test
     save(form(id: "strict", scope: "project", settings: {"PLAN" => {"required_sections" => ["Rollback"]}}))
     assert_equal ["Rollback"], @lib.resolve("strict").dig("settings", "PLAN", "required_sections")
     refute @lib.resolve("default").dig("settings", "PLAN")&.key?("required_sections")
-    elsewhere = Giraffe::Workflows::Compiler.new(@config, {})
+    elsewhere = Giraffe::Workflows::Compiler.new(config: @config, templates: {})
     assert_raises(Invalid) { elsewhere.compile("strict") }
     refute elsewhere.compile("default").dig("settings", "PLAN")&.key?("required_sections")
   end
@@ -468,7 +468,7 @@ class WorkflowsTest < Minitest::Test
     revision = @lib.index["revision"]
     edits = %w[left right].map do |name|
       Thread.new do
-        @lib.save(form(name: name), revision)
+        @lib.save(form(name: name), expected: revision)
         :saved
       rescue Conflict
         :rejected
@@ -490,7 +490,7 @@ class WorkflowsTest < Minitest::Test
   def test_a_stale_editor_cannot_save_into_another_repository_with_the_same_checks
     other = Giraffe::Config.new(@config.data.merge("github_repo" => "example/other"), resolved: true)
     changed = Giraffe::Workflows::Library.new(other)
-    assert_raises(Conflict) { changed.save(form, @lib.index["revision"]) }
+    assert_raises(Conflict) { changed.save(form, expected: @lib.index["revision"]) }
     assert_equal %w[default giraffe-draft-pr], changed.choices.map { |entry| entry["id"] }
   end
 
@@ -542,7 +542,7 @@ class WorkflowsTest < Minitest::Test
     assert_equal "VERIFY", local.resolve["steps"].last
     refute_includes local.resolve["steps"], "PUBLISH"
     assert_equal "PLAN", local.validate(form(finish: "PLAN"))["steps"].last
-    assert_raises(Invalid) { local.save(form(finish: "PUBLISH"), local.index["revision"]) }
+    assert_raises(Invalid) { local.save(form(finish: "PUBLISH"), expected: local.index["revision"]) }
     assert_equal ["default"], local.index["entries"].map { |row| row["template"]["id"] }
   end
 end

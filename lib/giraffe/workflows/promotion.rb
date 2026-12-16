@@ -112,7 +112,7 @@ module Giraffe
       def self.verified_snapshot(latest)
         config = latest.fetch("config")
         promoted = grow(config.fetch("workflow_snapshot"))
-        Settings.verify!(promoted, config)
+        Settings.verify!(promoted, config: config)
         Validation.new(config).plan!(promoted)
         promoted
       end

@@ -13,23 +13,23 @@ module Giraffe
 
       def self.validate!(data)
         raise Invalid, "Invalid repository workflow." unless data.fetch("workflow", {}).is_a?(Hash)
-        validate_catalog!(data.fetch("workflow_checks", {}), data.fetch("workflow_models", []))
+        validate_catalog!(checks: data.fetch("workflow_checks", {}), models: data.fetch("workflow_models", []))
         validate_tools!(data.fetch("workflow_tools", {}))
-        verify!(data.fetch("workflow_snapshot"), data) if data.key?("workflow_snapshot")
+        verify!(data.fetch("workflow_snapshot"), config: data) if data.key?("workflow_snapshot")
       end
 
-      def self.validate_catalog!(checks, models)
-        raise Invalid, "workflow_checks must map labels to argument arrays" unless checks.is_a?(Hash) && checks.all? { |key, value| check?(key, value) }
+      def self.validate_catalog!(checks:, models:)
+        raise Invalid, "workflow_checks must map labels to argument arrays" unless checks.is_a?(Hash) && checks.all? { |key, value| check?(key: key, value: value) }
         raise Invalid, "Invalid workflow_models" unless models.is_a?(Array) && models.all? { |v| v.is_a?(String) && v.match?(/\A[a-z0-9][a-z0-9.\-\[\]]{0,99}\z/) }
       end
 
       # Trusted tools are registered only in the repository's own config file.
       def self.validate_tools!(tools)
         raise Invalid, "workflow_tools must map labels to tool entries" unless tools.is_a?(Hash)
-        tools.each { |label, tool| tool_entry!(label, tool) }
+        tools.each { |label, tool| tool_entry!(label: label, tool: tool) }
       end
 
-      def self.tool_entry!(label, tool)
+      def self.tool_entry!(label:, tool:)
         raise Invalid, "workflow_tools label #{label.inspect} is invalid" unless label.is_a?(String) && label.match?(/\A[\p{L}\p{N} ._\/-]{1,64}\z/)
         problem = tool_problem(tool)
         raise Invalid, "workflow_tools #{label}: #{problem}" if problem
@@ -56,7 +56,7 @@ module Giraffe
       def self.identity_problem(tool)
         version = tool["version"]
         return "version must be a non-empty string" unless version.is_a?(String) && !version.strip.empty? && !version.include?("\0")
-        "argv must be a non-empty array of strings without NUL" unless check?("tool", tool["argv"])
+        "argv must be a non-empty array of strings without NUL" unless check?(key: "tool", value: tool["argv"])
       end
 
       def self.ports_problem(tool)
@@ -80,7 +80,7 @@ module Giraffe
         "limits must set timeout_seconds and max_output_bytes to positive integers" unless ok
       end
 
-      def self.check?(key, value)
+      def self.check?(key:, value:)
         return false unless key.is_a?(String) && key.match?(/\A[\p{L}\p{N} ._\/-]{1,64}\z/) && !key.match?(/\ACheck \d+\z/)
         value.is_a?(Array) && !value.empty? && value.all? { |v| v.is_a?(String) && !v.include?("\0") }
       end
@@ -90,11 +90,11 @@ module Giraffe
         if plan.key?("settings_digest") && plan["settings_digest"] != Contract.digest(plan["settings"])
           raise Invalid, "Workflow settings changed since launch; the run keeps the version approved at launch."
         end
-        return unless plan.key?("declarations") && plan["declarations"] != Contract.declarations_digest(plan["settings"] || {})
+        return unless plan.key?("declarations") && plan["declarations"] != Contract.declarations_digest(plan.fetch("settings", {}) || {})
         raise Invalid, "Workflow settings changed: the options this run customizes now differ from those approved at launch."
       end
 
-      def self.verify!(plan, config)
+      def self.verify!(plan, config:)
         raise Invalid, "Invalid workflow snapshot." unless plan.is_a?(Hash) && plan["schema_version"] == 1
         verify_settings!(plan)
         raise Invalid, "The workflow snapshot changed." unless plan["digest"] == Contract.digest(plan.except("digest"))

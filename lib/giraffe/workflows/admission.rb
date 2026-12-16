@@ -19,7 +19,7 @@ module Giraffe
       end
 
       def self.enforce(state, plan, stage, graph)
-        Settings.verify!(plan, state.fetch("config"))
+        Settings.verify!(plan, config: state.fetch("config"))
         # Refuse a stored plan the editor would reject, even when it is pinned and its digest is intact.
         Validation.new(state.fetch("config")).plan!(plan)
         return if %w[PUBLISH DONE].include?(plan["finish"]) && !Contract.stages(plan["finish"]).include?(stage)

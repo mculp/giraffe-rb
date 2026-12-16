@@ -15,7 +15,7 @@ class WorkflowSelectionTest < Minitest::Test
   def teardown = FileUtils.remove_entry(@tree)
 
   def judge(source, sha: "abc")
-    Giraffe::Workflows::Selection.judge(source, "tests", current: {"candidate_sha" => sha, "subject" => "s"}, worktree: @tree)
+    Giraffe::Workflows::Selection.judge(source, name: "tests", current: {"candidate_sha" => sha, "subject" => "s"}, worktree: @tree)
   end
 
   def source(outputs, **extra)

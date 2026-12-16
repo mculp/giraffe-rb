@@ -14,18 +14,17 @@ module Giraffe
       COMMON = %w[id kind name before after].freeze
       FIELDS = {"approval" => ["prompt"], "question" => ["prompt"], "review" => OPTIONS, "check" => ["check"],
                 "tool" => %w[tool inputs]}.freeze
+      TEMPLATE_KEYS = %w[id name scope parent version finish nodes settings edges removed loops skips].freeze
 
       def initialize(config) = @config = config
 
       # `merged: true` marks a form with its parent already combined in, so its graph is always judged.
       def template!(form, merged: false)
-        fields!(form, TEMPLATE_KEYS)
+        fields!(form, allowed: TEMPLATE_KEYS)
         identity!(form)
         validate_size!(form)
         graph!(form, author: !merged)
       end
-
-      TEMPLATE_KEYS = %w[id name scope parent version finish nodes settings edges removed loops skips].freeze
 
       # The single graph entry point: the editor (Library#validate and #save, through Compiler) and launch
       # (Admission and Progress#assert_ready!) both end up here, so they cannot disagree. What an author wrote for
@@ -40,19 +39,21 @@ module Giraffe
         raise Invalid, "Invalid workflow snapshot." unless plan.is_a?(Hash)
         # Plans pinned before the stopping point was recorded ran to the end of delivery.
         form = {"finish" => "DONE", "nodes" => [], "settings" => {}}.merge(plan.slice(*TEMPLATE_KEYS))
-        fields!(form, TEMPLATE_KEYS)
+        fields!(form, allowed: TEMPLATE_KEYS)
         graph!(form)
       end
 
       def details!(form, graph: true)
-        nodes!(form["nodes"], Contract.stages(form.fetch("finish")))
-        settings!(form["settings"], Contract.stages(form.fetch("finish")))
+        nodes!(form["nodes"], stages: Contract.stages(form.fetch("finish")))
+        settings!(form["settings"], stages: Contract.stages(form.fetch("finish")))
         GraphRules.check!(form) if graph
       end
 
       private
 
-      def fields!(data, allowed)
+      attr_reader :config, :nodes
+
+      def fields!(data, allowed:)
         raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?
       end
 
@@ -70,23 +71,23 @@ module Giraffe
         raise Invalid, "Remove credentials from this workflow." if PrGraph::ContentScan.violation(form, json)
       end
 
-      def nodes!(nodes, stages)
-        raise Invalid, "Use up to 24 additional nodes." unless nodes.is_a?(Array) && nodes.size <= Contract::MAX_NODES
-        @nodes = nodes.select { |node| node.is_a?(Hash) }
-        nodes.each { |node| node!(node, stages) }
-        ids = nodes.map { |node| node["id"] }
+      def nodes!(items, stages:)
+        raise Invalid, "Use up to 24 additional nodes." unless items.is_a?(Array) && items.size <= Contract::MAX_NODES
+        @nodes = items.select { |node| node.is_a?(Hash) }
+        items.each { |node| node!(node, stages: stages) }
+        ids = items.map { |node| node["id"] }
         raise Invalid, "Node IDs must be unique." unless ids.uniq == ids
       end
 
-      def node!(node, stages)
+      def node!(node, stages:)
         raise Invalid, "Choose a known node type." unless node.is_a?(Hash) && FIELDS.key?(node["kind"])
-        fields!(node, COMMON + FIELDS.fetch(node["kind"]))
+        fields!(node, allowed: COMMON + FIELDS.fetch(node["kind"]))
         name!(node["name"])
-        placement!(node, stages)
+        placement!(node, stages: stages)
         arguments!(node)
       end
 
-      def placement!(node, stages)
+      def placement!(node, stages:)
         raise Invalid, "Invalid node ID." unless node["id"].is_a?(String) && Contract::NODE_ID.match?(node["id"])
         allowed = Contract::BEFORE.fetch(node["kind"]) & stages
         raise Invalid, "Move this node to a supported step before the workflow ends." unless allowed.include?(node["before"])
@@ -101,37 +102,37 @@ module Giraffe
 
       def arguments!(node)
         return options!(node) if node["kind"] == "review"
-        return ToolValidation.new(@config, @nodes || []).check!(node) if node["kind"] == "tool"
+        return ToolValidation.new(config, nodes || []).check!(node) if node["kind"] == "tool"
         return prompt!(node["prompt"]) unless node["kind"] == "check"
-        raise Invalid, "Select a trusted repository check." unless Contract.checks(@config).key?(node["check"])
+        raise Invalid, "Select a trusted repository check." unless Contract.checks(config).key?(node["check"])
       end
 
       def prompt!(text)
         raise Invalid, "Enter instructions of up to 2,000 characters." unless text.is_a?(String) && !text.strip.empty? && text.size <= 2000
       end
 
-      def settings!(settings, stages)
+      def settings!(settings, stages:)
         raise Invalid, "Unexpected workflow fields." unless settings.is_a?(Hash)
-        settings.each { |node, options| setting!(node, options, stages) }
+        settings.each { |node, options| setting!(node: node, options: options, stages: stages) }
       end
 
-      def setting!(node, options, stages)
+      def setting!(node:, options:, stages:)
         raise Invalid, "This step cannot be customized." unless Contract::DECLARED_NODES.include?(node) && stages.include?(node)
         raise Invalid, "#{node}: settings must be a set of options." unless options.is_a?(Hash)
-        options.each { |key, value| declared!(node, key, value) }
+        options.each { |key, value| declared!(node: node, key: key, value: value) }
       end
 
       # A review node reuses the PLAN-style model declarations.
       def options!(data)
         prompt!(data["prompt"])
-        %w[model budget].each { |key| declared!("PLAN", key, data[key]) if data.key?(key) }
-        declared!("PLAN", "prompt", data["prompt"])
+        %w[model budget].each { |key| declared!(node: "PLAN", key: key, value: data[key]) if data.key?(key) }
+        declared!(node: "PLAN", key: "prompt", value: data["prompt"])
       end
 
-      def declared!(node, key, value)
-        decl = Contract.declaration(node, key)
+      def declared!(node:, key:, value:)
+        decl = Contract.declaration(node, key: key)
         raise Invalid, "#{node}: this step does not allow changing that option." unless decl
-        message = OptionValidation.error(@config, decl.limits, value)
+        message = OptionValidation.error(config: config, limits: decl.limits, value: value)
         raise Invalid, "#{node} #{key}: #{message}" if message
       end
     end

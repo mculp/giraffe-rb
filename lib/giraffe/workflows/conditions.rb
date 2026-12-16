@@ -10,7 +10,7 @@ module Giraffe
     # whose prerequisite is unmet is never started in the coordinator. It is recorded as skipped, with the rule and the
     # reason, in the run's skipped_steps, which the schedule steps over and the views and the done manifest show.
     class Conditions
-      def initialize(run, services)
+      def initialize(run:, services:)
         @run, @services = run, services
       end
 
@@ -19,7 +19,7 @@ module Giraffe
 
       # nil when the node is not skipped, else {"rule" =>, "reason" =>}. A skip the workflow declares for an optional
       # node comes first and is never chosen at run time; otherwise a conditional gate's own prerequisite decides.
-      def skip_reason(node, context = StepContext.new(@run, @services, node, nil))
+      def skip_reason(node, context: StepContext.new(run, services, node, nil))
         declared = declared_skip(node)
         return declared if declared
         check = CONDITIONAL[node]
@@ -29,9 +29,9 @@ module Giraffe
       # The argument array VALIDATE runs: the run's proof_command, or the workflow check that the triage brief or the
       # implementation plan names as the proof.
       def proof_command(context)
-        return @run.config["proof_command"] if @run.config["proof_command"]
-        name = %w[implementation_plan triage_brief].filter_map { |family| named_proof(context, family) }.first
-        name && (@run.config["workflow_checks"] || {})[name]
+        return run.config["proof_command"] if run.config["proof_command"]
+        name = %w[implementation_plan triage_brief].filter_map { |family| named_proof(context, family: family) }.first
+        name && workflow_checks[name]
       end
 
       def ui?(context)
@@ -42,16 +42,20 @@ module Giraffe
 
       private
 
+      attr_reader :run, :services
+
+      def workflow_checks = run.config["workflow_checks"].is_a?(Hash) ? run.config["workflow_checks"] : {}
+
       # Only an optional node with a stated reason in the pinned plan is skipped; anything else is ignored.
       def declared_skip(node)
-        entry = Array(@run.workflow&.dig("skips")).find { |skip| skip.is_a?(Hash) && skip["node"] == node }
+        entry = Array(run.workflow&.dig("skips")).find { |skip| skip.is_a?(Hash) && skip["node"] == node }
         return unless entry && Contract::OPTIONAL_STAGES.include?(node)
         reason = entry["reason"]
         return unless reason.is_a?(String) && !reason.strip.empty?
         {"rule" => "template_skip", "reason" => reason}
       end
 
-      def named_proof(context, family)
+      def named_proof(context, family:)
         context.artifact(family)["proof_check"]
       rescue Error
         nil
@@ -64,7 +68,7 @@ module Giraffe
 
       def no_review_app_reason(context)
         return {"rule" => "ui_yes", "reason" => "ui not required"} unless ui?(context)
-        return if @run.config["review_app_command"] || @services.review_app
+        return if !run.config["review_app_command"].nil? || services.review_app
         {"rule" => "ui_yes", "reason" => "review-app not configured"}
       end
     end

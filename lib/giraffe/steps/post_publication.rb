@@ -95,11 +95,11 @@ module Giraffe
 
       def effect_key(kind, *identity) = [kind, published.dig("pull_request", "id"), *identity].join(":")
 
-      def conditions = @conditions ||= Workflows::Conditions.new(context.run, context.services)
+      def conditions = @conditions ||= Workflows::Conditions.new(run: context.run, services: context.services)
 
       # A conditional step that was started without its prerequisite does nothing: the skip is recorded instead.
       def prerequisite_met?
-        reason = conditions.skip_reason(context.node, context)
+        reason = conditions.skip_reason(context.node, context: context)
         return true unless reason
         raise Error, "#{context.node} cannot run: #{reason.fetch('reason')}"
       end

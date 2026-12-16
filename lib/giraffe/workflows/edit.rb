@@ -23,7 +23,7 @@ module Giraffe
 
       # Pure dry run: validates, then returns the would-be snapshot and path.
       def self.propose(run, node_type = DEFAULT_TYPE, before: PUBLISH, expected_revision: nil)
-        validate!(run, node_type, before, expected_revision: expected_revision)
+        validate!(run, kind: node_type, before: before, expected_revision: expected_revision)
         proposal(run, node(node_type, before))
       end
 
