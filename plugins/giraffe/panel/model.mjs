@@ -67,10 +67,17 @@ export function sandiStatus(report) {
   const headline = Number.isInteger(raw) ?
     `Sandi · ${raw} raw ${raw === 1 ? 'offense' : 'offenses'} · ${Number.isInteger(baseline) ? 'baseline ' + baseline : 'baseline unavailable'} · target 0` :
     'Sandi · Raw counts unavailable'
+  let verdict = report.exit_code === 0 ? 'Ratchet passed' : report.exit_code === 1 ? 'Ratchet failed' : 'Check exit ' + report.exit_code
+  if (report.exit_code === 0 && (typeof report.ratchet_active === 'boolean' || Number.isInteger(report.delta_vs_base))) {
+    const delta = Number.isInteger(report.delta_vs_base) ? (report.delta_vs_base > 0 ? '+' + report.delta_vs_base : String(report.delta_vs_base)) + ' vs baseline' : null
+    const mode = report.ratchet_active ? 'ratchet active' : '0 target met'
+    const tighten = report.tighten_available ? '; baseline can tighten' : ''
+    verdict = `Ratchet passed (${[delta, mode].filter(Boolean).join('; ')}${tighten})`
+  }
   return {
     headline,
     detail: Number.isInteger(rule4) ? `Rule 4 · ${rule4} ${rule4 === 1 ? 'file' : 'files'} over limit · target 0` : '',
-    verdict: report.exit_code === 0 ? 'Ratchet passed' : report.exit_code === 1 ? 'Ratchet failed' : 'Check exit ' + report.exit_code
+    verdict
   }
 }
 

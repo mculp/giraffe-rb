@@ -12,7 +12,9 @@ class SandiStatusTest < Minitest::Test
       improved: scripts/b.rb Constants 3 -> 2
       ok: no count rose above the baseline
     REPORT
-    assert_equal({"exit_code" => 0, "raw_offenses" => 3, "baseline_limit" => 6, "rule4_files" => 2},
+    assert_equal({"exit_code" => 0, "raw_offenses" => 3, "baseline_limit" => 6, "rule4_files" => 2,
+                  "delta_vs_base" => -3, "ratchet_active" => true, "tighten_available" => true,
+                  "summary" => "Sandi: 3 raw offenses (-3 vs baseline 6, target 0; ratchet active)"},
                  Giraffe::SandiStatus.read(output, 0))
   end
 
@@ -23,7 +25,9 @@ class SandiStatusTest < Minitest::Test
       worse: lib/a.rb MethodLength 0 -> 1
       FAILED: a count rose above the baseline, which only shrinks
     REPORT
-    assert_equal({"exit_code" => 1, "raw_offenses" => 1, "baseline_limit" => 0, "rule4_files" => 0},
+    assert_equal({"exit_code" => 1, "raw_offenses" => 1, "baseline_limit" => 0, "rule4_files" => 0,
+                  "delta_vs_base" => 1, "ratchet_active" => false, "tighten_available" => false,
+                  "summary" => "Sandi: 1 raw offense (+1 vs baseline 0, target 0; target 0)"},
                  Giraffe::SandiStatus.read(output, 1))
   end
 

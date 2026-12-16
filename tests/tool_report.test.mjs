@@ -32,6 +32,10 @@ test('Sandi shows the raw counts even when the ratchet passes', () => {
   })
   assert.equal(sandiStatus({ exit_code: 2 }).headline, 'Sandi · Raw counts unavailable')
   assert.equal(sandiStatus({ exit_code: 0, raw_offenses: 0, baseline_limit: 0 }).headline, 'Sandi · 0 raw offenses · baseline 0 · target 0')
+  assert.equal(
+    sandiStatus({ exit_code: 0, raw_offenses: 325, baseline_limit: 326, delta_vs_base: -1, ratchet_active: true, tighten_available: true }).verdict,
+    'Ratchet passed (-1 vs baseline; ratchet active; baseline can tighten)'
+  )
 })
 
 test('Build progress shows the reviewed round budget and fixes recorded', () => {

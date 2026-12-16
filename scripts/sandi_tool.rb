@@ -45,8 +45,17 @@ def regressed(now, before, output)
   files.sort
 end
 
+def summary_banner(now, before, passed)
+  raw = now.values.sum { |cops| cops.values.sum }
+  base = before.values.sum { |cops| cops.values.sum }
+  delta = raw - base
+  tag = base.positive? ? (passed && raw < base ? "ratchet active; tighten baseline" : "ratchet active") : "target 0"
+  "Sandi: #{raw} raw offenses vs baseline #{base} vs target 0 (#{delta.positive? ? "+#{delta}" : delta}; #{tag})\n"
+end
+
 output, status = Open3.capture2e(*SANDI)
 now, before = current, baseline(ARGV.fetch(0, ".sandi-baseline.json"))
+excerpt = (summary_banner(now, before, status.success?) + output.to_s).byteslice(0, EXCERPT_BYTES).to_s.scrub
 puts JSON.generate("pass" => status.success?, "counts" => compare(now, before),
                    "regressed" => status.success? ? [] : regressed(now, before, output),
-                   "excerpt" => output.byteslice(0, EXCERPT_BYTES).to_s.scrub)
+                   "excerpt" => excerpt)

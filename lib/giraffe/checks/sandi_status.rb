@@ -14,11 +14,26 @@ module Giraffe
     end
 
     def self.read(output, exit_code)
-      report = {"exit_code" => exit_code}
       raw = output[OFFENSES, 1]&.to_i
-      return report unless raw
-      report.merge("raw_offenses" => raw, "baseline_limit" => baseline(output, raw),
-                   "rule4_files" => rule4_files(output[RULE4, 1])).compact
+      return {"exit_code" => exit_code} unless raw
+      limit = baseline(output, raw)
+      {"exit_code" => exit_code, "raw_offenses" => raw, "baseline_limit" => limit,
+       "rule4_files" => rule4_files(output[RULE4, 1]), **ratchet_fields(raw, limit, exit_code)}.compact
+    end
+
+    def self.ratchet_fields(raw, limit, exit_code)
+      return {} unless limit
+      delta = raw - limit
+      active = limit.positive?
+      {"delta_vs_base" => delta, "ratchet_active" => active, "tighten_available" => (exit_code.zero? && raw < limit),
+       "summary" => summary_line(raw, limit, delta, active)}
+    end
+
+    def self.summary_line(raw, limit, delta, active)
+      signed = delta.positive? ? "+#{delta}" : delta.to_s
+      noun = raw == 1 ? "offense" : "offenses"
+      tag = active ? "ratchet active" : "target 0"
+      "Sandi: #{raw} raw #{noun} (#{signed} vs baseline #{limit}, target 0; #{tag})"
     end
 
     def self.baseline(output, raw)

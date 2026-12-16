@@ -4,7 +4,8 @@ module Giraffe
   class Observer
     # The fields of each artifact family the panel may display, by family. A leaf names the one scalar type it accepts.
     module ArtifactShapes
-      SANDI = {exit_code: :integer, raw_offenses: :integer, baseline_limit: :integer, rule4_files: :integer}.freeze
+      SANDI = {exit_code: :integer, raw_offenses: :integer, baseline_limit: :integer, rule4_files: :integer,
+               delta_vs_base: :integer, ratchet_active: :boolean, tighten_available: :boolean, summary: :text}.freeze
       CHECK = {label: :text, exit_code: :integer, sandi: SANDI}.freeze
       MUTATION_PROOF = {ref: :text, exit_code: :integer}.freeze
       EVIDENCE = {ref: :text, note: :text}.freeze
