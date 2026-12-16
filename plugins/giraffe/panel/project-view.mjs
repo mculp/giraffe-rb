@@ -6,10 +6,10 @@ const label = text => names[text] || String(text).replace(/_/g, ' ').replace(/^.
 
 // Reviewed before launch. Milestone membership and blockers are separate
 // sections: grouping never implies a dependency.
-export function previewView(graph) {
+export function previewView(graph, { showHeading = true } = {}) {
   const a = analyzePreview(graph)
   const root = el('section', 'project-preview')
-  root.append(el('h2', '', graph.project?.name || 'Project'))
+  if (showHeading) root.append(el('h2', '', graph.project?.name || 'Project'))
   const membership = el('div', 'pv-section', el('h3', '', 'Milestones'),
     el('p', 'muted', 'Grouping only. Being in a milestone does not block an issue.'))
   for (const m of a.milestones) {

@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { analyzePreview, arrival, attentionText, itemsUnder, jumpPath, leaveLevel, levelStore, trailFor } from './project-model.mjs'
+import { backLabel, formView } from './forms.mjs'
+import { previewView } from './project-view.mjs'
 
 const memory = () => {
   const data = new Map()
@@ -104,4 +106,64 @@ test('Workflow Studio skip/loop notes clear the 38px rail gutter and narrow chil
   assert.match(projectCss, /@media\s*\(max-width:\s*320px\)\s*\{[\s\S]*\.child-row\s*\{[^}]*position:\s*relative[^}]*padding-right:\s*26px/)
   assert.match(projectCss, /@media\s*\(max-width:\s*320px\)\s*\{[\s\S]*\.child-row\s*>\s*\.child-name\s*\{[^}]*flex:\s*1 0 100%/)
   assert.match(projectCss, /@media\s*\(max-width:\s*320px\)\s*\{[\s\S]*\.child-row\s*>\s*\.icon\s*\{[^}]*position:\s*absolute[^}]*right:\s*4px/)
+})
+
+function withFakeDom(fn) {
+  const prev = globalThis.document
+  const makeNode = (tag) => {
+    const node = {
+      tag: tag.toLowerCase(),
+      className: '',
+      dataset: {},
+      style: {},
+      attributes: {},
+      children: [],
+      append(...items) {
+        for (const item of items) {
+          if (item == null || item === false) continue
+          this.children.push(typeof item === 'string' ? { text: item } : item)
+        }
+      },
+      setAttribute(k, v) { this.attributes[k] = String(v) },
+      querySelector() { return null }
+    }
+    return node
+  }
+  const textOf = (n) => n.text ?? n.children.map(textOf).join('')
+  const walk = (n, acc = []) => {
+    if (!n || n.text !== undefined) return acc
+    acc.push(n)
+    for (const c of n.children) walk(c, acc)
+    return acc
+  }
+  globalThis.document = {
+    createElement: makeNode,
+    createElementNS: (_ns, tag) => makeNode(tag)
+  }
+  try { return fn({ textOf, walk }) } finally { globalThis.document = prev }
+}
+
+test('Project Review avoids duplicate project title heading and uses Edit project back label', () => {
+  const projectGraph = graph({ project: { name: 'Cyclic Launch' } })
+  const projectPlan = {
+    ticket: { id: 'PRJ-1', title: 'Cyclic Launch' },
+    project: { github_repo: 'mculp/giraffe-rb', base: 'origin/main', pr_base: 'main', runner: 'claude', model: 'sonnet', run_budget_usd: 25, store: 'local', checks: 1 },
+    project_graph: projectGraph,
+    fingerprint: 'fp-1',
+    request_id: 'req-1'
+  }
+  assert.equal(backLabel({ action: 'start', plan: projectPlan }), 'Edit project')
+  assert.equal(backLabel({ action: 'start', plan: { ...projectPlan, project_graph: null } }), 'Edit issue')
+  assert.equal(backLabel({ action: 'start', pending: { id: '1' }, plan: projectPlan }), 'Back')
+
+  withFakeDom(({ textOf, walk }) => {
+    const form = formView({ form: { action: 'start', text: 'PRJ-1', plan: projectPlan, project: projectPlan.project } })
+    const nodes = walk(form)
+    const back = nodes.find(n => n.tag === 'button' && n.dataset.action === 'back')
+    assert.ok(back && textOf(back).includes('Edit project'))
+    const titles = nodes.filter(n => (n.tag === 'strong' || n.tag === 'h2') && textOf(n) === 'Cyclic Launch')
+    assert.equal(titles.length, 1, 'project title renders once without duplicate h2')
+    const standalone = previewView(projectGraph)
+    assert.equal(walk(standalone).filter(n => n.tag === 'h2' && textOf(n) === 'Cyclic Launch').length, 1)
+  })
 })

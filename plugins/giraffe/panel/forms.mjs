@@ -166,7 +166,7 @@ function launch(form, state) {
       el('strong', '', review.ticket.title)))
   } else section.append(input(form, false))
   if (!review && project.workflows) section.append(chooser(form))
-  if (review?.project_graph) section.append(previewView(review.project_graph))
+  if (review?.project_graph) section.append(previewView(review.project_graph, { showHeading: !review.ticket?.title }))
   if (review?.workflow) section.append(overview(review.workflow))
   const selected = review?.workflow || form.workflow
   section.append(target(project, review?.base_sha, selected))
@@ -296,13 +296,18 @@ function change(form, run) {
   return box
 }
 
+export function backLabel(form) {
+  if (form.action !== 'start' || form.pending) return 'Back'
+  return form.plan?.project_graph ? 'Edit project' : 'Edit issue'
+}
+
 export function formView(state) {
   const form = state.form
   const [baseHeading, baseAction, busy] = actions[form.action]
   const heading = form.batch ? 'Answer questions' : baseHeading
   const action = form.batch ? 'Save answers' : baseAction
   const root = el('form', 'controls')
-  const back = button('back', 'back', '', icon('back'), form.action === 'start' && !form.pending ? 'Edit issue' : 'Back')
+  const back = button('back', 'back', '', icon('back'), backLabel(form))
   back.disabled = !!form.busy
   if (state.run || state.browse || form.action !== 'review') root.append(back)
   root.append(el('h1', '', heading))
