@@ -47,10 +47,10 @@ function withFakeDom(fn) {
 
 test('Run Inspector renders worktree diff summary and Copy CLI command cleanly at 270px', () => {
   const id = '11111111-1111-4111-8111-111111111111'
-  assert.equal(cliCommandFor({ run_id: id, actions: ['resume'] }), `bin/giraffe resume runs/${id}/run.jsonl`)
-  assert.equal(cliCommandFor({ run_id: id, actions: ['promote'] }), `bin/giraffe promote runs/${id}/run.jsonl`)
-  assert.equal(cliCommandFor({ run_id: id, actions: ['resume'], inspection: { read_only: true } }), `bin/giraffe status runs/${id}/run.jsonl`)
-  assert.equal(cliCommandFor({ run_id: id, actions: [] }), `bin/giraffe status runs/${id}/run.jsonl`)
+  assert.equal(cliCommandFor({ run_id: id, actions: ['resume'] }), `bin/giraffe resume ${id} --config giraffe.json`)
+  assert.equal(cliCommandFor({ run_id: id, actions: ['promote'] }), `bin/giraffe promote ${id} --config giraffe.json`)
+  assert.equal(cliCommandFor({ run_id: id, actions: ['resume'], inspection: { read_only: true } }), `bin/giraffe status ${id} --config giraffe.json`)
+  assert.equal(cliCommandFor({ run_id: id, actions: [] }), `bin/giraffe status ${id} --config giraffe.json`)
 
   const run = {
     ...samples[0],
@@ -74,7 +74,7 @@ test('Run Inspector renders worktree diff summary and Copy CLI command cleanly a
     const nodes = walk(view)
     const copyBtn = nodes.find(n => n.dataset?.action === 'copy-cli')
     assert.ok(copyBtn, 'Copy CLI button rendered')
-    assert.equal(copyBtn.dataset.value, `bin/giraffe resume runs/${id}/run.jsonl`)
+    assert.equal(copyBtn.dataset.value, `bin/giraffe resume ${id} --config giraffe.json`)
     const diff = nodes.find(n => n.className === 'worktree-diff')
     assert.ok(diff, 'worktree diff summary card rendered')
     const text = textOf(diff)

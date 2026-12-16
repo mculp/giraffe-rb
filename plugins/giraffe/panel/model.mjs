@@ -52,7 +52,7 @@ export function ciProgressText(progress) {
 
 export function cliCommandFor(run) {
   if (!run?.run_id) return ''
-  const target = `runs/${run.run_id}/run.jsonl`
+  const target = `${run.run_id} --config giraffe.json`
   if (!run.inspection?.read_only) {
     if (run.actions?.includes('resume')) return `bin/giraffe resume ${target}`
     if (run.actions?.includes('promote')) return `bin/giraffe promote ${target}`
