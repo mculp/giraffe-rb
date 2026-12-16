@@ -3,6 +3,7 @@
 require "optparse"
 require_relative "cli_help"
 require_relative "controller"
+require_relative "completion"
 require_relative "tickets"
 require_relative "graph_view"
 require_relative "observer"
@@ -24,7 +25,7 @@ module Giraffe
 
     def call
       parse
-      puts JSON.pretty_generate(dispatch)
+      puts JSON.pretty_generate(Completion.finish(@command, @run, dispatch))
     rescue StandardError => error
       warn JSON.generate(failure(error))
       exit 1

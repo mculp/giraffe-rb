@@ -13,6 +13,7 @@ require_relative "../lib/giraffe/graph_view"
 require_relative "../lib/giraffe/observer"
 require_relative "../lib/giraffe/resume_recovery"
 require_relative "../lib/giraffe/controller"
+require_relative "../lib/giraffe/completion"
 require_relative "fixtures/screens/fit_check"
 
 # A Temper retry that reaches the real `sleep` fails the test instead of waiting [1, 5, 25] seconds: a test that retries
@@ -3247,6 +3248,46 @@ class HarnessTest < Minitest::Test
     assert_empty @github.edits, "a rerun does not edit the unchanged description"
     assert_equal 1, @github.calls.length
     assert_empty feedback.replies, "clean feedback is never answered"
+    completion = Giraffe::Completion.new(Giraffe::Run.load(run.path))
+    assert_equal "https://github.com/example/app/pull/12", completion.summary["pr_url"]
+    assert_equal run.path, completion.summary["journal"]
+    assert_equal 12, completion.summary["pr_number"]
+    assert_operator completion.summary["model_calls"], :>, 0
+    assert_match(/\ARun complete: https:\/\/github\.com\/example\/app\/pull\/12\z/, completion.lines.first)
+    assert_match(/\AJournal: .*run\.jsonl\z/, completion.lines.last)
+    loaded = Giraffe::Run.load(run.path)
+    _out, err = capture_io do
+      @finished = Giraffe::Completion.finish("start", loaded, {"status" => "delivered", "path" => loaded.path})
+    end
+    assert_includes err, "Run complete: https://github.com/example/app/pull/12"
+    assert_equal "https://github.com/example/app/pull/12", @finished["pr_url"]
+    assert_equal run.path, @finished["path"]
+    assert_instance_of Integer, @finished.dig("stats", "model_calls")
+    observed = cli("observe", run.id, "--runs-dir", run.config["runs_dir"]).fetch("run")
+    assert_equal "https://github.com/example/app/pull/12", observed.dig("completion", "pr_url")
+    assert_equal run.path, observed.dig("completion", "journal")
+    assert_match(/\ARun complete: /, observed.dig("completion", "message"))
+    assert_instance_of Integer, observed.dig("completion", "model_calls")
+  end
+
+  def test_a_delivered_ui_change_uploads_screenshots_and_embeds_them_in_the_pr_description
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    data = post_publication_script
+    data["audit"] = [ruled(looks_fine("a.png"))]
+    run = start(workflow: {"finish" => "DONE"}, screen_checks: [draws("a.png")])
+    execute(run, data, feedback: feedback)
+    assert_equal "delivered", run.state["status"]
+    assert_equal 1, @github.edits.length
+    body = @github.edits.first
+    candidate = run.coordinator.snapshot["published"]["candidate_sha"]
+    commit = body[%r{https://raw\.githubusercontent\.com/example/app/([0-9a-f]{40})/screenshots/#{candidate[0, 7]}/a\.png}, 1]
+    assert commit, body
+    assert_includes body, "## UI verification"
+    assert_includes body, "![a.png]"
+    assert_equal "picture of a.png", @git.call(@repo, "show", "#{commit}:screenshots/#{candidate[0, 7]}/a.png")
+    assert_equal 1, @runner.calls.count { |call| call[:step] == "pr_body" }, "the unchanged description is reused when attaching proof"
+    execute(Giraffe::Run.load(run.path), {}, feedback: feedback)
+    assert_equal 1, @github.edits.length, "a rerun does not edit the description again"
   end
 
   def test_a_red_ci_result_goes_back_to_build_with_the_failing_check_as_evidence
@@ -3550,7 +3591,8 @@ class HarnessTest < Minitest::Test
 
   def test_done_refreshes_feedback_when_a_bot_posts_after_the_first_read
     @github = PostGitHub.new
-    feedback = PrGraph::GitHubFeedback.new(runner: LateFeedbackTransport.new(@github))
+    transport = LateFeedbackTransport.new(@github)
+    feedback = PrGraph::GitHubFeedback.new(runner: transport)
     run = start(workflow: {"finish" => "DONE"})
     data = post_publication_script.merge("bot_feedback" => [{"questions" => [], "decision" => "not_actionable", "reason" => "A status notification"}])
     execute(run, data, feedback: feedback)
@@ -3558,6 +3600,8 @@ class HarnessTest < Minitest::Test
     assert_equal [["issue_comment:late-comment", "not_actionable"]], kept_artifact(run, "bot_feedback")["ledger"].map { |entry| entry.values_at("feedback_id", "decision") }
     assert_equal %w[completed completed], completed_states(run, "BOT-FEEDBACK")
     assert_equal ["completed"], completed_states(run, "DONE")
+    assert_equal 1, transport.replies.length, "a non-fixed automated comment is answered once"
+    assert_includes transport.replies.first.fetch("body"), "Not actionable: A status notification"
   end
 
   def test_a_reply_to_fixed_automated_feedback_is_made_once_across_an_interruption
@@ -5119,6 +5163,31 @@ class HarnessTest < Minitest::Test
       ENV["GIRAFFE_TEST_SHARD"] = bad
       assert_raises(ArgumentError, "expected #{bad.inspect} to be rejected") { HarnessTest.runnable_methods }
     end
+  end
+
+  def test_detached_adoption_pauses_without_running_a_checkout_hook_from_the_pr
+    require_relative "../lib/giraffe/controller"
+    base = @git.head(@repo)
+    @git.call(@repo, "checkout", "-b", "topic")
+    hook = File.join(@repo, "hooks/post-checkout")
+    Dir.mkdir(File.dirname(hook))
+    File.write(hook, "#!/bin/sh\ntouch hook-ran\n")
+    File.chmod(0o755, hook)
+    head = @git.commit(@repo, "add project hook")
+    @git.call(@repo, "checkout", "main")
+    @git.call(@repo, "config", "core.hooksPath", "hooks")
+    replies = File.join(@tmp, "replies.json")
+    File.write(replies, JSON.generate(script))
+    conf = config(base: head, checkout_hooks: "refuse", script: replies)
+    workflow = Giraffe::Workflows::Library.new(conf).resolve("adopt-pr")
+    pr = ticket.merge("id" => "PR-42", "pull_request" => {"base_sha" => base, "head_sha" => head})
+    handle = Giraffe::Controller.new(background: true).start(conf.pinned(workflow), pr)
+    directory = File.dirname(handle.fetch("path"))
+    Timeout.timeout(15) { File.open(File.join(directory, "harness.lock")) { |lock| lock.flock(File::LOCK_SH) } }
+    state = Giraffe::Run.load(handle.fetch("path")).state
+    assert_equal "paused", state["status"]
+    assert_includes state["error"], "post-checkout"
+    refute_path_exists File.join(directory, "worktree/hook-ran")
   end
 
   def test_adopt_pr_pins_pr_diff_emits_adopt_entry_and_keeps_raw_diff_out_of_journal

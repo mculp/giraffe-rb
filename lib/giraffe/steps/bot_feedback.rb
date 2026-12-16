@@ -4,8 +4,10 @@ require_relative "post_publication"
 
 module Giraffe
   module Steps
-    # Reconciles automated PR feedback and routes open findings back to Build. A verified fix earns one reply.
+    # Reconciles automated PR feedback and routes open findings back to Build. Every settled automated comment earns one reply.
     class BotFeedback < PostPublication
+      SETTLED = %w[fixed declined not_actionable].freeze
+
       private
 
       def wake_kind = "bot"
@@ -13,7 +15,7 @@ module Giraffe
       def perform
         saved = context.attempted_artifact("bot_feedback")
         manifest = saved || record(settle(context.wake_id("bot")))
-        reply_to_fixed(manifest)
+        reply_to_feedback(manifest)
         conclude(manifest)
       end
 
@@ -39,20 +41,30 @@ module Giraffe
         context.feedback.reconcile(**arguments.merge(previous: manifest, decisions: {"decisions" => decisions}))
       end
 
-      # One reply to each feedback identity, however often the step is run.
-      def reply_to_fixed(manifest)
-        fixed = manifest["ledger"].select { |entry| entry["decision"] == "fixed" && entry["candidate_sha"] == candidate }
-        fixed.each do |entry|
-          item = manifest["feedback"].find { |row| row["feedback_id"] == entry["feedback_id"] && row["revision"] == entry["revision"] }
-          reply(item) if item && item.dig("author", "classification") == "automated" && item["remote_state"] == "active"
+      # One reply to each settled automated feedback identity, however often the step is run.
+      def reply_to_feedback(manifest)
+        manifest["ledger"].select { |entry| SETTLED.include?(entry["decision"]) }.each do |entry|
+          item = feedback_item(manifest, entry)
+          reply(item, entry) if item && replyable?(item)
         end
       end
 
-      def reply(item)
+      def feedback_item(manifest, entry)
+        manifest["feedback"].find { |row| row["feedback_id"] == entry["feedback_id"] && row["revision"] == entry["revision"] }
+      end
+
+      def replyable?(item) = item.dig("author", "classification") == "automated" && item["remote_state"] == "active"
+
+      def reply(item, entry)
         key = effect_key("reply", item["feedback_id"], item["revision"])
         once(key, {"effect" => "reply", "feedback_id" => item["feedback_id"], "revision" => item["revision"]}) do
-          context.feedback.reply_to_feedback(repo: repo, pr_number: pr_number, item: item, body: "Addressed in #{candidate}.", idempotency_key: key)
+          context.feedback.reply_to_feedback(repo: repo, pr_number: pr_number, item: item, body: reply_body(entry), idempotency_key: key)
         end
+      end
+
+      def reply_body(entry)
+        return "Addressed in #{entry['candidate_sha'] || candidate}." if entry["decision"] == "fixed"
+        "#{entry['decision'] == 'declined' ? 'Declined' : 'Not actionable'}: #{entry['reason']}"
       end
 
       def conclude(manifest)

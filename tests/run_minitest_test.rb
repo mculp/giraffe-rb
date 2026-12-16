@@ -74,11 +74,9 @@ class RunMinitestTest < Minitest::Test
     assert_equal 3, runs_for("#{@path}:12")
   end
 
-  def test_spec_command_keeps_the_python_and_node_branches
+  def test_spec_command_keeps_the_python_branch
     command = File.read(File.join(ROOT, "docs", "giraffe-local.json"))
     assert_includes command, '*.py) exec python3 \"$p\" ;;'
-    assert_includes command, "*/worker.test.mjs) exec bash tests/orca_test.sh ;;"
-    assert_includes command, '*.mjs) exec node --test \"$p\" ;;'
   end
 
   def test_spec_command_routes_ruby_files_through_the_helper

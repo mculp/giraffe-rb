@@ -26,7 +26,7 @@
   "spec_command": [
     "/bin/sh",
     "-c",
-    "p=\"${1%%:*}\"; case \"$p\" in *.rb) if [ \"$1\" != \"$p\" ] && [ -f scripts/run_minitest.rb ]; then exec ruby scripts/run_minitest.rb \"$1\"; else exec ruby \"$p\"; fi ;; *.py) exec python3 \"$p\" ;; */worker.test.mjs) exec bash tests/orca_test.sh ;; *.mjs) exec node --test \"$p\" ;; *) exec bash \"$p\" ;; esac",
+    "p=\"${1%%:*}\"; case \"$p\" in *.rb) if [ \"$1\" != \"$p\" ] && [ -f scripts/run_minitest.rb ]; then exec ruby scripts/run_minitest.rb \"$1\"; else exec ruby \"$p\"; fi ;; *.py) exec python3 \"$p\" ;; *) exec bash \"$p\" ;; esac",
     "spec",
     "{spec}:{line}"
   ],

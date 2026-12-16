@@ -2,6 +2,7 @@
 
 require_relative "observer/catalog"
 require_relative "observer/artifact"
+require_relative "observer/completion"
 require_relative "artifact_integrity"
 require_relative "storage_summary"
 require_relative "graph_view"
@@ -41,7 +42,7 @@ module Giraffe
       view, checks = verified_view
       graph = GraphView.new(@run, child_loader: method(:open_child)).snapshot(view)
       link_attempts(graph.fetch("nodes"), view.fetch("state"), checks)
-      selected(graph).merge(activity(view["state"].fetch("events"), after)).merge(details, "publication" => view["publication"])
+      selected(graph).merge(activity(view["state"].fetch("events"), after)).merge(details, "publication" => view["publication"]).merge(Observer::Completion.read(@run))
     end
 
     def open_child(_parent, id)

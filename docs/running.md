@@ -11,7 +11,7 @@ It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP, DESC-SYNC and DONE, and re
 (with a reason). Results are bound to the PR head; red CI returns to BUILD; reruns and replays
 cannot repeat a deployment, reply or PR edit. PR-RISK, cloud launching, programs, and knowledge
 writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
-Choose an earlier [workflow ending](workflows.md) for `draft_pr`, `verified` or `planned`.
+Choose an earlier [workflow ending](https://github.com/mculp/orca-giraffe/blob/main/docs/workflows.md) for `draft_pr`, `verified` or `planned`.
 Linear integration reads tickets; posting plans or changing ticket state is not implemented yet.
 Investigation uses three fresh perspectives over the supplied ticket and local repository; fetching
 linked private documents and remote prior art is not implemented yet.
@@ -43,6 +43,7 @@ base ref before starting. Paths below resolve relative to the configuration file
   "models": {"plan": "opus", "review": "opus", "audit": "opus"},
   "call_budget_usd": 3.0,
   "run_budget_usd": 25.0,
+  "ignored_checks": ["Vercel"],
   "instructions": ["../your-app/CLAUDE.md"],
   "skills": {
     "build": ["../your-skill/SKILL.md"],
@@ -54,6 +55,8 @@ base ref before starting. Paths below resolve relative to the configuration file
 A `mirrored` store copies the run's records to a `backend` as they are written. `temper` is the default, so
 `backend` can be left out, and a run started before the key existed mirrors to Temper as it always has.
 With Temper, `context`, the Temper context ref, is required when `store` is `mirrored`.
+
+`ignored_checks` names GitHub check or status labels CI-WATCH and DONE do not treat as blocking, such as a deployment status the repository does not require. All other reported checks remain authoritative.
 
 `"backend": "sqlite"` mirrors to a SQLite file instead, with no Temper needed:
 
@@ -122,6 +125,11 @@ error and resuming tries again; a worktree the run never finished making is remo
 cannot be paid to work in one that lacks what the hook provides. BUILD may not edit `.husky` or a
 `core.hooksPath` inside the tree, though a hook calling other project files will run BUILD's versions of
 them. Harness commits and pushes run no hooks.
+
+Set `"checkout_hooks": "refuse"` in the trusted config to turn off native Git hooks when creating or
+removing run and proof worktrees, including retry cleanup and branch deletion. After checkout, Giraffe
+checks the new tree's `post-checkout` hook path and pauses the run if that file is executable. Leave the
+key out to keep the default behavior.
 
 A changed file counts as a spec, and owes a mutation audit, by each language's naming convention: `*_spec.rb`;
 `*_test.rb` and `test_*.rb` under `test/` or `tests/`; `*.test.*`, `*.spec.*`, `*_test.*`, `*.cy.*` and anything
@@ -198,7 +206,7 @@ bin/giraffe sync /absolute/path/to/run.jsonl
 ```
 
 Omit `--workflow` to use the configured repository definition. A named workflow
-must already exist in this configuration's library. See [Workflow Studio](workflows.md)
+must already exist in this configuration's library. See [Workflow Studio](https://github.com/mculp/orca-giraffe/blob/main/docs/workflows.md)
 for how to list IDs, add required gates and limit a run to local verification.
 An approval requires the open approval ID from `status` and a separate `resume`.
 
@@ -254,7 +262,7 @@ before retrying. Recovery from a saved response never pushes or creates a second
 
 ## Background execution
 
-In [Orca](orca.md), choose **New run** and enter a Linear issue or GitHub PR.
+In [Orca](https://github.com/mculp/orca-giraffe), choose **New run** and enter a Linear issue or GitHub PR.
 A PR selects **Adopt PR**. Select **Review run** and confirm the repository, commit,
 budget and stopping point before choosing **Start run**. The sidebar uses
 the same background controller as the CLI. It pins the reviewed graph and commit.
@@ -280,6 +288,8 @@ the latest `graph.revision` from status. An `accepted` response contains the
 run ID, path and request ID. Inspect the journal for the actual outcome, including
 a paused run, unanswered questions or a draft PR. No model call follows a dry run.
 An idle or crashed writer can be resumed explicitly. A second writer is refused.
+
+Background writer output is appended to `background.log` in the run directory. When a run reaches `delivered`, the writer records `completion.json` beside the journal with the PR URL, completion message, stats and JSONL path; `giraffe observe` exposes it as `completion` and foreground `start`, `resume` and `harness` print the same summary on stderr.
 The host must stay running. This is local process isolation, with no reboot
 supervisor or multi-host lease.
 
@@ -395,6 +405,6 @@ bin/giraffe events /absolute/path/to/run.jsonl --after 12
 ```
 
 See [graph-api.md](graph-api.md) for the versioned public read model and the intended editing contract.
-The [Orca sidebar](orca.md) uses the local observer for a runs directory. A trusted
+The [Orca sidebar](https://github.com/mculp/orca-giraffe) uses the local observer for a runs directory. A trusted
 configuration also enables [local commands](graph-api.md#local-commands). The
 coordinator still enforces transitions. The CLI exposes no web server or graph editing.

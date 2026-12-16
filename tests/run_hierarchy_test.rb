@@ -50,6 +50,16 @@ class RunHierarchyTest < Minitest::Test
     assert Giraffe::Config.new(legacy, resolved: true)
   end
 
+  def test_ignored_checks_accepts_check_names_and_rejects_invalid_values
+    assert_equal [], config["ignored_checks"]
+    assert_equal ["Vercel"], config(ignored_checks: ["Vercel"])["ignored_checks"]
+    [nil, "Vercel", [""], ["Bad\nName"]].each do |bad|
+      assert_raises(Giraffe::Error, bad.inspect) { config(ignored_checks: bad) }
+    end
+    legacy = @base.reject { |key, _| key == "ignored_checks" }
+    assert Giraffe::Config.new(legacy, resolved: true)
+  end
+
   def test_single_ticket_run_state_has_no_hierarchy_fields
     state = start
     %w[kind parent_run_id children].each { |key| refute_includes state.keys, key }

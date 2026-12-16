@@ -422,8 +422,11 @@ puts "ok 11 - DONE refuses unresolved automated threads and ignores outdated, re
 declined = reconcile_with(adapter, previous: observed, decisions: [
   summary, decide(observed, "review_comment:PRRC_AUTO", "declined", "the branch is unreachable")
 ])
-done_check(declined, live_threads)
-puts "ok 12 - DONE passes a declined finding for the human to read"
+assert_error("unresolved automated review thread(s): app/example.rb (comment PRRC_AUTO)") do
+  done_check(declined, live_threads)
+end
+done_check(declined, live_threads.map { |item| item.merge("is_resolved" => item["comment_id"] == "PRRC_AUTO") })
+puts "ok 12 - DONE refuses a declined finding until its automated thread is resolved"
 
 puts "1..12"
 RUBY

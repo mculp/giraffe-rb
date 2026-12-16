@@ -14,8 +14,8 @@ mirroring, fresh Claude calls, executable verification, and resumable questions.
 and cloud/program automation remain separate follow-up stages. A draft PR does not mean DONE.
 
 - [Run it](docs/running.md): configuration, commands, storage, and current limits
-- [Giraffe in Orca](docs/orca.md) lets you start from a Linear issue or review an existing GitHub PR, decide approvals, resume or cancel, and inspect evidence.
-- [Workflow Studio](docs/workflows.md) lets you insert checks, independent reviews, questions and human approvals into a reusable workflow. Each run keeps the graph reviewed at launch.
+- [Giraffe in Orca](https://github.com/mculp/orca-giraffe) is the separate desktop plugin for launching runs, reviewing PRs and inspecting evidence.
+- [Workflow Studio](https://github.com/mculp/orca-giraffe/blob/main/docs/workflows.md) edits reusable workflows. The library validates them and pins the graph at launch.
 - [Live graph API](docs/graph-api.md) describes snapshots, events and local commands.
 
 ## Install
@@ -30,12 +30,17 @@ gem "giraffe-rb", git: "https://github.com/mculp/giraffe-rb"
 `require "giraffe"` and `require "giraffe/rb"` both load it. It needs Ruby 3.4; Bundler installs
 its `json_schemer` dependency. The SQLite backend also needs `sqlite3` ([docs/running.md](docs/running.md)).
 
+Applications with their own workflow engine can set `require: false` in their Gemfile
+and `require "giraffe/runtime"` for command execution, Git operations, screen checks
+and their error types without loading the controller or any workflow definitions.
+For the complete engine, use the `giraffe` executable and its [JSON interface](docs/graph-api.md#local-commands).
+Neither path requires an Orca installation.
+
 ## Layout
 
 | Path | Holds |
 | --- | --- |
 | `bin/giraffe`, `lib/giraffe/`, `giraffe-rb.gemspec` | Controller, harness, runners, local store, live Temper sync, and graph read model |
-| `plugins/giraffe/` | Orca desktop plugin and offline sample runs |
 | `lib/giraffe/workflows/` | Workflow catalog, template validation, scheduling, approvals and progress |
 | `prompts/`, `schemas/` | Fresh-context role instructions and validated model outputs |
 | `scripts/` | The coordinator, contract, CI, feedback, seed, metrics, run record, and Temper scripts |
@@ -57,10 +62,8 @@ bin/test
 ```
 
 The tests use temporary directories and fakes for `gh` and Temper, so they reach no real run
-state, GitHub, or Temper. Browser checks skip when Chrome is unavailable. The Orca panel
-test also skips when a sandbox denies Chrome's local profile socket. The Orca worker
-test skips when the Orca CLI is unavailable. The Activity tests use Node's built-in
-test runner and skip when Node is absent. The sandbox's test skips off macOS.
+state, GitHub, or Temper. Browser checks skip when Chrome is unavailable. The sandbox's test skips off macOS.
+The [plugin repository](https://github.com/mculp/orca-giraffe) runs the desktop integration checks against the library.
 CI (`.github/workflows/test.yml`) runs `bin/test` and `bundle exec sandi` on every PR and every
 push to `main`.
 

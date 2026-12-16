@@ -29,7 +29,7 @@ module Giraffe
     def initialize(run, runner: nil, **given)
       @run, @runner = run, runner
       @command = Command.new(cancelled: -> { run.cancel_requested? })
-      @git = Git.new(command: @command)
+      @git = Git.new(command: @command, checkout_hooks: run.config["checkout_hooks"])
       @checks, @github, @feedback, @review_app = adapters(given)
       run.adapters = {pr_ci_adapter: @github, feedback_adapter: @feedback}
     end
@@ -47,7 +47,7 @@ module Giraffe
     # What the steps read and do outside the harness, as given or the real ones: checks:, github:, feedback:, review_app:.
     def adapters(given)
       argv = @run.config["review_app_command"]
-      [given[:checks] || Checks.new(@run.config, command: @command), given[:github] || PrGraph::GitHubPrCi.new,
+      [given[:checks] || Checks.new(@run.config, command: @command), given[:github] || PrGraph::GitHubPrCi.new(ignored_checks: @run.config["ignored_checks"] || []),
        given[:feedback] || PrGraph::GitHubFeedback.new, given[:review_app] || (argv && Giraffe::ReviewApp.new(argv, command: @command))]
     end
 

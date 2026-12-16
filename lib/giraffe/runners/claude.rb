@@ -42,10 +42,18 @@ module Giraffe
 
       # What claude printed: its answer and what it cost, or why it is not an answer.
       def read(step, result)
-        doc = JSON.parse(result["stdout"])
+        doc = result_document(JSON.parse(result["stdout"]))
         usage = {"cost_usd" => doc.fetch("total_cost_usd", 0.0), "turns" => doc.fetch("num_turns", 0)}
         return {"output" => doc["structured_output"][ENVELOPE], "usage" => usage} if succeeded?(result, doc)
         raise failure(step, result, doc).tap { |error| error.usage = usage }
+      end
+
+      # Current Claude Code prints the whole message list for --output-format json; older versions print the
+      # final result object alone. Both carry the answer and cost in the last result entry.
+      def result_document(parsed)
+        doc = parsed.is_a?(Array) ? parsed.reverse.find { |entry| entry.is_a?(Hash) && entry["type"] == "result" } : parsed
+        raise InvalidOutput, "Claude returned malformed JSON" unless doc.is_a?(Hash)
+        doc
       end
 
       def succeeded?(result, doc)

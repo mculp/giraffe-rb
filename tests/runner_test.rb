@@ -277,8 +277,20 @@ class RunnerTest < Minitest::Test
   end
 
   def test_malformed_json_says_so
-    ["not json", ""].each do |stdout|
+    ["not json", "", "[]", "[{\"type\":\"system\"}]"].each do |stdout|
       assert_equal "Claude returned malformed JSON", assert_raises(Giraffe::InvalidOutput) { call(stdout) }.message
     end
+  end
+
+  def test_a_message_list_returns_the_result_entrys_output_and_usage
+    document = [{"type" => "system", "subtype" => "init"}, {"type" => "assistant"}, {"type" => "user"}, {"type" => "rate_limit_event"}, success]
+    assert_equal({"output" => {"answer" => "ok"}, "usage" => {"cost_usd" => 0.12, "turns" => 2}}, call(document))
+  end
+
+  def test_a_message_list_reports_a_failed_result_with_its_usage
+    document = [{"type" => "system", "subtype" => "init"}, success.merge("is_error" => true, "result" => "out of turns")]
+    error = assert_raises(Giraffe::Error) { call(document, step: "audit") }
+    assert_includes error.message, "out of turns"
+    assert_equal({"cost_usd" => 0.12, "turns" => 2}, error.usage)
   end
 end
