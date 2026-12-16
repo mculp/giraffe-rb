@@ -80,7 +80,7 @@ module Giraffe
       end
 
       def writer_actions(run, snapshot, busy)
-        return ["promote"] if !busy && Workflows::Promotion.available?(run, snapshot)
+        return ["promote"] if !busy && Workflows::Promotion.available?(run, snapshot: snapshot)
         return [] if snapshot["terminal"] || %w[planned verified draft_pr cancelled delivered].include?(run.state["status"]) || run.cancel_requested?
         return ["cancel"] + (busy ? [] : ["project_tick"]) if run.state["kind"] == "project"
         return (snapshot["publication"] && !busy ? ["resume"] : []) if !continuing?(run, snapshot.fetch("nodes")) && completed?(snapshot.fetch("nodes"), "PUBLISH")

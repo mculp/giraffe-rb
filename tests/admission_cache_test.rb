@@ -23,26 +23,26 @@ class AdmissionCacheTest < Minitest::Test
       run_id = "run-cache-1"
       File.write(journal, "#{JSON.generate(sample_row(run_id: run_id, status: 'running'))}\n")
 
-      first = Giraffe::Workflows::Admission.latest(journal, run_id)
-      second = Giraffe::Workflows::Admission.latest(journal, run_id)
+      first = Giraffe::Workflows::Admission.latest(journal, id: run_id)
+      second = Giraffe::Workflows::Admission.latest(journal, id: run_id)
       assert_equal "running", first["status"]
       assert_same first, second, "identical journal content should hit the parsed state cache"
 
       # Same-byte-length in-place overwrite ("running" -> "stopped") must invalidate immediately.
       File.write(journal, "#{JSON.generate(sample_row(run_id: run_id, status: 'stopped'))}\n")
-      updated = Giraffe::Workflows::Admission.latest(journal, run_id)
+      updated = Giraffe::Workflows::Admission.latest(journal, id: run_id)
       assert_equal "stopped", updated["status"]
 
       # Corrupted JSON must still fail closed.
       File.write(journal, "{corrupt\n")
-      assert_raises(JSON::ParserError) { Giraffe::Workflows::Admission.latest(journal, run_id) }
+      assert_raises(JSON::ParserError) { Giraffe::Workflows::Admission.latest(journal, id: run_id) }
 
       # Replacing with a symlink must still fail closed (O_NOFOLLOW).
       target = File.join(dir, "real.state.jsonl")
       File.write(target, "#{JSON.generate(sample_row(run_id: run_id, status: 'running'))}\n")
       File.delete(journal)
       File.symlink(target, journal)
-      assert_raises(SystemCallError) { Giraffe::Workflows::Admission.latest(journal, run_id) }
+      assert_raises(SystemCallError) { Giraffe::Workflows::Admission.latest(journal, id: run_id) }
     end
   end
 
@@ -55,9 +55,9 @@ class AdmissionCacheTest < Minitest::Test
 
       calls = 0
       original = Giraffe::Workflows::Admission.method(:latest)
-      Giraffe::Workflows::Admission.define_singleton_method(:latest) do |path, id|
+      Giraffe::Workflows::Admission.define_singleton_method(:latest) do |path, id:|
         calls += 1
-        original.call(path, id)
+        original.call(path, id: id)
       end
       begin
         PrGraph::PinnedGraph.with_cache do

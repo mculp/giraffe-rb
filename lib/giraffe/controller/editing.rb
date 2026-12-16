@@ -43,7 +43,7 @@ module Giraffe
 
     def propose(view, args)
       wanted = payload(args)
-      proposal = Workflows::Edit.propose(view, wanted["node_type"], before: wanted["before"], expected_revision: @expected_revision)
+      proposal = Workflows::Edit.propose(view, node_type: wanted["node_type"], before: wanted["before"], expected_revision: @expected_revision)
       proposal.except("snapshot").merge("display_path" => Workflows::Edit.display_path(proposal))
     end
 

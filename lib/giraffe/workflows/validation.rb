@@ -102,7 +102,7 @@ module Giraffe
 
       def arguments!(node)
         return options!(node) if node["kind"] == "review"
-        return ToolValidation.new(config, nodes || []).check!(node) if node["kind"] == "tool"
+        return ToolValidation.new(config: config, nodes: nodes || []).check!(node) if node["kind"] == "tool"
         return prompt!(node["prompt"]) unless node["kind"] == "check"
         raise Invalid, "Select a trusted repository check." unless Contract.checks(config).key?(node["check"])
       end

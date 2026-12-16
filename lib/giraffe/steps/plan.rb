@@ -9,7 +9,7 @@ module Giraffe
     class Plan
       def call(context)
         @context = context
-        @tool_outputs, @tool_rows = Workflows::StepTools.new(context, "PLAN").run
+        @tool_outputs, @tool_rows = Workflows::StepTools.new(context: context, node: "PLAN").run
         context.ask("plan", inputs) { |output| save(output) }
         context.finish
       end

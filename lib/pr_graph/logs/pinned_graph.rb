@@ -37,7 +37,7 @@ module PrGraph
 
       def load_state(key)
         require_relative "../../giraffe/workflows/admission"
-        Giraffe::Workflows::Admission.latest(key.path, key.run_id)
+        Giraffe::Workflows::Admission.latest(key.path, id: key.run_id)
       rescue StandardError => error
         raise ContractError, "cannot read the pinned workflow journal (#{error.class})"
       end

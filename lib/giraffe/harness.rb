@@ -63,7 +63,7 @@ module Giraffe
     def prepare_services
       @model = Model.new(@run, @runner || Runners.for(@run, command: @command), git: @git)
       @services = Services.new(git: @git, checks: @checks, github: @github, model: @model, feedback: @feedback, review_app: @review_app)
-      @schedule = Workflows::Schedule.new(@run, @services)
+      @schedule = Workflows::Schedule.new(run: @run, services: @services)
     end
 
     def begin_run

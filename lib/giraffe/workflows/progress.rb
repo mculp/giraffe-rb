@@ -12,16 +12,16 @@ module Giraffe
                         evidence_sha256 tool_version resolved_inputs outputs outputs_ref outputs_sha256 selection
                         required_checks reason_code evidence warnings
                         definition settings_sha256 evidence_digests].freeze
-      def initialize(state, graph)
+      def initialize(state:, graph:)
         @plan = state.dig("config", "workflow_snapshot")
-        @records = state.dig("runtime", "workflow_progress") || {}
+        @records = state.dig("runtime", "workflow_progress").then { |rows| rows.is_a?(Hash) ? rows : {} }
         @tools = state.dig("config", "workflow_tools")
         @config = state["config"]
         @graph = graph
       end
 
       def candidate
-        builds = @graph["artifacts"].select { |a| a["family"] == "build_manifest" && a["status"] == "current" }
+        builds = graph["artifacts"].select { |a| a["family"] == "build_manifest" && a["status"] == "current" }
         builds.first["candidate_sha"] if builds.one?
       end
 
@@ -34,42 +34,44 @@ module Giraffe
 
       # An inserted gate changes the plan's own digest. Existing nodes stay
       # bound to the pinned base, so earlier attempts and evidence remain valid.
-      def base_digest = @plan["base_digest"] || @plan["digest"]
+      def base_digest = plan.values_at("base_digest", "digest").compact.first
 
       def commit(node) = %w[VERIFY PUBLISH].include?(node["before"]) ? candidate : nil
 
       def current(node)
-        record = @records[node["id"]]
+        record = records[node["id"]]
         record if record && record["subject"] == subject(node)
       end
 
-      def attempts(node, status)
-        record = @records[node["id"]]
+      def attempts(node, status:)
+        record = records[node["id"]]
         return [] unless record
-        previous = record.fetch("history", []).map { |row| public_attempt(row, node, row["status"]) }
-        previous + [public_attempt(record, node, status)]
+        previous = record.fetch("history", []).map { |row| public_attempt(row, node: node, status: row["status"]) }
+        previous + [public_attempt(record, node: node, status: status)]
       end
 
       def pending(stage)
-        group = @plan["nodes"].select { |node| node["before"] == stage }
-        ordered = @plan["steps"].filter_map { |id| group.find { |n| n["id"] == id } }
+        group = plan["nodes"].select { |node| node["before"] == stage }
+        ordered = plan["steps"].filter_map { |id| group.find { |n| n["id"] == id } }
         ordered.find { |node| current(node)&.fetch("status") != "completed" }
       end
 
       def assert_ready!(stage)
-        raise Invalid, "This engine cannot execute the pinned workflow." unless Contract.compatible?(@plan)
-        Validation.new(@config).plan!(@plan)
-        raise Invalid, "The workflow ends before #{stage}." unless @plan["steps"].include?(stage)
+        raise Invalid, "This engine cannot execute the pinned workflow." unless Contract.compatible?(plan)
+        Validation.new(config).plan!(plan)
+        raise Invalid, "The workflow ends before #{stage}." unless plan["steps"].include?(stage)
         gate = pending(stage)
         raise Invalid, "#{stage} requires #{gate['name']}." if gate
       end
 
       private
 
+      attr_reader :plan, :records, :tools, :config, :graph
+
       # A tool node's result depends on the pinned tool version, its declared inputs and what the nodes
       # it reads produced for this candidate. Any change makes the earlier attempt stale.
       def tool_pin(node)
-        version = (@tools || {}).dig(node["tool"], "version")
+        version = (tools.is_a?(Hash) ? tools : {}).dig(node["tool"], "version")
         inputs = node.fetch("inputs", {}).transform_values { |binding| pin_input(binding) }
         {"tool" => node["tool"], "version" => version, "inputs" => inputs}
       end
@@ -77,27 +79,27 @@ module Giraffe
       def pin_input(binding)
         from = binding["from"]
         return binding["value"] unless from
-        upstream = @records[from["node"]] || {}
+        upstream = records[from["node"]].then { |row| row.is_a?(Hash) ? row : {} }
         {"from" => from, "attempt_id" => upstream["attempt_id"], "subject" => upstream["subject"],
-         "outputs_digest" => upstream["outputs_sha256"] || upstream["outputs"]}
+         "outputs_digest" => upstream.values_at("outputs_sha256", "outputs").compact.first}
       end
 
       # Each repair needs fresh gates before Build, even with the same Plan and Worktree.
       def last_repair
-        triggers = Array(@plan["loops"]).filter_map { |entry| entry["trigger"] if entry.is_a?(Hash) && entry["target"] == "BUILD" }
-        edge = @graph.fetch("edges", []).reverse_each.find do |row|
+        triggers = Array(plan["loops"]).filter_map { |entry| entry["trigger"] if entry.is_a?(Hash) && entry["target"] == "BUILD" }
+        edge = graph.fetch("edges", []).reverse_each.find do |row|
           row["to"] == "BUILD" && (row["from"] == "VERIFY" || row["finding_id"] || triggers.include?(row["from"]))
         end
         edge&.fetch("from_attempt_id")
       end
 
-      def public_attempt(row, node, status)
+      def public_attempt(row, node:, status:)
         status = "superseded" if row["subject"] != subject(node)
         row.slice(*ATTEMPT_KEYS).merge("state" => status)
       end
 
       def last_completed(name)
-        rows = @graph["attempts"].values.select { |a| a["node"] == name && a["state"] == "closed" }
+        rows = graph["attempts"].values.select { |a| a["node"] == name && a["state"] == "closed" }
         rows.max_by { |row| row["done_seq"] }&.fetch("attempt_id")
       end
     end

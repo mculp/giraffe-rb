@@ -88,7 +88,7 @@ module Giraffe
       def approved_gate?(child, view)
         nodes = Array(child.workflow&.dig("nodes")).select { |n| n["kind"] == "approval" }
         return false if nodes.empty?
-        progress = Workflows::Progress.new(child.state, view.fetch("state"))
+        progress = Workflows::Progress.new(state: child.state, graph: view.fetch("state"))
         nodes.any? { |node| progress.current(node)&.fetch("status", nil) == "completed" }
       end
 

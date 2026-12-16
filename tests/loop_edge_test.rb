@@ -18,12 +18,12 @@ class LoopEdgeTest < Minitest::Test
     @plan = {"loops" => []}
     plan = -> { @plan }
     @original = Giraffe::Workflows::Admission.method(:latest)
-    Giraffe::Workflows::Admission.define_singleton_method(:latest) { |*| {"config" => {"workflow_snapshot" => plan.call}} }
+    Giraffe::Workflows::Admission.define_singleton_method(:latest) { |*, **| {"config" => {"workflow_snapshot" => plan.call}} }
   end
 
   def teardown
     original = @original
-    Giraffe::Workflows::Admission.define_singleton_method(:latest) { |*args| original.call(*args) }
+    Giraffe::Workflows::Admission.define_singleton_method(:latest) { |*args, **kwargs| original.call(*args, **kwargs) }
     FileUtils.remove_entry(@dir)
   end
 
@@ -59,7 +59,7 @@ class LoopEdgeTest < Minitest::Test
   end
 
   def test_an_unreadable_journal_fails_closed
-    Giraffe::Workflows::Admission.define_singleton_method(:latest) { |*| raise Errno::EACCES }
+    Giraffe::Workflows::Admission.define_singleton_method(:latest) { |*, **| raise Errno::EACCES }
     assert_raises(PrGraph::ContractError) { declared }
   end
 
@@ -99,7 +99,7 @@ class LoopEdgeTest < Minitest::Test
                      "dependencies" => {"PUBLISH" => ["w-app"], "w-app" => ["VERIFY"]}}
     approved = {"config" => {"workflow_snapshot" => approval_plan},
                 "runtime" => {"workflow_progress" => {"w-app" => {"status" => "completed", "approved_at" => "2026-01-01T00:00:00Z", "candidate_sha" => sha}}}}
-    Giraffe::Workflows::Admission.define_singleton_method(:latest) { |*| approved }
+    Giraffe::Workflows::Admission.define_singleton_method(:latest) { |*, **| approved }
     assert PrGraph::PinnedGraph.loop_exit_holds?("approval_granted", base)
     refute PrGraph::PinnedGraph.loop_exit_holds?("approval_granted", base.merge(candidate: "b" * 40))
     assert_raises(PrGraph::ContractError) { PrGraph::PinnedGraph.loop_exit_holds?("free text", base) }

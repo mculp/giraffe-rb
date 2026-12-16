@@ -700,7 +700,7 @@ module PrGraph
       journal = execution_path.delete_suffix(".jsonl") + ".state.jsonl"
       return unless File.exist?(journal) || File.symlink?(journal)
       require_relative "../lib/giraffe/workflows/admission"
-      Giraffe::Workflows::Admission.check!(journal, run_id, node, state) { |message| error!(message) }
+      Giraffe::Workflows::Admission.check!(journal, id: run_id, stage: node, graph: state) { |message| error!(message) }
     end
 
     def recorded_projection(state, verify_blobs: true)

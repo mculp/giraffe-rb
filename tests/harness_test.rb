@@ -404,7 +404,7 @@ class HarnessTest < Minitest::Test
     assert_match(/1 file changed/, question["diff_summary"])
     assert_match(/\A[0-9a-f]{64}\z/, question["verification_sha256"])
     refute_includes JSON.generate(question), run.directory
-    Giraffe::Workflows::Approval.new(run, question["id"], actor: "alex", request_id: "req-1").accept!
+    Giraffe::Workflows::Approval.new(run, id: question["id"], actor: "alex", request_id: "req-1").accept!
     row = run.state.dig("runtime", "workflow_progress", "w-approval")
     assert_equal %w[Approved alex req-1], row.values_at("result", "actor", "request_id")
     assert row["approved_at"]
@@ -415,7 +415,7 @@ class HarnessTest < Minitest::Test
     run = start(workflow: {"finish" => "PUBLISH", "nodes" => [workflow_node("approval", "PUBLISH", prompt: "Review the greeting")]})
     execute(run)
     question = run.state["questions"].first
-    Giraffe::Workflows::Approval.new(run, question["id"], actor: "alex", request_id: "req-2").request_changes!("Reword it")
+    Giraffe::Workflows::Approval.new(run, id: question["id"], actor: "alex", request_id: "req-2").request_changes!("Reword it")
     row = run.state.dig("runtime", "workflow_progress", "w-approval")
     assert_equal %w[ChangesRequested alex req-2 Reword\ it], row.values_at("result", "actor", "request_id", "note")
     refute row.key?("approved_at")

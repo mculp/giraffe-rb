@@ -300,8 +300,8 @@ class WorkflowsTest < Minitest::Test
     assert_equal grown, Giraffe::RunState.workflow_at(rows, 2)
     graph = {"artifacts" => [], "attempts" => {}, "edges" => []}
     node = {"id" => "w-x", "before" => "BUILD"}
-    old = Giraffe::Workflows::Progress.new(rows[0]["config"].then { |c| {"config" => c} }, graph).subject(node)
-    new = Giraffe::Workflows::Progress.new({"config" => rows[3]["config"]}, graph).subject(node)
+    old = Giraffe::Workflows::Progress.new(state: rows[0]["config"].then { |c| {"config" => c} }, graph: graph).subject(node)
+    new = Giraffe::Workflows::Progress.new(state: {"config" => rows[3]["config"]}, graph: graph).subject(node)
     assert_equal old, new
   end
 

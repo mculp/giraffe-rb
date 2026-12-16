@@ -2,14 +2,14 @@
 
 module Giraffe
   module Workflows
-    # What a review gate does. It reads and writes through the Gate it is mixed into: @context, @node and @record, and
+    # What a review gate does. It reads through the Gate it is mixed into: services, context, node and record, and
     # the gate's own fail_gate and note.
     module GateReview
       private
 
       def review
-        @services.model.begin_attempt(@record["attempt_id"], @node)
-        result = @context.ask("review", review_inputs, unit: @node["id"])
+        services.model.begin_attempt(record["attempt_id"], node)
+        result = context.ask("review", review_inputs, unit: node["id"])
         blockers = note(result)["findings"].select { |item| item["severity"] == "blocking" }
         fail_gate(review_failure(blockers)) unless blockers.empty?
         "No blocking findings"
@@ -24,13 +24,13 @@ module Giraffe
       end
 
       def changed_paths
-        names = @context.git.call(@context.worktree, "diff", "--name-only", "-z", "#{@context.base_sha}...HEAD", "--")
+        names = context.git.call(context.worktree, "diff", "--name-only", "-z", "#{context.base_sha}...HEAD", "--")
         names.split("\0").select { |name| name.match?(/\A[\p{L}\p{N}._\/ -]{1,100}\z/) && !PrGraph::ContentScan.violation(name, name) }
       end
 
       def review_inputs
-        {"plan" => @context.artifact("implementation_plan"), "diff" => @context.git.diff(@context.worktree, base: @context.base_sha),
-         "checks" => @context.artifact("build_manifest")["checks"], "candidate_sha" => @record["candidate_sha"]}
+        {"plan" => context.artifact("implementation_plan"), "diff" => context.git.diff(context.worktree, base: context.base_sha),
+         "checks" => context.artifact("build_manifest")["checks"], "candidate_sha" => record["candidate_sha"]}
       end
     end
   end

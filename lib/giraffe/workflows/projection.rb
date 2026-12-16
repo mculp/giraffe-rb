@@ -8,90 +8,92 @@ module Giraffe
     # read model. A gate can suppress readiness but cannot award a core pass.
     class Projection
       SUMMARY = %w[id name scope version digest finish].freeze
-      def initialize(run, view)
+      REPORT = %w[tool_version resolved_inputs selection required_checks evidence reason_code warnings
+                  definition settings_sha256 evidence_digests].freeze
+
+      def initialize(run:, view:)
         @plan, @state = run.workflow, run.state
-        @progress = Progress.new(@state, view["state"])
+        @progress = Progress.new(state: state, graph: view["state"])
       end
 
       def apply(snapshot)
-        return snapshot unless @plan && customized?
-        @core = snapshot["nodes"].to_h { |row| [row["id"], row] }
-        @extra = @plan["nodes"].to_h { |row| [row["id"], row] }
+        return snapshot unless plan && customized?
+        @core_nodes = snapshot["nodes"].to_h { |row| [row["id"], row] }
+        @extra_nodes = plan["nodes"].to_h { |row| [row["id"], row] }
         project(snapshot)
       end
 
       private
 
-      def workflow_revision_id = @state.dig("workflow_revision", "id") || 1
+      attr_reader :plan, :state, :progress, :core_nodes, :extra_nodes
 
-      def customized? = @plan["id"] != "default" || @plan["nodes"].any? || @plan["finish"] != "DONE" || @plan["settings"].any? || workflow_revision_id > 1
-      def summary = @plan.slice(*SUMMARY)
+      def workflow_revision_id = state.dig("workflow_revision", "id").then { |id| id.nil? ? 1 : id }
+
+      def customized? = plan["id"] != "default" || plan["nodes"].any? || plan["finish"] != "DONE" || plan["settings"].any? || workflow_revision_id > 1
+      def summary = plan.slice(*SUMMARY)
 
       def project(snapshot)
         definition = definition_for(snapshot.fetch("definition"))
-        rows = @plan["steps"].map { |id| @extra.key?(id) ? added(@extra[id]) : core(id) }
+        rows = plan["steps"].map { |id| extra_nodes.key?(id) ? added(extra_nodes[id]) : core(id) }
         snapshot.merge("nodes" => rows + unscheduled, "workflow" => summary, "workflow_revision_id" => workflow_revision_id,
                        "definition" => definition, "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)),
                        "commands" => snapshot["commands"] | ["approve"])
       end
 
-      def unscheduled = @core.except(*@plan["steps"]).values
+      def unscheduled = core_nodes.except(*plan["steps"]).values
 
-      def definition_for(core)
-        nodes = core["nodes"].merge(@extra.transform_values { |n| n.slice("kind", "name") })
-        dependencies = core["dependencies"].merge(@plan["dependencies"])
-        other_edges = core["legal_edges"] - edges_for(core["dependencies"])
+      def definition_for(definition)
+        nodes = definition["nodes"].merge(extra_nodes.transform_values { |n| n.slice("kind", "name") })
+        dependencies = definition["dependencies"].merge(plan["dependencies"])
+        other_edges = definition["legal_edges"] - edges_for(definition["dependencies"])
         {"nodes" => nodes, "dependencies" => dependencies, "legal_edges" => edges_for(dependencies) | other_edges, "workflow" => summary}
       end
 
       def edges_for(dependencies) = dependencies.flat_map { |id, inputs| inputs.map { |parent| [parent, id] } }
 
       def core(id)
-        row = @core.fetch(id).merge("dependencies" => @plan["dependencies"].fetch(id))
-        pending = @progress.pending(id)
+        row = core_nodes.fetch(id).merge("dependencies" => plan["dependencies"].fetch(id))
+        pending = progress.pending(id)
         return row unless pending && row["status"] == "runnable"
         row.merge("status" => "blocked", "blocked_reasons" => ["Waiting for #{pending['name']}"])
       end
 
       def added(node)
-        result = @progress.current(node)
+        result = progress.current(node)
         status = result ? recorded_status(result) : readiness(node)
-        node.slice("id", "kind", "name", "before", "tool").merge(fields(node, result, status)).merge(tool_report(node, result))
+        node.slice("id", "kind", "name", "before", "tool").merge(fields(node, record: result, status: status)).merge(tool_report(node, record: result))
       end
 
-      REPORT = %w[tool_version resolved_inputs selection required_checks evidence reason_code warnings
-                  definition settings_sha256 evidence_digests].freeze
-
       # What a reviewer may read of a tool attempt: whitelisted fields of the gate's own record, never argv.
-      def tool_report(node, record)
+      def tool_report(node, record:)
         return {} unless node["kind"] == "tool" && record
         {"report" => record.slice(*REPORT).merge("tool" => node["tool"])}
       end
 
-      def fields(node, record, status)
-        {"dependencies" => @plan["dependencies"][node["id"]], "status" => status, "artifacts" => [],
-         "attempts" => @progress.attempts(node, status), "blocked_reasons" => reasons(node, record, status),
+      def fields(node, record:, status:)
+        {"dependencies" => plan["dependencies"][node["id"]], "status" => status, "artifacts" => [],
+         "attempts" => progress.attempts(node, status: status), "blocked_reasons" => reasons(node, record: record, status: status),
          "candidate_sha" => record&.dig("candidate_sha"), "approved_at" => record&.dig("approved_at")}.compact
       end
 
-      def reasons(node, record, status)
+      def reasons(node, record:, status:)
         return [record["result"]] if status == "failed"
-        return [record["note"] || "Changes requested"] if status == "changes_requested"
+        return [record["note"].then { |note| note ? note : "Changes requested" }] if status == "changes_requested"
         return [] unless status == "blocked"
-        parents = @plan["dependencies"][node["id"]].map { |id| @extra.dig(id, "name") || id }
+        parents = plan["dependencies"][node["id"]].map { |id| extra_nodes.dig(id, "name").then { |name| name ? name : id } }
         parents.empty? ? [] : ["Waiting for #{parents.join(' + ')}"]
       end
 
       def recorded_status(record)
         return record["status"] if %w[completed failed changes_requested].include?(record["status"])
-        return @state["status"] if %w[cancelled paused waiting_for_answers].include?(@state["status"])
+        return state["status"] if %w[cancelled paused waiting_for_answers].include?(state["status"])
         "active"
       end
 
       def readiness(node)
-        return "blocked" unless @core.dig(node["before"], "status") == "runnable"
-        return "blocked" if %w[cancelled planned verified].include?(@state["status"])
-        node["after"].all? { |id| @progress.current(@extra.fetch(id))&.dig("status") == "completed" } ? "runnable" : "blocked"
+        return "blocked" unless core_nodes.dig(node["before"], "status") == "runnable"
+        return "blocked" if %w[cancelled planned verified].include?(state["status"])
+        node["after"].all? { |id| progress.current(extra_nodes.fetch(id))&.dig("status") == "completed" } ? "runnable" : "blocked"
       end
     end
   end

@@ -106,7 +106,7 @@ module Giraffe
     def decide(id)
       @run.lock(expected_revision: @revision) do
         @run.check_cancelled!
-        yield Workflows::Approval.new(@run, id, actor: @actor, request_id: @request_id)
+        yield Workflows::Approval.new(@run, id: id, actor: @actor, request_id: @request_id)
         @run.sync
       end
     end

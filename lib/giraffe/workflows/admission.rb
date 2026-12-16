@@ -10,25 +10,25 @@ module Giraffe
     # This also runs for coordinate.rb. An operator calling the lower-level
     # coordinator cannot take out a core lease across an unsatisfied gate.
     module Admission
-      def self.check!(path, id, stage, graph)
-        state = latest(path, id)
+      CACHE_LIMIT = 16
+
+      def self.check!(path, id:, stage:, graph:)
+        state = latest(path, id: id)
         plan = state.dig("config", "workflow_snapshot")
-        enforce(state, plan, stage, graph) if plan
+        enforce(state, plan: plan, stage: stage, graph: graph) if plan
       rescue Error, SystemCallError, JSON::ParserError, KeyError => e
         block_given? ? yield(e.message) : raise
       end
 
-      def self.enforce(state, plan, stage, graph)
+      def self.enforce(state, plan:, stage:, graph:)
         Settings.verify!(plan, config: state.fetch("config"))
         # Refuse a stored plan the editor would reject, even when it is pinned and its digest is intact.
         Validation.new(state.fetch("config")).plan!(plan)
         return if %w[PUBLISH DONE].include?(plan["finish"]) && !Contract.stages(plan["finish"]).include?(stage)
-        Progress.new(state, graph).assert_ready!(stage)
+        Progress.new(state: state, graph: graph).assert_ready!(stage)
       end
 
-      CACHE_LIMIT = 16
-
-      def self.latest(path, id)
+      def self.latest(path, id:)
         raw = read_journal(path)
         cached_state([id, raw]) { RunState.latest(raw.each_line.map { |line| JSON.parse(line) }, id) }
       end
@@ -42,15 +42,17 @@ module Giraffe
       end
 
       def self.cached_state(key, &parse)
-        (@cache_lock ||= Mutex.new).synchronize { lookup_or_store(key, &parse) }
+        cache_lock.synchronize { lookup_or_store(key, &parse) }
       end
 
       def self.lookup_or_store(key)
-        cache = (@cache ||= {})
         return cache[key] if cache.key?(key)
         cache.clear if cache.size >= CACHE_LIMIT
         cache[key] = yield
       end
+
+      def self.cache_lock = @cache_lock ||= Mutex.new
+      def self.cache = @cache ||= {}
     end
   end
 end

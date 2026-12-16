@@ -225,14 +225,14 @@ class ProjectDriverAndControlTest < Minitest::Test
 
     # Record a real approval gate pause and accept it via Workflows::Approval.
     node = iss1.workflow["nodes"].find { |n| n["id"] == "w-approve-publish" }
-    subject = Giraffe::Workflows::Progress.new(iss1.state, iss1.coordinator.recorded_view(verify_blobs: false).fetch("state")).subject(node)
+    subject = Giraffe::Workflows::Progress.new(state: iss1.state, graph: iss1.coordinator.recorded_view(verify_blobs: false).fetch("state")).subject(node)
     qid = "workflow-w-approve-publish"
     iss1.update(
       status: "waiting_for_answers",
       questions: [{"id" => qid, "kind" => "approval", "role" => "Approve", "text" => "Approve?", "node_id" => "w-approve-publish"}],
       runtime: {"workflow_progress" => {"w-approve-publish" => {"subject" => subject, "approval_id" => qid, "status" => "waiting_for_answers", "attempt_id" => "att-1", "iteration" => 1}}}
     )
-    Giraffe::Workflows::Approval.new(iss1, qid, actor: "tester").accept!
+    Giraffe::Workflows::Approval.new(iss1, id: qid, actor: "tester").accept!
 
     tick = Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick
     launched_issues = tick["decisions"].select { |d| d["action"] == "start_issue" }.map { |d| d["issue"] }

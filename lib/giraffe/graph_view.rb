@@ -29,7 +29,7 @@ module Giraffe
 
     def build_own(view)
       definition = definition_of(@run.graph, @run.coordinator.policy)
-      graph = Workflows::Projection.new(@run, view).apply(position(view, definition).merge(projected(view, definition)).merge(controls))
+      graph = Workflows::Projection.new(run: @run, view: view).apply(position(view, definition).merge(projected(view, definition)).merge(controls))
       confirmed = confirm_publication(graph, view).merge("pr_mismatch" => latest_mismatch(graph["candidate_sha"]))
       confirmed.merge("nodes" => confirmed.fetch("nodes").map { |row| scoped(annotate_attempts(row)) })
                 .merge(@run.state.slice("kind", "parent_run_id").compact).merge(RunHistory.of(@run, confirmed["candidate_sha"]))

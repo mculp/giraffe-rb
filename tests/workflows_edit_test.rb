@@ -56,7 +56,7 @@ class WorkflowsEditTest < Minitest::Test
     [@plan, @draft_plan].each do |plan|
       run = run_for(snapshot: plan)
       before = Marshal.load(Marshal.dump(run))
-      proposal = Edit.propose(run, "approval", before: "PUBLISH")
+      proposal = Edit.propose(run, node_type: "approval", before: "PUBLISH")
       assert_equal before, run
       assert_equal "proposed", proposal["status"]
       refute proposal["enforced"]
@@ -69,14 +69,14 @@ class WorkflowsEditTest < Minitest::Test
       rows = [row.(1, plan), row.(2, proposal["snapshot"], "workflow_revision" => marker)]
       assert_equal 2, Giraffe::RunState.latest(rows)["revision"]
     end
-    deliver = Edit.propose(run_for(snapshot: @plan), "approval", before: "PUBLISH")
+    deliver = Edit.propose(run_for(snapshot: @plan), node_type: "approval", before: "PUBLISH")
     assert_includes Edit.display_path(deliver), "Human Approval → Publish → CI Watch → Bot Feedback"
     assert_equal "Done", deliver["path"].last
   end
 
   def test_natural_language_matches_the_manual_proposal
-    manual = Edit.propose(run_for, "approval", before: "PUBLISH")
-    assert_equal manual, Edit.propose_from_text(run_for, "Add a Human Approval gate before Publish")
+    manual = Edit.propose(run_for, node_type: "approval", before: "PUBLISH")
+    assert_equal manual, Edit.propose_from_text(run_for, text: "Add a Human Approval gate before Publish")
     assert_equal({"node_type" => "approval", "before" => "PUBLISH"}, Edit.parse("add an approval gate before publish."))
     assert_raises(Invalid) { Edit.parse("remove the gate") }
     assert_raises(Invalid) { Edit.parse("Add a Banana gate before Publish") }
@@ -96,9 +96,9 @@ class WorkflowsEditTest < Minitest::Test
     }
     cases.each do |run, pattern|
       before = Marshal.load(Marshal.dump(run))
-      error = assert_raises(Invalid) { Edit.propose(run, "approval") }
+      error = assert_raises(Invalid) { Edit.propose(run, node_type: "approval") }
       assert_match pattern, error.message
-      assert_raises(Invalid) { Edit.propose_from_text(run, "Add a Human Approval gate before Publish") }
+      assert_raises(Invalid) { Edit.propose_from_text(run, text: "Add a Human Approval gate before Publish") }
       assert_equal before, run
     end
   end
@@ -222,10 +222,10 @@ class WorkflowsEditTest < Minitest::Test
     first = Edit.propose(run_for)
     gated = run_for(snapshot: first["snapshot"], revision: 2)
     assert_match(/already sits/, assert_raises(Invalid) { Edit.propose(gated) }.message)
-    err = assert_raises(Conflict) { Edit.propose(run_for, "approval", expected_revision: 5) }
+    err = assert_raises(Conflict) { Edit.propose(run_for, node_type: "approval", expected_revision: 5) }
     assert_equal Giraffe::Workflows::Catalog::STALE, err.message
-    assert Edit.propose(run_for, "approval", expected_revision: 1)
-    assert_match(/template/, assert_raises(Invalid) { Edit.propose(run_for, "question") }.message)
-    assert_match(/cannot be placed/, assert_raises(Invalid) { Edit.propose(run_for(attempts: {}), "check", before: "TRIAGE") }.message)
+    assert Edit.propose(run_for, node_type: "approval", expected_revision: 1)
+    assert_match(/template/, assert_raises(Invalid) { Edit.propose(run_for, node_type: "question") }.message)
+    assert_match(/cannot be placed/, assert_raises(Invalid) { Edit.propose(run_for(attempts: {}), node_type: "check", before: "TRIAGE") }.message)
   end
 end

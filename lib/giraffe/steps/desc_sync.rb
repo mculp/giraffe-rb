@@ -37,7 +37,7 @@ module Giraffe
       end
 
       def perform
-        @tool_outputs, @tool_rows = Workflows::StepTools.new(context, "DESC-SYNC").run
+        @tool_outputs, @tool_rows = Workflows::StepTools.new(context: context, node: "DESC-SYNC").run
         put_description unless context.attempted_artifact("description")
         record_step_requirements
         context.finish

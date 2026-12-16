@@ -155,13 +155,13 @@ class WorkflowsPromotionTest < Minitest::Test
     # Gate progress subjects stay anchored to revision 1's digest across promotion.
     graph = {"artifacts" => [], "attempts" => {}, "edges" => []}
     node = {"id" => "w-x", "before" => "BUILD"}
-    before = Giraffe::Workflows::Progress.new({"config" => row1["config"]}, graph).subject(node)
-    after = Giraffe::Workflows::Progress.new({"config" => row2["config"]}, graph).subject(node)
+    before = Giraffe::Workflows::Progress.new(state: {"config" => row1["config"]}, graph: graph).subject(node)
+    after = Giraffe::Workflows::Progress.new(state: {"config" => row2["config"]}, graph: graph).subject(node)
     assert_equal before, after
   end
 
   def test_workflow_chain_accepts_promotion_after_live_gate_insertion_and_rejects_tampering
-    proposal = Edit.propose({"status" => "running", "snapshot" => @draft_plan, "revision" => 1, "attempts" => {}, "events" => []}, "approval", before: "PUBLISH")
+    proposal = Edit.propose({"status" => "running", "snapshot" => @draft_plan, "revision" => 1, "attempts" => {}, "events" => []}, node_type: "approval", before: "PUBLISH")
     gated = proposal["snapshot"]
     promoted = Promotion.grow(gated)
     assert_equal @draft_plan["digest"], promoted["base_digest"]

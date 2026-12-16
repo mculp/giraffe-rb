@@ -108,7 +108,7 @@ class PlanRequiredSectionsTest < Minitest::Test
     ctx.define_singleton_method(:git) { Struct.new(:ok).new(true).tap { |g| g.define_singleton_method(:read_only) { |_w, &b| b.call } } }
     ctx.define_singleton_method(:checks) { Object.new.tap { |c| c.define_singleton_method(:run_tool) { |_w, _t| {"status" => "ok", "outputs" => {"pass" => false, "regressed" => ["lib/a.rb"]}} } } }
     ctx.define_singleton_method(:record_requirements) { |rows| recorded = rows }
-    error = assert_raises(Giraffe::Error) { Giraffe::Workflows::StepTools.new(ctx, "PLAN").run }
+    error = assert_raises(Giraffe::Error) { Giraffe::Workflows::StepTools.new(context: ctx, node: "PLAN").run }
     assert_match(/PLAN tool Gate/, error.message)
     assert_equal ["unmet"], recorded.map { |row| row["status"] }
   end

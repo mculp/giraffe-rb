@@ -116,7 +116,7 @@ module PrGraph
 
     def load_plan(path, run_id:)
       require_relative "../../giraffe/workflows/admission"
-      Giraffe::Workflows::Admission.latest(path, run_id)&.dig("config", "workflow_snapshot")
+      Giraffe::Workflows::Admission.latest(path, id: run_id)&.dig("config", "workflow_snapshot")
     end
 
     def build_sequence(path, run_id:)

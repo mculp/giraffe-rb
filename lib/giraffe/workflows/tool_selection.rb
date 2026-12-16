@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "contract"
 require_relative "selection"
 require_relative "tool_store"
 
@@ -11,7 +12,7 @@ module Giraffe
     class ToolSelection
       class InputUnavailable < Error; end
 
-      def initialize(run, progress, candidate_sha, worktree)
+      def initialize(run:, progress:, candidate_sha:, worktree:)
         @run, @progress, @candidate_sha, @worktree = run, progress, candidate_sha, worktree
       end
 
@@ -29,7 +30,7 @@ module Giraffe
       end
 
       # Adds what actually ran: the tool's own report, else what was selected, else the full set.
-      def finish(selection, outputs)
+      def finish(selection, outputs:)
         ran = outputs["ran"] if outputs["ran"].is_a?(Array) && outputs["ran"].all?(String)
         ran ||= selection["status"] == "applied" ? selection["selected"].map { |row| row["path"] } : ["full configured test set"]
         selection.merge("ran" => ran)
@@ -43,6 +44,8 @@ module Giraffe
 
       private
 
+      attr_reader :run, :progress, :candidate_sha, :worktree
+
       def resolve_selection(links)
         judged = links.map { |name, binding| [name, *judge(binding["from"])] }
         failure = judged.find { |_, _, code| code }
@@ -52,39 +55,40 @@ module Giraffe
 
       def resolve_general(from)
         source = node_for(from["node"])
-        upstream = source && @run.state.dig("runtime", "workflow_progress", from["node"])
-        outputs = current_outputs(source, upstream)
+        upstream = source && run.state.dig("runtime", "workflow_progress", from["node"])
+        outputs = current_outputs(source, upstream: upstream)
         raise InputUnavailable, "input_unavailable: #{from['node']}.#{from['output']} is unavailable or stale" unless outputs&.key?(from["output"])
         outputs.fetch(from["output"])
       end
 
-      def current_outputs(source, upstream)
+      def current_outputs(source, upstream:)
         return nil unless source && upstream.is_a?(Hash) && upstream["status"] == "completed"
-        return nil if upstream["candidate_sha"] != @candidate_sha || upstream["subject"] != @progress.subject(source)
-        ToolStore.read(@run.directory, upstream)
+        return nil if upstream["candidate_sha"] != candidate_sha || upstream["subject"] != progress.subject(source)
+        ToolStore.read(run.directory, record: upstream)
       end
 
       def judge(from)
         source = node_for(from["node"])
         return [nil, "selection_unavailable"] unless source
-        upstream = hydrated(@run.state.dig("runtime", "workflow_progress", from["node"]))
-        current = {"candidate_sha" => @candidate_sha, "subject" => @progress.subject(source)}
-        Selection.judge(upstream, name: from["output"], current: current, worktree: @worktree)
+        upstream = hydrated(run.state.dig("runtime", "workflow_progress", from["node"]))
+        current = {"candidate_sha" => candidate_sha, "subject" => progress.subject(source)}
+        Selection.judge(upstream, name: from["output"], current: current, worktree: worktree)
       end
 
       def hydrated(record)
         return record unless record.is_a?(Hash) && !record.key?("outputs")
-        outputs = ToolStore.read(@run.directory, record)
+        outputs = ToolStore.read(run.directory, record: record)
         outputs ? record.merge("outputs" => outputs) : record
       end
 
       def selector_source?(node_id)
         source = node_for(node_id)
-        source && (@run.config["workflow_tools"] || {}).dig(source["tool"], "role") == "selector"
+        tools = run.config["workflow_tools"]
+        source && tools.is_a?(Hash) && tools.dig(source["tool"], "role") == "selector"
       end
 
       def node_for(node_id)
-        @run.state.dig("config", "workflow_snapshot", "nodes").to_a.find { |row| row["id"] == node_id }
+        run.state.dig("config", "workflow_snapshot", "nodes").to_a.find { |row| row["id"] == node_id }
       end
 
       def fallback(code)
@@ -100,23 +104,23 @@ module Giraffe
     module ToolReport
       SAFE_NAME = /\A[\p{L}\p{N}._\/ -]{1,100}\z/
 
-      def self.blocked(tool, outputs)
+      def self.blocked(tool, outputs:)
         files = Array(outputs["regressed"]).grep(String).select { |name| name.match?(SAFE_NAME) }.first(5)
         where = files.empty? ? "" : " in #{files.join(', ')}"
         "tool_blocked: #{tool} failed#{where}; fix them, then recheck on the changed candidate"
       end
 
       # Labels required checks without exposing command argv in run state or UI snapshots.
-      def self.required_checks(config, results)
-        named = (config["workflow_checks"] || {}).invert
+      def self.required_checks(config, results:)
+        named = config["workflow_checks"].then { |checks| checks.is_a?(Hash) ? checks.invert : {} }
         checks = Array(config["checks"]).size
         results.each_with_index.map do |row, index|
-          {"label" => check_label(named, row["command"], index, checks), "exit_code" => row["exit_code"]}
+          {"label" => check_label(named, command: row["command"], index: index, checks: checks), "exit_code" => row["exit_code"]}
         end
       end
 
-      def self.check_label(named, command, index, checks)
-        named[command] || (index < checks ? "Required check #{index + 1}" : "Lint check #{index - checks + 1}")
+      def self.check_label(named, command:, index:, checks:)
+        named.fetch(command) { index < checks ? "Required check #{index + 1}" : "Lint check #{index - checks + 1}" }
       end
     end
   end

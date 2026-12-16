@@ -101,8 +101,8 @@ class ToolFixturesTest < Minitest::Test
     {"artifacts" => [{"family" => "build_manifest", "status" => "current", "candidate_sha" => sha}], "attempts" => {}, "edges" => []}
   end
 
-  def progress(run) = Giraffe::Workflows::Progress.new(run.state, graph(run))
-  def gate(run, node) = Giraffe::Workflows::Gate.new(run, services, node, progress(run)).execute
+  def progress(run) = Giraffe::Workflows::Progress.new(state: run.state, graph: graph(run))
+  def gate(run, node) = Giraffe::Workflows::Gate.new(run: run, services: services, node: node, progress: progress(run)).execute
   def record(run, node) = run.state.dig("runtime", "workflow_progress", node["id"])
 
   def selector_node
