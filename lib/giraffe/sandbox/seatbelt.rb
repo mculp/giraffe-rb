@@ -28,7 +28,7 @@ module Giraffe
       # The command line that runs `argv` in `cwd` under the profile. The network is shut unless asked for.
       def wrap(argv, cwd:, network: false, writes: true)
         raise Error, NOT_MACOS unless macos?
-        ["sandbox-exec", "-p", profile(cwd, network, writes), *argv]
+        ["sandbox-exec", "-p", profile(cwd: cwd, network: network, writes: writes), *argv]
       end
 
       # `resolver` is a callable returning the per-user temporary directory or nil; tests inject one.
@@ -38,9 +38,11 @@ module Giraffe
 
       private
 
+      attr_reader :resolver
+
       # BSD mktemp targets this directory whatever TMPDIR says. Asked afresh for every profile, never remembered.
       def darwin_temp
-        path = @resolver.call
+        path = resolver.call
         path && File.directory?(path) ? File.realpath(path) : nil
       end
 
@@ -55,18 +57,19 @@ module Giraffe
       def macos? = RbConfig::CONFIG["host_os"].include?("darwin")
 
       # Paths are named as they really are: a rule about a link would not cover what it points at.
-      def profile(cwd, network, writes = true)
+      def profile(cwd:, network:, writes: true)
         checkout = File.realpath(cwd)
         # Lint and builds need to write in the checkout and the temporary directories, and tools write to the devices.
         # A tool that declares no writes leaves the checkout read-only, even when the checkout sits inside a temp dir.
         writable = [(checkout if writes), File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
         home = File.realpath(Dir.home)
         # The credentials come after the network's rules, so they stay out of whatever those leave readable.
-        [*PREAMBLE, *network_rules(network, home, checkout), *write_rules(writable, checkout, writes), *credential_rules(home), *keychain_rules].join("\n")
+        [*PREAMBLE, *network_rules(network: network, home: home, checkout: checkout),
+         *write_rules(places: writable, checkout: checkout, writes: writes), *credential_rules(home), *keychain_rules].join("\n")
       end
 
-      def network_rules(network, home, checkout) = network ? home_with_the_network(home, checkout) : ["(deny network*)"]
-      def write_rules(places, checkout, writes)
+      def network_rules(network:, home:, checkout:) = network ? home_with_the_network(home: home, checkout: checkout) : ["(deny network*)"]
+      def write_rules(places:, checkout:, writes:)
         rules = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})"]
         writes ? rules : rules + ["(deny file-write* #{subpaths([checkout])})"]
       end
@@ -76,7 +79,7 @@ module Giraffe
       # What it reads can leave, so nothing of the home directory but its checkout, git's configuration, which git dies
       # without, and the tools on its PATH with the libraries their links point at. Not all that sits beside them:
       # ~/.cargo/bin and ~/.fly/bin share a directory with those tools' tokens.
-      def home_with_the_network(home, checkout)
+      def home_with_the_network(home:, checkout:)
         tools = tools_in(home)
         readable = [checkout, *GIT_CONFIGURATION.map { |path| File.join(home, path) }, *tools, *libraries_beside(tools)]
         ["(deny file-read* #{subpaths([home])})", "(allow file-read-metadata)", "(allow file-read* #{subpaths(readable)})"]

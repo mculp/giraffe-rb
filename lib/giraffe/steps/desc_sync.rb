@@ -60,7 +60,7 @@ module Giraffe
       end
 
       def sync
-        diff = context.git.diff(worktree, context.base_sha)
+        diff = context.git.diff(worktree, base: context.base_sha)
         diff_sha = Digest::SHA256.hexdigest(diff)
         last = unchanged_baseline(diff_sha)
         return common_fields("unchanged").merge(description(last, false)) if last

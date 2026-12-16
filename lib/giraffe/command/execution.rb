@@ -13,49 +13,52 @@ module Giraffe
       # How long to wait on one thread before looking at the clock and the cancellation again.
       POLL = 0.025
 
-      def initialize(invocation, cancelled)
+      def initialize(invocation:, cancelled:)
         @invocation, @cancelled = invocation, cancelled
       end
 
       # The clock starts before the child does, so a slow start counts against its time.
       def call
         started = now
-        Open3.popen3(*@invocation.popen3_args) do |stdin, stdout, stderr, waiter|
-          supervise(waiter, Pipes.new(stdin, stdout, stderr, @invocation), started)
+        Open3.popen3(*invocation.popen3_args) do |stdin, stdout, stderr, waiter|
+          pipes = Pipes.new(stdin: stdin, stdout: stdout, stderr: stderr, invocation: invocation)
+          supervise(waiter: waiter, pipes: pipes, started: started)
         end
       end
 
       private
 
+      attr_reader :invocation, :cancelled
+
       # However the wait ends, so do the child, whatever it started, and the threads at its pipes.
-      def supervise(waiter, pipes, started)
-        await(waiter, pipes, started)
-        outcome(waiter, pipes)
+      def supervise(waiter:, pipes:, started:)
+        await(waiter: waiter, pipes: pipes, started: started)
+        outcome(waiter: waiter, pipes: pipes)
       ensure
         PrGraph::ProcessGroup.terminate(waiter.pid)
         pipes.close
       end
 
-      def await(waiter, pipes, started)
-        loop { break if settled?(waiter, pipes, started) }
+      def await(waiter:, pipes:, started:)
+        loop { break if settled?(waiter: waiter, pipes: pipes, started: started) }
       end
 
       # Whether the child and every thread at its pipes are done, after a moment's wait on the first that is not.
-      def settled?(waiter, pipes, started)
-        end_early!(pipes, started)
+      def settled?(waiter:, pipes:, started:)
+        end_early!(pipes: pipes, started: started)
         pending = [waiter, *pipes.threads].find(&:alive?)
         pending&.join(POLL)
         pending.nil?
       end
 
       # What ends a wait by raising: the caller's cancellation, the child's time running out, or a pipe that failed.
-      def end_early!(pipes, started)
-        raise Cancelled, "run cancelled" if @cancelled.call
-        raise CommandLimit, "#{@invocation.label} timed out after #{@invocation.timeout}s" if now - started > @invocation.timeout
+      def end_early!(pipes:, started:)
+        raise Cancelled, "run cancelled" if cancelled.call
+        raise CommandLimit, "#{invocation.label} timed out after #{invocation.timeout}s" if now - started > invocation.timeout
         pipes.check!
       end
 
-      def outcome(waiter, pipes)
+      def outcome(waiter:, pipes:)
         stdout, stderr = pipes.output
         {"status" => exit_code(waiter), "stdout" => text(stdout), "stderr" => text(stderr)}
       end

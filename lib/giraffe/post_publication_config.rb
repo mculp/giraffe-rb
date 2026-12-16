@@ -10,12 +10,12 @@ module Giraffe
     KEYS = %w[proof_command review_app_command review_app_seed].freeze
 
     def self.validate!(data)
-      %w[proof_command review_app_command].each { |key| argv!(key, data[key]) }
+      %w[proof_command review_app_command].each { |key| argv!(key: key, value: data[key]) }
       seed = data["review_app_seed"]
       raise Error, "review_app_seed must be a path inside the checkout" unless seed.nil? || path?(seed)
     end
 
-    def self.argv!(key, value)
+    def self.argv!(key:, value:)
       return if value.nil?
       valid = value.is_a?(Array) && value.any? && value.all? { |v| v.is_a?(String) && !v.include?("\0") }
       raise Error, "#{key} must be a non-empty argument array" unless valid

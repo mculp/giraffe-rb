@@ -57,7 +57,7 @@ module Giraffe
         end
 
         def repair_diff
-          @repair_diff ||= @context.git.diff(@context.worktree, @previous.fetch("candidate_sha"))
+          @repair_diff ||= @context.git.diff(@context.worktree, base: @previous.fetch("candidate_sha"))
         end
       end
     end

@@ -18,83 +18,85 @@ module Giraffe
       end
 
       def to_s
-        return @text if @text.bytesize <= @limit
-        return tail(@text, @limit) if @exit_code.zero?
+        return text if text.bytesize <= limit
+        return tail(text, max: limit) if exit_code.zero?
 
         failing_excerpt
       end
 
       private
 
-      def tail_reserve = [@limit / 4, TAIL_RESERVE].min
-      def failure_budget = [@limit - tail_reserve - OMITTED.bytesize - 1, 0].max
+      attr_reader :text, :exit_code, :limit
+
+      def tail_reserve = [limit / 4, TAIL_RESERVE].min
+      def failure_budget = [limit - tail_reserve - OMITTED.bytesize - 1, 0].max
 
       def failing_excerpt
-        windows = FailureWindows.new(@text, limit: @limit, tail_reserve: tail_reserve)
+        windows = FailureWindows.new(text, limit: limit, tail_reserve: tail_reserve)
         return stitch_windows(windows) if windows.early_failure?
-        return tail(@text, @limit) if FailureWindows.any?(@text)
+        return tail(text, max: limit) if FailureWindows.any?(text)
 
         unrecognized_excerpt
       end
 
       def unrecognized_excerpt
-        leading = head(@text, failure_budget)
-        return tail(@text, @limit) if leading.empty?
+        leading = head(text, max: failure_budget)
+        return tail(text, max: limit) if leading.empty?
 
-        join_with_tail(leading, @text)
+        join_with_tail(leading: leading, trailing: text)
       end
 
       def stitch_windows(windows)
         failures, last_line, contiguous = pack_blocks(windows.blocks)
-        return tail(@text, @limit) if failures.empty?
+        return tail(text, max: limit) if failures.empty?
 
         rest = windows.tail_after(last_line)
-        return failures + rest if contiguous && rest.bytesize <= @limit - failures.bytesize
+        return failures + rest if contiguous && rest.bytesize <= limit - failures.bytesize
 
-        join_with_tail(failures, rest.empty? ? @text : rest)
+        join_with_tail(leading: failures, trailing: rest.empty? ? text : rest)
       end
 
       def pack_blocks(blocks)
         state = {out: +"", last_line: -1, complete: true}
-        blocks.each { |text, end_line| break unless add_block!(state, text, end_line) }
+        blocks.each { |snippet, end_line| break unless add_block!(state: state, snippet: snippet, end_line: end_line) }
         state.values_at(:out, :last_line, :complete)
       end
 
-      def add_block!(state, text, end_line)
+      def add_block!(state:, snippet:, end_line:)
         sep = state[:out].empty? ? "" : marker(state[:out])
-        chunk = head(text, failure_budget - state[:out].bytesize - sep.bytesize)
+        chunk = head(snippet, max: failure_budget - state[:out].bytesize - sep.bytesize)
         return state[:complete] = false if chunk.empty?
 
-        record_block!(state, sep + chunk, end_line, text.bytesize <= chunk.bytesize)
+        record_block!(state: state, piece: sep + chunk, end_line: end_line, fit: snippet.bytesize <= chunk.bytesize)
       end
 
-      def record_block!(state, text, end_line, fit)
-        state[:out] << text
+      def record_block!(state:, piece:, end_line:, fit:)
+        state[:out] << piece
         state[:last_line] = end_line
         fit || (state[:complete] = false)
       end
 
-      def join_with_tail(leading, trailing)
+      def join_with_tail(leading:, trailing:)
         gap = marker(leading)
-        remaining = @limit - leading.bytesize - gap.bytesize
-        return head(leading, @limit) if remaining <= 0
+        remaining = limit - leading.bytesize - gap.bytesize
+        return head(leading, max: limit) if remaining <= 0
 
-        leading + gap + tail(trailing, remaining)
+        leading + gap + tail(trailing, max: remaining)
       end
 
-      def marker(text) = text.end_with?("\n") ? OMITTED : "\n#{OMITTED}"
+      def marker(content) = content.end_with?("\n") ? OMITTED : "\n#{OMITTED}"
 
       # Slices after valid-UTF-8 scrubbing so dropping partial boundary bytes keeps encoding valid and stays <= max.
-      def head(text, max)
+      def head(content, max:)
         return "" if max <= 0
 
-        text.bytesize <= max ? text : text.byteslice(0, max).scrub("")
+        content.bytesize <= max ? content : content.byteslice(0, max).scrub("")
       end
 
-      def tail(text, max)
+      def tail(content, max:)
         return "" if max <= 0
 
-        text.bytesize <= max ? text : text.byteslice(-max, max).scrub("")
+        content.bytesize <= max ? content : content.byteslice(-max, max).scrub("")
       end
     end
   end

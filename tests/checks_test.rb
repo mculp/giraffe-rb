@@ -32,7 +32,7 @@ class ChecksTest < Minitest::Test
   end
 
   def run_script(body)
-    @checks.run(@tmp, [[RbConfig.ruby, "-e", body]]).first
+    @checks.run(@tmp, commands: [[RbConfig.ruby, "-e", body]]).first
   end
 
   def test_unsandboxed_config_rejects_undeclared_or_malformed_commands
@@ -59,7 +59,7 @@ class ChecksTest < Minitest::Test
   def run_tool(body, outputs: %w[selected], limits: {"timeout_seconds" => 10, "max_output_bytes" => 10_000})
     tool = {"argv" => [RbConfig.ruby, "-e", body], "outputs" => outputs, "limits" => limits,
             "capabilities" => {"network" => false, "writes" => false}}
-    @checks.run_tool(@tmp, tool)
+    @checks.run_tool(@tmp, tool: tool)
   end
 
   def test_tool_returns_declared_outputs_as_parsed_json
@@ -82,7 +82,7 @@ class ChecksTest < Minitest::Test
     tool = {"argv" => ["/nonexistent/giraffe-missing-tool-bin"], "outputs" => %w[tests],
             "limits" => {"timeout_seconds" => 5, "max_output_bytes" => 1000},
             "capabilities" => {"network" => false, "writes" => false}}
-    result = @checks.run_tool(@tmp, tool)
+    result = @checks.run_tool(@tmp, tool: tool)
     assert_equal "failed", result["status"]
     assert_equal 127, result["exit_code"]
     assert_empty result["outputs"]
@@ -94,7 +94,7 @@ class ChecksTest < Minitest::Test
     tool = {"argv" => [RbConfig.ruby, "-e", 'File.write("touched.txt", "nope"); puts "{\"ok\":true}"'],
             "outputs" => %w[ok], "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 1000},
             "capabilities" => {"network" => false, "writes" => false}}
-    result = sandboxed.run_tool(@tmp, tool)
+    result = sandboxed.run_tool(@tmp, tool: tool)
     assert_equal "failed", result["status"]
     refute File.exist?(File.join(@tmp, "touched.txt"))
   end
@@ -106,7 +106,7 @@ class ChecksTest < Minitest::Test
     tool = {"argv" => [RbConfig.ruby, "-e", "puts '{\"selected\":[]}'"], "outputs" => %w[selected],
             "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 1000},
             "capabilities" => {"network" => true, "writes" => true}}
-    refute @checks.run_tool(@tmp, tool).key?("warnings")
+    refute @checks.run_tool(@tmp, tool: tool).key?("warnings")
   end
 
   def test_tool_failures_are_distinct_and_never_a_pass

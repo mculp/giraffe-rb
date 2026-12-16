@@ -85,7 +85,7 @@ class WorkflowsPromotionTest < Minitest::Test
     @git.call(@repo, "config", "user.name", "Giraffe Test")
     @git.call(@repo, "config", "user.email", "giraffe@example.test")
     File.write(File.join(@repo, "app.rb"), "puts 'base'\n")
-    @git.commit(@repo, "base")
+    @git.commit(@repo, message: "base")
     @origin = File.join(@tmp, "origin.git")
     @command.run!(["git", "init", "--bare", @origin], cwd: @tmp)
     @git.call(@repo, "remote", "add", "origin", @origin)

@@ -114,14 +114,14 @@ module Giraffe
     end
 
     def guard_repository!(request, before)
-      return @git.unchanged!(request.cwd, before) unless request.writable
+      return @git.unchanged!(request.cwd, before: before) unless request.writable
       return if before.slice(*IDENTITY) == @git.fingerprint(request.cwd).slice(*IDENTITY)
       raise Error, "writer changed repository identity or committed outside the harness"
     end
 
     def deliver_or_retry(call, request, key, &accept)
       deliver(call, request, key, &accept)
-    rescue InvalidOutput, PrGraph::ContentError
+    rescue RefusableOutput, PrGraph::ContentError
       @run.check_cancelled!
       deliver(paid_call(request, key), request, key, &accept)
     end
@@ -131,13 +131,13 @@ module Giraffe
       keep(output, request, key, reservation)
       park_on_questions!(output, request, key)
       block_given? ? yield(output) : output
-    rescue InvalidOutput, PrGraph::ContentError => error
+    rescue RefusableOutput, PrGraph::ContentError => error
       @ledger.refuse(key, request, error.message, reservation: reservation)
       raise
     end
 
     def keep(output, request, key, reservation)
-      Schema.validate!(request.schema, output)
+      Schema.validate!(output, schema: request.schema)
       @ledger.keep(key, request, output, reservation: reservation) unless @ledger.output(key)
     end
 

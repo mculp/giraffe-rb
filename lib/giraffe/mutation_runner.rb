@@ -19,7 +19,7 @@ module Giraffe
     def prove(patch, command)
       refuse_new_files!(patch)
       baseline = @baselines[command] ||= unmutated!(command)
-      @git.at_commit(@worktree, @candidate) do |tree|
+      @git.at_commit(@worktree, sha: @candidate) do |tree|
         apply_mutation(tree, patch)
         proof_result(baseline, run(tree, command))
       end
@@ -28,13 +28,13 @@ module Giraffe
     private
 
     # Only the patch can say: a new file somewhere ignored would not show in the applied tree.
-    def refuse_new_files!(patch) = refuse!(@git.patch_paths(@worktree, patch) - @git.tracked_paths(@worktree))
+    def refuse_new_files!(patch) = refuse!(@git.patch_paths(@worktree, patch: patch) - @git.tracked_paths(@worktree))
 
     # Compare file states so a patch cannot hide another edit behind a hook's existing change.
     # Keep paths that disappeared from status too: the patch may have restored a hook's output to HEAD.
     def apply_mutation(tree, patch)
       before = @git.changed_file_states(tree)
-      @git.apply(tree, patch)
+      @git.apply(tree, patch: patch)
       after = @git.changed_file_states(tree)
       changed = (before.keys | after.keys).select do |path|
         before.fetch(path, :unchanged) != after.fetch(path, :unchanged)
@@ -48,7 +48,7 @@ module Giraffe
     end
 
     def unmutated!(command)
-      result = @git.at_commit(@worktree, @candidate) { |tree| run(tree, command) }
+      result = @git.at_commit(@worktree, sha: @candidate) { |tree| run(tree, command) }
       return result if result["exit_code"].zero?
       raise BaselineFailed, "#{command.join(' ')} fails from a clean checkout with no mutation applied " \
                             "(exit #{result['exit_code']}): #{Command.tail(result['excerpt'])}"
@@ -62,6 +62,6 @@ module Giraffe
 
     def skipped?(check) = check["test_summary"].to_a.any? { |suite| suite["skips"].to_i.positive? }
 
-    def run(tree, command) = @checks.run(tree, [command]).first
+    def run(tree, command) = @checks.run(tree, commands: [command]).first
   end
 end

@@ -27,7 +27,7 @@ module Giraffe
         def paths = @paths ||= PrGraph::SpecAuditContract.changed_spec_paths(@context.worktree, @context.base_sha, @candidate)
 
         def inputs
-          {"test_plan" => @context.artifact("test_plan"), "diff" => @context.git.diff(@context.worktree, @context.base_sha), "changed_specs" => paths}
+          {"test_plan" => @context.artifact("test_plan"), "diff" => @context.git.diff(@context.worktree, base: @context.base_sha), "changed_specs" => paths}
         end
 
         # Inside the model call, so that a spec the audit cannot stand behind is refused and asked again.

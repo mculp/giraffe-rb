@@ -16,7 +16,7 @@ class ModelRunnerTest < Minitest::Test
   class StillGit
     def head(_cwd) = "0123abc"
     def fingerprint(_cwd) = {"head" => "0123abc"}
-    def unchanged!(_cwd, _before) = nil
+    def unchanged!(_cwd, before:) = nil
   end
 
   class FakeCommand

@@ -24,12 +24,14 @@ module Giraffe
 
     private
 
+    attr_reader :hooks_prefix
+
     def protected?(path) = path.match?(PATTERN) || hook?(path.downcase)
 
     def hook?(path)
-      return false unless @hooks_prefix
+      return false unless hooks_prefix
 
-      @hooks_prefix == ROOT ? HOOK_NAMES.include?(path) : path.start_with?(@hooks_prefix)
+      hooks_prefix == ROOT ? HOOK_NAMES.include?(path) : path.start_with?(hooks_prefix)
     end
   end
 end

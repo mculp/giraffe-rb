@@ -275,7 +275,7 @@ class ToolFixturesTest < Minitest::Test
     end.new
     checks = Giraffe::Checks.new({"sandbox_checks" => true}, sandbox: sandbox)
     tool = registry(dir)["workflow_tools"]["Selector"]
-    assert_equal "ok", checks.run_tool(dir, tool)["status"]
+    assert_equal "ok", checks.run_tool(dir, tool: tool)["status"]
     assert_equal [{"network" => false, "writes" => false}], sandbox.calls
   end
 
@@ -333,10 +333,10 @@ class ToolFixturesTest < Minitest::Test
     dir = build("tool-sandi")
     config = registry(dir)
     checks = Giraffe::Checks.new({"sandbox_checks" => false, "check_timeout" => 60})
-    assert_equal [1], checks.run(dir, config["checks"]).map { |row| row["exit_code"] }
+    assert_equal [1], checks.run(dir, commands: config["checks"]).map { |row| row["exit_code"] }
     assert_equal config["checks"].first, config["workflow_checks"]["Sandi"]
     File.write(File.join(dir, "lib/acme/report.rb"), "module Acme\n  class Report; end\nend\n")
-    assert_equal [0], checks.run(dir, config["checks"]).map { |row| row["exit_code"] }
+    assert_equal [0], checks.run(dir, commands: config["checks"]).map { |row| row["exit_code"] }
   end
 
   def test_the_existing_sandi_configuration_is_unchanged_and_needs_no_tool_registration

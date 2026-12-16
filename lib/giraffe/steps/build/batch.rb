@@ -69,14 +69,14 @@ module Giraffe
         # changed is checked before it runs, and what it changed after.
         def autocorrect
           guard_changed_paths!
-          context.checks.run(worktree, context.run.config["lint"])
+          context.checks.run(worktree, commands: context.run.config["lint"])
           guard_changed_paths!
         end
 
         def commit(output = nil)
           ticket = context.run.state["ticket"] || {}
           message = "#{subject(output)}\n\nTicket: #{ticket['id']} - #{ticket['title']}\n\n#{trailer}"
-          git.commit(worktree, message) || git.head(worktree)
+          git.commit(worktree, message: message) || git.head(worktree)
         end
 
         # What the writer said it did, else what the batch was for; made unique among the branch's commits so that

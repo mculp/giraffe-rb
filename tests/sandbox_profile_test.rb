@@ -44,7 +44,7 @@ class SandboxProfileTest < Minitest::Test
   end
 
   def checks(**config) = Giraffe::Checks.new({"sandbox_checks" => true, "checks" => [%w[true]], "check_timeout" => 30}.merge(config.transform_keys(&:to_s)), command: @command, sandbox: Giraffe::Sandbox::Seatbelt.new(-> { @darwin_tmp }))
-  def execute(*commands, cwd: @checkout, network: false, **config) = checks(**config).run(cwd, commands, network: network)
+  def execute(*commands, cwd: @checkout, network: false, **config) = checks(**config).run(cwd, commands: commands, network: network)
   def ran = @command.requests.map(&:first)
 
   def subpaths(paths) = paths.map { |path| %((subpath "#{path}")) }.join(" ")
@@ -187,8 +187,8 @@ class SandboxProfileTest < Minitest::Test
   end
 
   def test_the_network_is_decided_for_each_run_and_applies_to_every_command_in_it
-    checks.run(@checkout, [%w[a], %w[b]], network: true)
-    checks.run(@checkout, [%w[c], %w[d]])
+    checks.run(@checkout, commands: [%w[a], %w[b]], network: true)
+    checks.run(@checkout, commands: [%w[c], %w[d]])
     open, closed = open_profile(beside_the_checkout), closed_profile
     assert_equal [["sandbox-exec", "-p", open, "a"], ["sandbox-exec", "-p", open, "b"], ["sandbox-exec", "-p", closed, "c"], ["sandbox-exec", "-p", closed, "d"]], ran
   end
@@ -222,11 +222,11 @@ class SandboxProfileTest < Minitest::Test
 
   def test_the_profile_is_built_again_from_the_environment_of_each_run
     sandboxed = checks
-    sandboxed.run(@checkout, [%w[make]], network: true)
+    sandboxed.run(@checkout, commands: [%w[make]], network: true)
     other = File.join(@root, "other")
     %w[home tmp checkout home/tool/bin].each { |dir| FileUtils.mkdir_p(File.join(other, dir)) }
     ENV["HOME"], ENV["TMPDIR"], ENV["PATH"] = File.join(other, "home"), File.join(other, "tmp"), File.join(other, "home/tool/bin")
-    sandboxed.run(File.join(other, "checkout"), [%w[make]], network: true)
+    sandboxed.run(File.join(other, "checkout"), commands: [%w[make]], network: true)
     home, tools = File.join(other, "home"), File.join(other, "home/tool/bin")
     readable = [File.join(other, "checkout"), "#{home}/.gitconfig", "#{home}/.config/git", tools, File.join(home, "tool/lib"), File.join(home, "tool/libexec")]
     second = open_profile(readable, home: home, checkout: File.join(other, "checkout"), tmp: File.join(other, "tmp"))
@@ -263,7 +263,7 @@ class SandboxProfileTest < Minitest::Test
   end
 
   def test_the_wrapped_command_runs_where_and_how_the_bare_one_would
-    checks(check_timeout: 7).run(@checkout, [%w[make]])
+    checks(check_timeout: 7).run(@checkout, commands: [%w[make]])
     options = @command.requests.first.last
     assert_equal [@checkout, true, 7, "1"], [options[:cwd], options[:clean_env], options[:timeout], options[:env]["CI"]]
   end

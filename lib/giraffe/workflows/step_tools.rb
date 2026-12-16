@@ -26,7 +26,7 @@ module Giraffe
 
       def run_one(label, rows)
         tool = verified_tool!(label)
-        result = @context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, tool) }
+        result = @context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, tool: tool) }
         check_result!(label, tool, result, rows)
         [result["outputs"], rows + [met_row(label, tool)]]
       end

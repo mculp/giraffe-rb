@@ -17,7 +17,7 @@ module Giraffe
         # exit code and excerpt.
         def run(source, repo:, sha:)
           path = store(source)
-          @git.at_commit(repo, sha) { |tree| @checks.run(tree, [[RbConfig.ruby, path]]).first }
+          @git.at_commit(repo, sha: sha) { |tree| @checks.run(tree, commands: [[RbConfig.ruby, path]]).first }
         end
 
         private

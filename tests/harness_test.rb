@@ -63,7 +63,7 @@ class HarnessTest < Minitest::Test
   class ScriptedChecks
     attr_reader :runs
     def initialize(*exits) = (@exits, @runs = exits, [])
-    def run(tree, commands)
+    def run(tree, commands:, **_)
       @runs << [tree, File.read(File.join(tree, "app.rb")), commands.first]
       [{"command" => commands.first, "exit_code" => @exits.shift, "excerpt" => "ran"}]
     end
@@ -96,7 +96,7 @@ class HarnessTest < Minitest::Test
     @git.call(@repo, "config", "user.name", "Giraffe Test")
     @git.call(@repo, "config", "user.email", "giraffe@example.test")
     File.write(File.join(@repo, "app.rb"), "puts 'base'\n")
-    @git.commit(@repo, "base")
+    @git.commit(@repo, message: "base")
     @origin = File.join(@tmp, "origin.git")
     @command.run!(["git", "init", "--bare", @origin], cwd: @tmp)
     @git.call(@repo, "remote", "add", "origin", @origin)
@@ -659,7 +659,7 @@ class HarnessTest < Minitest::Test
 
   def test_the_steps_before_build_put_what_the_later_steps_read_and_ask_what_their_prompts_expect
     File.write(File.join(@repo, "app.rb"), "puts 'not pushed'\n")
-    @git.commit(@repo, "ahead of origin/main")
+    @git.commit(@repo, message: "ahead of origin/main")
     base = @git.call(@repo, "rev-parse", "origin/main")
     data = script
     data["investigate"] = %w[ticket prior_art codebase].map { |perspective| {"questions" => [], "summary" => "Read the #{perspective}", "findings" => []} }
@@ -711,7 +711,7 @@ class HarnessTest < Minitest::Test
 
   def test_check_excerpt_cut_inside_a_character_is_still_json
     checks = Giraffe::Checks.new(config, command: @command)
-    result = checks.run(@tmp, [[RbConfig.ruby, "-e", 'print "é" * 7000 + "x"']]).first
+    result = checks.run(@tmp, commands: [[RbConfig.ruby, "-e", 'print "é" * 7000 + "x"']]).first
     assert JSON.generate(result)
   end
 
@@ -1553,7 +1553,7 @@ class HarnessTest < Minitest::Test
   # A reported defect in app.rb, with a script that reproduces it, fixes it and audits its regression spec.
   def bug_script
     File.write(File.join(@repo, "app.rb"), 'def greeting(name); "hello " + name; end' + "\n")
-    @git.commit(@repo, "starting defect")
+    @git.commit(@repo, message: "starting defect")
     @git.call(@repo, "push", "origin", "main")
     data = script
     data["triage"][0]["bug"] = true
@@ -2073,7 +2073,7 @@ class HarnessTest < Minitest::Test
       FileUtils.mkdir_p(File.dirname(full))
       File.write(full, body)
     end
-    @git.commit(@repo, "add executables and non-production files")
+    @git.commit(@repo, message: "add executables and non-production files")
     File.write(File.join(@repo, "bin/scratch"), "#!/usr/bin/env ruby\nputs 'x'\n")
 
     checks = ScriptedChecks.new(0, 1, 1)
@@ -2120,7 +2120,7 @@ class HarnessTest < Minitest::Test
 
   def test_check_past_its_limits_is_a_failed_check
     checks = Giraffe::Checks.new(config(check_timeout: 1), command: @command)
-    slow, noisy = checks.run(@tmp, [[RbConfig.ruby, "-e", "sleep 30"], [RbConfig.ruby, "-e", 'print "x" * 3_000_000']])
+    slow, noisy = checks.run(@tmp, commands: [[RbConfig.ruby, "-e", "sleep 30"], [RbConfig.ruby, "-e", 'print "x" * 3_000_000']])
     assert_equal [124, 124], [slow["exit_code"], noisy["exit_code"]]
     assert_match(/timed out/, slow["excerpt"])
     assert_match(/exceeds/, noisy["excerpt"])
@@ -2128,22 +2128,22 @@ class HarnessTest < Minitest::Test
 
   def test_check_output_never_carries_a_token
     checks = Giraffe::Checks.new(config, command: @command)
-    result = checks.run(@tmp, [[RbConfig.ruby, "-e", %(puts "before ghp_" + "a" * 36 + " after")]]).first
+    result = checks.run(@tmp, commands: [[RbConfig.ruby, "-e", %(puts "before ghp_" + "a" * 36 + " after")]]).first
     assert_equal "before [REDACTED] after\n", result["excerpt"]
   end
 
   def test_cutting_check_output_cannot_leave_part_of_a_token
     checks = Giraffe::Checks.new(config, command: @command)
-    result = checks.run(@tmp, [[RbConfig.ruby, "-e", %(print "ghp_" + "a" * 36 + "." * 11_990)]]).first
+    result = checks.run(@tmp, commands: [[RbConfig.ruby, "-e", %(print "ghp_" + "a" * 36 + "." * 11_990)]]).first
     assert_equal "[REDACTED]#{'.' * 11_990}", result["excerpt"]
-    result = checks.run(@tmp, [[RbConfig.ruby, "-e", %(print "." * 20_000 + "end")]]).first
+    result = checks.run(@tmp, commands: [[RbConfig.ruby, "-e", %(print "." * 20_000 + "end")]]).first
     assert_equal "#{'.' * 11_997}end", result["excerpt"]
   end
 
   def test_one_of_reports_what_each_shape_lacks_and_refuses_an_output_fitting_both
-    refusal = ->(schema, value) { assert_raises(Giraffe::InvalidOutput) { Giraffe::Schema.validate!(schema, value) }.message }
+    refusal = ->(schema, value) { assert_raises(Giraffe::InvalidOutput) { Giraffe::Schema.validate!(value, schema: schema) }.message }
     either = {"oneOf" => [{"type" => "object", "required" => ["a"]}, {"type" => "object", "required" => ["b"]}]}
-    assert_equal({"a" => 1}, Giraffe::Schema.validate!(either, {"a" => 1}))
+    assert_equal({"a" => 1}, Giraffe::Schema.validate!({"a" => 1}, schema: either))
     assert_equal "output must match exactly one of: object at root is missing required properties: a OR object at root is missing required properties: b", refusal[either, {}]
     assert_match(/does not match exactly one/, refusal[either, {"a" => 1, "b" => 1}])
     long = {"oneOf" => [{"type" => "array", "items" => {"type" => "string"}}, {"type" => "object"}]}
@@ -2590,8 +2590,8 @@ class HarnessTest < Minitest::Test
     outside = File.join(Etc.getpwuid.dir, ".giraffe-sandbox-probe-#{Process.pid}")
     writes_outside = [RbConfig.ruby, "-e", "File.write(#{outside.inspect}, 'x')"]
     checks = Giraffe::Checks.new(config(sandbox_checks: true), command: @command)
-    plain = ->(command) { checks.run(@repo, [command]).first["exit_code"] }
-    open = ->(command) { checks.run(@repo, [command], network: true).first["exit_code"] }
+    plain = ->(command) { checks.run(@repo, commands: [command]).first["exit_code"] }
+    open = ->(command) { checks.run(@repo, commands: [command], network: true).first["exit_code"] }
 
     refute_equal 0, plain[connects], "an ordinary check stays off the network"
     assert_equal 0, plain[reads["notes.txt"]], "and reads as it always has"
@@ -2617,8 +2617,8 @@ class HarnessTest < Minitest::Test
     asks = ["/usr/bin/security", "find-generic-password", "-s", "giraffe-test-no-such-item"]
     checks = Giraffe::Checks.new(config(sandbox_checks: true), command: @command)
     refute_match(/not valid/, @command.capture(asks, cwd: @repo)["stderr"], "outside the sandbox the keychain answers")
-    assert_match(/not valid/, checks.run(@repo, [asks]).first["excerpt"])
-    assert_match(/not valid/, checks.run(@repo, [asks], network: true).first["excerpt"])
+    assert_match(/not valid/, checks.run(@repo, commands: [asks]).first["excerpt"])
+    assert_match(/not valid/, checks.run(@repo, commands: [asks], network: true).first["excerpt"])
   end
 
   # BSD mktemp -d writes into the per-user temporary directory whatever TMPDIR says, so the sandbox must allow it.
@@ -2769,7 +2769,7 @@ class HarnessTest < Minitest::Test
 
   def test_protected_instruction_file_is_not_committed
     File.write(File.join(@repo, "CLAUDE.md"), "Original instructions")
-    @git.commit(@repo, "tracked instructions")
+    @git.commit(@repo, message: "tracked instructions")
     @git.call(@repo, "push", "origin", "main")
     run = start
     data = script
@@ -2904,7 +2904,7 @@ class HarnessTest < Minitest::Test
     File.chmod(0o755, hook)
   end
   def commit_base(message)
-    @git.commit(@repo, message)
+    @git.commit(@repo, message: message)
     @git.call(@repo, "push", "origin", "main")
   end
   def app_mutation = "diff --git a/app.rb b/app.rb\n--- a/app.rb\n+++ b/app.rb\n@@ -1 +1 @@\n-puts 'fixed'\n+puts 'broken'\n"
@@ -2991,7 +2991,7 @@ class HarnessTest < Minitest::Test
     end.new
     git = Giraffe::Git.new(command: command)
     git.worktree(repo: @repo, path: File.join(@tmp, "tree"), branch: "run-a", base: "origin/main")
-    git.at_commit(@repo, @git.head(@repo)) { |_tree| nil }
+    git.at_commit(@repo, sha: @git.head(@repo)) { |_tree| nil }
     assert_equal [600, 600], command.timeouts
     env = File.read(seen)
     refute_includes env, "ANTHROPIC_API_KEY"
@@ -3001,14 +3001,14 @@ class HarnessTest < Minitest::Test
   def test_proof_checkout_whose_hook_fails_reports_it_and_leaves_nothing_registered
     install_hook("echo 'bundle install failed' >&2; exit 1")
     ran = false
-    error = assert_raises(Giraffe::Error) { @git.at_commit(@repo, @git.head(@repo)) { |_tree| ran = true } }
+    error = assert_raises(Giraffe::Error) { @git.at_commit(@repo, sha: @git.head(@repo)) { |_tree| ran = true } }
     assert_match(/bundle install failed/, error.message)
     refute ran
     refute_includes @git.call(@repo, "worktree", "list"), "giraffe-proof-"
   end
 
   def test_proof_checkout_of_a_missing_commit_reports_that
-    error = assert_raises(Giraffe::Error) { @git.at_commit(@repo, "0" * 40) { |_tree| flunk "there is nothing to check out" } }
+    error = assert_raises(Giraffe::Error) { @git.at_commit(@repo, sha: "0" * 40) { |_tree| flunk "there is nothing to check out" } }
     assert_match(/invalid reference/, error.message)
   end
 
@@ -3019,7 +3019,7 @@ class HarnessTest < Minitest::Test
 
   def test_read_only_directory_left_in_a_proof_checkout_does_not_stop_the_run
     leftover = nil
-    @git.at_commit(@repo, @git.head(@repo)) do |tree|
+    @git.at_commit(@repo, sha: @git.head(@repo)) do |tree|
       leftover = tree
       FileUtils.mkdir_p(File.join(tree, "cache/ro"))
       File.write(File.join(tree, "cache/ro/x"), "")
@@ -3032,7 +3032,7 @@ class HarnessTest < Minitest::Test
     long = File.join(*Array.new(3) { |n| n.to_s * 200 })
     FileUtils.mkdir_p(File.join(@repo, long))
     2_500.times { |n| File.write(File.join(@repo, long, "#{n}_#{'f' * 190}.rb"), "") }
-    @git.commit(@repo, "many files")
+    @git.commit(@repo, message: "many files")
     assert_operator @git.call(@repo, "ls-files", "--stage").bytesize, :>, Giraffe::Command::LIMIT
     assert_equal @git.head(@repo), @git.fingerprint(@repo)["head"]
     assert_includes @git.tracked_paths(@repo), "app.rb"
@@ -3112,7 +3112,7 @@ class HarnessTest < Minitest::Test
     File.write(File.join(@repo, "long.rb"), "one\ntwo\nthree\nfour\n")
     commit_base("long file")
     patch = "diff --git a/long.rb b/long.rb\n--- a/long.rb\n+++ b/long.rb\n@@ -2,2 +2,2 @@\n two\n-three\n+THREE\n"
-    Giraffe::Git.new.apply(@repo, patch)
+    Giraffe::Git.new.apply(@repo, patch: patch)
     assert_equal "one\ntwo\nTHREE\nfour\n", File.read(File.join(@repo, "long.rb"))
   end
 
@@ -3214,7 +3214,7 @@ class HarnessTest < Minitest::Test
                    body_file: File.join(run.directory, "pr-body.md")}], @github.calls
     assert_equal "<!-- giraffe:summary:start -->\n#{body['body']}\n<!-- giraffe:summary:end -->", File.read(@github.calls[0][:body_file])
     assert_equal 0o600, File.stat(@github.calls[0][:body_file]).mode & 0o777
-    assert_equal [{"ticket" => ticket, "diff" => @git.diff(tree, run.state.dig("runtime", "base_sha")), "verification" => kept_artifact(run, "verification"),
+    assert_equal [{"ticket" => ticket, "diff" => @git.diff(tree, base: run.state.dig("runtime", "base_sha")), "verification" => kept_artifact(run, "verification"),
                    "ui_proof_pending" => false}], inputs_of_calls_to("pr_body")
     published = run.coordinator.snapshot["artifacts"].find { |row| row["family"] == "publish_manifest" }
     assert_equal ["external_service", @git.head(tree)], published.values_at("perspective", "candidate_sha")
@@ -4746,7 +4746,7 @@ class HarnessTest < Minitest::Test
 
   def test_unexpected_manual_edits_outside_interruption_are_refused_on_keep_and_discard
     File.write(File.join(@repo, "other.rb"), "puts 'other'\n")
-    @git.commit(@repo, "add other")
+    @git.commit(@repo, message: "add other")
     @git.call(@repo, "push", "origin", "main")
     resumed, runner = build_paused_with_edits(:questions)
     tree = build_worktree(resumed)
@@ -4800,7 +4800,7 @@ class HarnessTest < Minitest::Test
 
   def test_discard_reverts_only_recorded_paths_including_staged_edits_without_touching_ignored_files
     File.write(File.join(@repo, ".gitignore"), "*.log\n")
-    @git.commit(@repo, "ignore logs")
+    @git.commit(@repo, message: "ignore logs")
     @git.call(@repo, "push", "origin", "main")
     stopping = lambda do |request|
       File.write(File.join(request[:cwd], "app.rb"), "puts 'partial'\n")
@@ -5023,7 +5023,7 @@ class HarnessTest < Minitest::Test
     refuses = ->(reason) { assert_equal reason, assert_raises(Giraffe::Error) { execute(resumed, runner) }.message }
 
     File.write(File.join(tree, "later.txt"), "work after the review\n")
-    @git.commit(tree, "work after the review")
+    @git.commit(tree, message: "work after the review")
     refuses["saved BUILD review belongs to a different candidate"]
     @git.call(tree, "reset", "--hard", candidate)
 
@@ -5075,7 +5075,7 @@ class HarnessTest < Minitest::Test
     resumed, runner = build_crashed_after_a_commit
     tree, attempt = build_worktree(resumed), build_attempt(resumed)
     File.write(File.join(tree, "again.txt"), "a second commit for the same unit\n")
-    @git.commit(tree, "Show the requested greeting\n\nGiraffe-Unit: build:#{attempt}:greeting")
+    @git.commit(tree, message: "Show the requested greeting\n\nGiraffe-Unit: build:#{attempt}:greeting")
     error = assert_raises(Giraffe::Error) { execute(resumed, runner) }
     assert_equal "ambiguous recovered BUILD commit", error.message
   end
@@ -5084,9 +5084,9 @@ class HarnessTest < Minitest::Test
     resumed, runner = build_crashed_after_a_commit
     tree, attempt = build_worktree(resumed), build_attempt(resumed)
     File.write(File.join(tree, "docs.txt"), "docs\n")
-    @git.commit(tree, "Document greeting\n\nGiraffe-Unit: build:#{attempt}:greeting-docs")
+    @git.commit(tree, message: "Document greeting\n\nGiraffe-Unit: build:#{attempt}:greeting-docs")
     File.write(File.join(tree, "tests.txt"), "tests\n")
-    @git.commit(tree, "Test greeting\n\nGiraffe-Unit: build:#{attempt}:greeting-tests")
+    @git.commit(tree, message: "Test greeting\n\nGiraffe-Unit: build:#{attempt}:greeting-tests")
     execute(resumed, runner)
     assert_equal "draft_pr", resumed.state["status"]
     assert_equal 1, calls_to("build").length

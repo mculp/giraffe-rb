@@ -16,38 +16,40 @@ module Giraffe
     # A verdict per artifact ID for the run's artifacts.
     def verify(artifacts)
       rows = recorded
-      artifacts.to_h { |item| [item["artifact_id"], verdict(item, rows[item["artifact_id"]])] }
+      artifacts.to_h { |item| [item["artifact_id"], verdict(item: item, row: rows[item["artifact_id"]])] }
     end
 
-    def missing(attempt_id = nil) = {"state" => "missing", "run_id" => @run.id, "attempt_id" => attempt_id}
+    def missing(attempt_id = nil) = {"state" => "missing", "run_id" => run.id, "attempt_id" => attempt_id}
 
     private
 
+    attr_reader :run
+
     def recorded
-      path = LocalStore.sibling(@run.store.path, ".artifacts.jsonl")
+      path = LocalStore.sibling(run.store.path, ".artifacts.jsonl")
       return {} unless File.file?(path)
       File.readlines(path).filter_map { |line| JSON.parse(line) rescue nil }
         .select { |row| row.is_a?(Hash) && row["e"] == "artifact" }.to_h { |row| [row["artifact_id"], row] }
     end
 
-    def verdict(item, row)
-      result = {"state" => "mismatch", "run_id" => @run.id, "attempt_id" => item["attempt_id"]}
-      return result unless recorded?(item, row)
-      compare(result, blob(row), row)
+    def verdict(item:, row:)
+      result = {"state" => "mismatch", "run_id" => run.id, "attempt_id" => item["attempt_id"]}
+      return result unless recorded?(item: item, row: row)
+      compare(result: result, file: blob(row), row: row)
     rescue SystemCallError
       result.merge("state" => "missing")
     end
 
-    def recorded?(item, row) = row && item["content_sha256"] && row["content_sha256"] == item["content_sha256"]
+    def recorded?(item:, row:) = row && item["content_sha256"] && row["content_sha256"] == item["content_sha256"]
 
-    def compare(result, file, row)
+    def compare(result:, file:, row:)
       return result unless file
       return result.merge("state" => absent(row)) unless File.file?(file)
       actual = Digest::SHA256.file(file).hexdigest
-      matches?(file, actual, row) ? result.merge("state" => "verified") : result.merge("actual_sha256" => actual)
+      matches?(file: file, actual: actual, row: row) ? result.merge("state" => "verified") : result.merge("actual_sha256" => actual)
     end
 
-    def matches?(file, actual, row)
+    def matches?(file:, actual:, row:)
       actual == row["content_sha256"] && File.size(file) == row["content_bytes"]
     end
 
@@ -58,13 +60,13 @@ module Giraffe
       "missing"
     end
 
-    def inspected? = File.file?(LocalStore.sibling(@run.path, ".inspected.json"))
+    def inspected? = File.file?(LocalStore.sibling(run.path, ".inspected.json"))
 
     def binary?(type) = !type.to_s.empty? && type != "application/json" && !type.start_with?("text/")
 
     # The artifact's file path, only when it lies inside the run's directory.
     def blob(row)
-      root = File.expand_path(@run.directory)
+      root = File.expand_path(run.directory)
       file = File.expand_path(row.fetch("content_ref", ""), root)
       file if file.start_with?(root + File::SEPARATOR)
     end

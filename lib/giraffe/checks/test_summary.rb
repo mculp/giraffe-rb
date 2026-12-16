@@ -27,7 +27,7 @@ module Giraffe
         end
       end
 
-      def self.suite_line(name, status, text)
+      def self.suite_line(name:, status:, text:)
         counts = minitest(text)
         counts = other_counts(text) if counts.empty?
         values = COUNTS.map { |key| counts.fetch(key, "-") }

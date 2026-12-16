@@ -60,7 +60,7 @@ module Giraffe
       end
 
       def resolve
-        @git.resolve_commit(@config["repo"], @config["base"])
+        @git.resolve_commit(@config["repo"], ref: @config["base"])
       rescue Error
         raise Refusal, "base"
       end

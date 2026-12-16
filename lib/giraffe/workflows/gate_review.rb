@@ -29,7 +29,7 @@ module Giraffe
       end
 
       def review_inputs
-        {"plan" => @context.artifact("implementation_plan"), "diff" => @context.git.diff(@context.worktree, @context.base_sha),
+        {"plan" => @context.artifact("implementation_plan"), "diff" => @context.git.diff(@context.worktree, base: @context.base_sha),
          "checks" => @context.artifact("build_manifest")["checks"], "candidate_sha" => @record["candidate_sha"]}
       end
     end

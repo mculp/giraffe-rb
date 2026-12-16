@@ -78,7 +78,7 @@ module Giraffe
       end
 
       def ask_final_review(plan, index, checks)
-        inputs = {"plan" => plan, "diff" => git.diff(worktree, context.base_sha), "checks" => checks}
+        inputs = {"plan" => plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
         context.ask("review", inputs, unit: "review-#{index}")
       end
 

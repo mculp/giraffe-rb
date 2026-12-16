@@ -39,7 +39,7 @@ module Giraffe
       end
 
       def publish_description
-        diff = git.diff(worktree, @context.base_sha)
+        diff = git.diff(worktree, base: @context.base_sha)
         title, file = write_description(diff)
         manifest = open_draft(title, file)
         seed_description(manifest, diff, file, title)
@@ -65,7 +65,7 @@ module Giraffe
       # validates GitHub's actual head SHA and draft state before recording success.
       def open_draft(title, file)
         branch = @context.artifact("worktree_manifest").fetch("branch")
-        git.push(worktree, branch)
+        git.push(worktree, branch: branch)
         manifest = @context.github.publish(repo: repo, worktree: worktree, base: @context.run.config["pr_base"], head: branch, title: title, body_file: file)
         confirm_draft!(manifest)
       end

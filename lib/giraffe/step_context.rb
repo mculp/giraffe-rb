@@ -32,11 +32,11 @@ module Giraffe
     # Keeps why this attempt passed or blocked, as a bounded list of requirements with met/unmet and a reason.
     def record_requirements(rows) = Requirements.record(@run, @attempt, rows)
     def worktree = File.join(@run.directory, "worktree")
-    def base_sha = runtime.fetch("base_sha") { git.resolve_commit(@run.config["repo"], @run.config["base"]) }
+    def base_sha = runtime.fetch("base_sha") { git.resolve_commit(@run.config["repo"], ref: @run.config["base"]) }
     def clause_ids = state.dig("outcome_context", "clauses")
     def read_only_checks(commands = @run.config["checks"])
-      results = git.read_only(worktree) { checks.run(worktree, commands) }
-      SandiStatus.record(@run, @attempt, results.filter_map { |row| row["sandi"] })
+      results = git.read_only(worktree) { checks.run(worktree, commands: commands) }
+      SandiStatus.record(@run, attempt: @attempt, reports: results.filter_map { |row| row["sandi"] })
       results
     end
 

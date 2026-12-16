@@ -94,26 +94,26 @@ class ChecksSandboxTest < Minitest::Test
   def checks(**config) = Giraffe::Checks.new({"sandbox_checks" => true, "checks" => [], "check_timeout" => 5}.merge(config.transform_keys(&:to_s)), command: @command, sandbox: @sandbox)
 
   def test_each_command_runs_as_the_sandbox_wrapped_it
-    result = checks.run("/work", [%w[make test], %w[make lint]], network: true)
+    result = checks.run("/work", commands: [%w[make test], %w[make lint]], network: true)
     assert_equal [[%w[make test], "/work", true], [%w[make lint], "/work", true]], @sandbox.asked
     assert_equal [%w[fenced make test], %w[fenced make lint]], @command.requests.map(&:first)
     assert_equal [%w[make test], %w[make lint]], result.map { |row| row["command"] }, "the record names the command as declared"
   end
 
   def test_the_network_is_not_asked_for_by_default
-    checks.run("/work", [%w[make test]])
+    checks.run("/work", commands: [%w[make test]])
     assert_equal [[%w[make test], "/work", false]], @sandbox.asked
   end
 
   def test_the_sandbox_is_not_asked_when_the_checks_are_not_sandboxed
-    checks(sandbox_checks: false).run("/work", [%w[make test]], network: true)
+    checks(sandbox_checks: false).run("/work", commands: [%w[make test]], network: true)
     assert_empty @sandbox.asked
     assert_equal [%w[make test]], @command.requests.map(&:first)
   end
 
   def test_unsandboxed_opt_in_matches_only_the_exact_command
     allowed = %w[bin/test]
-    results = checks(unsandboxed_checks: [allowed]).run("/work", [allowed, %w[bin/test other]])
+    results = checks(unsandboxed_checks: [allowed]).run("/work", commands: [allowed, %w[bin/test other]])
     assert_equal [%w[bin/test], %w[fenced bin/test other]], @command.requests.map(&:first)
     assert_equal false, results.first.fetch("sandbox")
     refute results.last.key?("sandbox")

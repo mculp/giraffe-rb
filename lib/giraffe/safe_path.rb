@@ -31,10 +31,12 @@ module Giraffe
 
     private
 
+    attr_reader :root, :inside
+
     def within(relative)
       raise InvalidOutput, "invalid relative proof path: #{relative}" if unusable?(relative)
-      path = File.expand_path(relative, @root)
-      raise InvalidOutput, "proof path escapes its worktree: #{relative}" unless path.start_with?(@inside)
+      path = File.expand_path(relative, root)
+      raise InvalidOutput, "proof path escapes its worktree: #{relative}" unless path.start_with?(inside)
       path
     end
 
@@ -49,9 +51,9 @@ module Giraffe
 
     def regular_file?(path) = File.file?(path) && !File.symlink?(path) && inside?(File.realpath(path))
 
-    # Of a path with its links resolved. The slash in @inside keeps a neighbour such as "tree-secrets" from
+    # Of a path with its links resolved. The slash in inside keeps a neighbour such as "tree-secrets" from
     # passing for "tree".
-    def inside?(real_path) = real_path == @root || real_path.start_with?(@inside)
+    def inside?(real_path) = real_path == root || real_path.start_with?(inside)
 
     # Where a new file would really land: the nearest directory above it that exists.
     def real_parent(path)

@@ -54,7 +54,7 @@ module Giraffe
         commands = @run.config["screen_checks"].to_a
         return ask_a_person_to_look(candidate) if commands.empty?
         screen_checks = ScreenChecks.new(git: @git, checks: @checks, worktree: worktree, commands: commands)
-        results, content["screenshots"] = screen_checks.run(candidate, File.join(@run.directory, "screenshots", @attempt))
+        results, content["screenshots"] = screen_checks.run(candidate, keep_in: File.join(@run.directory, "screenshots", @attempt))
         content["checks"] += results
         failed = results.find { |result| !result["exit_code"].zero? }
         return "A screen check failed: #{Command.tail(failed['excerpt'])}" if failed
@@ -118,12 +118,12 @@ module Giraffe
         path = artifact("repro_report").fetch("rerun")
         source = File.binread(SafePath.new(worktree).file(path))
         spec_command = SpecCommand.new(@run.config["spec_command"])
-        fixed = @git.at_commit(worktree, candidate) { |tree| @checks.run(tree, [spec_command.for(path)]).first }
-        broken = @git.at_commit(worktree, base_sha) do |tree|
+        fixed = @git.at_commit(worktree, sha: candidate) { |tree| @checks.run(tree, commands: [spec_command.for(path)]).first }
+        broken = @git.at_commit(worktree, sha: base_sha) do |tree|
           target = SafePath.new(tree).target(path)
           FileUtils.mkdir_p(File.dirname(target))
           File.binwrite(target, source)
-          @checks.run(tree, [spec_command.for(path)]).first
+          @checks.run(tree, commands: [spec_command.for(path)]).first
         end
         {"spec" => path, "base" => regression_result(base_sha, broken), "candidate" => regression_result(candidate, fixed)}
       end

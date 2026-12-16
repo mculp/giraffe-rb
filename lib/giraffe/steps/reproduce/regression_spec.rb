@@ -20,7 +20,7 @@ module Giraffe
         def check!
           raise InvalidOutput, "regression_spec must be a file path, not a command or filter: #{@path}" if @path.match?(%r{[\s:]|/\z})
           raise InvalidOutput, "regression_spec must be a file path, not a directory: #{@path}" if File.directory?(SafePath.new(@worktree).target(@path))
-          raise InvalidOutput, "regression_spec is gitignored, so no commit can carry it: #{@path}" if @git.ignored?(@worktree, @path)
+          raise InvalidOutput, "regression_spec is gitignored, so no commit can carry it: #{@path}" if @git.ignored?(@worktree, path: @path)
         end
       end
     end

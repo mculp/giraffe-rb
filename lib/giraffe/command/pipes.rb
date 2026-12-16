@@ -11,33 +11,35 @@ module Giraffe
       # A read waits for this many bytes or the end of the stream, so the output limit is checked a chunk at a time.
       CHUNK = 16_384
 
-      def initialize(stdin, stdout, stderr, invocation)
+      def initialize(stdin:, stdout:, stderr:, invocation:)
         @stdin, @invocation = stdin, invocation
         @readers = [stdout, stderr].map { |stream| thread { read_all(stream) } }
         @writer = thread { feed }
       end
 
-      def threads = [*@readers, @writer]
+      def threads = [*readers, writer]
 
       # A reader that has stopped has either finished or failed, and only asking for its value says which. Asked
       # while the child still runs, it stops a command that is past its output limit at once.
-      def check! = @readers.each { |reader| reader.value unless reader.alive? }
+      def check! = readers.each { |reader| reader.value unless reader.alive? }
 
       # What the child wrote to stdout and to stderr, once every thread is done.
       def output
-        @writer.value
-        @readers.map(&:value)
+        writer.value
+        readers.map(&:value)
       end
 
       # A thread behind a descendant that still holds a pipe open gets a second, and is then left for Open3 to end
       # by closing the pipe.
       def close
-        @stdin.close unless @stdin.closed?
-        @writer.join(1)
-        @readers.each { |reader| reader.join(1) }
+        stdin.close unless stdin.closed?
+        writer.join(1)
+        readers.each { |reader| reader.join(1) }
       end
 
       private
+
+      attr_reader :stdin, :invocation, :readers, :writer
 
       # What goes wrong in it reaches whoever joins it, and is not printed besides.
       def thread
@@ -60,16 +62,16 @@ module Giraffe
       end
 
       def within_limit!(data)
-        raise CommandLimit, "#{@invocation.label} output exceeds #{@invocation.limit} bytes" if data.bytesize > @invocation.limit
+        raise CommandLimit, "#{invocation.label} output exceeds #{invocation.limit} bytes" if data.bytesize > invocation.limit
       end
 
       # A child that stops reading closes the pipe on us, which is its own choice and no failure of the run.
       def feed
-        @stdin.write(@invocation.input) if @invocation.input
+        stdin.write(invocation.input) if invocation.input
       rescue Errno::EPIPE
         nil
       ensure
-        @stdin.close unless @stdin.closed?
+        stdin.close unless stdin.closed?
       end
     end
   end

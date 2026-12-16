@@ -14,7 +14,7 @@ module Giraffe
       schema
     end
 
-    def validate!(schema, value)
+    def validate!(value, schema:)
       errors = JSONSchemer.schema(schema).validate(value).to_a
       raise InvalidOutput, refusal(errors) unless errors.empty?
       value

@@ -6,10 +6,14 @@ module Giraffe
   class Command
     # What one run of a command needs, so that what carries it out is handed one thing instead of seven.
     Invocation = Data.define(:argv, :cwd, :env, :timeout, :input, :clean_env, :limit) do
-      def initialize(argv:, **rest)
-        raise Error, "command must be a nonempty argument array" unless argv.is_a?(Array) && argv.any? && argv.all? { |part| part.is_a?(String) }
-        super
+      DEFAULTS = {env: {}, timeout: 600, input: nil, clean_env: false, limit: 2_000_000}.freeze
+
+      def self.build(argv:, cwd:, **options)
+        raise Error, "command must be a nonempty argument array" unless valid_argv?(argv)
+        new(argv: argv, cwd: cwd, **DEFAULTS.merge(options))
       end
+
+      def self.valid_argv?(argv) = argv.is_a?(Array) && argv.any? && argv.all?(String)
 
       # The program and its first argument: enough for an error to say which command it means, without the rest
       # of a long argument list.

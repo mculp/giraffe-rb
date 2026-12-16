@@ -47,7 +47,7 @@ module Giraffe
 
     # Accepts an exact match or a single pre-upgrade legacy remote manifest whose scrubbed form matches,
     # keeping its actual remote bytes so checkpoint manifest digests match on restore.
-    def reconcile_manifest(held, name, scrubbed, backend)
+    def reconcile_manifest(held:, name:, scrubbed:, backend:)
       unique = held.select { |row| row["name"] == name }.map { |row| row["text"] }.uniq
       return nil if unique.empty?
       return unique.first if unique.one? && (unique.first == scrubbed || manifest(unique.first) == scrubbed)
@@ -55,7 +55,7 @@ module Giraffe
     end
 
     # Avoids appending a competing checkpoint body at the same revision for a pre-upgrade legacy checkpoint.
-    def equivalent_checkpoint?(held, remote_state)
+    def equivalent_checkpoint?(held:, remote_state:)
       revision = remote_state.fetch("revision")
       held.any? { |row| row == remote_state || (row["revision"] == revision && state(row) == remote_state) }
     end

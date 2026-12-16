@@ -67,7 +67,7 @@ module Giraffe
 
       def record_sandi(outputs)
         report = SandiStatus.tool_report(outputs)
-        SandiStatus.record(@run, @record["attempt_id"], [report]) if report
+        SandiStatus.record(@run, attempt: @record["attempt_id"], reports: [report]) if report
       end
 
       def store_outputs(outputs)
@@ -107,7 +107,7 @@ module Giraffe
       def run_tool(inputs)
         ToolStore.with_input_args(inputs) do |args|
           definition = registered.merge("argv" => registered["argv"] + args)
-          note(@context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, definition) })
+          note(@context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, tool: definition) })
         end
       end
 

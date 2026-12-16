@@ -46,7 +46,7 @@ module Giraffe
 
         def inputs(content)
           triage = @scope.inputs(@context.artifact("triage_brief"))
-          diff = @context.git.diff(@context.worktree, @context.base_sha)
+          diff = @context.git.diff(@context.worktree, base: @context.base_sha)
           triage.merge("diff" => diff, "checks" => content["checks"], "screenshots" => content["screenshots"].to_a)
         end
 

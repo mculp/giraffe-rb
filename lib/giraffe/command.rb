@@ -25,9 +25,9 @@ module Giraffe
       @cancelled = cancelled
     end
 
-    def capture(argv, cwd:, env: {}, timeout: 600, input: nil, clean_env: false, limit: LIMIT)
-      invocation = Invocation.new(argv: argv, cwd: cwd, env: env, timeout: timeout, input: input, clean_env: clean_env, limit: limit)
-      Execution.new(invocation, @cancelled).call
+    def capture(argv, cwd:, **options)
+      invocation = Invocation.build(argv: argv, cwd: cwd, limit: LIMIT, **options)
+      Execution.new(invocation: invocation, cancelled: cancelled).call
     end
 
     def run!(argv, **options)
@@ -35,5 +35,9 @@ module Giraffe
       raise Error, "#{argv.first} failed (#{result['status']}): #{self.class.tail(result['stderr'])}" unless result["status"].zero?
       result.fetch("stdout")
     end
+
+    private
+
+    attr_reader :cancelled
   end
 end

@@ -20,20 +20,22 @@ module Giraffe
         @failed_sections = @lines.filter_map { |line| line[FailurePatterns::FAILED_SECTION, 1] }.uniq
       end
 
-      def early_failure? = raw_ranges.any? { |range| @offsets[range.begin] < @text.bytesize - @limit }
+      def early_failure? = raw_ranges.any? { |range| offsets[range.begin] < text.bytesize - limit }
       def blocks = merged_ranges.map { |range| block_for(range) }
-      def tail_after(line_index) = @lines[(line_index + 1)..].to_a.join
+      def tail_after(line_index) = lines[(line_index + 1)..].to_a.join
 
       private
 
+      attr_reader :text, :limit, :tail_reserve, :lines, :offsets, :failed_sections
+
       def line_offsets
         pos = 0
-        @lines.map { |line| pos.tap { pos += line.bytesize } }
+        lines.map { |line| pos.tap { pos += line.bytesize } }
       end
 
       def search_limit
-        tail_start = @offsets.rindex { |offset| @text.bytesize - offset >= @tail_reserve } || 0
-        early_lines = @offsets.count { |offset| offset < @text.bytesize - @limit }
+        tail_start = offsets.rindex { |offset| text.bytesize - offset >= tail_reserve } || 0
+        early_lines = offsets.count { |offset| offset < text.bytesize - limit }
         [tail_start, early_lines].max
       end
 
@@ -42,7 +44,7 @@ module Giraffe
       end
 
       def direct_ranges
-        (0...search_limit).filter_map { |index| window(index) if self.class.failure_line?(@lines[index]) }
+        (0...search_limit).filter_map { |index| window(index) if self.class.failure_line?(lines[index]) }
       end
 
       def fallback_section_ranges(direct)
@@ -58,24 +60,24 @@ module Giraffe
       end
 
       def section_span(index)
-        match = @lines[index].match(FailurePatterns::SECTION_HEADER)
-        return unless match && @failed_sections.include?(match[1])
+        match = lines[index].match(FailurePatterns::SECTION_HEADER)
+        return unless match && failed_sections.include?(match[1])
 
-        index..advance_in_section(index, search_limit - 1)
+        index..advance_in_section(start: index, ceiling: search_limit - 1)
       end
 
-      def window(index) = window_start(index)..advance_in_section(index, [index + AFTER, search_limit - 1].min)
+      def window(index) = window_start(index)..advance_in_section(start: index, ceiling: [index + AFTER, search_limit - 1].min)
 
       def window_start(index)
         floor = [index - BEFORE, 0].max
         pos = index
-        pos -= 1 while pos > floor && !@lines[pos].match?(FailurePatterns::SECTION_HEADER)
+        pos -= 1 while pos > floor && !lines[pos].match?(FailurePatterns::SECTION_HEADER)
         pos
       end
 
-      def advance_in_section(start, ceiling)
+      def advance_in_section(start:, ceiling:)
         pos = start
-        pos += 1 while pos < ceiling && !@lines[pos + 1].match?(FailurePatterns::SECTION_HEADER)
+        pos += 1 while pos < ceiling && !lines[pos + 1].match?(FailurePatterns::SECTION_HEADER)
         pos
       end
 
@@ -88,13 +90,13 @@ module Giraffe
       end
 
       def block_for(range)
-        header = section_header_before(range.begin) unless @lines[range.begin].match?(FailurePatterns::SECTION_HEADER)
-        ["#{header}#{@lines[range].join}", range.end]
+        header = section_header_before(range.begin) unless lines[range.begin].match?(FailurePatterns::SECTION_HEADER)
+        ["#{header}#{lines[range].join}", range.end]
       end
 
       def section_header_before(index)
-        pos = @lines[0...index].rindex { |line| line.match?(FailurePatterns::SECTION_HEADER) }
-        pos && @lines[pos]
+        pos = lines[0...index].rindex { |line| line.match?(FailurePatterns::SECTION_HEADER) }
+        pos && lines[pos]
       end
     end
   end

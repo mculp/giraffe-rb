@@ -186,7 +186,7 @@ if [ -f lib/giraffe/checks/test_summary.rb ]; then
     summary = Giraffe::Checks::TestSummary
     skipped = 0
     ARGV.each_slice(3) do |suite, status, path|
-      line = summary.suite_line(suite, status, File.read(path, encoding: "UTF-8").scrub)
+      line = summary.suite_line(name: suite, status: status, text: File.read(path, encoding: "UTF-8").scrub)
       puts line
       skipped += line.split.last.to_i
     end

@@ -22,29 +22,29 @@ module Giraffe
     end
 
     def head(repo) = call(repo, "rev-parse", "HEAD")
-    def resolve_commit(repo, ref) = call(repo, "rev-parse", "--verify", "#{ref}^{commit}")
+    def resolve_commit(repo, ref:) = call(repo, "rev-parse", "--verify", "#{ref}^{commit}")
 
     def fingerprint(repo) = identity(repo).merge(working_tree(repo))
 
-    def unchanged!(repo, before)
+    def unchanged!(repo, before:)
       raise Error, "read-only step changed the candidate or working tree" unless fingerprint(repo) == before
     end
 
     # The block's value, once it is known not to have changed the candidate or working tree.
     def read_only(repo)
       before = fingerprint(repo)
-      yield.tap { unchanged!(repo, before) }
+      yield.tap { unchanged!(repo, before: before) }
     end
 
     # Checkouts run the project's own hooks, so one class holds how they are made and how they are removed.
-    def worktree(**options) = @checkouts.worktree(**options)
-    def at_commit(repo, sha, &block) = @checkouts.at_commit(repo, sha, &block)
+    def worktree(**options) = checkouts.worktree(**options)
+    def at_commit(repo, sha:, &block) = checkouts.at_commit(repo, sha: sha, &block)
 
     def common(repo)
       File.realpath(File.expand_path(call(repo, "rev-parse", "--git-common-dir"), repo))
     end
 
-    def commit(repo, message)
+    def commit(repo, message:)
       call(repo, "add", "-A", "--", ".")
       return unless staged_change?(repo)
       call(repo, "-c", "core.hooksPath=/dev/null", "commit", "-m", message)
@@ -53,29 +53,29 @@ module Giraffe
     end
 
     # Without hooks, like a commit: a pre-push hook would run the candidate's code with the credentials a push needs.
-    def push(repo, branch) = call(repo, "-c", "core.hooksPath=/dev/null", "push", "origin", "HEAD:refs/heads/#{branch}")
+    def push(repo, branch:) = call(repo, "-c", "core.hooksPath=/dev/null", "push", "origin", "HEAD:refs/heads/#{branch}")
 
     # For a prompt. Past the command limit a model is better off reading the files it needs.
-    def diff(repo, base)
+    def diff(repo, base:)
       run_git(repo, "diff", "--binary", "#{base}...HEAD", "--", timeout: 120, limit: Command::LIMIT)
     rescue CommandLimit
       "This diff is too large to include. Read the changed files:\n" + run_git(repo, "diff", "--stat", "#{base}...HEAD", "--", timeout: 120)
     end
 
     # All or nothing: a patch that does not apply raises and leaves the tree alone.
-    def apply(repo, patch) = run_patch(repo, patch)
+    def apply(repo, patch:) = run_patch(repo, patch: patch)
 
     # The paths a patch touches, read from the patch itself rather than the tree it would change.
-    def patch_paths(repo, patch)
-      run_patch(repo, patch, "--numstat", "-z").split("\0").map { |entry| entry.split("\t", 3).last }
+    def patch_paths(repo, patch:)
+      run_patch(repo, patch: patch, options: ["--numstat", "-z"]).split("\0").map { |entry| entry.split("\t", 3).last }
     end
 
-    def ignored?(repo, path) = exit_status(repo, "check-ignore", "-q", "--", path).zero?
+    def ignored?(repo, path:) = exit_status(repo, "check-ignore", "-q", "--", path).zero?
     def tracked_paths(repo) = call(repo, "ls-files", "-z").split("\0")
 
     # What a path in the tree starts with when it is a hook, if hooks are configured: where a candidate could rewrite them.
     def hooks_prefix(repo)
-      path = @command.capture(["git", "config", "core.hooksPath"], cwd: repo)["stdout"].strip
+      path = command.capture(["git", "config", "core.hooksPath"], cwd: repo)["stdout"].strip
       "#{Pathname.new(path).cleanpath}/" unless path.empty?
     end
 
@@ -91,6 +91,8 @@ module Giraffe
     end
 
     private
+
+    attr_reader :command, :checkouts
 
     # What a writer may not change, unlike its working tree: Model::IDENTITY names these keys.
     def identity(repo)
@@ -119,25 +121,25 @@ module Giraffe
 
     def file_state(path)
       stat = File.lstat(path)
-      [stat.ftype, stat.mode, content_of(path, stat)]
+      [stat.ftype, stat.mode, content_of(path, stat: stat)]
     rescue Errno::ENOENT, Errno::ENOTDIR
       nil
     end
 
     # Where a link points, and what a regular file holds. There is nothing to say about anything else.
-    def content_of(path, stat)
+    def content_of(path, stat:)
       return File.readlink(path) if stat.symlink?
       Digest::SHA256.file(path).hexdigest if stat.file?
     end
 
     # A hunk that ends on its changed line is taken to end the file unless told otherwise, and a model writes those.
-    def run_patch(repo, patch, *options)
-      result = @command.capture(["git", "apply", "--unidiff-zero", *options, "-"], cwd: repo, input: patch)
+    def run_patch(repo, patch:, options: [])
+      result = command.capture(["git", "apply", "--unidiff-zero", *options, "-"], cwd: repo, input: patch)
       raise PatchRejected, "patch does not apply: #{result['stderr'].lines.first.to_s.strip}" unless result["status"].zero?
       result["stdout"]
     end
 
-    def run_git(repo, *args, limit: BOOKKEEPING_LIMIT, **options) = @command.run!(["git", *args], cwd: repo, limit: limit, **options)
-    def exit_status(repo, *args) = @command.capture(["git", *args], cwd: repo)["status"]
+    def run_git(repo, *args, limit: BOOKKEEPING_LIMIT, **options) = command.run!(["git", *args], cwd: repo, limit: limit, **options)
+    def exit_status(repo, *args) = command.capture(["git", *args], cwd: repo)["status"]
   end
 end

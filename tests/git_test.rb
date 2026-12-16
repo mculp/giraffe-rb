@@ -210,7 +210,7 @@ class GitTest < Minitest::Test
     command = RecordingCommand.new
     git = Giraffe::Git.new(command: command)
     worktree(git: git)
-    git.at_commit(@repo, head) { |_tree| nil }
+    git.at_commit(@repo, sha: head) { |_tree| nil }
     assert_equal 2, command.checkouts.size
     command.checkouts.each do |_argv, options|
       assert_equal 600, options[:timeout]
@@ -240,7 +240,7 @@ class GitTest < Minitest::Test
     commit_all("second")
     write("app.rb", "puts 'not committed'\n")
     seen = nil
-    result = @git.at_commit(@repo, first) do |tree|
+    result = @git.at_commit(@repo, sha: first) do |tree|
       seen = {tree: tree, source: File.read(File.join(tree, "app.rb")), head: head(tree), branch: branch(tree), entries: Dir.children(File.dirname(tree))}
       File.write(File.join(File.dirname(tree), "shots"), "kept beside the tree, removed with it")
       :the_blocks_value
@@ -258,7 +258,7 @@ class GitTest < Minitest::Test
     boom = Class.new(StandardError)
     tree = nil
     assert_raises(boom) do
-      @git.at_commit(@repo, head) do |made|
+      @git.at_commit(@repo, sha: head) do |made|
         tree = made
         raise boom
       end
@@ -270,9 +270,9 @@ class GitTest < Minitest::Test
 
   def test_each_at_commit_gets_a_checkout_of_its_own
     trees = []
-    2.times { @git.at_commit(@repo, head) { |tree| trees << tree } }
-    @git.at_commit(@repo, head) do |outer|
-      @git.at_commit(@repo, head) do |inner|
+    2.times { @git.at_commit(@repo, sha: head) { |tree| trees << tree } }
+    @git.at_commit(@repo, sha: head) do |outer|
+      @git.at_commit(@repo, sha: head) do |inner|
         trees.push(outer, inner)
         assert_equal [@repo, outer, inner].sort, registered_worktrees.sort
       end
@@ -284,7 +284,7 @@ class GitTest < Minitest::Test
 
   def test_at_commit_of_a_commit_git_cannot_find_reports_that_and_has_nothing_to_remove
     command = RecordingCommand.new
-    error = assert_raises(Giraffe::Error) { Giraffe::Git.new(command: command).at_commit(@repo, "0" * 40) { |_tree| flunk "there is nothing to check out" } }
+    error = assert_raises(Giraffe::Error) { Giraffe::Git.new(command: command).at_commit(@repo, sha: "0" * 40) { |_tree| flunk "there is nothing to check out" } }
     assert_match(/invalid reference/, error.message)
     assert_empty command.removals, "a checkout that was never made is not removed, which would hide why it was not made"
     assert_empty Dir.children(@scratch)
@@ -293,7 +293,7 @@ class GitTest < Minitest::Test
   def test_proof_checkout_whose_hook_fails_reports_it_and_leaves_nothing_registered
     install_hook("echo 'bundle install failed' >&2; exit 1")
     ran = false
-    error = assert_raises(Giraffe::Error) { @git.at_commit(@repo, head) { |_tree| ran = true } }
+    error = assert_raises(Giraffe::Error) { @git.at_commit(@repo, sha: head) { |_tree| ran = true } }
     assert_match(/bundle install failed/, error.message)
     refute ran
     assert_equal [@repo], registered_worktrees
@@ -302,7 +302,7 @@ class GitTest < Minitest::Test
 
   def test_a_read_only_directory_left_in_a_checkout_does_not_stop_it_being_removed
     leftover = nil
-    @git.at_commit(@repo, head) do |tree|
+    @git.at_commit(@repo, sha: head) do |tree|
       leftover = tree
       write("cache/ro/x", "", directory: tree)
       File.chmod(0o500, File.join(tree, "cache/ro"))
@@ -385,7 +385,7 @@ class GitTest < Minitest::Test
     write("app.rb", "puts 'edited'\n")
     write("new/dir/added.rb", "puts 'added'\n")
     write("ignored.log", "not for the commit")
-    sha = @git.commit(@repo, "A title\n\nA body")
+    sha = @git.commit(@repo, message: "A title\n\nA body")
     assert_equal head, sha
     assert_equal before, sh(@repo, "rev-parse", "HEAD~1").strip
     assert_equal "A title\n\nA body", sh(@repo, "log", "-1", "--format=%B").strip
@@ -398,13 +398,13 @@ class GitTest < Minitest::Test
     commit_all("ignore logs")
     before = head
     write("ignored.log", "not a change")
-    assert_nil @git.commit(@repo, "nothing")
+    assert_nil @git.commit(@repo, message: "nothing")
     assert_equal before, head
   end
 
   def test_commit_deletes_what_was_deleted
     File.delete(File.join(@repo, "app.rb"))
-    sha = @git.commit(@repo, "remove app")
+    sha = @git.commit(@repo, message: "remove app")
     assert_equal head, sha
     assert_equal "", sh(@repo, "ls-files").strip
   end
@@ -413,7 +413,7 @@ class GitTest < Minitest::Test
     marker = File.join(@tmp, "hook-ran")
     %w[pre-commit commit-msg post-commit].each { |name| install_hook("touch #{marker}; exit 1", name: name) }
     write("app.rb", "puts 'edited'\n")
-    sha = @git.commit(@repo, "no hooks")
+    sha = @git.commit(@repo, message: "no hooks")
     assert_equal head, sha
     refute File.exist?(marker)
   end
@@ -422,7 +422,7 @@ class GitTest < Minitest::Test
     broken = {%w[git diff --cached --quiet] => -> { {"status" => 2, "stdout" => "", "stderr" => "cannot say"} }}
     before = head
     write("app.rb", "puts 'edited'\n")
-    error = assert_raises(Giraffe::Error) { Giraffe::Git.new(command: RecordingCommand.new(broken)).commit(@repo, "edit") }
+    error = assert_raises(Giraffe::Error) { Giraffe::Git.new(command: RecordingCommand.new(broken)).commit(@repo, message: "edit") }
     assert_equal "could not inspect staged change", error.message
     assert_equal before, head
   end
@@ -430,7 +430,7 @@ class GitTest < Minitest::Test
   def test_commit_checks_the_tree_is_clean_afterwards
     dirty = {%w[git status --porcelain=v1 --untracked-files=all] => -> { {"status" => 0, "stdout" => " M app.rb\n", "stderr" => ""} }}
     write("app.rb", "puts 'edited'\n")
-    error = assert_raises(Giraffe::Error) { Giraffe::Git.new(command: RecordingCommand.new(dirty)).commit(@repo, "edit") }
+    error = assert_raises(Giraffe::Error) { Giraffe::Git.new(command: RecordingCommand.new(dirty)).commit(@repo, message: "edit") }
     assert_equal "worktree is dirty; inspect or restore interrupted work before resuming: #{@repo}", error.message
   end
 

@@ -103,7 +103,7 @@ module Giraffe
       manifests = Dir.glob(sibling(".coordinator/*.json")).sort.to_h do |file|
         name = File.basename(file)
         scrubbed = MirrorScrub.manifest(File.read(file, encoding: Encoding::UTF_8))
-        existing = MirrorScrub.reconcile_manifest(held, name, scrubbed, @backend)
+        existing = MirrorScrub.reconcile_manifest(held: held, name: name, scrubbed: scrubbed, backend: @backend)
         remote.commit_manifest(name, scrubbed) unless existing
         [name, existing || scrubbed]
       end
@@ -117,7 +117,7 @@ module Giraffe
       checkpoint["workflow_chain"] = chain if chain.size > 1
       scrubbed = MirrorScrub.state(state).except("workflow_revision")
       remote_state = scrubbed.merge("runtime" => scrubbed.fetch("runtime").merge("sync_checkpoint" => checkpoint))
-      unless MirrorScrub.equivalent_checkpoint?(remote.read_records(PrGraph::Shapes::HARNESS), remote_state)
+      unless MirrorScrub.equivalent_checkpoint?(held: remote.read_records(PrGraph::Shapes::HARNESS), remote_state: remote_state)
         remote.commit(kind: PrGraph::Shapes::HARNESS, content: remote_state, precedence: state.fetch("revision"), correlation: run_id)
       end
       write_sync_status({"mode" => "mirrored", "synced" => true, "revision" => state["revision"], "event_seq" => logs[PrGraph::Shapes::EVENT_LOG].length})
