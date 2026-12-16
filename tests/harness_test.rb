@@ -203,7 +203,7 @@ class HarnessTest < Minitest::Test
     assert_equal expected, latest["publication"], "a refresh must retain the draft independently of the event page"
     require_relative "../lib/giraffe/control"
     live = Giraffe::Control.new(run.config).call("action" => "observe", "id" => run.id).fetch("run")
-    assert_equal ["sync"], live["actions"], "a confirmed mirrored draft can still sync but cannot be cancelled"
+    assert_equal %w[sync promote], live["actions"], "a confirmed mirrored draft can sync or promote to Done, but cannot be cancelled"
     assert_empty view.events(after: graph["cursor"])["events"]
     assert_raises(Giraffe::Error) { view.events(after: graph["cursor"] + 1) }
   end
@@ -3091,10 +3091,10 @@ class HarnessTest < Minitest::Test
     request = {"action" => "resume", "revision" => snapshot["revision"], "request_id" => SecureRandom.uuid, "id" => run.id}
     assert_equal "accepted", control.call(request)["status"]
     Timeout.timeout(20) do
-      sleep 0.02 until Giraffe::Run.load(run.path).state["status"] == "draft_pr"
+      sleep 0.02 until Giraffe::Run.load(run.path).state["status"] == "draft_pr" && observe.call["actions"] == ["promote"]
     end
     assert_equal history, run.events
-    assert_empty observe.call["actions"]
+    assert_equal ["promote"], observe.call["actions"]
     assert_equal 1, @github.calls.length
   end
 
