@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-ruby -I "${SCRIPT_DIR}/../scripts" <<'RUBY'
+ruby -I "${SCRIPT_DIR}/../scripts" - "${SCRIPT_DIR}/../scripts/coordinate.rb" <<'RUBY'
 require "tmpdir"
 require "coordinator_runtime"
 
@@ -58,7 +58,7 @@ class LegacyFixture
     policy_path = File.join(root, "legacy-policy.json")
     File.write(policy_path, JSON.generate(policy))
     event_log = interrupt_build ? InterruptedBuildLog.new : PrGraph::EventLog.new
-    @coordinator = PrGraph::Coordinator.new(**@identity, policy_path: policy_path, event_log: event_log)
+    @coordinator = PrGraph::Coordinator.new(**@identity, configuration: PrGraph::Coordinator::Configuration.new(policy_path: policy_path, logs: PrGraph::Coordinator::Logs.new(event_log: event_log)))
 
     finish("TRIAGE", "triage_brief" => {
       "outcome_register" => {
@@ -87,9 +87,9 @@ class LegacyFixture
     @build_attempt = start("BUILD").fetch("attempt_id")
     put("BUILD", build_attempt, "build_manifest")
     if interrupt_build
-      rejected("fixture interruption") { coordinator.complete("BUILD", build_attempt) }
+      rejected("fixture interruption") { coordinator.complete("BUILD", attempt_id: build_attempt) }
     else
-      coordinator.complete("BUILD", build_attempt)
+      coordinator.complete("BUILD", attempt_id: build_attempt)
     end
   end
 
@@ -116,7 +116,7 @@ class LegacyFixture
   def finish(node, outputs)
     attempt = start(node).fetch("attempt_id")
     outputs.each { |family, content| put(node, attempt, family) { content } }
-    coordinator.complete(node, attempt)
+    coordinator.complete(node, attempt_id: attempt)
     attempt
   end
 
@@ -125,7 +125,7 @@ class LegacyFixture
   end
 
   def verification
-    candidate = coordinator.send(:current_candidate!, coordinator.send(:load_state))
+    candidate = coordinator.recorded_view.fetch("projection").fetch("current_candidate")
     evidence = [{"ref" => "example.txt:1", "note" => "fixture evidence"}]
     {"ac_audit" => {
       "candidate_sha" => candidate, "inputs" => ["triage_brief"], "missed" => [],
@@ -136,7 +136,7 @@ class LegacyFixture
   end
 
   def resume
-    cli = File.join(File.dirname(PrGraph::Coordinator.instance_method(:resume).source_location.first), "coordinate.rb")
+    cli = ARGV.fetch(0)
     output, error, status = Open3.capture3({"PR_GRAPH_STATE_ROOT" => File.join(@root, "state")},
                                          RbConfig.ruby, cli, "resume-run", events, "--worktree", worktree, "--offline")
     raise error unless status.success?
@@ -174,7 +174,7 @@ Dir.mktmpdir("legacy-review-resume") do |root|
   rejected("writer contention") { fixture.start("BUILD") }
   fixture.put("SELF-REVIEW", review.fetch("attempt_id"), "self_review")
   rejected("input artifact self_review is not green") { fixture.start("PUBLISH") }
-  fixture.coordinator.complete("SELF-REVIEW", review.fetch("attempt_id"))
+  fixture.coordinator.complete("SELF-REVIEW", attempt_id: review.fetch("attempt_id"))
   assert(fixture.resume.fetch("runnable").include?("PUBLISH"), "reviewed candidate cannot publish")
   fixture.start("PUBLISH")
   fixture.assert_preserved(historical)
@@ -200,27 +200,27 @@ Dir.mktmpdir("legacy-review-resume") do |root|
   assert(recovery.first["retry"] == {"command" => "complete", "findings" => 0}, "BUILD retry arguments changed")
   rejected("SELF-REVIEW is retired") { fixture.start("SELF-REVIEW") }
   fixture.git("-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "candidate drift")
-  rejected("persisted BUILD completion fingerprint") { fixture.coordinator.complete("BUILD", fixture.build_attempt) }
+  rejected("persisted BUILD completion fingerprint") { fixture.coordinator.complete("BUILD", attempt_id: fixture.build_attempt) }
   fixture.git("checkout", "-q", "--detach", fixture.sha)
-  rejected("findings are valid only for a quality node") { fixture.coordinator.complete("BUILD", fixture.build_attempt, findings: 1) }
-  fixture.coordinator.complete("BUILD", fixture.build_attempt)
+  rejected("findings are valid only for a quality node") { fixture.coordinator.complete("BUILD", attempt_id: fixture.build_attempt, completion: PrGraph::Coordinator::Completion.new(findings: 1)) }
+  fixture.coordinator.complete("BUILD", attempt_id: fixture.build_attempt)
   fixture.assert_preserved(historical)
   TESTS << "interrupted legacy BUILD completion replays its immutable result and rejects candidate or argument drift"
   fixture.finish("VERIFY", "verification" => fixture.verification)
   review = fixture.start("SELF-REVIEW").fetch("attempt_id")
   legacy_review = fixture.put("SELF-REVIEW", review, "self_review")
   File.write(File.join(fixture.worktree, "unauthorized.txt"), "reader edit")
-  rejected("without BUILD authority") { fixture.coordinator.complete("SELF-REVIEW", review) }
+  rejected("without BUILD authority") { fixture.coordinator.complete("SELF-REVIEW", attempt_id: review) }
   File.unlink(File.join(fixture.worktree, "unauthorized.txt"))
-  fixture.coordinator.fail("SELF-REVIEW", review, reason: "Missing review proof", failure_id: "failure:review", revision: "review-1")
+  fixture.coordinator.fail("SELF-REVIEW", attempt_id: review, failure: PrGraph::Coordinator::Failure.new(reason: "Missing review proof", failure_id: "failure:review", revision: "review-1"))
   rejected("input artifact self_review is not green") { fixture.start("PUBLISH") }
   build = fixture.start("BUILD")
   assert(build.fetch("authority") == "write", "review finding did not grant a normal BUILD lease")
   attempt = build.fetch("attempt_id")
   fixture.put("BUILD", attempt, "build_manifest")
-  rejected("requires one current self_review output") { fixture.coordinator.complete("BUILD", attempt) }
+  rejected("requires one current self_review output") { fixture.coordinator.complete("BUILD", attempt_id: attempt) }
   fixture.put("BUILD", attempt, "self_review")
-  fixture.coordinator.complete("BUILD", attempt)
+  fixture.coordinator.complete("BUILD", attempt_id: attempt)
   rejected("SELF-REVIEW is retired") { fixture.start("SELF-REVIEW") }
   fixture.finish("VERIFY", "verification" => fixture.verification)
   assert(fixture.resume.fetch("runnable").include?("PUBLISH"), "same-SHA BUILD review conflicts with legacy review")
@@ -239,14 +239,12 @@ Dir.mktmpdir("legacy-review-resume") do |root|
   PrGraph::EventLog.new.emit(fixture.events, run_id: identity.fetch("run_id"), session: identity.fetch("session"),
                             payload: {"e" => "outcome", "kind" => "self_review", "attempt_id" => review, "pass" => true, "n" => 0})
   rejected("missing current input artifact self_review") { fixture.start("PUBLISH") }
-  state = fixture.coordinator.send(:load_state)
-  rejected("missing current input artifact self_review") { fixture.coordinator.send(:verify_done_gates!, state, fixture.sha) }
+  rejected("missing current input artifact self_review") { fixture.coordinator.verify_done(fixture.sha) }
   TESTS << "stale-candidate legacy review cannot satisfy PUBLISH or DONE even with a pass outcome"
 
   fixture.put("SELF-REVIEW", review, "self_review")
   rejected("input artifact self_review is not green") { fixture.start("PUBLISH") }
-  state = fixture.coordinator.send(:load_state)
-  rejected("input artifact self_review is not green") { fixture.coordinator.send(:verify_done_gates!, state, fixture.sha) }
+  rejected("input artifact self_review is not green") { fixture.coordinator.verify_done(fixture.sha) }
   assert(!fixture.resume.fetch("runnable").include?("PUBLISH"), "open producer with a pass outcome can publish")
   TESTS << "open legacy review with a pass outcome cannot satisfy PUBLISH or DONE"
 end

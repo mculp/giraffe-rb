@@ -35,7 +35,7 @@ module Giraffe
       def refresh_delivery(gate)
         coordinator = run.coordinator
         attempt = coordinator.resume(offline: true).fetch("open_attempts").find { |row| row["node"] == "DONE" }
-        coordinator.defer_delivery("DONE", attempt.fetch("attempt_id"), gate: gate) if attempt
+        coordinator.defer_delivery("DONE", attempt_id: attempt.fetch("attempt_id"), gate: gate) if attempt
         return if prepare(gate)
         coordinator.start(gate, worktree: File.join(run.directory, "worktree"), refresh: true)
       end

@@ -99,7 +99,7 @@ module Giraffe
     def adapters=(adapters)
       @adapters = adapters
       # A coordinator already made is kept, not rebuilt: whatever was set up on it stays, and it reads these instead.
-      adapters.each { |name, adapter| @coordinator.instance_variable_set(:"@#{name}", adapter) } if @coordinator
+      @coordinator&.replace_delivery(**adapters)
     end
     def events = store.event_log.read(path)
 

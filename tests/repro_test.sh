@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-ruby -I "${SCRIPT_DIR}/../scripts" <<'RUBY'
+ruby -I "${SCRIPT_DIR}/../scripts" - "${SCRIPT_DIR}/../references" <<'RUBY'
 require "tmpdir"
 require "coordinator_runtime"
 
@@ -22,7 +22,7 @@ rescue PrGraph::ContractError => e
 end
 
 SHA = "a" * 40
-REFERENCES = File.expand_path("../references", File.dirname(PrGraph::Coordinator.instance_method(:start).source_location.first))
+REFERENCES = ARGV.fetch(0)
 CLAUSES = %w[outcome:named constraint:no-false-name].freeze
 
 def reproduced(**overrides)
@@ -113,7 +113,7 @@ class Fixture
     @artifacts = @events.sub(/\.jsonl\z/, ".artifacts.jsonl")
     PrGraph::EventLog.new.emit(@events, **@identity.slice(:run_id, :session),
                               payload: {"e" => "run_start", "ticket" => "DEMO-3728", "entry" => "ticket"})
-    @coordinator = PrGraph::Coordinator.new(**@identity, event_log: event_log, policy_path: policy_path)
+    @coordinator = PrGraph::Coordinator.new(**@identity, configuration: PrGraph::Coordinator::Configuration.new(policy_path: policy_path, logs: PrGraph::Coordinator::Logs.new(event_log: event_log)))
     finish("TRIAGE", "triage_brief" => {"outcome_register" => {
       "why" => "Users need to know which mapping to fix.",
       "actors" => [{"id" => "actor:admin", "situation" => "Reading a failed push."}],
@@ -162,7 +162,7 @@ class Fixture
     put("BUILD", build, "build_manifest", {}, candidate: head, covered: ["outcome:named"])
     put("BUILD", build, "self_review", {}, input: head, candidate: head, perspective: "independent_review",
         covered: ["constraint:no-false-name"])
-    coordinator.complete("BUILD", build)
+    coordinator.complete("BUILD", attempt_id: build)
     [start("VERIFY").fetch("attempt_id"), head]
   end
 
@@ -189,7 +189,7 @@ class Fixture
   def finish(node, outputs)
     attempt = start(node).fetch("attempt_id")
     outputs.each { |family, content| put(node, attempt, family, content) }
-    coordinator.complete(node, attempt)
+    coordinator.complete(node, attempt_id: attempt)
     attempt
   end
 
@@ -199,7 +199,7 @@ class Fixture
   end
 
   def runnable
-    coordinator.send(:runnable_nodes, coordinator.send(:load_state)).first
+    coordinator.recorded_view.fetch("projection").fetch("runnable")
   end
 end
 
@@ -239,7 +239,7 @@ Dir.mktmpdir do |root|
   attempt = fixture.start("REPRODUCE").fetch("attempt_id")
   fixture.put("REPRODUCE", attempt, "repro_report", reproduced("base_sha" => fixture.sha))
   File.write(File.join(fixture.worktree, "repro_spec.rb"), "# left behind\n")
-  rejected("REPRODUCE changed HEAD, index, or worktree without BUILD authority") { fixture.coordinator.complete("REPRODUCE", attempt) }
+  rejected("REPRODUCE changed HEAD, index, or worktree without BUILD authority") { fixture.coordinator.complete("REPRODUCE", attempt_id: attempt) }
 end
 TESTS << "REPRODUCE cannot leave files in the worktree"
 
@@ -248,7 +248,7 @@ Dir.mktmpdir do |root|
   fixture.finish("REPRODUCE", "repro_report" => reproduced("base_sha" => fixture.sha))
   attempt = fixture.start("PLAN").fetch("attempt_id")
   fixture.plan_outputs(evidence_kind: "codebase").each { |family, content| fixture.put("PLAN", attempt, family, content) }
-  rejected("must cite the repro_report") { fixture.coordinator.complete("PLAN", attempt) }
+  rejected("must cite the repro_report") { fixture.coordinator.complete("PLAN", attempt_id: attempt) }
 end
 TESTS << "the coordinator refuses a PLAN that ignores a reproduced bug"
 
@@ -256,7 +256,7 @@ Dir.mktmpdir do |root|
   fixture = Fixture.new(root)
   attempt, head = fixture.build_reproduced_fix
   fixture.verify(attempt, head, {"failures" => 0}.merge(fixture.audit(head)))
-  rejected("must record the regression spec run") { fixture.coordinator.complete("VERIFY", attempt) }
+  rejected("must record the regression spec run") { fixture.coordinator.complete("VERIFY", attempt_id: attempt) }
 end
 Dir.mktmpdir do |root|
   fixture = Fixture.new(root)
@@ -266,7 +266,7 @@ Dir.mktmpdir do |root|
     "base" => {"sha" => fixture.sha, "result" => "fail", "excerpt" => "1 example, 1 failure"},
     "candidate" => {"sha" => head, "result" => "pass", "excerpt" => "1 example, 0 failures"}
   }}.merge(fixture.audit(head)))
-  fixture.coordinator.complete("VERIFY", attempt)
+  fixture.coordinator.complete("VERIFY", attempt_id: attempt)
   assert(fixture.runnable.include?("PUBLISH"), "a proven regression spec should unlock PUBLISH")
 end
 TESTS << "a green VERIFY needs the committed regression spec proven on base and candidate"
@@ -286,7 +286,7 @@ Dir.mktmpdir do |root|
   attempt = fixture.start("PLAN").fetch("attempt_id")
   fixture.plan_outputs(evidence_kind: "codebase", planned_node: "BUILD").each { |family, content| fixture.put("PLAN", attempt, family, content) }
   fixture.upgrade
-  fixture.coordinator.complete("PLAN", attempt)
+  fixture.coordinator.complete("PLAN", attempt_id: attempt)
   assert(fixture.runnable.include?("BUILD"), "a legacy PLAN interrupted mid-attempt should complete and reach BUILD")
 end
 TESTS << "a legacy PLAN attempt still open at upgrade completes without REPRODUCE"
@@ -305,7 +305,7 @@ def audited_verify(root, **overrides)
   fixture.put("BUILD", build, "build_manifest", {}, candidate: head, covered: ["outcome:named"])
   fixture.put("BUILD", build, "self_review", {}, input: head, candidate: head, perspective: "independent_review",
               covered: ["constraint:no-false-name"])
-  fixture.coordinator.complete("BUILD", build)
+  fixture.coordinator.complete("BUILD", attempt_id: build)
   attempt = fixture.start("VERIFY").fetch("attempt_id")
   content = {"failures" => 0}
   content.merge!(fixture.audit(head, **overrides.except(:unsaved))) unless overrides[:omit] || overrides[:unsaved]
@@ -315,22 +315,22 @@ end
 
 Dir.mktmpdir do |root|
   fixture, attempt = audited_verify(root, omit: true)
-  rejected("must record an ac_audit") { fixture.coordinator.complete("VERIFY", attempt) }
+  rejected("must record an ac_audit") { fixture.coordinator.complete("VERIFY", attempt_id: attempt) }
 end
 Dir.mktmpdir do |root|
   fixture, attempt = audited_verify(root, "candidate_sha" => SHA)
-  rejected("must audit the current candidate") { fixture.coordinator.complete("VERIFY", attempt) }
+  rejected("must audit the current candidate") { fixture.coordinator.complete("VERIFY", attempt_id: attempt) }
 end
 Dir.mktmpdir do |root|
   unmet = {"clause_id" => "constraint:no-false-name", "verdict" => "unmet", "reason" => "A mapped Project is named."}
   fixture, attempt = audited_verify(root, "clauses" => [
     {"clause_id" => "outcome:named", "verdict" => "met", "evidence" => [{"ref" => "app/fix.rb:12", "note" => "named"}]}, unmet
   ])
-  rejected("unmet criteria: constraint:no-false-name") { fixture.coordinator.complete("VERIFY", attempt) }
+  rejected("unmet criteria: constraint:no-false-name") { fixture.coordinator.complete("VERIFY", attempt_id: attempt) }
 end
 Dir.mktmpdir do |root|
   fixture, attempt = audited_verify(root)
-  fixture.coordinator.complete("VERIFY", attempt)
+  fixture.coordinator.complete("VERIFY", attempt_id: attempt)
   assert(fixture.runnable.include?("PUBLISH"), "an audited VERIFY should unlock PUBLISH")
 end
 TESTS << "a green VERIFY needs an ac_audit of the current candidate with nothing unmet"
@@ -344,15 +344,15 @@ end
 
 Dir.mktmpdir do |root|
   fixture, attempt = spec_audited_verify(root, ->(f, head) { f.spec_audit(head, "classes" => ["restates_literal"]) })
-  rejected("spec/regression_spec.rb:1 (restates_literal)") { fixture.coordinator.complete("VERIFY", attempt) }
+  rejected("spec/regression_spec.rb:1 (restates_literal)") { fixture.coordinator.complete("VERIFY", attempt_id: attempt) }
 end
 Dir.mktmpdir do |root|
   fixture, attempt = spec_audited_verify(root, ->(f, head) { f.spec_audit(head).merge("specs" => []) })
-  rejected("no entry for changed spec file(s): spec/regression_spec.rb") { fixture.coordinator.complete("VERIFY", attempt) }
+  rejected("no entry for changed spec file(s): spec/regression_spec.rb") { fixture.coordinator.complete("VERIFY", attempt_id: attempt) }
 end
 Dir.mktmpdir do |root|
   fixture, attempt = spec_audited_verify(root, ->(f, head) { f.spec_audit(head).merge("base_sha" => head, "specs" => []) })
-  rejected("must diff against the run's base") { fixture.coordinator.complete("VERIFY", attempt) }
+  rejected("must diff against the run's base") { fixture.coordinator.complete("VERIFY", attempt_id: attempt) }
 end
 TESTS << "the coordinator refuses a green VERIFY whose spec_audit flags a spec, skips a changed spec, or picks its own base"
 
@@ -362,11 +362,11 @@ def checked_put(fixture, attempt, head, content, replaces: nil, reason: nil)
     "input_sha" => head, "candidate_sha" => head, "content_type" => "application/json", "wake_id" => nil,
     "perspective" => "automated_check", "covered_outcomes" => ["outcome:named"]
   }
-  fixture.coordinator.put_artifact(metadata, JSON.generate(content), replaces: replaces, reason: reason)
+  fixture.coordinator.put_artifact(metadata, content: JSON.generate(content), replaces: replaces, reason: reason)
 end
 
 def current_verifications(fixture, attempt)
-  fixture.coordinator.send(:load_state).fetch("artifacts").select do |artifact|
+  fixture.coordinator.snapshot.fetch("artifacts").select do |artifact|
     artifact["family"] == "verification" && artifact["attempt_id"] == attempt && artifact["status"] == "current"
   end
 end
@@ -393,7 +393,7 @@ Dir.mktmpdir do |root|
                          reason: "audit rerun after the fix")
   assert(current_verifications(fixture, attempt).map { |artifact| artifact["artifact_id"] } == [replaced.fetch("artifact_id")],
          "replace must leave exactly the corrected artifact current")
-  fixture.coordinator.complete("VERIFY", attempt)
+  fixture.coordinator.complete("VERIFY", attempt_id: attempt)
 end
 TESTS << "a malformed audit is refused when saved, a red audit saves, and a correction replaces instead of duplicating"
 
@@ -402,9 +402,9 @@ Dir.mktmpdir do |root|
   head = fixture.git("rev-parse", "HEAD").strip
   flagged = fixture.audit(head).merge("spec_audit" => fixture.spec_audit(head, "classes" => ["mocks_subject"]))
   checked_put(fixture, attempt, head, {"failures" => 1}.merge(flagged))
-  fixture.coordinator.fail("VERIFY", attempt, reason: "spec mocks its subject", findings: 1,
-                                              failure_id: "spec-audit:mocks_subject:spec/regression_spec.rb:1",
-                                              revision: "verify-1")
+  fixture.coordinator.fail("VERIFY",
+    attempt_id: attempt,
+    failure: PrGraph::Coordinator::Failure.new(reason: "spec mocks its subject", findings: 1, failure_id: "spec-audit:mocks_subject:spec/regression_spec.rb:1", revision: "verify-1"))
   assert(fixture.runnable.include?("BUILD"), "a flagged spec_audit should route the run back to BUILD")
 end
 TESTS << "a flagged spec_audit saves on a red VERIFY and routes to BUILD"
@@ -432,12 +432,12 @@ Dir.mktmpdir do |root|
   head = fixture.git("rev-parse", "HEAD").strip
   stale = fixture.verify(attempt, head, {"failures" => 0, "ac_audit" => []}).fetch("artifact_id")
   good = fixture.verify(attempt, head, {"failures" => 0}.merge(fixture.audit(head))).fetch("artifact_id")
-  rejected("requires one current verification output") { fixture.coordinator.complete("VERIFY", attempt) }
-  rejected("an artifact cannot supersede itself") { fixture.coordinator.supersede_duplicate("VERIFY", attempt, stale: good, replacement: good, reason: "x") }
-  rejected("the replacement must be the newer artifact") { fixture.coordinator.supersede_duplicate("VERIFY", attempt, stale: good, replacement: stale, reason: "x") }
-  rejected("needs a reason") { fixture.coordinator.supersede_duplicate("VERIFY", attempt, stale: stale, replacement: good, reason: " ") }
-  fixture.coordinator.supersede_duplicate("VERIFY", attempt, stale: stale, replacement: good, reason: "array-form ac_audit")
-  fixture.coordinator.complete("VERIFY", attempt)
+  rejected("requires one current verification output") { fixture.coordinator.complete("VERIFY", attempt_id: attempt) }
+  rejected("an artifact cannot supersede itself") { fixture.coordinator.supersede_duplicate("VERIFY", attempt_id: attempt, replacement: PrGraph::Coordinator::Replacement.new(stale: good, replacement: good, reason: "x")) }
+  rejected("the replacement must be the newer artifact") { fixture.coordinator.supersede_duplicate("VERIFY", attempt_id: attempt, replacement: PrGraph::Coordinator::Replacement.new(stale: good, replacement: stale, reason: "x")) }
+  rejected("needs a reason") { fixture.coordinator.supersede_duplicate("VERIFY", attempt_id: attempt, replacement: PrGraph::Coordinator::Replacement.new(stale: stale, replacement: good, reason: " ")) }
+  fixture.coordinator.supersede_duplicate("VERIFY", attempt_id: attempt, replacement: PrGraph::Coordinator::Replacement.new(stale: stale, replacement: good, reason: "array-form ac_audit"))
+  fixture.coordinator.complete("VERIFY", attempt_id: attempt)
   assert(fixture.runnable.include?("PUBLISH"), "a recovered VERIFY should unlock PUBLISH")
 end
 TESTS << "supersede recovers an attempt that already holds two current outputs, and only in the newer direction"

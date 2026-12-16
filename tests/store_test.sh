@@ -127,15 +127,17 @@ module Fixture
     events.emit(path, run_id: run_id, session: SESSION, payload: {"e" => "run_start", "ticket" => "DEMO-1", "entry" => "ticket"})
     coordinator = store.coordinator(execution_path: path, session: SESSION)
     triage = coordinator.start("TRIAGE").fetch("attempt_id")
-    coordinator.put_artifact(meta("triage_brief", "TRIAGE", triage), JSON.generate(BRIEF))
-    coordinator.complete("TRIAGE", triage, findings: 0)
+    coordinator.put_artifact(meta("triage_brief", "TRIAGE", triage), content: JSON.generate(BRIEF))
+    coordinator.complete("TRIAGE", attempt_id: triage)
     investigate = coordinator.start("INVESTIGATE").fetch("attempt_id")
-    first = coordinator.put_artifact(meta("investigation_report", "INVESTIGATE", investigate), '{"findings":[]}')
-    coordinator.put_artifact(meta("investigation_report", "INVESTIGATE", investigate), '{"findings":["x"]}',
-                             replaces: first.fetch("artifact_id"), reason: "corrected")
+    first = coordinator.put_artifact(meta("investigation_report", "INVESTIGATE", investigate), content: '{"findings":[]}')
+    coordinator.put_artifact(meta("investigation_report", "INVESTIGATE", investigate),
+      content: '{"findings":["x"]}',
+      replaces: first.fetch("artifact_id"),
+      reason: "corrected")
     worktree = coordinator.start("WORKTREE").fetch("attempt_id")
     evidence = coordinator.put_artifact(meta("worktree_manifest", "WORKTREE", worktree, candidate: SHA, perspective: "automated_check"),
-                                        '{"path":"test"}')
+      content: '{"path":"test"}')
     store.failure_log.record(path.sub(/\.jsonl\z/, ".failures.jsonl"), execution_path: path, run_id: run_id, session: SESSION,
                              finding: {"failure_id" => "f:1", "source_node" => "WORKTREE", "source_attempt_id" => worktree,
                                        "candidate_sha" => SHA, "revision" => "r1", "reason" => "worktree check red",
@@ -246,16 +248,16 @@ drive '
   coordinator = store.coordinator(execution_path: path, session: Fixture::SESSION)
   triage = coordinator.start("TRIAGE").fetch("attempt_id")
   File.write(Fixture::CALLS, "")
-  coordinator.put_artifact(Fixture.meta("triage_brief", "TRIAGE", triage), JSON.generate(Fixture::BRIEF))
+  coordinator.put_artifact(Fixture.meta("triage_brief", "TRIAGE", triage), content: JSON.generate(Fixture::BRIEF))
   ordered = Fixture.commit_kinds
-  coordinator.complete("TRIAGE", triage, findings: 0)
+  coordinator.complete("TRIAGE", attempt_id: triage)
   File.write(Fixture::CALLS, "")
   ENV["FAKE_TEMPER_FAIL"] = "giraffe-run-investigation-report"
   investigate = coordinator.start("INVESTIGATE").fetch("attempt_id")
   stem = path.delete_suffix(".jsonl")
   before = Fixture.snapshot(path)
   error = begin
-    coordinator.put_artifact(Fixture.meta("investigation_report", "INVESTIGATE", investigate), "{\"findings\":[]}")
+    coordinator.put_artifact(Fixture.meta("investigation_report", "INVESTIGATE", investigate), content: "{\"findings\":[]}")
     nil
   rescue PrGraph::Store::Error => e
     e.message
@@ -460,11 +462,11 @@ drive '
   attempt.("--kind giraffe-run-event-log --intent") { coordinator.start("TRIAGE") }
   triage = coordinator.start("TRIAGE").fetch("attempt_id")
   meta = Fixture.meta("triage_brief", "TRIAGE", triage)
-  attempt.("--kind giraffe-run-artifact-log --intent") { coordinator.put_artifact(meta, JSON.generate(Fixture::BRIEF)) }
+  attempt.("--kind giraffe-run-artifact-log --intent") { coordinator.put_artifact(meta, content: JSON.generate(Fixture::BRIEF)) }
   Fixture.store(run_id).hydrate(File.join(ARGV[1], name))
   crashed = Fixture.snapshot(File.join(ARGV[1], name))
-  coordinator.put_artifact(meta, JSON.generate(Fixture::BRIEF))
-  coordinator.complete("TRIAGE", triage, findings: 0)
+  coordinator.put_artifact(meta, content: JSON.generate(Fixture::BRIEF))
+  coordinator.complete("TRIAGE", attempt_id: triage)
   Fixture.store(run_id).hydrate(File.join(ARGV[2], name))
   rerun = Fixture.snapshot(File.join(ARGV[2], name))
   orphan = Fixture.stored("giraffe-run-triage-brief").first["content"]["record"]["artifact_id"]

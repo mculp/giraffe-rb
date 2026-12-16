@@ -427,8 +427,9 @@ class GraphViewTest < Minitest::Test
     attempt_id = @run.coordinator.start("TRIAGE").fetch("attempt_id")
     saved = @run.coordinator.put_artifact({"family" => "triage_brief", "node" => "TRIAGE", "attempt_id" => attempt_id, "producer" => "giraffe-harness",
                                            "input_sha" => "0" * 40, "candidate_sha" => nil, "content_type" => "application/json", "wake_id" => nil,
-                                           "perspective" => "author", "covered_outcomes" => []}, JSON.generate(triage_brief))
-    @run.coordinator.complete("TRIAGE", attempt_id)
+                                           "perspective" => "author", "covered_outcomes" => []},
+      content: JSON.generate(triage_brief))
+    @run.coordinator.complete("TRIAGE", attempt_id: attempt_id)
     [attempt_id, saved.fetch("artifact_id")]
   end
 end

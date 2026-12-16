@@ -49,7 +49,7 @@ module Giraffe
       def heartbeat(manifest, poll_number)
         progress = ci_progress(manifest, poll_number)
         context.checkpoint("ci_watch_progress", progress.merge("attempt_id" => context.attempt))
-        context.run.coordinator.partial(context.node, context.attempt, note: heartbeat_note(progress))
+        context.run.coordinator.partial(context.node, attempt_id: context.attempt, note: heartbeat_note(progress))
       end
 
       def ci_progress(manifest, poll_number)

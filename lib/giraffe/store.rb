@@ -50,7 +50,8 @@ module PrGraph
     def_delegators :logs, :event_log, :artifact_log, :failure_log
 
     def coordinator(execution_path:, session:)
-      StoredCoordinator.new(self, execution_path: execution_path, run_id: run_id, session: session, **logs.to_h)
+      configuration = Coordinator::Configuration.new(logs: Coordinator::Logs.new(**logs.to_h))
+      StoredCoordinator.new(self, execution_path: execution_path, run_id: run_id, session: session, configuration: configuration)
     end
 
     def hydrate(path)

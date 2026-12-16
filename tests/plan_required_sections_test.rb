@@ -6,7 +6,7 @@ require_relative "../lib/giraffe/steps/plan"
 
 class PlanRequiredSectionsTest < Minitest::Test
   Coordinator = Struct.new(:calls) do
-    def validate_plan!(*args) = calls << args
+    def validate_plan!(implementation, test_plan:) = calls << [implementation, test_plan]
   end
   Run = Struct.new(:coordinator, :workflow)
 

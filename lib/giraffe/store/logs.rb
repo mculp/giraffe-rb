@@ -6,7 +6,7 @@ module PrGraph
   module StoredWrite
     def self.wrap(target, hook:, &write)
       original = target.method(hook)
-      target.define_singleton_method(hook) { |*args| write.call(original, *args) }
+      target.define_singleton_method(hook) { |*args, **keywords| write.call(original, *args, **keywords) }
       target.singleton_class.class_eval { private hook }
       target
     end
@@ -91,9 +91,9 @@ module PrGraph
     StoredWrite.expose_constants(Coordinator, on: self)
 
     def self.new(store, **options)
-      StoredWrite.wrap(Coordinator.new(**options), hook: :write_manifest!) do |write, path, manifest|
+      StoredWrite.wrap(Coordinator.new(**options), hook: :write_manifest!) do |write, path, manifest:|
         store.commit_manifest(File.basename(path), "#{JSON.pretty_generate(manifest)}\n") unless File.exist?(path)
-        write.call(path, manifest)
+        write.call(path, manifest: manifest)
       end
     end
   end

@@ -43,7 +43,8 @@ module Giraffe
           # Without the raw proofs: their outcomes are in spec_audit, and a proof per example can outgrow the state.
           checkpoint("verification_feedback", content.except("mutation_proofs").merge("answers_seen" => RunState.repair_input_count(@run.state)))
           # Per attempt: a fix batch can leave the candidate alone, and that red still counts toward the recurrence stop.
-          @run.coordinator.fail(@node, @attempt, reason: content.fetch("reason"), failure_id: FailureIdentity.for(content), revision: "#{content.fetch('candidate_sha')}:#{@attempt}")
+          failure = PrGraph::Coordinator::Failure.new(reason: content.fetch("reason"), failure_id: FailureIdentity.for(content), revision: "#{content.fetch('candidate_sha')}:#{@attempt}")
+          @run.coordinator.fail(@node, attempt_id: @attempt, failure: failure)
         else
           finish
         end

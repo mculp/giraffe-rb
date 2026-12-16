@@ -120,6 +120,26 @@ rescue JSON::ParserError => e
   raise PrGraph::Coordinator::CoordinatorError, "invalid #{label} JSON: #{e.message}"
 end
 
+def wake_transition(kind, state:, wake_id:)
+  PrGraph::Coordinator::WakeTransition.new(kind: kind, state: state, wake_id: wake_id)
+end
+
+def completion_request(options)
+  publication = PrGraph::Coordinator::Publication.new(pr: options[:pr], candidate_sha: options[:candidate_sha])
+  disposition = read_json_file(options[:disposition_path], "outcome disposition")
+  PrGraph::Coordinator::Completion.new(findings: options.fetch(:findings, 0), publication: publication,
+                                       disposition: disposition, cancel_live_wakes: options.fetch(:cancel_live_wakes, false))
+end
+
+def failure_request(options)
+  PrGraph::Coordinator::Failure.new(reason: options.fetch(:reason), findings: options.fetch(:findings, 1),
+                                    failure_id: options.fetch(:failure_id), revision: options.fetch(:revision))
+end
+
+def replacement_request(stale, replacement:, reason:)
+  PrGraph::Coordinator::Replacement.new(stale: stale, replacement: replacement, reason: reason)
+end
+
 begin
   command = ARGV.shift || usage!
   command = "complete" if command == "finish"
@@ -213,33 +233,18 @@ begin
            when "start"
              coordinator.start(node, worktree: options[:worktree], refresh: options.fetch(:refresh, false))
            when "partial"
-             coordinator.partial(node, attempt_id, note: options.fetch(:note))
+             coordinator.partial(node, attempt_id: attempt_id, note: options.fetch(:note))
            when "wake"
-             coordinator.wake(node, attempt_id, kind: kind, state: wake_state, wake_id: options[:wake_id])
+             coordinator.wake(node, attempt_id: attempt_id, transition: wake_transition(kind, state: wake_state, wake_id: options[:wake_id]))
            when "complete"
-             coordinator.complete(
-               node,
-               attempt_id,
-               findings: options.fetch(:findings, 0),
-               pr: options[:pr],
-               candidate_sha: options[:candidate_sha],
-               disposition: read_json_file(options[:disposition_path], "outcome disposition"),
-               cancel_live_wakes: options.fetch(:cancel_live_wakes, false)
-             )
+             coordinator.complete(node, attempt_id: attempt_id, completion: completion_request(options))
            when "fail"
-             coordinator.fail(
-               node,
-              attempt_id,
-              reason: options.fetch(:reason),
-              findings: options.fetch(:findings, 1),
-              failure_id: options.fetch(:failure_id),
-              revision: options.fetch(:revision),
-              cancel_live_wakes: options.fetch(:cancel_live_wakes, false)
-            )
+             coordinator.fail(node, attempt_id: attempt_id, failure: failure_request(options), cancel_live_wakes: options.fetch(:cancel_live_wakes, false))
            when "reap-wakes"
              coordinator.reap_wakes(reason: options.fetch(:reason))
            when "supersede"
-             coordinator.supersede_duplicate(node, attempt_id, stale: stale, replacement: replacement, reason: options.fetch(:reason))
+             correction = replacement_request(stale, replacement: replacement, reason: options.fetch(:reason))
+             coordinator.supersede_duplicate(node, attempt_id: attempt_id, replacement: correction)
            when "resume", "resume-run"
              coordinator.resume(worktree: options[:worktree], offline: options.fetch(:offline, false))
            when "check", "check-run"

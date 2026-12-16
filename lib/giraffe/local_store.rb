@@ -38,7 +38,10 @@ module Giraffe
     def failure_log = logs.failure_log
 
     def coordinator(session:, **adapters)
-      LiveCoordinator.new(self, execution_path: path, run_id: run_id, session: session, **logs.to_h, **adapters)
+      coordinator_logs = PrGraph::Coordinator::Logs.new(**logs.to_h)
+      delivery = PrGraph::Coordinator::Delivery.new(**adapters)
+      configuration = PrGraph::Coordinator::Configuration.new(logs: coordinator_logs, delivery: delivery)
+      LiveCoordinator.new(self, execution_path: path, run_id: run_id, session: session, configuration: configuration)
     end
 
     def read_states = files.read
@@ -75,8 +78,8 @@ module Giraffe
     PrGraph::StoredWrite.expose_constants(PrGraph::Coordinator, on: self)
 
     def self.new(store, **options)
-      PrGraph::StoredWrite.wrap(PrGraph::Coordinator.new(**options), hook: :write_manifest!) do |write, path, manifest|
-        write.call(path, manifest)
+      PrGraph::StoredWrite.wrap(PrGraph::Coordinator.new(**options), hook: :write_manifest!) do |write, path, manifest:|
+        write.call(path, manifest: manifest)
         store.live_manifest(path)
       end
     end

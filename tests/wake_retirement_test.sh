@@ -48,7 +48,7 @@ class Run
                               payload: {"e" => "run_start", "ticket" => "DEMO-887", "entry" => "ticket"})
     @coordinator = PrGraph::Coordinator.new(**@identity)
     @attempt = coordinator.start("TRIAGE", worktree: nil).fetch("attempt_id")
-    @wake_id = coordinator.wake("TRIAGE", attempt, kind: "timer", state: "registered").fetch("wake_id")
+    @wake_id = coordinator.wake("TRIAGE", attempt_id: attempt, transition: PrGraph::Coordinator::WakeTransition.new(kind: "timer", state: "registered")).fetch("wake_id")
     PrGraph::ArtifactLog.new.store(@events.sub(/\.jsonl\z/, ".artifacts.jsonl"), **@identity, metadata: {
       "family" => "triage_brief", "node" => "TRIAGE", "attempt_id" => attempt, "producer" => "wake-test",
       "input_sha" => sha, "candidate_sha" => sha, "content_type" => "application/json", "wake_id" => nil,
@@ -67,33 +67,33 @@ end
 
 Dir.mktmpdir do |root|
   run = Run.new(root)
-  rejected("still has live wake(s) #{run.wake_id} (registered)") { run.coordinator.complete("TRIAGE", run.attempt) }
+  rejected("still has live wake(s) #{run.wake_id} (registered)") { run.coordinator.complete("TRIAGE", attempt_id: run.attempt) }
   assert(run.wake_states == ["registered"], "a refused completion must not write anything")
-  run.coordinator.complete("TRIAGE", run.attempt, cancel_live_wakes: true)
+  run.coordinator.complete("TRIAGE", attempt_id: run.attempt, completion: PrGraph::Coordinator::Completion.new(cancel_live_wakes: true))
   assert(run.wake_states == %w[registered armed cancelled], "a registered wake is armed then cancelled as the attempt closes")
 end
 TESTS << "an attempt cannot close with a live wake unless it cancels it in the same transition"
 
 Dir.mktmpdir do |root|
   run = Run.new(root)
-  run.coordinator.wake("TRIAGE", run.attempt, kind: "timer", state: "armed", wake_id: run.wake_id)
-  run.coordinator.complete("TRIAGE", run.attempt, cancel_live_wakes: true)
+  run.coordinator.wake("TRIAGE", attempt_id: run.attempt, transition: PrGraph::Coordinator::WakeTransition.new(kind: "timer", state: "armed", wake_id: run.wake_id))
+  run.coordinator.complete("TRIAGE", attempt_id: run.attempt, completion: PrGraph::Coordinator::Completion.new(cancel_live_wakes: true))
   assert(run.wake_states == %w[registered armed cancelled], "an armed wake is cancelled directly")
 end
 TESTS << "an armed wake is cancelled without a second arm"
 
 Dir.mktmpdir do |root|
   run = Run.new(root)
-  run.coordinator.wake("TRIAGE", run.attempt, kind: "timer", state: "armed", wake_id: run.wake_id)
-  run.coordinator.wake("TRIAGE", run.attempt, kind: "timer", state: "fired", wake_id: run.wake_id)
-  run.coordinator.complete("TRIAGE", run.attempt)
+  run.coordinator.wake("TRIAGE", attempt_id: run.attempt, transition: PrGraph::Coordinator::WakeTransition.new(kind: "timer", state: "armed", wake_id: run.wake_id))
+  run.coordinator.wake("TRIAGE", attempt_id: run.attempt, transition: PrGraph::Coordinator::WakeTransition.new(kind: "timer", state: "fired", wake_id: run.wake_id))
+  run.coordinator.complete("TRIAGE", attempt_id: run.attempt)
   assert(run.wake_states == %w[registered armed fired], "a fired wake needs no cancellation")
 end
 TESTS << "an attempt whose wakes all finished closes normally"
 
 Dir.mktmpdir do |root|
   run = Run.new(root)
-  run.coordinator.complete("TRIAGE", run.attempt, cancel_live_wakes: true)
+  run.coordinator.complete("TRIAGE", attempt_id: run.attempt, completion: PrGraph::Coordinator::Completion.new(cancel_live_wakes: true))
   # A run recorded before this rule: a closed attempt holding a wake that never armed.
   stranded = SecureRandom.uuid
   run.emit({"e" => "wake", "node" => "TRIAGE", "attempt_id" => run.attempt, "wake_id" => stranded,

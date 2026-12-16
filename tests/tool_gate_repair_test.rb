@@ -130,14 +130,14 @@ class ToolGateRepairTest < Minitest::Test
       {"output" => {"questions" => [], "summary" => "Fixed line length"}, "writes" => {"lib/acme/report.rb" => "module Acme\n  class Report\n    def title = \"ok\"\n  end\nend\n"}}
     ]
     # Simulate a crash right after the native w-sandi start event is emitted, before put_artifact / fail runs.
-    coord = run.coordinator
+    artifacts = run.store.artifact_log
     crashed = false
-    coord.define_singleton_method(:put_added_node_artifact) do |*args|
-      unless crashed
+    artifacts.define_singleton_method(:check) do |path, **input|
+      if !crashed && input.fetch(:metadata)["node"] == "w-sandi"
         crashed = true
         raise Giraffe::Error, "simulated crash after native w-sandi start"
       end
-      super(*args)
+      super(path, **input)
     end
 
     assert_raises(Giraffe::Error) { Giraffe::Harness.new(run, runner: Giraffe::Runners::Scripted.new(script(builds))).run }

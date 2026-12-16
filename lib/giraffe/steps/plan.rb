@@ -47,7 +47,7 @@ module Giraffe
       # Missing or invalid output blocks: the unmet requirement is kept for the attempt before the error is raised.
       def validate_plan!(output)
         complete!(output)
-        @context.run.coordinator.validate_plan!(output["implementation_plan"], output["test_plan"])
+        @context.run.coordinator.validate_plan!(output["implementation_plan"], test_plan: output["test_plan"])
         @requirements = Array(@tool_rows) + [Requirements.row(PLAN_CONTRACT, true, "The coordinator accepted the plan and test plan")]
       rescue PrGraph::ContentError => error
         unmet!(error)

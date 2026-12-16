@@ -69,25 +69,29 @@ module Giraffe
       bind_to_candidate!(family, claim[:candidate]) if extra
       existing = attempted_record(family)
       return replayed(existing, content, claim[:candidate]) if existing
-      @run.coordinator.put_artifact(metadata(family, **claim), JSON.generate(content))
+      @run.coordinator.put_artifact(metadata(family, **claim), content: JSON.generate(content))
     end
 
-    def finish(**options) = @run.coordinator.complete(@node, @attempt, **options)
+    def finish(pr: nil, candidate_sha: nil, **options)
+      publication = PrGraph::Coordinator::Publication.new(pr: pr, candidate_sha: candidate_sha) if pr || candidate_sha
+      completion = PrGraph::Coordinator::Completion.new(publication: publication, **options)
+      @run.coordinator.complete(@node, attempt_id: @attempt, completion: completion)
+    end
 
     # The wake this attempt waits on, made once: a step run again after a crash finds the one its attempt registered.
     # It is fired, so completing or failing the attempt leaves nothing live behind.
     def wake_id(kind)
       found = state.fetch("wakes").find { |_id, wake| wake["attempt_id"] == @attempt && wake["kind"] == kind }
       return found.first if found
-      id = @run.coordinator.wake(@node, @attempt, kind: kind, state: "registered").fetch("wake_id")
-      @run.coordinator.wake(@node, @attempt, kind: kind, state: "armed", wake_id: id)
+      id = transition_wake(kind, state: "registered").fetch("wake_id")
+      transition_wake(kind, state: "armed", wake_id: id)
       id
     end
 
     def fire_wake(id, kind)
       return unless %w[registered armed].include?(state.fetch("wakes").dig(id, "state"))
-      @run.coordinator.wake(@node, @attempt, kind: kind, state: "armed", wake_id: id) if state.fetch("wakes").dig(id, "state") == "registered"
-      @run.coordinator.wake(@node, @attempt, kind: kind, state: "fired", wake_id: id)
+      transition_wake(kind, state: "armed", wake_id: id) if state.fetch("wakes").dig(id, "state") == "registered"
+      transition_wake(kind, state: "fired", wake_id: id)
     end
 
     # What an outside effect has recorded, by key, in the run's state: intended before it is made, done after.
@@ -109,6 +113,11 @@ module Giraffe
     end
 
     private
+
+    def transition_wake(kind, state:, wake_id: nil)
+      transition = PrGraph::Coordinator::WakeTransition.new(kind: kind, state: state, wake_id: wake_id)
+      @run.coordinator.wake(@node, attempt_id: @attempt, transition: transition)
+    end
 
     def state = @run.coordinator.snapshot
 

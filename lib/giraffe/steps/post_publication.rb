@@ -111,7 +111,8 @@ module Giraffe
       def fail_red(reason, cause, evidence: cause)
         digest = Digest::SHA256.hexdigest(JSON.generate(cause))[0, 16]
         context.checkpoint("post_publication_feedback", {"node" => context.node, "candidate_sha" => candidate, "reason" => reason, "evidence" => evidence})
-        context.run.coordinator.fail(context.node, context.attempt, reason: reason, failure_id: "#{context.node.downcase}:#{digest}", revision: "#{candidate}:#{context.attempt}")
+        failure = PrGraph::Coordinator::Failure.new(reason: reason, failure_id: "#{context.node.downcase}:#{digest}", revision: "#{candidate}:#{context.attempt}")
+        context.run.coordinator.fail(context.node, attempt_id: context.attempt, failure: failure)
       end
 
       def repo = published.dig("repository", "name_with_owner")

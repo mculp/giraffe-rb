@@ -74,7 +74,7 @@ begin
     content = content_source == "-" ? $stdin.read : File.binread(content_source)
     state = read_state(session)
     coordinator = PrGraph::Coordinator.new(execution_path: state.fetch("events"), run_id: state.fetch("run_id"), session: session)
-    puts JSON.generate(coordinator.put_artifact(metadata, content))
+    puts JSON.generate(coordinator.put_artifact(metadata, content: content))
   when "replace"
     session = ARGV.shift || usage!
     stale = ARGV.shift || usage!
@@ -87,7 +87,7 @@ begin
     content = content_source == "-" ? $stdin.read : File.binread(content_source)
     state = read_state(session)
     coordinator = PrGraph::Coordinator.new(execution_path: state.fetch("events"), run_id: state.fetch("run_id"), session: session)
-    puts JSON.generate(coordinator.put_artifact(metadata, content, replaces: stale, reason: reason))
+    puts JSON.generate(coordinator.put_artifact(metadata, content: content, replaces: stale, reason: reason))
   when "link"
     session = ARGV.shift || usage!
     relation = ARGV.shift || usage!
