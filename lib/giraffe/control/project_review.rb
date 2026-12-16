@@ -117,7 +117,7 @@ module Giraffe
 
       def create_and_tick(pinned_cfg, id)
         run = Run.start(pinned_cfg, ticket: ticket, id: id, deferred: true, kind: "project")
-        Project::PinnedSnapshot.pin(run, @preview)
+        Project::PinnedSnapshot.pin(run, graph: @preview)
         Project::Driver.new(run, launcher: @launcher).tick
         run.id
       end

@@ -33,7 +33,7 @@ class ProjectPinnedSnapshotTest < Minitest::Test
   def view(current = nil) = Giraffe::GraphView.new(@project, child_snapshot: ->(_) { {"nodes" => [], "questions" => []} }, current_project: current).snapshot
 
   def test_pin_writes_a_fingerprinted_snapshot_once
-    record = Pinned.pin(@project, graph)
+    record = Pinned.pin(@project, graph: graph)
     assert_match(/\A\h{64}\z/, record["fingerprint"])
     reloaded = Giraffe::Run.load(@project.path)
     assert_equal record, reloaded.state["project_snapshot"]
@@ -48,19 +48,19 @@ class ProjectPinnedSnapshotTest < Minitest::Test
   end
 
   def test_second_pin_is_refused_and_leaves_the_first
-    first = Pinned.pin(@project, graph)
-    error = assert_raises(Giraffe::Error) { Pinned.pin(@project, graph(blockers: [])) }
+    first = Pinned.pin(@project, graph: graph)
+    error = assert_raises(Giraffe::Error) { Pinned.pin(@project, graph: graph(blockers: [])) }
     assert_match(/already pinned/, error.message)
     assert_equal first, Pinned.read(@project).slice("graph", "fingerprint")
   end
 
   def test_only_a_project_run_pins
     issue = Giraffe::Run.start(config, ticket: {"id" => "ISS-1", "title" => "Issue"}, kind: "issue")
-    assert_raises(Giraffe::Error) { Pinned.pin(issue, graph) }
+    assert_raises(Giraffe::Error) { Pinned.pin(issue, graph: graph) }
   end
 
   def test_read_detects_a_tampered_pin
-    Pinned.pin(@project, graph)
+    Pinned.pin(@project, graph: graph)
     assert Pinned.read(@project)["intact"]
     @project.update("project_snapshot" => @project.state["project_snapshot"].merge("graph" => Pinned.canonical(graph(blockers: []))))
     refute Pinned.read(@project)["intact"]
@@ -71,7 +71,7 @@ class ProjectPinnedSnapshotTest < Minitest::Test
   end
 
   def test_no_drift_for_identical_graphs
-    drift = Pinned.drift(graph, graph)
+    drift = Pinned.drift(graph, current: graph)
     refute drift["drifted"]
     assert_empty drift["summary"]
   end
@@ -79,7 +79,7 @@ class ProjectPinnedSnapshotTest < Minitest::Test
   def test_drift_reports_new_blockers_removed_issues_and_moved_milestones
     current = graph(blockers: [{"blocker" => "A", "blocked" => "B"}, {"blocker" => "C", "blocked" => "A", "required" => "approved"}],
                     m1: %w[A], m2: %w[B], issues: %w[A B D])
-    drift = Pinned.drift(graph, current)
+    drift = Pinned.drift(graph, current: current)
     assert drift["drifted"]
     assert drift["informational"]
     assert_equal [{"blocker" => "C", "blocked" => "A", "required" => "approved"}], drift["new_blockers"]
@@ -91,7 +91,7 @@ class ProjectPinnedSnapshotTest < Minitest::Test
   end
 
   def test_snapshot_shows_pin_and_drift_without_mutating_the_run
-    Pinned.pin(@project, graph)
+    Pinned.pin(@project, graph: graph)
     before = File.read(@project.path)
     plain = view
     assert_equal true, plain["pinned_snapshot"]["intact"]

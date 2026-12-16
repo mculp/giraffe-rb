@@ -14,16 +14,18 @@ module Giraffe
     class Cli
       COMMANDS = %w[project_preview project_start project_tick].freeze
 
-      def initialize(command, args, options)
+      def initialize(command:, args:, options:)
         @command, @args, @options = command, args, options
       end
 
       def call
-        return tick if @command == "project_tick"
-        @command == "project_preview" ? preview : start
+        return tick if command == "project_tick"
+        command == "project_preview" ? preview : start
       end
 
       private
+
+      attr_reader :command, :args, :options
 
       def preview = Preview.build(load_project)
 
@@ -39,30 +41,31 @@ module Giraffe
         config = load_config
         raise Error, "this configuration only permits a dry run" if config["dry_run"]
         raise Error, "project snapshot exceeds #{PinnedSnapshot::MAX_GRAPH_BYTES} bytes" unless PinnedSnapshot.fits?(graph)
-        Run.start(config, ticket: ticket_for(graph), deferred: true, kind: "project").tap { |run| PinnedSnapshot.pin(run, graph) }
+        Run.start(config, ticket: ticket_for(graph), deferred: true, kind: "project").tap { |run| PinnedSnapshot.pin(run, graph: graph) }
       end
 
       def tick
-        run = Run.load(@args.shift || raise(Error, "run path is required"))
+        run = Run.load(args.shift || raise(Error, "run path is required"))
         run.check_writable!
         Driver.new(run).tick
       end
 
       def load_config
-        config = Config.load(@options[:config])
-        config.pinned(Workflows::Library.new(config).resolve(@options[:workflow]))
+        config = Config.load(options[:config])
+        config.pinned(Workflows::Library.new(config).resolve(options[:workflow]))
       end
 
       def load_project
-        return JSON.parse(File.read(@options[:project_file], encoding: Encoding::UTF_8)) if @options[:project_file]
-        id = @args.shift || raise(Error, "project ID or --project-file is required")
+        return JSON.parse(File.read(options[:project_file], encoding: Encoding::UTF_8)) if options[:project_file]
+        id = args.shift || raise(Error, "project ID or --project-file is required")
         Tickets::LinearProject.new(id, http: Tickets::Https.new, env: ENV).fetch
       end
 
       def ticket_for(graph)
         meta = graph["project"].is_a?(Hash) ? graph["project"] : {}
-        {"id" => (meta["id"] || "PROJECT").to_s, "title" => (meta["name"] || "Project").to_s,
-         "description" => "Linear project #{meta['name']}", "url" => meta["url"]}.compact
+        id = meta["id"].then { |value| value ? value.to_s : "PROJECT" }
+        title = meta["name"].then { |value| value ? value.to_s : "Project" }
+        {"id" => id, "title" => title, "description" => "Linear project #{meta['name']}", "url" => meta["url"]}.compact
       end
     end
   end

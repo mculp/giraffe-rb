@@ -10,7 +10,7 @@ module Giraffe
     class Pinned
       NOUN = {"project" => "milestone", "milestone" => "issue"}.freeze
 
-      def initialize(loader, current_project = nil)
+      def initialize(loader:, current_project: nil)
         @loader, @current_project = loader, current_project
       end
 
@@ -18,11 +18,11 @@ module Giraffe
         pinned = Project::PinnedSnapshot.read(run)
         return {} unless pinned
         result = {"pinned_snapshot" => pinned.slice("fingerprint", "intact")}
-        result["drift"] = Project::PinnedSnapshot.drift(pinned["graph"], @current_project) if @current_project
+        result["drift"] = Project::PinnedSnapshot.drift(pinned["graph"], current: current_project) if current_project
         result
       end
 
-      def title_for(run, node)
+      def title_for(run, node:)
         graph = graph_for(run)
         return nil unless graph
         item = (Array(graph["milestones"]) + Array(graph["issues"])).find { |row| row["id"] == node }
@@ -33,12 +33,14 @@ module Giraffe
         graph = graph_for(run)
         return [] unless graph
         recorded = run.state.fetch("children", {}).keys
-        pending_items(run, graph).reject { |item| recorded.include?(item["id"]) }.map { |item| unstarted_row(run, item, graph) }
+        pending_items(run, graph: graph).reject { |item| recorded.include?(item["id"]) }.map { |item| unstarted_row(run, item: item, graph: graph) }
       end
 
       private
 
-      def pending_items(run, graph)
+      attr_reader :loader, :current_project
+
+      def pending_items(run, graph:)
         return Array(graph["milestones"]) + unassigned_issues(graph) if run.state["kind"] == "project"
         ms = Array(graph["milestones"]).find { |m| m["id"] == run.state.dig("ticket", "id") }
         return [] unless ms
@@ -50,23 +52,23 @@ module Giraffe
         Array(graph["issues"]).reject { |i| assigned.include?(i["id"]) }
       end
 
-      def unstarted_row(run, item, graph)
+      def unstarted_row(run, item:, graph:)
         kind = run.state["kind"] == "project" && item.key?("issue_ids") ? "milestone" : "issue"
-        waiting = blocker_text(item["id"], graph) || "waiting to start"
-        {"node" => item["id"], "title" => item["name"] || item["title"], "child_run_id" => nil, "kind" => kind,
+        waiting = blocker_text(item["id"], graph: graph) || "waiting to start"
+        {"node" => item["id"], "title" => item.values_at("name", "title").compact.first, "child_run_id" => nil, "kind" => kind,
          "run_state" => "not_started", "progress" => nil, "outcome" => nil, "waiting_on" => waiting, "needs_attention" => 0}
       end
 
-      def blocker_text(id, graph)
+      def blocker_text(id, graph:)
         edges = Array(graph["blockers"]).select { |e| e["blocked"] == id }
         return nil if edges.empty?
-        edges.map { |e| "#{e['blocker']} (requires #{e['required'] || Project::Scheduler::DEFAULT_OUTCOME})" }.join(", ")
+        edges.map { |e| "#{e['blocker']} (requires #{e['required'].then { |r| r.nil? ? Project::Scheduler::DEFAULT_OUTCOME : r }})" }.join(", ")
       end
 
       def graph_for(run)
         return Project::PinnedSnapshot.read(run)&.fetch("graph", nil) if run.state["kind"] == "project"
         parent_id = run.state["parent_run_id"]
-        parent = parent_id && @loader.call(run, parent_id)
+        parent = parent_id && loader.call(run, parent_id)
         parent && Project::PinnedSnapshot.read(parent)&.fetch("graph", nil)
       end
     end

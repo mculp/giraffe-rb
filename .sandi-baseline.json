@@ -12,9 +12,6 @@
         "MethodLength": 2,
         "ParameterLists": 1
       },
-      "lib/giraffe/run.rb": {
-        "MethodLength": 2
-      },
       "lib/giraffe/steps/verify.rb": {
         "MethodLength": 4
       },
@@ -256,13 +253,6 @@
       "evals/fixtures/fake_temper.rb": {
         "ExplicitDefaults": 3
       },
-      "lib/giraffe/attempt_provenance.rb": {
-        "ArgumentOrder": 5
-      },
-      "lib/giraffe/build_interruptions.rb": {
-        "ArgumentOrder": 1,
-        "HideInstanceVariables": 2
-      },
       "lib/giraffe/call_ledger.rb": {
         "ArgumentOrder": 9,
         "HideInstanceVariables": 4
@@ -323,20 +313,6 @@
         "ArgumentOrder": 4,
         "HideInstanceVariables": 4
       },
-      "lib/giraffe/graph_rollup.rb": {
-        "ArgumentOrder": 14,
-        "ExplicitDefaults": 1,
-        "HideInstanceVariables": 8
-      },
-      "lib/giraffe/graph_rollup/attention.rb": {
-        "ArgumentOrder": 3,
-        "HideInstanceVariables": 15
-      },
-      "lib/giraffe/graph_rollup/pinned.rb": {
-        "ArgumentOrder": 5,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 3
-      },
       "lib/giraffe/graph_view.rb": {
         "ArgumentOrder": 8,
         "ExplicitDefaults": 1,
@@ -349,14 +325,6 @@
       },
       "lib/giraffe/harness_recovery.rb": {
         "HideInstanceVariables": 6
-      },
-      "lib/giraffe/investigation_scope.rb": {
-        "ArgumentOrder": 5,
-        "HideInstanceVariables": 4
-      },
-      "lib/giraffe/landing.rb": {
-        "ArgumentOrder": 3,
-        "HideInstanceVariables": 8
       },
       "lib/giraffe/model.rb": {
         "ArgumentOrder": 14,
@@ -412,73 +380,6 @@
       "lib/giraffe/observer/worktree_summary.rb": {
         "ArgumentOrder": 3,
         "HideInstanceVariables": 5
-      },
-      "lib/giraffe/project/child_launcher.rb": {
-        "ArgumentOrder": 7,
-        "HideInstanceVariables": 13
-      },
-      "lib/giraffe/project/cli.rb": {
-        "ArgumentOrder": 1,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 8
-      },
-      "lib/giraffe/project/driver.rb": {
-        "ArgumentOrder": 4,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 18
-      },
-      "lib/giraffe/project/outcomes.rb": {
-        "ArgumentOrder": 10,
-        "HideInstanceVariables": 13
-      },
-      "lib/giraffe/project/pinned_snapshot.rb": {
-        "ArgumentOrder": 6,
-        "ExplicitDefaults": 2
-      },
-      "lib/giraffe/project/preview.rb": {
-        "ArgumentOrder": 2,
-        "HideInstanceVariables": 11
-      },
-      "lib/giraffe/project/scheduler.rb": {
-        "ArgumentOrder": 3,
-        "ExplicitDefaults": 4,
-        "HideInstanceVariables": 35
-      },
-      "lib/giraffe/requirements.rb": {
-        "ArgumentOrder": 3
-      },
-      "lib/giraffe/resume_recovery.rb": {
-        "ArgumentOrder": 3,
-        "ExplicitDefaults": 1,
-        "HideInstanceVariables": 15
-      },
-      "lib/giraffe/retry_history.rb": {
-        "ArgumentOrder": 4
-      },
-      "lib/giraffe/run.rb": {
-        "ArgumentOrder": 6,
-        "HideInstanceVariables": 3
-      },
-      "lib/giraffe/run_activity.rb": {
-        "ArgumentOrder": 6,
-        "HideInstanceVariables": 13
-      },
-      "lib/giraffe/run_answer.rb": {
-        "ArgumentOrder": 7,
-        "HideInstanceVariables": 12
-      },
-      "lib/giraffe/run_creation.rb": {
-        "ArgumentOrder": 2,
-        "HideInstanceVariables": 12
-      },
-      "lib/giraffe/run_history.rb": {
-        "ArgumentOrder": 2
-      },
-      "lib/giraffe/run_state.rb": {
-        "ArgumentOrder": 15
-      },
-      "lib/giraffe/skipped_gate.rb": {
-        "ArgumentOrder": 1
       },
       "lib/giraffe/step_context.rb": {
         "ArgumentOrder": 9,
@@ -599,14 +500,6 @@
       "lib/giraffe/steps/verify/spec_command.rb": {
         "HideInstanceVariables": 2
       },
-      "lib/giraffe/workflow_chain.rb": {
-        "ArgumentOrder": 13,
-        "ExplicitDefaults": 2
-      },
-      "lib/giraffe/writer_lock.rb": {
-        "ArgumentOrder": 1,
-        "HideInstanceVariables": 19
-      },
       "tests/answer_cli_test.rb": {
         "HideInstanceVariables": 19,
         "NoPrivateTestCalls": 1
@@ -621,15 +514,11 @@
         "HideInstanceVariables": 12
       },
       "tests/build_interruptions_test.rb": {
-        "ArgumentOrder": 1,
         "HideInstanceVariables": 18
       },
       "tests/build_rounds_timeout_test.rb": {
         "ArgumentOrder": 4,
         "HideInstanceVariables": 4
-      },
-      "tests/checks_cache_test.rb": {
-        "ArgumentOrder": 1
       },
       "tests/checks_test.rb": {
         "HideInstanceVariables": 14
@@ -781,7 +670,7 @@
         "HideInstanceVariables": 5
       },
       "tests/tool_fixtures_test.rb": {
-        "ArgumentOrder": 8,
+        "ArgumentOrder": 7,
         "ExplicitDefaults": 1,
         "HideInstanceVariables": 7
       },
@@ -794,7 +683,7 @@
         "HideInstanceVariables": 1
       },
       "tests/verify_short_circuit_test.rb": {
-        "ArgumentOrder": 4,
+        "ArgumentOrder": 3,
         "AvoidSuper": 2,
         "HideInstanceVariables": 39
       },

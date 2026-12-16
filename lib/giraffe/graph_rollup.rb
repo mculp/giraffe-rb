@@ -12,81 +12,83 @@ module Giraffe
 
     def self.applies?(run) = PARENT_KINDS.include?(run.state["kind"])
 
-    def initialize(run, own_snapshot, snapshotter, options = {})
+    def initialize(run:, own_snapshot:, snapshotter:, options: {})
       @run, @own, @snapshotter = run, own_snapshot, snapshotter
-      @child_loader = options[:child_loader] || method(:default_load_child)
-      @pinned = Pinned.new(@child_loader, options[:current_project])
+      @child_loader = options[:child_loader].then { |fn| fn || ->(parent, id) { default_load_child(parent, id: id) } }
+      @pinned = Pinned.new(loader: child_loader, current_project: options[:current_project])
     end
 
     def call
-      rows, items = walk(@run, @own, [])
-      {"children" => rows, "needs_attention" => Attention.summarize(items)}.merge(@pinned.fields(@run))
+      rows, items = walk(run, snapshot: own, ancestors: [])
+      {"children" => rows, "needs_attention" => Attention.summarize(items)}.merge(pinned.fields(run))
     end
 
     private
 
-    def walk(run, snapshot, ancestors)
-      path = ancestors + [run.id]
-      items = Attention.own(run, snapshot, path)
-      ctx = {run: run, snapshot: snapshot, path: path, items: items}
-      rows = run.state.fetch("children", {}).map { |node, rec| build_row(ctx, node, rec) } + @pinned.unstarted(run)
+    attr_reader :run, :own, :snapshotter, :child_loader, :pinned
+
+    def walk(current_run, snapshot:, ancestors:)
+      path = ancestors + [current_run.id]
+      items = Attention.own(current_run, snapshot: snapshot, path: path)
+      ctx = {run: current_run, snapshot: snapshot, path: path, items: items}
+      rows = current_run.state.fetch("children", {}).map { |node, rec| build_row(ctx, node: node, record: rec) } + pinned.unstarted(current_run)
       [rows, items]
     end
 
-    def build_row(ctx, node, record)
-      child = @child_loader.call(ctx[:run], record["child_run_id"])
-      row = base_row(ctx, node, record, child)
-      row = enrich_row(row, child, ctx[:path], ctx[:items]) if child
-      apply_launch_failure(ctx, node, row, child)
+    def build_row(ctx, node:, record:)
+      child = child_loader.call(ctx[:run], record["child_run_id"])
+      row = base_row(ctx, node: node, record: record, child: child)
+      row = enrich_row(row, child: child, path: ctx[:path], items: ctx[:items]) if child
+      apply_launch_failure(ctx, node: node, row: row, child: child)
     end
 
-    def enrich_row(row, child, path, items)
-      child_snapshot = @snapshotter.call(child)
-      nested_rows, nested_items = child_details(child, child_snapshot, path)
+    def enrich_row(row, child:, path:, items:)
+      child_snapshot = snapshotter.call(child)
+      nested_rows, nested_items = child_details(child, child_snapshot: child_snapshot, path: path)
       items.concat(nested_items)
-      merge_progress(row, child, child_snapshot, nested: [nested_rows, nested_items])
+      merge_progress(row, child: child, snapshot: child_snapshot, nested: [nested_rows, nested_items])
     end
 
-    def merge_progress(row, child, snapshot, nested:)
+    def merge_progress(row, child:, snapshot:, nested:)
       nested_rows, nested_items = nested
       progress = PARENT_KINDS.include?(child.state["kind"]) ? nested_progress(nested_rows) : stage_progress(snapshot)
-      row.merge("run_state" => run_state_of(child, snapshot, nested_items), "progress" => progress,
+      row.merge("run_state" => run_state_of(child, snapshot: snapshot, items: nested_items), "progress" => progress,
                 "needs_attention" => nested_items.sum { |item| item["count"] })
     end
 
-    def child_details(child, child_snapshot, path)
-      return walk(child, child_snapshot, path) if PARENT_KINDS.include?(child.state["kind"])
-      [[], Attention.own(child, child_snapshot, path + [child.id])]
+    def child_details(child, child_snapshot:, path:)
+      return walk(child, snapshot: child_snapshot, ancestors: path) if PARENT_KINDS.include?(child.state["kind"])
+      [[], Attention.own(child, snapshot: child_snapshot, path: path + [child.id])]
     end
 
-    def apply_launch_failure(ctx, node, row, child)
+    def apply_launch_failure(ctx, node:, row:, child:)
       return row unless ctx[:run].state.fetch("child_launches", {})[node] == "failed"
-      ctx[:items] << launch_failure_item(ctx, node, child)
+      ctx[:items] << launch_failure_item(ctx, node: node, child: child)
       row.merge("run_state" => "failed", "needs_attention" => row["needs_attention"].to_i + 1)
     end
 
-    def launch_failure_item(ctx, node, child)
+    def launch_failure_item(ctx, node:, child:)
       message = ctx[:run].state.fetch("child_launch_errors", {})[node].to_s
       reason = message.empty? ? "child launch failed" : "child launch failed: #{message}"
-      Attention.entry("failed", reason, {"run_ids" => ctx[:path].dup, "node_id" => nil}, child || ctx[:run])
+      Attention.entry("failed", reason: reason, target: {"run_ids" => ctx[:path].dup, "node_id" => nil}, run: child || ctx[:run])
     end
 
-    def base_row(ctx, node, record, child)
+    def base_row(ctx, node:, record:, child:)
       parent = ctx[:run]
-      row = {"node" => node, "title" => title_of(parent, node, child), "child_run_id" => record["child_run_id"],
+      row = {"node" => node, "title" => title_of(parent, node: node, child: child), "child_run_id" => record["child_run_id"],
              "kind" => child&.state&.dig("kind") || NOUN[parent.state["kind"]], "run_state" => "not_started",
              "progress" => nil, "outcome" => record["outcome"], "waiting_on" => nil, "needs_attention" => 0}
-      child ? row : row.merge("waiting_on" => waiting_reason(parent, ctx[:snapshot], node))
+      child ? row : row.merge("waiting_on" => waiting_reason(parent, snapshot: ctx[:snapshot], node: node))
     end
 
-    def waiting_reason(parent, snapshot, node)
+    def waiting_reason(parent, snapshot:, node:)
       parent_row = snapshot["nodes"].find { |c| c["id"] == node }
       launch = parent.state.fetch("child_launches", {})[node]
       parent_row&.fetch("reason", nil) || (launch == "intent" ? "launch recorded; child not started yet" : "not started")
     end
 
-    def title_of(parent, node, child)
-      child&.state&.dig("ticket", "title") || @pinned.title_for(parent, node)
+    def title_of(parent, node:, child:)
+      child&.state&.dig("ticket", "title") || pinned.title_for(parent, node: node)
     end
 
     def stage_progress(snapshot)
@@ -98,8 +100,8 @@ module Giraffe
       rows.empty? ? nil : {"completed" => rows.count { |r| r["run_state"] == "completed" }, "total" => rows.size}
     end
 
-    def run_state_of(child, snapshot, items)
-      attention_state(items) || active_state(child, snapshot)
+    def run_state_of(child, snapshot:, items:)
+      attention_state(items) || active_state(child, snapshot: snapshot)
     end
 
     def attention_state(items)
@@ -109,12 +111,12 @@ module Giraffe
       "waiting_for_answers" if kinds.include?("approval") || kinds.include?("question")
     end
 
-    def active_state(child, snapshot)
+    def active_state(child, snapshot:)
       return "queued" if child.state["status"] == "queued"
       snapshot["terminal"] ? "completed" : "running"
     end
 
-    def default_load_child(parent, id)
+    def default_load_child(parent, id:)
       path = File.join(parent.config["runs_dir"], id.to_s, "run.jsonl")
       File.file?(path) ? Run.load(path) : nil
     rescue Error

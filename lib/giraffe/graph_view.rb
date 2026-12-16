@@ -24,7 +24,7 @@ module Giraffe
     def snapshot(view = @run.coordinator.read_view, rollup: true)
       own = build_own(view)
       return own unless rollup && GraphRollup.applies?(@run)
-      own.merge(GraphRollup.new(@run, own, @child_snapshot, child_loader: @child_loader, current_project: @current_project).call)
+      own.merge(GraphRollup.new(run: @run, own_snapshot: own, snapshotter: @child_snapshot, options: {child_loader: @child_loader, current_project: @current_project}).call)
     end
 
     def build_own(view)

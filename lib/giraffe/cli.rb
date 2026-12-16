@@ -84,7 +84,7 @@ module Giraffe
 
     def dispatch
       return Control.read(@options[:config], $stdin) if @command == "control"
-      return Project::Cli.new(@command, @args, @options).call if Project::Cli::COMMANDS.include?(@command)
+      return Project::Cli.new(command: @command, args: @args, options: @options).call if Project::Cli::COMMANDS.include?(@command)
       return start if @command == "start"
       @command == "restore" ? restore : dispatch_existing
     end

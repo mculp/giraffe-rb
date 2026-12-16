@@ -19,56 +19,60 @@ module Giraffe
       def tick
         preview = Preview.build(read_pinned!["graph"])
         activate_project!
-        plan = Scheduler.decide(preview: preview, records: @outcomes.collect(preview), limits: limits)
-        launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview)
-        {"run_id" => @project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
+        plan = Scheduler.decide(preview: preview, records: outcomes.collect(preview), limits: limits)
+        launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview: preview)
+        {"run_id" => project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
       end
 
       private
 
-      def dispatch_all(decisions, preview)
-        @project.reload!
-        @project.check_cancelled!
-        decisions.map { |d| dispatch(d, preview) }
+      attr_reader :project, :launcher, :outcomes
+
+      def dispatch_all(decisions, preview:)
+        project.reload!
+        project.check_cancelled!
+        decisions.map { |decision| dispatch(decision, preview: preview) }
       end
 
       def read_pinned!
-        @project.reload!
-        @project.check_cancelled!
-        pinned = PinnedSnapshot.read(@project) || raise(Error, "project run has no pinned snapshot")
+        project.reload!
+        project.check_cancelled!
+        pinned = PinnedSnapshot.read(project) || raise(Error, "project run has no pinned snapshot")
         raise Error, "pinned project snapshot integrity mismatch" unless pinned["intact"]
         pinned
       end
 
       def activate_project!
-        @project.lock do
-          @project.check_cancelled!
-          @project.update(status: "running") if @project.state["status"] == "queued"
+        project.lock do
+          project.check_cancelled!
+          project.update(status: "running") if project.state["status"] == "queued"
         end
       end
 
-      def limits = @project.config.data.slice("max_active_milestones", "max_active_issues", "per_milestone_cap")
+      def limits = project.config.data.slice("max_active_milestones", "max_active_issues", "per_milestone_cap")
 
-      def dispatch(decision, preview)
-        return launch_milestone(decision["milestone"], preview) if decision["action"] == "start_milestone"
-        launch_issue(decision["issue"], decision["milestone"], preview)
+      def dispatch(decision, preview:)
+        return launch_milestone(decision["milestone"], preview: preview) if decision["action"] == "start_milestone"
+        launch_issue(decision["issue"], milestone_id: decision["milestone"], preview: preview)
       end
 
-      def launch_milestone(id, preview)
+      def launch_milestone(id, preview:)
         row = Array(preview["milestones"]).find { |m| m["id"] == id } || {}
-        ticket = {"id" => id, "title" => row["name"] || id, "description" => "Milestone #{id}"}
-        ChildLauncher.new(@project, launcher: milestone_launcher).launch(node: id, ticket: ticket, kind: "milestone")
+        title = row["name"].then { |value| value ? value : id }
+        ticket = {"id" => id, "title" => title, "description" => "Milestone #{id}"}
+        ChildLauncher.new(project, launcher: milestone_launcher).launch(node: id, ticket: ticket, kind: "milestone")
       end
 
       def milestone_launcher
-        @launcher || ->(child, _rev, initial:) { child.lock { child.update(status: "running") if child.state["status"] == "queued" } if initial }
+        launcher || ->(child, _rev, initial:) { child.lock { child.update(status: "running") if child.state["status"] == "queued" } if initial }
       end
 
-      def launch_issue(id, milestone_id, preview)
-        parent = milestone_id ? @outcomes.load_child(@project.reload!.state.dig("children", milestone_id, "child_run_id")) : @project
+      def launch_issue(id, milestone_id:, preview:)
+        parent = milestone_id ? outcomes.load_child(project.reload!.state.dig("children", milestone_id, "child_run_id")) : project
         row = Array(preview["issues"]).find { |i| i["id"] == id } || {}
-        ticket = {"id" => id, "title" => row["title"] || id, "description" => row["description"].to_s, "url" => row["url"]}.compact
-        ChildLauncher.new(parent, launcher: @launcher).launch(node: id, ticket: ticket, kind: "issue")
+        title = row["title"].then { |value| value ? value : id }
+        ticket = {"id" => id, "title" => title, "description" => row["description"].to_s, "url" => row["url"]}.compact
+        ChildLauncher.new(parent, launcher: launcher).launch(node: id, ticket: ticket, kind: "issue")
       end
     end
   end
