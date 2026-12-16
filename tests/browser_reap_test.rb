@@ -2,6 +2,7 @@
 
 require "minitest/autorun"
 require "rbconfig"
+require "socket"
 require "tmpdir"
 require_relative "fixtures/screens/fit_check"
 
@@ -136,5 +137,59 @@ class BrowserReapTest < Minitest::Test
         nil
       end
     end
+  end
+
+  def test_screen_fit_finishes_capture_and_reports_overflow
+    skip "Chrome is required" unless ScreenFit.chrome
+
+    Dir.mktmpdir("reap-screen-fit-") do |dir|
+      begin
+        UNIXServer.open(File.join(dir, "profile.sock")) {}
+      rescue Errno::EPERM, Errno::EACCES
+        skip "Chrome profile sockets are unavailable in this sandbox"
+      end
+      shot = File.join(dir, "screen.png")
+      page = '<!doctype html><meta charset="utf-8"><p style="position:absolute;left:310px;white-space:nowrap">Heading ends off screen →</p>'
+      rows = ScreenFit.off_screen(page, 320, 568, shot)
+
+      assert_equal ["Heading ends off screen →"], rows.map { |row| row.fetch("text") }
+      assert_operator rows.first.fetch("right"), :>, 320
+      png = File.binread(shot, 24)
+      assert_equal "\x89PNG\r\n\x1a\n".b, png.byteslice(0, 8)
+      assert_equal [320, 568], png.byteslice(16, 8).unpack("NN")
+    end
+  end
+
+  def test_screen_fit_reaps_chrome_and_removes_its_profile_when_the_pipe_stalls
+    settings = %w[GIRAFFE_CHROME_BIN GIRAFFE_CHROME_TIMEOUT].to_h { |key| [key, ENV[key]] }
+    Dir.mktmpdir("reap-devtools-") do |dir|
+      report = File.join(dir, "chrome.info")
+      browser = write_executable(File.join(dir, "chrome.sh"), <<~SH)
+        #!/usr/bin/env bash
+        trap '' TERM
+        for arg in "$@"; do
+          case "$arg" in
+            --user-data-dir=*) profile="${arg#--user-data-dir=}" ;;
+          esac
+        done
+        mkdir -p "$profile"
+        bash -c 'trap "" TERM; exec sleep 60' &
+        printf '%s\n%s\n%s\n' "$$" "$!" "$profile" > "#{report}"
+        while true; do sleep 1; done
+      SH
+      ENV.update("GIRAFFE_CHROME_BIN" => browser, "GIRAFFE_CHROME_TIMEOUT" => "1.5")
+
+      shot = File.join(dir, "screen.png")
+      assert_raises(ScreenFit::TimeoutError) { ScreenFit.off_screen("<p>fits</p>", 320, 568, shot) }
+      pid, child_pid, profile = wait_for_file(report).lines.map(&:strip)
+      [pid, child_pid].map(&:to_i).each do |process|
+        wait_until_dead(process)
+        refute pid_alive?(process), "Chrome process #{process} survived the DevTools timeout"
+      end
+      refute File.exist?(File.dirname(profile)), "the temporary profile should be removed"
+      refute File.exist?(shot), "an incomplete capture should leave no screenshot"
+    end
+  ensure
+    ENV.update(settings)
   end
 end

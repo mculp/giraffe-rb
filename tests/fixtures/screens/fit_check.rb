@@ -1,13 +1,16 @@
 # frozen_string_literal: true
 
+require "base64"
 require "cgi"
+require "io/nonblock"
 require "json"
 require "open3"
+require "timeout"
 require "tmpdir"
+require "uri"
 
 # A screen check of the kind a repository declares, with nothing to install: draws a page on two narrow screens in
-# real Chrome, keeps each picture, and fails if any text runs past the screen's edge. Headless Chrome will not make a
-# window narrower than 500, so the page goes in a frame the size of the screen.
+# real Chrome, keeps each picture, and fails if any text runs past the screen's edge.
 module ScreenFit
   class TimeoutError < StandardError; end
 
@@ -20,9 +23,11 @@ module ScreenFit
 
   # A range measures the text itself, which runs on past any box that holds it.
   MEASURE = <<~JS
-    const frame = document.querySelector('iframe');
-    frame.addEventListener('load', () => {
+    (async () => {
+      if (document.readyState !== 'complete') await new Promise(resolve => addEventListener('load', resolve, { once: true }));
+      const frame = document.querySelector('iframe');
       const doc = frame.contentDocument, off = [];
+      await doc.fonts.ready;
       const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const text = walker.currentNode.textContent.trim();
@@ -31,9 +36,34 @@ module ScreenFit
         const box = range.getBoundingClientRect();
         if (box.right > frame.clientWidth + .5 || box.left < -.5) off.push({ text, left: Math.round(box.left), right: Math.round(box.right) });
       }
-      document.getElementById('fit').textContent = JSON.stringify(off);
-    });
+      return off;
+    })()
   JS
+
+  # Chrome's pipe keeps the control connection in the child process's private descriptors.
+  class DevTools
+    def initialize(commands, replies)
+      @commands, @replies, @id = commands, replies, 0
+      @replies.set_encoding(Encoding::UTF_8)
+    end
+
+    def send_command(method, params = {}, session: nil)
+      @id += 1
+      @commands.write(JSON.generate({id: @id, method: method, params: params, sessionId: session}.compact) + "\0")
+      @id
+    end
+
+    def call(method, params = {}, session: nil)
+      id = send_command(method, params, session: session)
+      while (message = @replies.gets("\0"))
+        response = JSON.parse(message.delete_suffix("\0"))
+        next unless response["id"] == id
+        raise "Chrome #{method}: #{response.dig('error', 'message')}" if response["error"]
+        return response.fetch("result")
+      end
+      raise "Chrome closed its DevTools pipe during #{method}"
+    end
+  end
 
   module_function
 
@@ -90,7 +120,7 @@ module ScreenFit
   end
 
   # Runs Chrome in its own process group with a hard timeout and guaranteed child-tree reaping on exit, error, timeout, or signal.
-  def run_chrome(args, timeout: chrome_timeout, binary: chrome)
+  def run_chrome(args, timeout: chrome_timeout, binary: chrome, descriptors: {})
     raise "Chrome not installed" unless binary
 
     stdout_data = +""
@@ -101,7 +131,7 @@ module ScreenFit
     err_thread = nil
     wait_thr = nil
 
-    Open3.popen3(binary, *args, pgroup: true) do |stdin, stdout, stderr, thr|
+    Open3.popen3(binary, *args, descriptors.merge(pgroup: true)) do |stdin, stdout, stderr, thr|
       wait_thr = thr
       pgid = thr.pid
       stdin.close
@@ -111,9 +141,11 @@ module ScreenFit
       err_thread = Thread.new { stderr.read }
 
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      message = "Chrome timed out after #{timeout}s"
+      Timeout.timeout(timeout, TimeoutError, message) { yield } if block_given?
       loop do
         break unless thr.alive?
-        raise TimeoutError, "Chrome timed out after #{timeout}s" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+        raise TimeoutError, message if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
         thr.join(0.05)
       end
 
@@ -139,19 +171,50 @@ module ScreenFit
     [stdout_data, stderr_data, status]
   end
 
+  def with_devtools(dir)
+    # Chrome's sandbox cannot start inside the harness's check sandbox.
+    flags = %W[--headless=new --mute-audio --no-sandbox --disable-gpu --no-first-run --no-default-browser-check
+               --user-data-dir=#{File.join(dir, 'profile')} --remote-debugging-pipe about:blank]
+    IO.pipe do |command_reader, commands|
+      IO.pipe do |replies, reply_writer|
+        # Ruby opens pipes nonblocking. Chrome treats EAGAIN on its command reader as a disconnected client.
+        command_reader.nonblock = false
+        reply_writer.nonblock = false
+        result = nil
+        _, stderr, status = run_chrome(flags, descriptors: {3 => command_reader, 4 => reply_writer}) do
+          command_reader.close
+          reply_writer.close
+          devtools = DevTools.new(commands, replies)
+          result = yield devtools
+          devtools.send_command("Browser.close")
+        end
+        raise "Chrome could not finish the screen check: #{stderr}" unless status.success?
+        return result
+      end
+    end
+  end
+
+  def capture(devtools, wrapper, width, height)
+    target = devtools.call("Target.createTarget", {url: "about:blank"}).fetch("targetId")
+    session = devtools.call("Target.attachToTarget", {targetId: target, flatten: true}).fetch("sessionId")
+    devtools.call("Emulation.setDeviceMetricsOverride", {width: width, height: height, deviceScaleFactor: 1, mobile: false}, session: session)
+    url = "file://#{URI::DEFAULT_PARSER.escape(wrapper, /[^a-zA-Z0-9\/._~-]/)}"
+    navigation = devtools.call("Page.navigate", {url: url}, session: session)
+    raise "Chrome could not open the screen check: #{navigation['errorText']}" if navigation["errorText"]
+    measured = devtools.call("Runtime.evaluate", {expression: MEASURE, awaitPromise: true, returnByValue: true}, session: session)
+    raise "Chrome could not measure the page: #{measured['exceptionDetails']}" if measured["exceptionDetails"]
+    png = devtools.call("Page.captureScreenshot", {format: "png"}, session: session).fetch("data")
+    [measured.fetch("result").fetch("value"), Base64.strict_decode64(png)]
+  end
+
   # The text off the screen, once a picture of the screen is at `picture`.
   def off_screen(page, width, height, picture)
     Dir.mktmpdir("screen-fit-") do |dir|
       wrapper = File.join(dir, "screen.html")
-      File.write(wrapper, %(<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="display:block;border:0;width:#{width}px;height:#{height}px" srcdoc="#{CGI.escapeHTML(page)}"></iframe><pre id="fit" hidden></pre><script>#{MEASURE}</script>), encoding: "UTF-8")
-      # No sandbox of its own: Chrome's cannot start inside the harness's, and Playwright turns it off the same way.
-      flags = ["--headless=new", "--mute-audio", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir=#{File.join(dir, 'profile')}", "--window-size=#{width},#{height}"]
-      _, _, shot_status = run_chrome([*flags, "--screenshot=#{picture}", "file://#{wrapper}"])
-      abort("Chrome could not draw the page") unless shot_status&.success?
-      dom, _, dom_status = run_chrome([*flags, "--dump-dom", "file://#{wrapper}"])
-      abort("Chrome could not measure the page") unless dom_status&.success?
-      found = dom[%r{<pre id="fit" hidden="">(.*?)</pre>}m, 1] or abort("Chrome did not measure the page")
-      JSON.parse(CGI.unescapeHTML(found))
+      File.write(wrapper, %(<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="display:block;border:0;width:#{width}px;height:#{height}px" srcdoc="#{CGI.escapeHTML(page)}"></iframe>), encoding: "UTF-8")
+      off, png = with_devtools(dir) { |devtools| capture(devtools, wrapper, width, height) }
+      File.binwrite(picture, png)
+      off
     end
   end
 
