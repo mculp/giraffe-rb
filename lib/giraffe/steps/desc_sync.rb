@@ -111,8 +111,8 @@ module Giraffe
 
       # The body is generated once and saved before the intent is recorded, so a replay edits with the same bytes.
       def written_body(diff, file)
-        proof = UiProof.with_evidence(context, repo, proof: (proof.text if attach_proof?))
-        written, summary = PullRequestSummary.generate(context, diff, proof: proof, tool_outputs: @tool_outputs)
+        evidence = UiProof.with_evidence(context, repo, proof: (proof.text if attach_proof?))
+        written, summary = PullRequestSummary.generate(context, diff, proof: evidence, tool_outputs: @tool_outputs)
         File.write(file, summary, mode: "w", perm: 0o600)
         [summary, written.fetch("title")]
       end

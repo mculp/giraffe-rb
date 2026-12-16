@@ -193,4 +193,10 @@ class ProjectPresetsTest < Minitest::Test
     assert_raises(Giraffe::Workflows::Invalid) { library.validate(stack_child) }
   end
 
+
+  def test_project_parent_is_nil_for_a_standalone_run
+    run = Struct.new(:state).new({})
+    assert_nil Giraffe::Control::StackPrBase.project_parent({"runs_dir" => @runs_dir}, run)
+  end
+
 end
