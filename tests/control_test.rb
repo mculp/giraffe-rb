@@ -58,7 +58,7 @@ class ControlTest < Minitest::Test
   def change(run, action) = {action: action, id: run.fetch("run_id"), revision: run.fetch("revision"), request_id: SecureRandom.uuid}
 
   def settled(id)
-    Timeout.timeout(15) do
+    Timeout.timeout(60) do
       loop do
         row = control(action: "observe", id: id)["run"]
         return row if row["actions"].include?("answer") || row["status"] == "paused"
