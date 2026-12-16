@@ -10,7 +10,7 @@ module Giraffe
       def call(context)
         @context = context
         @tool_outputs, @tool_rows = Workflows::StepTools.new(context: context, node: "PLAN").run
-        context.ask("plan", inputs) { |output| save(output) }
+        context.ask("plan", inputs: inputs) { |output| save(output) }
         context.finish
       end
 
@@ -37,9 +37,9 @@ module Giraffe
       def save(output)
         validate_plan!(output)
         check_required_sections!(output)
-        @context.put("implementation_plan", output.fetch("implementation_plan"))
-        @context.put("test_plan", output.fetch("test_plan"))
-        @context.checkpoint("ui", output.fetch("ui"))
+        @context.put("implementation_plan", content: output.fetch("implementation_plan"))
+        @context.put("test_plan", content: output.fetch("test_plan"))
+        @context.checkpoint("ui", value: output.fetch("ui"))
       end
 
       PLAN_CONTRACT = "The plan meets the engine's plan contract"
@@ -75,7 +75,7 @@ module Giraffe
 
       def report_sections(results)
         unmet = results.select { |row| row["status"] == "unmet" }.map { |row| row["section"] }
-        @context.checkpoint("plan_required_sections", {"rule" => "required_sections", "results" => results, "complete" => unmet.empty?})
+        @context.checkpoint("plan_required_sections", value: {"rule" => "required_sections", "results" => results, "complete" => unmet.empty?})
         @context.record_requirements(@requirements + results.map { |row| section_requirement(row) })
         return if unmet.empty?
         raise PrGraph::InvalidContent, "The plan is incomplete: it lacks the required section#{'s' if unmet.size > 1} #{unmet.join(', ')}."

@@ -106,7 +106,7 @@ module Giraffe
       # Stages before BUILD are skipped before any candidate exists; their skip is not tied to one.
       def candidate_for(node)
         return nil if Contract::STAGES.index(node).to_i < Contract::STAGES.index("BUILD")
-        StepContext.new(run, services, node, nil).artifact_record("build_manifest").fetch("candidate_sha")
+        StepContext.new(run: run, services: services, node: node, attempt: nil).artifact_record("build_manifest").fetch("candidate_sha")
       rescue Error
         nil
       end

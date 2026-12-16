@@ -8,8 +8,8 @@ module Giraffe
       private
 
       def review
-        services.model.begin_attempt(record["attempt_id"], node)
-        result = context.ask("review", review_inputs, unit: node["id"])
+        services.model.begin_attempt(record["attempt_id"], options: node)
+        result = context.ask("review", inputs: review_inputs, unit: node["id"])
         blockers = note(result)["findings"].select { |item| item["severity"] == "blocking" }
         fail_gate(review_failure(blockers)) unless blockers.empty?
         "No blocking findings"

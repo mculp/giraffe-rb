@@ -10,7 +10,7 @@ class BuildRoundsTimeoutTest < Minitest::Test
   end
 
   FakeRun = Struct.new(:config, :state) do
-    def checkpoint(_key, _value) = nil
+    def checkpoint(_key, value:) = nil
   end
 
   class FakeContext
@@ -28,14 +28,14 @@ class BuildRoundsTimeoutTest < Minitest::Test
     def base_sha = "0" * 40
     def attempt = "att-1"
     def runtime = @run.state.fetch("runtime")
-    def checkpoint(_key, _value) = nil
+    def checkpoint(_key, value:) = nil
 
     def read_only_checks
       @check_runs += 1
       @check_sequence.shift || [{"command" => ["bin/test"], "exit_code" => 0, "excerpt" => ""}]
     end
 
-    def ask(role, inputs, unit: nil)
+    def ask(role, inputs:, unit: nil)
       @review_calls << [role, unit, inputs["checks"]]
       {"questions" => [], "summary" => "Reviewed", "findings" => []}
     end

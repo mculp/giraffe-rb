@@ -14,8 +14,8 @@ class PlanRequiredSectionsTest < Minitest::Test
     attr_reader :run, :puts, :checkpoints
 
     def initialize(run) = (@run, @puts, @checkpoints = run, [], {})
-    def put(family, content) = @puts << family
-    def checkpoint(key, value) = @checkpoints[key] = value
+    def put(family, content:) = @puts << family
+    def checkpoint(key, value:) = @checkpoints[key] = value
     def record_requirements(rows) = @checkpoints["requirements"] = Giraffe::Requirements.bound(rows)
   end
 

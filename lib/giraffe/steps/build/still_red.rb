@@ -12,7 +12,7 @@ module Giraffe
         end
 
         def call
-          context.ask_a_person("verification-#{context.attempt}", question) if unchanged?
+          context.ask_a_person("verification-#{context.attempt}", text: question) if unchanged?
         end
 
         private

@@ -19,8 +19,8 @@ module Giraffe
 
       # The artifact contract takes a wake source only once it has fired, so the wake fires before the result is put.
       def record(manifest)
-        context.fire_wake(manifest.fetch("wake_id"), "bot")
-        context.put("bot_feedback", manifest, candidate: candidate, perspective: "external_service", wake_id: manifest.fetch("wake_id"), covered: context.clause_ids)
+        context.fire_wake(manifest.fetch("wake_id"), kind: "bot")
+        context.put("bot_feedback", content: manifest, candidate: candidate, perspective: "external_service", wake_id: manifest.fetch("wake_id"), covered: context.clause_ids)
         manifest
       end
 
@@ -56,7 +56,7 @@ module Giraffe
       end
 
       def conclude(manifest)
-        context.fire_wake(manifest.fetch("wake_id"), "bot")
+        context.fire_wake(manifest.fetch("wake_id"), kind: "bot")
         return context.finish if manifest.fetch("overall") == "clean"
         open = Judgment.open_findings(manifest)
         ids = open.map { |item| item.fetch("feedback_id") }

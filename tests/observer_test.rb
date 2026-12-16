@@ -279,7 +279,7 @@ class ObserverTest < Minitest::Test
     context = Struct.new(:run, :github, :checkpoints) do
       def node = "CI-WATCH"
       def attempt = "att-ci-1"
-      def checkpoint(key, value) = checkpoints << [key, value]
+      def checkpoint(key, value:) = checkpoints << [key, value]
       def artifact(_family) = {"repository" => {"name_with_owner" => "example/app"}, "pull_request" => {"number" => 7}}
       def candidate = "a" * 40
     end.new(run, github, checkpoints)

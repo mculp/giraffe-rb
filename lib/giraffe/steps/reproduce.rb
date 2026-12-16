@@ -23,7 +23,7 @@ module Giraffe
       def reproduce
         return not_applicable unless @context.artifact("triage_brief").fetch("bug")
         # The model reads the repo from its normal cwd and returns probe source as structured data.
-        @context.ask("reproduce", inputs) { |output| save(output) }
+        @context.ask("reproduce", inputs: inputs) { |output| save(output) }
       end
 
       def inputs = {"investigation" => optional_artifact("investigation_report"), "outcomes" => @context.clause_ids, "base_sha" => @context.base_sha}.compact
@@ -35,7 +35,7 @@ module Giraffe
       end
 
       def not_applicable
-        @context.put("repro_report", {"status" => "not_applicable", "base_sha" => @context.base_sha, "reason" => "Ticket triage identifies a feature, not a reported defect."})
+        @context.put("repro_report", content: {"status" => "not_applicable", "base_sha" => @context.base_sha, "reason" => "Ticket triage identifies a feature, not a reported defect."})
       end
 
       # The reproduction is checkpointed before the report is put, so that BUILD has it whenever the report exists.
@@ -43,8 +43,8 @@ module Giraffe
         RegressionSpec.new(output.fetch("regression_spec"), git: @context.git, worktree: @context.worktree).check!
         result = probe.run(output.fetch("source"), repo: @context.worktree, sha: @context.base_sha)
         confirm!(output, result)
-        @context.checkpoint("reproduction", output)
-        @context.put("repro_report", report(output, result))
+        @context.checkpoint("reproduction", value: output)
+        @context.put("repro_report", content: report(output, result))
       end
 
       def probe = Probe.new(git: @context.git, checks: @context.checks, directory: File.join(@context.run.directory, "probe"))

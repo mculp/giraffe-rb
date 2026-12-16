@@ -62,7 +62,7 @@ module Giraffe
         def ask_the_writer(kept = nil)
           inputs = @assignment.merge("test_plan" => context.artifact("test_plan"), "reproduction" => context.runtime["reproduction"])
           inputs = inputs.merge("interrupted_edits" => recovery.kept_edits(kept)) if kept
-          context.ask("build", inputs, writable: true, unit: @unit)
+          context.ask("build", inputs: inputs, writable: true, unit: @unit)
         end
 
         # Autocorrect belongs to BUILD; VERIFY runs it read-only and refuses any resulting mutation. What the writer

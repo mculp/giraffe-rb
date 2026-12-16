@@ -17,7 +17,7 @@ module Giraffe
         end
 
         def call(content, candidate)
-          @context.ask("audit", inputs(content)) do |output|
+          @context.ask("audit", inputs: inputs(content)) do |output|
             content["ac_audit"] = audit_record(output, candidate)
             contract.validate_shape!(content, clause_ids: @clause_ids, candidate_sha: candidate, scope: @rulings)
             yield output
@@ -41,7 +41,7 @@ module Giraffe
           return if @context.run.state.fetch("answers").key?(id)
           rows = content.dig("ac_audit", "clauses").select { |row| row["verdict"] == "unverifiable" }
           reasons = rows.map { |row| "#{row['clause_id']}: #{row['reason']}" }
-          @context.ask_a_person(id, "Please provide evidence for #{candidate}. #{reasons.join(' ')}")
+          @context.ask_a_person(id, text: "Please provide evidence for #{candidate}. #{reasons.join(' ')}")
         end
 
         def inputs(content)

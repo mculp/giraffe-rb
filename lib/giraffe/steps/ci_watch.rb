@@ -26,8 +26,8 @@ module Giraffe
         wake = context.wake_id("ci")
         manifest = observe(wake)
         # The artifact contract takes a wake source only once it has fired, so the wake fires before the result is put.
-        context.fire_wake(wake, "ci")
-        context.put("ci_result", manifest, candidate: candidate, perspective: "external_service", wake_id: wake, covered: context.clause_ids)
+        context.fire_wake(wake, kind: "ci")
+        context.put("ci_result", content: manifest, candidate: candidate, perspective: "external_service", wake_id: wake, covered: context.clause_ids)
         manifest
       end
 
@@ -48,7 +48,7 @@ module Giraffe
 
       def heartbeat(manifest, poll_number)
         progress = ci_progress(manifest, poll_number)
-        context.checkpoint("ci_watch_progress", progress.merge("attempt_id" => context.attempt))
+        context.checkpoint("ci_watch_progress", value: progress.merge("attempt_id" => context.attempt))
         context.run.coordinator.partial(context.node, attempt_id: context.attempt, note: heartbeat_note(progress))
       end
 
@@ -81,7 +81,7 @@ module Giraffe
       end
 
       def conclude(manifest)
-        context.fire_wake(manifest.fetch("wake_id"), "ci")
+        context.fire_wake(manifest.fetch("wake_id"), kind: "ci")
         return context.finish if manifest.fetch("overall") == "passed"
         failing = failed_checks(manifest)
         checks = failing.map { |check| check.slice("logical_id", "state", "details_url") }

@@ -52,7 +52,7 @@ module Giraffe
 
         def save(record)
           updated = record.merge("attempt_id" => @context.attempt)
-          @context.checkpoint(KEY, updated) unless current == updated
+          @context.checkpoint(KEY, value: updated) unless current == updated
         end
       end
     end

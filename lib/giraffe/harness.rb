@@ -23,53 +23,52 @@ module Giraffe
     Steps.mixins.each { |mixin| include mixin }
     ORDER = Workflows::Contract.stages("DONE")
 
-    # github and feedback are what the steps and DONE's gates read the pull request, CI and review feedback with, so
-    # they are given to the run's coordinator as well. review_app deploys and seeds; by default it is the repository's
-    # review_app_command, if it names one.
     def initialize(run, runner: nil, **given)
-      @run, @runner = run, runner
+      @run, @current_run, @runner = run, run, runner
       @command = Command.new(cancelled: -> { run.cancel_requested? })
-      @git = Git.new(command: @command)
+      @git = Git.new(command: command)
       @checks, @github, @feedback, @review_app = adapters(given)
-      run.adapters = {pr_ci_adapter: @github, feedback_adapter: @feedback}
+      run.adapters = {pr_ci_adapter: github, feedback_adapter: feedback}
     end
 
     def run(expected_revision: nil, &ready)
-      @run.lock(expected_revision: expected_revision) do
+      current_run.lock(expected_revision: expected_revision) do
         ready&.call
         execute
       end
-      @run.state
+      current_run.state
     end
 
     private
 
-    # What the steps read and do outside the harness, as given or the real ones: checks:, github:, feedback:, review_app:.
+    attr_reader :current_run, :runner, :command, :git, :checks, :github, :feedback, :review_app,
+                :model, :services, :schedule, :context
+
     def adapters(given)
-      argv = @run.config["review_app_command"]
-      [given[:checks] || Checks.new(@run.config, command: @command), given[:github] || PrGraph::GitHubPrCi.new,
-       given[:feedback] || PrGraph::GitHubFeedback.new, given[:review_app] || (argv && Giraffe::ReviewApp.new(argv, command: @command))]
+      argv = current_run.config["review_app_command"]
+      [given.fetch(:checks) { nil } || Checks.new(current_run.config, command: command),
+       given.fetch(:github) { nil } || PrGraph::GitHubPrCi.new,
+       given.fetch(:feedback) { nil } || PrGraph::GitHubFeedback.new,
+       given.fetch(:review_app) { nil } || (argv && Giraffe::ReviewApp.new(argv, command: command))]
     end
 
     def execute
-      return @run.state if Workflows::Contract::GOALS.value?(@run.state["status"]) || @run.state["questions"].any?
+      return current_run.state if Workflows::Contract::GOALS.value?(current_run.state["status"]) || current_run.state["questions"].any?
       attempt_steps
-      @run.sync
-      @run.state
+      current_run.sync
+      current_run.state
     end
 
-    # Runner setup can block or fail. It belongs inside the writer lease and
-    # uses the reloaded script position, including on a resumed attempt.
     def prepare_services
-      @model = Model.new(@run, @runner || Runners.for(@run, command: @command), git: @git)
-      @services = Services.new(git: @git, checks: @checks, github: @github, model: @model, feedback: @feedback, review_app: @review_app)
-      @schedule = Workflows::Schedule.new(run: @run, services: @services)
+      @model = Model.new(current_run, runner: runner || Runners.for(current_run, command: command), git: git)
+      @services = Services.new(git: git, checks: checks, github: github, model: model, feedback: feedback, review_app: review_app)
+      @schedule = Workflows::Schedule.new(run: current_run, services: services)
     end
 
     def begin_run
-      @run.check_cancelled!
-      @run.sync if @run.state["status"] == "queued"
-      @run.update(status: "running", error: nil)
+      current_run.check_cancelled!
+      current_run.sync if current_run.state["status"] == "queued"
+      current_run.update(status: "running", error: nil)
       prepare_services
     end
 
@@ -77,64 +76,60 @@ module Giraffe
       begin_run
       run_workflow
     rescue StandardError => error
-      # A parked attempt already recorded its questions. Leave it open.
       record_stop(error) unless error.is_a?(Parked)
     end
 
     def record_stop(error)
-      return @run.update(status: "cancelled", error: error.message) if error.is_a?(Cancelled)
-      @run.update(status: "paused", **RunAnswer.stop_fields(@run, error: error))
-      @run.sync
+      return current_run.update(status: "cancelled", error: error.message) if error.is_a?(Cancelled)
+      current_run.update(status: "paused", **RunAnswer.stop_fields(current_run, error: error))
+      current_run.sync
       raise error
     end
 
     def run_workflow
       loop do
-        return @schedule.finish if advance == :finished
+        return schedule.finish if advance == :finished
       end
     end
 
     def advance
       projection = replayed_projection
-      return :finished if @schedule.finished?(projection)
-      perform_attempt(@schedule.next_attempt(projection))
+      return :finished if schedule.finished?(projection)
+      perform_attempt(schedule.next_attempt(projection))
     rescue PrGraph::Coordinator::DeliveryGateChanged => error
-      perform_attempt(@schedule.refresh_delivery(error.gate))
+      perform_attempt(schedule.refresh_delivery(error.gate))
     end
 
     def perform_attempt(attempt)
       return unless attempt
-      perform(attempt.fetch("node"), attempt.fetch("attempt_id"))
-      @model.finish_attempt(attempt.fetch("node"))
-      @run.sync
+      perform(attempt.fetch("node"), attempt: attempt.fetch("attempt_id"))
+      model.finish_attempt(attempt.fetch("node"))
+      current_run.sync
     end
 
-    def checkpoint(key, value) = @run.checkpoint(key, value: value)
-    def worktree = File.join(@run.directory, "worktree")
+    def checkpoint(key, value:) = current_run.checkpoint(key, value: value)
+    def worktree = File.join(current_run.directory, "worktree")
 
-    # A node with a step object is done by it. The mixins are not steps yet, so any other node runs as its own method,
-    # which reads @node and @attempt and calls the helpers below, until the last of them is gone.
-    def perform(node, attempt)
+    def perform(node, attempt:)
       @node, @attempt = node, attempt
-      @context = StepContext.new(@run, @services, node, attempt)
-      @model.begin_attempt(attempt, @schedule.options(node))
-      AttemptProvenance.record(@run, node: node, attempt: attempt, settings: @schedule.options(node))
-      (Steps.for(node) || legacy_step(node)).call(@context)
+      @context = StepContext.new(run: current_run, services: services, node: node, attempt: attempt)
+      model.begin_attempt(attempt, options: schedule.options(node))
+      AttemptProvenance.record(current_run, node: node, attempt: attempt, settings: schedule.options(node))
+      (Steps.for(node) || legacy_step(node)).call(context)
     end
 
     def legacy_step(node) = ->(_context) { send("step_#{node.downcase}") }
 
-    # What the mixins call. The step that is running has its context answer them.
-    def ac_audit_contract = @context.ac_audit_contract
-    def runtime = @context.runtime
-    def base_sha = @context.base_sha
-    def clause_ids = @context.clause_ids
-    def artifact(family) = @context.artifact(family)
-    def attempted_artifact(family) = @context.attempted_artifact(family)
-    def ask_a_person(id, text) = @context.ask_a_person(id, text)
-    def read_only_checks(...) = @context.read_only_checks(...)
-    def put(...) = @context.put(...)
-    def finish(...) = @context.finish(...)
-    def ask(...) = @context.ask(...)
+    def ac_audit_contract = context.ac_audit_contract
+    def runtime = context.runtime
+    def base_sha = context.base_sha
+    def clause_ids = context.clause_ids
+    def artifact(family) = context.artifact(family)
+    def attempted_artifact(family) = context.attempted_artifact(family)
+    def ask_a_person(id, text:) = context.ask_a_person(id, text: text)
+    def read_only_checks(...) = context.read_only_checks(...)
+    def put(...) = context.put(...)
+    def finish(...) = context.finish(...)
+    def ask(...) = context.ask(...)
   end
 end

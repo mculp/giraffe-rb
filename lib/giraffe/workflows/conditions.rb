@@ -19,7 +19,7 @@ module Giraffe
 
       # nil when the node is not skipped, else {"rule" =>, "reason" =>}. A skip the workflow declares for an optional
       # node comes first and is never chosen at run time; otherwise a conditional gate's own prerequisite decides.
-      def skip_reason(node, context: StepContext.new(run, services, node, nil))
+      def skip_reason(node, context: StepContext.new(run: run, services: services, node: node, attempt: nil))
         declared = declared_skip(node)
         return declared if declared
         check = CONDITIONAL[node]

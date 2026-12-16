@@ -13,7 +13,7 @@ module Giraffe
 
     def self.call(run)
       services = Services.new(git: nil, checks: nil, model: nil, github: nil)
-      context = StepContext.new(run, services, NODE, nil)
+      context = StepContext.new(run: run, services: services, node: NODE, attempt: nil)
       {"node" => NODE, "path" => run.path, "proof" => Steps::DescSync.new.preview(context)}
     end
   end

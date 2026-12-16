@@ -19,7 +19,7 @@ module Giraffe
         def call
           section = {"candidate_sha" => @candidate, "base_sha" => @context.base_sha, "specs" => []}
           return section, [] if paths.empty?
-          @context.ask("spec_audit", inputs) { |output| accept(section, output.fetch("specs")) }
+          @context.ask("spec_audit", inputs: inputs) { |output| accept(section, output.fetch("specs")) }
         end
 
         private

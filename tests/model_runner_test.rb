@@ -48,28 +48,28 @@ class ModelRunnerTest < Minitest::Test
   def prompt_for(role, inputs) = File.read(File.join(ROOT, "prompts", "#{role}.md")) + "\n\n" + JSON.generate("preferences_and_skills" => [], "inputs" => inputs, "human_answers" => {})
 
   def test_a_request_becomes_what_a_runner_is_asked_in_these_fields_and_this_order
-    request = asked("review", writable: false).for_runner("the prompt", 1.5).to_h
+    request = asked("review", writable: false).for_runner(prompt: "the prompt", budget: 1.5).to_h
     assert_equal({step: "review", prompt: "the prompt", schema: role_schema("review"), cwd: @tmp, writable: false, budget_usd: 1.5,
                   profile: Giraffe::Runners::ToolProfile::NONE}, request)
     assert_equal %i[step prompt schema cwd writable budget_usd profile], request.keys
-    assert_equal true, asked("build", writable: true).for_runner("p", 2).to_h[:writable]
+    assert_equal true, asked("build", writable: true).for_runner(prompt: "p", budget: 2).to_h[:writable]
   end
 
   def test_a_runner_is_asked_for_the_roles_prompt_schema_and_directory
     runner = Giraffe::Runners::Scripted.new({"review" => [REVIEW]})
-    Giraffe::Model.new(start, runner, git: StillGit.new).call(asked("review"))
+    Giraffe::Model.new(start, runner: runner, git: StillGit.new).call(asked("review"))
     assert_equal [{step: "review", prompt: prompt_for("review", {"files" => ["app.rb"]}), schema: role_schema("review"), cwd: @tmp, writable: false, budget_usd: 3.0}], runner.calls
   end
 
   def test_a_writer_is_asked_to_write
     runner = Giraffe::Runners::Scripted.new({"build" => [DONE]})
-    Giraffe::Model.new(start, runner, git: StillGit.new).call(asked("build", writable: true))
+    Giraffe::Model.new(start, runner: runner, git: StillGit.new).call(asked("build", writable: true))
     assert_equal [true], runner.calls.map { |call| call[:writable] }
   end
 
   def test_a_runner_is_limited_to_the_smaller_of_the_call_budget_and_what_the_run_has_left
     runner = Giraffe::Runners::Scripted.new({"review" => [{"output" => REVIEW, "cost_usd" => 2.75}, REVIEW]})
-    model = Giraffe::Model.new(start(call_budget_usd: 3.0, run_budget_usd: 4.0), runner, git: StillGit.new)
+    model = Giraffe::Model.new(start(call_budget_usd: 3.0, run_budget_usd: 4.0), runner: runner, git: StillGit.new)
     model.call(asked("review", unit: "first"))
     model.call(asked("review", unit: "second"))
     assert_equal [3.0, 1.25], runner.calls.map { |call| call[:budget_usd] }
@@ -78,7 +78,7 @@ class ModelRunnerTest < Minitest::Test
   def test_claude_is_asked_in_the_roles_schema_and_limit_with_the_prompt_on_stdin
     command = FakeCommand.new(DONE)
     run = start(call_budget_usd: 1.5)
-    output = Giraffe::Model.new(run, Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("build", writable: true))
+    output = Giraffe::Model.new(run, runner: Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("build", writable: true))
     assert_equal DONE, output
     argv, options = command.requests.last
     assert_equal "claude", argv.first
@@ -92,7 +92,7 @@ class ModelRunnerTest < Minitest::Test
   def test_claude_is_asked_to_only_read_when_the_request_is_not_writable
     command = FakeCommand.new(REVIEW)
     run = start
-    Giraffe::Model.new(run, Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("review"))
+    Giraffe::Model.new(run, runner: Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("review"))
     argv = command.requests.last.first
     assert_equal "Read,Grep,Glob", argv[argv.index("--tools") + 1]
     refute_includes argv, "Edit(/**)"
@@ -101,7 +101,7 @@ class ModelRunnerTest < Minitest::Test
   def test_the_model_a_role_runs_on_is_the_one_the_config_names_for_it
     command = FakeCommand.new(REVIEW)
     run = start(models: {"review" => "opus"})
-    Giraffe::Model.new(run, Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("review"))
+    Giraffe::Model.new(run, runner: Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("review"))
     argv = command.requests.last.first
     assert_equal "opus", argv[argv.index("--model") + 1]
   end
@@ -111,7 +111,7 @@ class ModelRunnerTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new({"review" => [{"output" => REVIEW, "cost_usd" => 0.4}, {"output" => fixed, "cost_usd" => 0.6}]})
     run = start
     calls = 0
-    result = Giraffe::Model.new(run, runner, git: StillGit.new).call(asked("review")) do |output|
+    result = Giraffe::Model.new(run, runner: runner, git: StillGit.new).call(asked("review")) do |output|
       calls += 1
       raise Giraffe::InvalidOutput, "need concrete ref" if calls == 1
       output
@@ -122,14 +122,14 @@ class ModelRunnerTest < Minitest::Test
     assert_in_delta 1.0, Giraffe::CallLedger.new(run).spent, 0.0001
 
     exhausted_runner = Giraffe::Runners::Scripted.new({"review" => [{"output" => REVIEW, "cost_usd" => 0.5}, fixed]})
-    exhausted_model = Giraffe::Model.new(start(run_budget_usd: 0.5), exhausted_runner, git: StillGit.new)
+    exhausted_model = Giraffe::Model.new(start(run_budget_usd: 0.5), runner: exhausted_runner, git: StillGit.new)
     error = assert_raises(Giraffe::Error) { exhausted_model.call(asked("review")) { raise Giraffe::InvalidOutput, "bad output" } }
     assert_match(/budget exhausted/, error.message)
     assert_equal 1, exhausted_runner.calls.length
 
     cancelled_run = start
     cancelled_runner = Giraffe::Runners::Scripted.new({"review" => [{"output" => REVIEW, "cost_usd" => 0.2}, fixed]})
-    cancelled_model = Giraffe::Model.new(cancelled_run, cancelled_runner, git: StillGit.new)
+    cancelled_model = Giraffe::Model.new(cancelled_run, runner: cancelled_runner, git: StillGit.new)
     assert_raises(Giraffe::Cancelled) do
       cancelled_model.call(asked("review")) do
         cancelled_run.cancel

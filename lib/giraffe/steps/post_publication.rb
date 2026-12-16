@@ -84,12 +84,12 @@ module Giraffe
         record = context.effect(key)
         return record.fetch("result") if record && record["status"] == "done"
         intent = {"candidate_sha" => candidate, "pull_request_id" => published.dig("pull_request", "id")}.merge(intent)
-        context.record_effect(key, intent.merge("status" => "intended")) unless record
+        context.record_effect(key, record: intent.merge("status" => "intended")) unless record
         done(key, record || intent, yield)
       end
 
       def done(key, record, result)
-        context.record_effect(key, record.merge("status" => "done", "result" => result))
+        context.record_effect(key, record: record.merge("status" => "done", "result" => result))
         result
       end
 
@@ -110,7 +110,7 @@ module Giraffe
 
       def fail_red(reason, cause, evidence: cause)
         digest = Digest::SHA256.hexdigest(JSON.generate(cause))[0, 16]
-        context.checkpoint("post_publication_feedback", {"node" => context.node, "candidate_sha" => candidate, "reason" => reason, "evidence" => evidence})
+        context.checkpoint("post_publication_feedback", value: {"node" => context.node, "candidate_sha" => candidate, "reason" => reason, "evidence" => evidence})
         failure = PrGraph::Coordinator::Failure.new(reason: reason, failure_id: "#{context.node.downcase}:#{digest}", revision: "#{candidate}:#{context.attempt}")
         context.run.coordinator.fail(context.node, attempt_id: context.attempt, failure: failure)
       end

@@ -21,7 +21,7 @@ module Giraffe
       def initialize(run:, services:, node:, progress:)
         @run, @services, @node, @progress = run, services, node, progress
         @record = attempt
-        @context = StepContext.new(run, services, node["id"], record["attempt_id"])
+        @context = StepContext.new(run: run, services: services, node: node["id"], attempt: record["attempt_id"])
       end
 
       def execute

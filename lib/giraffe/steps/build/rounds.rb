@@ -70,7 +70,7 @@ module Giraffe
           progress.reviewing(offset + round, head, recorded_fixes + round, recorded_fixes + rounds + 1)
           checks = context.read_only_checks
           inputs = {"plan" => @plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
-          result = context.ask("review", inputs, unit: "review-#{offset + round}")
+          result = context.ask("review", inputs: inputs, unit: "review-#{offset + round}")
           Reviewed.new(head, checks, review_history(result))
         end
 

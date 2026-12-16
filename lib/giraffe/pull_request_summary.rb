@@ -15,7 +15,7 @@ module Giraffe
     def self.generate(context, diff:, proof: nil, tool_outputs: nil)
       inputs = {"diff" => diff, "verification" => context.artifact("verification"), "ui_proof_pending" => context.runtime["ui"]}
       inputs = inputs.merge("tool_outputs" => tool_outputs) if tool_outputs && !tool_outputs.empty?
-      context.ask("pr_body", inputs) { |output| [output, wrap([output.fetch("body").strip, proof].compact.join("\n\n"))] }
+      context.ask("pr_body", inputs: inputs) { |output| [output, wrap([output.fetch("body").strip, proof].compact.join("\n\n"))] }
     end
 
     def self.wrap(text)

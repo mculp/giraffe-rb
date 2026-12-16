@@ -40,7 +40,7 @@ module Giraffe
 
         def assess(item, prior)
           unit = Digest::SHA256.hexdigest(JSON.generate([identity(item), prior, @previous&.dig("candidate_sha")]))
-          @context.ask("bot_feedback", evidence(item, prior), unit: unit) { |output| validate(output, prior) }
+          @context.ask("bot_feedback", inputs: evidence(item, prior), unit: unit) { |output| validate(output, prior) }
         end
 
         def validate(output, prior)

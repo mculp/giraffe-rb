@@ -55,6 +55,6 @@ module Giraffe
       Steps::Publish.new.call(context(result), replay: true)
     end
 
-    def context(result) = StepContext.new(run, services, result.fetch("node"), result.fetch("attempt_id"))
+    def context(result) = StepContext.new(run: run, services: services, node: result.fetch("node"), attempt: result.fetch("attempt_id"))
   end
 end

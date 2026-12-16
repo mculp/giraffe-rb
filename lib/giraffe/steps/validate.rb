@@ -18,7 +18,7 @@ module Giraffe
 
       def record_proof
         content = prove
-        context.put("validation", content, candidate: candidate, perspective: "automated_check", covered: context.clause_ids)
+        context.put("validation", content: content, candidate: candidate, perspective: "automated_check", covered: context.clause_ids)
         content
       end
 

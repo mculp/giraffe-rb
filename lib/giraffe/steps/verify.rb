@@ -34,14 +34,14 @@ module Giraffe
         candidate = content.fetch("candidate_sha")
         content["failures"] = reason ? 1 : 0
         content["reason"] = reason
-        put("verification", content, candidate: candidate, perspective: "automated_check", covered: covered)
+        put("verification", content: content, candidate: candidate, perspective: "automated_check", covered: covered)
         finish_verification(content)
       end
 
       def finish_verification(content)
         if content["failures"].positive?
           # Without the raw proofs: their outcomes are in spec_audit, and a proof per example can outgrow the state.
-          checkpoint("verification_feedback", content.except("mutation_proofs").merge("answers_seen" => RunState.repair_input_count(@run.state)))
+          checkpoint("verification_feedback", value: content.except("mutation_proofs").merge("answers_seen" => RunState.repair_input_count(@run.state)))
           # Per attempt: a fix batch can leave the candidate alone, and that red still counts toward the recurrence stop.
           failure = PrGraph::Coordinator::Failure.new(reason: content.fetch("reason"), failure_id: FailureIdentity.for(content), revision: "#{content.fetch('candidate_sha')}:#{@attempt}")
           @run.coordinator.fail(@node, attempt_id: @attempt, failure: failure)
@@ -67,7 +67,7 @@ module Giraffe
       def ask_a_person_to_look(candidate)
         id = "look-#{candidate}"
         return if !ui_ticket? || @run.state["answers"].key?(id)
-        ask_a_person(id, "This ticket changes what people see, and no screen_checks are declared, so nothing in this run can see it. Please look at #{candidate} " \
+        ask_a_person(id, text: "This ticket changes what people see, and no screen_checks are declared, so nothing in this run can see it. Please look at #{candidate} " \
                          "on the narrowest screen this app supports, in each state the ticket adds at its longest, and say what you saw: anything cut off by the " \
                          "screen's edge, overlapping or squeezed.")
       end

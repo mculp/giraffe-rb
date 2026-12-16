@@ -28,8 +28,8 @@ module Giraffe
       def store_review(wake)
         content = review
         # The artifact contract takes a wake source only once it has fired, so the wake fires before the result is put.
-        context.fire_wake(wake, "review_app")
-        context.put("browser_review", content, candidate: candidate, perspective: "external_service", wake_id: wake, covered: context.clause_ids)
+        context.fire_wake(wake, kind: "review_app")
+        context.put("browser_review", content: content, candidate: candidate, perspective: "external_service", wake_id: wake, covered: context.clause_ids)
         content
       end
 
@@ -115,7 +115,7 @@ module Giraffe
       def approved_copy(sha) = File.join(context.run.directory, "seed-#{sha}")
 
       def ask_approval(id, seed)
-        context.ask_a_person(id, "Approve running this seed script (SHA-256 #{seed[:sha256]}) on the review app for #{candidate}? Reply yes to approve.\n\n" \
+        context.ask_a_person(id, text: "Approve running this seed script (SHA-256 #{seed[:sha256]}) on the review app for #{candidate}? Reply yes to approve.\n\n" \
                                  "#{seed[:bytes].dup.force_encoding('UTF-8').scrub}")
       end
 

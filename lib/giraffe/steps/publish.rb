@@ -34,7 +34,7 @@ module Giraffe
 
       def publish(candidate)
         manifest = publish_description
-        @context.put("publish_manifest", manifest, candidate: candidate, perspective: "external_service")
+        @context.put("publish_manifest", content: manifest, candidate: candidate, perspective: "external_service")
         manifest.fetch("pull_request").fetch("number")
       end
 

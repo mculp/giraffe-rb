@@ -79,7 +79,7 @@ module Giraffe
 
       def ask_final_review(plan, index, checks)
         inputs = {"plan" => plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
-        context.ask("review", inputs, unit: "review-#{index}")
+        context.ask("review", inputs: inputs, unit: "review-#{index}")
       end
 
       def completed_reviews(latest)
@@ -107,7 +107,7 @@ module Giraffe
       def conclude(reviewed, units)
         raise Error, "BUILD produced no change from the base" if reviewed.candidate == context.base_sha
         # Save the completed review first so recovery can reuse its full history without another model call.
-        context.put("self_review", reviewed.self_review, candidate: reviewed.candidate, perspective: "independent_review", covered: context.clause_ids)
+        context.put("self_review", content: reviewed.self_review, candidate: reviewed.candidate, perspective: "independent_review", covered: context.clause_ids)
         put_manifest(reviewed.candidate, units, reviewed.checks)
         context.finish
       end
@@ -126,7 +126,7 @@ module Giraffe
       end
 
       def put_manifest(candidate, units, checks)
-        context.put("build_manifest", {"candidate_sha" => candidate, "base_sha" => context.base_sha,
+        context.put("build_manifest", content: {"candidate_sha" => candidate, "base_sha" => context.base_sha,
                                        "steps" => units.map { |unit| unit["id"] }, "checks" => checks}, candidate: candidate, covered: context.clause_ids)
       end
     end

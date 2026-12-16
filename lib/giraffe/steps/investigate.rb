@@ -12,7 +12,7 @@ module Giraffe
       def call(context)
         @context = context
         reports = PERSPECTIVES.to_h { |perspective| [perspective, investigate(perspective)] }
-        context.put("investigation_report", report(reports))
+        context.put("investigation_report", content: report(reports))
         context.finish
       end
 
@@ -25,7 +25,7 @@ module Giraffe
       end
 
       def investigate(perspective)
-        @context.ask("investigate", {"perspective" => perspective, "triage" => @context.artifact("triage_brief")}, unit: perspective)
+        @context.ask("investigate", inputs: {"perspective" => perspective, "triage" => @context.artifact("triage_brief")}, unit: perspective)
       end
     end
   end

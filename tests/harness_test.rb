@@ -610,11 +610,11 @@ class HarnessTest < Minitest::Test
   def test_a_context_puts_what_its_attempt_already_put_once_and_refuses_different_evidence
     run = start
     services = Giraffe::Services.new(git: @git, checks: nil, github: @github, model: nil)
-    context = Giraffe::StepContext.new(run, services, "TRIAGE", run.coordinator.start("TRIAGE").fetch("attempt_id"))
+    context = Giraffe::StepContext.new(run: run, services: services, node: "TRIAGE", attempt: run.coordinator.start("TRIAGE").fetch("attempt_id"))
     brief = triage.merge("ticket" => ticket)
-    2.times { context.put("triage_brief", brief) }
+    2.times { context.put("triage_brief", content: brief) }
     assert_equal 1, run.coordinator.snapshot["artifacts"].count { |row| row["family"] == "triage_brief" }
-    error = assert_raises(Giraffe::Error) { context.put("triage_brief", brief.merge("summary" => "changed")) }
+    error = assert_raises(Giraffe::Error) { context.put("triage_brief", content: brief.merge("summary" => "changed")) }
     assert_equal "recovery would replace triage_brief with different evidence", error.message
   end
 
@@ -624,14 +624,14 @@ class HarnessTest < Minitest::Test
     open_attempt = run.coordinator.start("TRIAGE").fetch("attempt_id")
     at = lambda do |candidate, attempt = open_attempt|
       Class.new(Giraffe::StepContext) { define_method(:current_candidate) { candidate } }
-        .new(run, services, "TRIAGE", attempt)
+        .new(run: run, services: services, node: "TRIAGE", attempt: attempt)
     end
     brief = triage.merge("ticket" => ticket)
-    error = assert_raises(Giraffe::Error) { at.call("b" * 40).put("triage_brief", brief, extra: true, candidate: "a" * 40) }
+    error = assert_raises(Giraffe::Error) { at.call("b" * 40).put("triage_brief", content: brief, extra: true, candidate: "a" * 40) }
     assert_match(/not the current candidate/, error.message)
     assert_empty run.coordinator.snapshot["artifacts"].select { |row| row["family"] == "triage_brief" }
 
-    at.call("a" * 40).put("triage_brief", brief, extra: true, candidate: "a" * 40)
+    at.call("a" * 40).put("triage_brief", content: brief, extra: true, candidate: "a" * 40)
     # A later attempt only reads, so it needs no open attempt of its own.
     later = at.call("b" * 40, "a-later-attempt")
     assert_nil later.previous_artifact("triage_brief", extra: true), "proof for the earlier candidate was reused"
@@ -5214,19 +5214,19 @@ class HarnessTest < Minitest::Test
 
   def test_call_ledger_keeps_a_reservation_until_a_usable_bill_replaces_it
     ledger = Giraffe::CallLedger.new(start)
-    reservation = ledger.reserve("key", "triage", 3.0)
+    reservation = ledger.reserve("key", role: "triage", limit: 3.0)
     assert_equal 3.0, ledger.spent
     [-1.0, Float::INFINITY, Float::NAN, nil, "1"].each do |cost|
-      ledger.failed(reservation, {"cost_usd" => cost})
-      assert_raises(Giraffe::InvalidOutput) { ledger.finished(reservation, {"cost_usd" => cost}) }
+      ledger.failed(reservation, usage: {"cost_usd" => cost})
+      assert_raises(Giraffe::InvalidOutput) { ledger.finished(reservation, usage: {"cost_usd" => cost}) }
       assert_equal 3.0, ledger.spent
     end
-    ledger.failed(reservation, nil)
+    ledger.failed(reservation, usage: nil)
     assert_equal 3.0, ledger.spent
-    ledger.failed(reservation, {"input_tokens" => 19})
+    ledger.failed(reservation, usage: {"input_tokens" => 19})
     assert_equal 3.0, ledger.spent
     assert_equal 19, ledger.entries.dig(reservation, "usage", "input_tokens")
-    ledger.finished(reservation, {"cost_usd" => 0.5})
+    ledger.finished(reservation, usage: {"cost_usd" => 0.5})
     assert_equal 0.5, ledger.spent
   end
 
@@ -5234,9 +5234,9 @@ class HarnessTest < Minitest::Test
     ledger = Giraffe::CallLedger.new(start)
     first = Giraffe::Model::Request.new(role: "triage", attempt: "first", unit: "main", inputs: {}, cwd: @repo, writable: false)
     later = first.with(attempt: "later")
-    ledger.keep("kept", first, {"questions" => []})
-    ledger.refuse("refused", later, "bad token ghp_#{'a' * 36}")
-    reservation = ledger.reserve("kept", "triage", 1.0)
+    ledger.keep("kept", request: first, output: {"questions" => []})
+    ledger.refuse("refused", request: later, reason: "bad token ghp_#{'a' * 36}")
+    reservation = ledger.reserve("kept", role: "triage", limit: 1.0)
     assert_equal({"questions" => []}, ledger.output("kept"))
     assert_equal "bad token [REDACTED]", ledger.refusal("refused")
     assert_equal 1.0, ledger.spent

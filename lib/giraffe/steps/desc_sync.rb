@@ -44,7 +44,7 @@ module Giraffe
       end
 
       def put_description
-        context.put("description", sync, extra: attach_proof?, candidate: candidate, perspective: "external_service", covered: context.clause_ids)
+        context.put("description", content: sync, extra: attach_proof?, candidate: candidate, perspective: "external_service", covered: context.clause_ids)
       end
 
       def record_step_requirements
