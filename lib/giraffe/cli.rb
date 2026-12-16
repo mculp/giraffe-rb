@@ -6,6 +6,7 @@ require_relative "cli_help"
 
 Giraffe::Utf8.configure!
 require_relative "cli_answer"
+require_relative "cli_run_target"
 require_relative "controller"
 require_relative "tickets"
 require_relative "graph_view"
@@ -113,7 +114,7 @@ module Giraffe
 
     def existing
       help(1) unless (MUTATIONS + %w[graph events status preview_proof]).include?(@command)
-      @run = Run.load(@args.shift || raise(Error, "run path is required"))
+      @run = CliRunTarget.load(@args.shift, config_path: @options[:config])
       return ProofPreview.call(@run) if @command == "preview_proof"
       return CliAnswer.new(@options, stdin: @stdin).call(@run, @controller, @args) { display(GraphView.new(@run)) } if @command == "answer"
       (@controller.change(@run, @command, @args) if MUTATIONS.include?(@command)) || display(GraphView.new(@run))

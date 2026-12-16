@@ -19,7 +19,7 @@ class GraphViewTest < Minitest::Test
   POLICY = JSON.parse(File.read(File.join(ROOT, "references", "coordinator-policy-v1.json")))
   NODES = POLICY.fetch("nodes").keys
   QUIET = {"current_candidate" => nil, "terminal" => false, "runnable" => [], "blocked" => {}}.freeze
-  COMMANDS = %w[answer resume cancel sync].freeze
+  COMMANDS = %w[answer resume cancel].freeze
 
   # Answers the three questions a GraphView asks of a run's coordinator.
   FakeCoordinator = Data.define(:policy, :state, :projection) do
@@ -239,7 +239,7 @@ class GraphViewTest < Minitest::Test
     expected = {"schema_version" => 1, "run_id" => @run.id, "revision" => @run.state["revision"], "cursor" => 3, "status" => "paused",
                 "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)), "definition" => definition, "candidate_sha" => "c" * 40,
                 "terminal" => true, "nodes" => NODES.map { |name| quiet_row(name) }, "validation_error" => "a gate is open",
-                "questions" => asking("a1"), "error" => "VERIFY failed", "storage" => sync, "commands" => COMMANDS, "graph_editing" => false, "pr_mismatch" => nil,
+                "questions" => asking("a1"), "error" => "VERIFY failed", "storage" => sync, "commands" => COMMANDS + ["sync"], "graph_editing" => false, "pr_mismatch" => nil,
                 "retries" => [], "skips" => []}
     assert_same_json expected, snapshot
   end
@@ -401,5 +401,34 @@ class GraphViewTest < Minitest::Test
                                            "perspective" => "author", "covered_outcomes" => []}, JSON.generate(triage_brief))
     @run.coordinator.complete("TRIAGE", attempt_id)
     [attempt_id, saved.fetch("artifact_id")]
+  end
+
+  def test_local_mode_omits_sync_while_mirrored_mode_includes_sync
+    assert_equal %w[answer resume cancel], Giraffe::GraphView.new(@run).snapshot.fetch("commands")
+
+    mirrored_store = Object.new
+    mirrored_store.define_singleton_method(:sync_status) { {"mode" => "mirrored", "synced" => true} }
+    run_with_mirror = SimpleDelegator.new(@run)
+    run_with_mirror.define_singleton_method(:store) { mirrored_store }
+    assert_equal %w[answer resume cancel sync], Giraffe::GraphView.new(run_with_mirror).snapshot.fetch("commands")
+  end
+
+  def test_cli_read_commands_accept_run_id_with_config_and_require_config_for_bare_id
+    config_path = File.join(@tmp, "giraffe.json")
+    File.write(config_path, JSON.generate(
+      "repo" => @repo, "runs_dir" => File.join(@tmp, "runs"), "github_repo" => "example/app",
+      "store" => "local", "runner" => "scripted", "checks" => [["true"]], "spec_command" => ["ruby", "{spec}"], "profiles" => {}
+    ))
+
+    %w[status graph events].each do |cmd|
+      out, err, status = Open3.capture3(RbConfig.ruby, BIN, cmd, @run.id, "--config", config_path)
+      assert status.success?, "#{cmd} by run ID failed: #{err}"
+      parsed = JSON.parse(out)
+      assert_equal @run.id, parsed["run_id"] || parsed.dig("graph", "run_id")
+    end
+
+    _out, err, status = Open3.capture3(RbConfig.ruby, BIN, "status", @run.id)
+    refute status.success?
+    assert_includes err, "--config is required"
   end
 end

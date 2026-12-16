@@ -9,7 +9,7 @@ module Giraffe
              giraffe project_tick RUN.jsonl
              giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N]
              giraffe promote RUN.jsonl [--background]
-             giraffe status|graph|events|preview_proof|harness|sync|cancel RUN.jsonl
+             giraffe status|graph|events|preview_proof|harness|sync|cancel RUN.jsonl|RUN_ID [--config FILE]
              giraffe answer RUN.jsonl QUESTION_ID ANSWER [--summary]
              giraffe answer RUN.jsonl --answer QUESTION_ID=ANSWER [--answer ...] [--summary]
              giraffe answer RUN.jsonl --batch FILE|-|JSON [--summary]

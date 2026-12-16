@@ -92,8 +92,10 @@ module Giraffe
 
     # What waits on a person, and what a person can do about it.
     def controls
-      {"questions" => @run.state["questions"], "error" => @run.state["error"], "storage" => @run.store.sync_status,
-       "commands" => %w[answer resume cancel sync], "graph_editing" => false}
+      storage = @run.store.sync_status
+      commands = storage["mode"] == "local" ? %w[answer resume cancel] : %w[answer resume cancel sync]
+      {"questions" => @run.state["questions"], "error" => @run.state["error"], "storage" => storage,
+       "commands" => commands, "graph_editing" => false}
     end
 
     def annotate_attempts(row) = Requirements.expose(@run, AttemptProvenance.expose(@run, row))
