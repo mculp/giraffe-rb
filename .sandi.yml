@@ -1,0 +1,10 @@
+# Sandi deterministic POODR rules enforced across all Ruby files via Prism (no API key needed).
+# All 24 Jev guidelines activate in GIR-32 Wave 7 once all Ruby files are POODR-clean, with
+# judgments committed in .sandi-judgments.json for 100% offline CI replay.
+rules:
+  - HideInstanceVariables
+  - ArgumentOrder
+  - ExplicitDefaults
+  - AvoidSuper
+  - ShallowHierarchy
+  - NoPrivateTestCalls

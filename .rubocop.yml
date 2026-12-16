@@ -7,6 +7,10 @@ inherit_gem:
 AllCops:
   TargetRubyVersion: 3.4
   Include:
-    - bin/giraffe
-    - lib/**/*.rb
-    - scripts/*.rb
+    - "bin/giraffe"
+    - "lib/**/*.rb"
+    - "scripts/**/*.rb"
+    - "tests/**/*.rb"
+    - "evals/**/*.rb"
+    - "Gemfile"
+    - "*.gemspec"
