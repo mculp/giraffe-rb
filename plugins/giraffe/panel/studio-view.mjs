@@ -1,6 +1,6 @@
 import { el, icon, button, connect } from './view.mjs'
 import { title } from './model.mjs'
-import { builtins, kinds, endings, entry, isBuiltin } from './studio-model.mjs'
+import { builtins, declared, kinds, endings, isBuiltin } from './studio-model.mjs'
 import { tool, symbol, nodeFields, metadata, coreFields, picker } from './studio-fields.mjs'
 
 function row(studio, id) {
@@ -95,18 +95,16 @@ function editor(studio) {
   const heading = meta ? (editing.version ? 'Workflow settings' : 'New workflow') :
     core ? title(selected) : kinds[editing.kind][0]
   const form = el('form', 'wf-editor', el('h1', '', heading), meta ? metadata(studio) : core ? coreFields(studio) : nodeFields(studio))
-  if (studio.error) form.append(error(studio.error))
+  if (studio.error && !studio.optionError) form.append(error(studio.error))
   const cancel = button('compact', 'cancel-edit', '', 'Cancel')
   const confirm = el('button', 'primary', mode === 'node' && !selected ? 'Add node' : 'Apply changes', icon('check'))
   confirm.type = 'submit'
   const controls = el('div', 'wf-buttons', cancel, confirm)
   if (mode === 'node' && selected) controls.prepend(tool('remove', 'Remove node', 'trash'))
   if (mode === 'core' && draft.id !== 'default' && draft.settings[selected]) controls.prepend(tool('reset', 'Reset custom settings', 'undo'))
-  const fixed = mode === 'node' && studio.locked || core && !library.catalog.model_stages.includes(selected)
+  const fixed = mode === 'node' && studio.locked || core && !declared(library.catalog, selected).length
   if (!fixed) form.append(controls)
   if (core) {
-    const names = entry(library, draft.parent)?.plan.settings[selected]
-    if (names?.budget && draft.id !== 'default') form.append(el('p', 'wf-help', 'Per-call limit inherited from parent.'))
     form.append(button('back wf-before', 'insert', selected, icon('plus'), 'Insert before ' + title(selected)))
   }
   return form

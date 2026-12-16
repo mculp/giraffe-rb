@@ -3,6 +3,7 @@
 require "json"
 require "digest"
 require_relative "../errors"
+require_relative "declarations"
 require_relative "../../../scripts/content_scan"
 
 module Giraffe
@@ -19,6 +20,22 @@ module Giraffe
       GOALS = {"PLAN" => "planned", "VERIFY" => "verified", "PUBLISH" => "draft_pr", "DONE" => "delivered"}.freeze
       SCOPES = %w[repository project personal].freeze
       MODEL_STAGES = %w[TRIAGE INVESTIGATE REPRODUCE PLAN BUILD VERIFY PUBLISH].freeze
+      OPTION_TYPES = Declarations::OPTION_TYPES
+      Declaration = Declarations::Declaration
+      DECLARATIONS = Declarations.build(MODEL_STAGES)
+      DECLARED_NODES = DECLARATIONS.map(&:node).uniq.freeze
+
+      def self.declarations(node) = DECLARATIONS.select { |d| d.node == node }
+
+      # With settings, only the declarations those settings use are digested, so an engine upgrade that adds or changes
+      # an unrelated option does not invalidate a run that never used it.
+      def self.declarations_digest(settings = nil)
+        used = settings ? DECLARATIONS.select { |d| settings.is_a?(Hash) && settings[d.node].is_a?(Hash) && settings[d.node].key?(d.key) } : DECLARATIONS
+        digest(used.map(&:to_h))
+      end
+
+      def self.declaration(node, key) = DECLARATIONS.find { |d| d.node == node && d.key == key }
+
       GRAPH = JSON.parse(File.read("#{ROOT}/execution-contract-v1.json")).fetch("graph")
       POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
       DEPENDENCIES = GRAPH.fetch("dependencies").slice(*STAGES).freeze
@@ -94,7 +111,8 @@ module Giraffe
         {"schema_version" => 1, "stages" => STAGES, "dependencies" => DEPENDENCIES, "before" => BEFORE,
          "goals" => GOALS.keys, "max_nodes" => MAX_NODES, "checks" => check_names(config),
          "tools" => tools(config).values,
-         "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES}
+         "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES,
+         "declarations" => DECLARATIONS.map { |d| Declarations.entry(d) }}
       end
     end
   end

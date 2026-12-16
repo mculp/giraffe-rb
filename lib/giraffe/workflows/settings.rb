@@ -85,8 +85,18 @@ module Giraffe
         value.is_a?(Array) && !value.empty? && value.all? { |v| v.is_a?(String) && !v.include?("\0") }
       end
 
+      # Plans pinned before declarations were recorded carry neither key.
+      def self.verify_settings!(plan)
+        if plan.key?("settings_digest") && plan["settings_digest"] != Contract.digest(plan["settings"])
+          raise Invalid, "Workflow settings changed since launch; the run keeps the version approved at launch."
+        end
+        return unless plan.key?("declarations") && plan["declarations"] != Contract.declarations_digest(plan["settings"] || {})
+        raise Invalid, "Workflow settings changed: the options this run customizes now differ from those approved at launch."
+      end
+
       def self.verify!(plan, config)
         raise Invalid, "Invalid workflow snapshot." unless plan.is_a?(Hash) && plan["schema_version"] == 1
+        verify_settings!(plan)
         raise Invalid, "The workflow snapshot changed." unless plan["digest"] == Contract.digest(plan.except("digest"))
         raise Invalid, "A pinned check or model setting changed." if plan.key?("execution") && plan["execution"] != Contract.execution(config)
       end

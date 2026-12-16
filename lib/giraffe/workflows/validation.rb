@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "contract"
+require_relative "option_validation"
 require_relative "tool_validation"
 
 module Giraffe
@@ -89,16 +90,28 @@ module Giraffe
       end
 
       def settings!(settings, stages)
-        fields!(settings, Contract::MODEL_STAGES & stages)
-        settings.each_value { |options| fields!(options, OPTIONS); options!(options) }
+        raise Invalid, "Unexpected workflow fields." unless settings.is_a?(Hash)
+        settings.each { |node, options| setting!(node, options, stages) }
       end
 
+      def setting!(node, options, stages)
+        raise Invalid, "This step cannot be customized." unless Contract::DECLARED_NODES.include?(node) && stages.include?(node)
+        raise Invalid, "#{node}: settings must be a set of options." unless options.is_a?(Hash)
+        options.each { |key, value| declared!(node, key, value) }
+      end
+
+      # A review node reuses the PLAN-style model declarations.
       def options!(data)
-        prompt!(data["prompt"]) if data.key?("prompt") || data["kind"] == "review"
-        raise Invalid, "Select a configured model." if data.key?("model") && !Contract.models(@config).include?(data["model"])
-        return unless data.key?("budget")
-        amount = data["budget"]
-        raise Invalid, "Stay within the configured per-call budget." unless amount.is_a?(Numeric) && amount.positive? && amount <= @config["call_budget_usd"]
+        prompt!(data["prompt"])
+        %w[model budget].each { |key| declared!("PLAN", key, data[key]) if data.key?(key) }
+        declared!("PLAN", "prompt", data["prompt"])
+      end
+
+      def declared!(node, key, value)
+        decl = Contract.declaration(node, key)
+        raise Invalid, "#{node}: this step does not allow changing that option." unless decl
+        message = OptionValidation.error(@config, decl.limits, value)
+        raise Invalid, "#{node} #{key}: #{message}" if message
       end
     end
   end

@@ -1,0 +1,76 @@
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require_relative "../lib/giraffe"
+require_relative "../lib/giraffe/pull_request_summary"
+
+class PullRequestSummaryTest < Minitest::Test
+  S = Giraffe::PullRequestSummary
+
+  def summary(c1: "proof one", c2: "proof two")
+    S.wrap([
+      "Written text.", "",
+      S.item("heading", "### Proof"),
+      S.item("clause-c1", "- `c1`: #{c1}"),
+      S.item("clause-c2", "- `c2`: #{c2}")
+    ].join("\n"))
+  end
+
+  def test_refresh_updates_untouched_items
+    body = "Human intro\n\n#{summary}\n\nFooter"
+    out = S.replace(body, summary(c1: "new proof"))
+    assert_includes out, "- `c1`: new proof"
+    refute_includes out, "proof one"
+    assert out.start_with?("Human intro")
+    assert out.end_with?("Footer")
+  end
+
+  def test_edited_line_is_never_overwritten
+    body = summary.sub("- `c1`: proof one", "- `c1`: proof one, reviewed by hand")
+    out = S.replace(body, summary(c1: "new proof", c2: "newer"))
+    assert_includes out, "reviewed by hand"
+    refute_includes out, "- `c1`: new proof"
+    assert_includes out, "- `c2`: newer"
+  end
+
+  def test_added_lines_survive
+    body = summary.sub("\n#{S::FINISH}", "\nMy own note\n#{S::FINISH}")
+    out = S.replace(body, summary(c2: "newer"))
+    assert_includes out, "My own note"
+    assert_includes out, "newer"
+    assert_equal out, S.replace(out, summary(c2: "newer"))
+  end
+
+  def test_edited_item_dropped_from_refresh_is_kept
+    body = summary.sub("- `c2`: proof two", "- `c2`: mine")
+    fresh = S.wrap([S.item("clause-c1", "- `c1`: proof one")].join("\n"))
+    assert_includes S.replace(body, fresh), "- `c2`: mine"
+  end
+
+  def test_deleting_an_item_marker_does_not_duplicate_the_line
+    body = summary.sub(/(- `c1`: proof one) <!-- giraffe:item:[^>]*-->/, '\1')
+    refute_equal body, summary
+    out = S.replace(body, summary)
+    assert_equal 1, out.scan("- `c1`: proof one").size
+    assert_equal out, S.replace(out, summary)
+  end
+
+  def test_deleted_marker_on_a_line_that_changed_is_kept_once_and_stable
+    body = summary.sub(/(- `c1`: proof one) <!-- giraffe:item:[^>]*-->/, '\1')
+    out = S.replace(body, summary(c1: "new proof"))
+    assert_equal 1, out.scan("- `c1`: proof one").size
+    assert_equal out, S.replace(out, summary(c1: "new proof"))
+  end
+
+  def test_text_before_the_first_item_is_the_refreshed_prose
+    body = summary.sub("Written text.", "Old text.")
+    out = S.replace(body, summary)
+    assert_includes out, "Written text."
+    refute_includes out, "Old text."
+  end
+
+  def test_refusal_of_bad_markers_is_kept
+    assert_raises(Giraffe::Error) { S.replace("#{S::START}\nx", summary) }
+    assert_raises(Giraffe::Error) { S.replace("#{summary}\n#{summary}", summary) }
+  end
+end
