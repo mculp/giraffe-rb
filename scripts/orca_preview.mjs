@@ -2,17 +2,23 @@
 // records as Orca — or a real `giraffe observe` snapshot via --run.
 // Usage:
 //   node scripts/orca_preview.mjs [--run observe.json] [--width 270] [--out preview.html] [--screenshot shot.png]
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const SCREENSHOT_HEIGHT = 900
 
 function parseArgs(argv) {
   const opts = { run: null, width: 410, out: null, screenshot: null }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--run' && argv[i + 1]) opts.run = argv[++i]
-    else if (arg === '--width' && argv[i + 1]) opts.width = Math.max(200, Number(argv[++i]) || 410)
+    else if (arg === '--width' && argv[i + 1]) {
+      const width = Number(argv[++i])
+      opts.width = Number.isFinite(width) && width !== 0 ? Math.max(200, Math.round(width)) : 410
+    }
     else if (arg === '--out' && argv[i + 1]) opts.out = argv[++i]
     else if (arg === '--screenshot' && argv[i + 1]) opts.screenshot = argv[++i]
     else if (arg === '-h' || arg === '--help') {
@@ -82,6 +88,80 @@ function buildHtml({ run, width }) {
       '<script type="module">import "giraffe/panel.mjs"</script>')
 }
 
+async function* devToolsMessages(output) {
+  output.setEncoding('utf8')
+  let pending = ''
+  for await (const chunk of output) {
+    const messages = (pending + chunk).split('\0')
+    pending = messages.pop()
+    for (const message of messages) yield JSON.parse(message)
+  }
+}
+
+async function capturePreview(chrome, dir, url, width) {
+  const browser = spawn(chrome, [
+    '--headless=new', '--disable-gpu', '--mute-audio', '--no-sandbox', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars',
+    `--user-data-dir=${join(dir, 'profile')}`, '--remote-debugging-pipe', 'about:blank'
+  ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
+  const input = browser.stdio[3]
+  const output = browser.stdio[4]
+  let launchError
+  const exited = new Promise(resolve => {
+    browser.once('exit', resolve)
+    browser.once('error', error => {
+      launchError = error
+      resolve()
+    })
+  })
+  input.on('error', error => { launchError ||= error })
+  const timeout = setTimeout(() => browser.kill('SIGKILL'), 30_000)
+  const replies = devToolsMessages(output)
+  let nextId = 0
+
+  async function command(method, params = {}, sessionId) {
+    const id = ++nextId
+    input.write(JSON.stringify({ id, method, params, sessionId }) + '\0')
+    while (true) {
+      const { value: response, done } = await replies.next()
+      if (done) throw launchError || new Error(`Chrome exited or timed out during ${method}`)
+      if (response.id !== id) continue
+      if (response.error) throw new Error(`${method}: ${response.error.message}`)
+      return response.result
+    }
+  }
+
+  try {
+    const { targetId } = await command('Target.createTarget', { url: 'about:blank' })
+    const { sessionId } = await command('Target.attachToTarget', { targetId, flatten: true })
+    // Window size alone can be clamped to Chrome's minimum. Override the CSS viewport before layout.
+    await command('Emulation.setDeviceMetricsOverride', {
+      width, height: SCREENSHOT_HEIGHT, deviceScaleFactor: 1, mobile: false
+    }, sessionId)
+    const navigation = await command('Page.navigate', { url }, sessionId)
+    if (navigation.errorText) throw new Error(navigation.errorText)
+    const { result } = await command('Runtime.evaluate', {
+      expression: `(async () => {
+        if (document.readyState !== 'complete') await new Promise(resolve => addEventListener('load', resolve, { once: true }))
+        await document.fonts.ready
+        return innerWidth
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    }, sessionId)
+    if (result.value !== width) throw new Error(`Chrome viewport width was ${result.value}, expected ${width}`)
+    const { data } = await command('Page.captureScreenshot', { format: 'png' }, sessionId)
+    return Buffer.from(data, 'base64')
+  } finally {
+    clearTimeout(timeout)
+    const shutdown = setTimeout(() => browser.kill('SIGKILL'), 2000)
+    input.end(JSON.stringify({ id: ++nextId, method: 'Browser.close' }) + '\0')
+    output.resume()
+    await exited
+    clearTimeout(shutdown)
+    output.destroy()
+  }
+}
+
 const opts = parseArgs(process.argv.slice(2))
 const page = buildHtml(opts)
 
@@ -96,12 +176,8 @@ if (opts.screenshot) {
   try {
     const htmlPath = join(dir, 'preview.html')
     writeFileSync(htmlPath, page)
-    execFileSync(chrome, [
-      '--headless=new', '--disable-gpu', '--mute-audio', '--no-sandbox',
-      `--window-size=${opts.width},900`,
-      `--screenshot=${resolve(opts.screenshot)}`,
-      'file://' + htmlPath
-    ], { stdio: 'ignore' })
+    const png = await capturePreview(chrome, dir, pathToFileURL(htmlPath).href, opts.width)
+    writeFileSync(resolve(opts.screenshot), png)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
