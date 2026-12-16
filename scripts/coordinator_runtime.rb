@@ -17,6 +17,7 @@ require_relative "github_pr_ci"
 require_relative "lineage_contract"
 require_relative "outcome_contract"
 require_relative "outcome_coverage"
+require_relative "pinned_graph"
 require_relative "pr_ci_contract"
 require_relative "repro_contract"
 require_relative "spec_audit_contract"
@@ -244,6 +245,11 @@ module PrGraph
       end
     end
 
+    def loop_exit_holds?(exit_condition, node, state, findings)
+      ctx = {node: node, state: state, findings: findings, execution_path: execution_path, run_id: run_id, candidate: current_candidate(state)}
+      PinnedGraph.loop_exit_holds?(exit_condition, ctx)
+    end
+
     def fail(node, attempt_id, reason:, findings: 1, failure_id:, revision:, cancel_live_wakes: false)
       with_lock do
         error!("BUILD failures do not grant another writer; keep the BUILD attempt open") if node == writer_node
@@ -256,7 +262,13 @@ module PrGraph
           error!("attempt #{attempt_id} has a persisted non-failure result")
         end
         edge = [node, writer_node]
-        error!("#{node} has no declared red edge to #{writer_node}") unless legal_edges.include?(edge)
+        declared = @event_log.declared_loops(execution_path, run_id).find { |entry| entry["trigger"] == node }
+        error!("#{node} has no declared red edge to #{writer_node}") unless legal_edges.include?(edge) || declared
+        if declared
+          error!("#{node} repair loop exit condition #{declared['exit']} already holds; nothing to repair") if loop_exit_holds?(declared["exit"], node, state, findings)
+          used = state.fetch("edges").count { |recorded| recorded["from"] == node && recorded["to"] == writer_node }
+          error!("#{node} repair loop to #{writer_node} exhausted its retry budget of #{declared['retries']}") if used >= declared["retries"]
+        end
         lease = read_lease!(attempt_id)
         validate_lease_inputs!(node, lease, state)
         final_fingerprint = validate_mutation!(node, lease, allow_mutation: true)
@@ -802,6 +814,7 @@ module PrGraph
       rules = node_policy(node)
       return ["#{node} is retired; its work runs inside BUILD"] if retired_for_run?(node, state)
       return ["#{node} was introduced after this run passed #{node_policy(node)['introduced_before']}"] if introduced_after_run?(node, state)
+      return ["#{node} is skipped by the pinned workflow"] if plan_skipped?(node)
 
       errors = []
       errors << "--refresh is valid only for CI-WATCH and BOT-FEEDBACK" if refresh && !DELIVERY_REFRESH.key?(node)
@@ -873,12 +886,17 @@ module PrGraph
         attempts.any? { |attempt| attempt["node"] == successor }
     end
 
+    def plan_skipped?(node) = PinnedGraph.skipped?(PinnedGraph.plan_for(execution_path, run_id), node)
+
     def skipped_for_run?(node, state)
-      retired_for_run?(node, state) || introduced_after_run?(node, state)
+      retired_for_run?(node, state) || introduced_after_run?(node, state) || plan_skipped?(node)
     end
 
     def run_dependencies(node, state)
-      dependencies(node).reject { |dependency| skipped_for_run?(dependency, state) }
+      plan = PinnedGraph.plan_for(execution_path, run_id)
+      base_deps = @event_log.contract.fetch("graph").fetch("dependencies")
+      deps = PinnedGraph.dependencies(node, base_deps, plan, policy.fetch("nodes").keys)
+      deps.reject { |dependency| retired_for_run?(dependency, state) || introduced_after_run?(dependency, state) }
     end
 
     def build_review_output?(attempt_id, state)

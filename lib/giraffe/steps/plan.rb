@@ -17,9 +17,15 @@ module Giraffe
       private
 
       def inputs
-        base = {"triage" => @context.artifact("triage_brief"), "investigation" => @context.artifact("investigation_report"),
-                "reproduction" => @context.artifact("repro_report"), "screen_checks" => @context.run.config["screen_checks"].to_a}
+        base = {"triage" => @context.artifact("triage_brief"), "investigation" => optional_artifact("investigation_report"),
+                "reproduction" => optional_artifact("repro_report"), "screen_checks" => @context.run.config["screen_checks"].to_a}.compact
         base.merge(custom_inputs)
+      end
+
+      def optional_artifact(family)
+        @context.artifact(family)
+      rescue Error
+        nil
       end
 
       def custom_inputs

@@ -97,4 +97,119 @@ class WorkflowMirrorParityTest < Minitest::Test
     assert_includes mirror.map { |r| r["ok"] }, false
     assert_includes mirror.map { |r| r["ok"] }, true
   end
+
+  # The same idea for the graph rules the editor draws: connections, removals, skips and repair loops.
+  JOINS = [{"from" => "VALIDATE", "to" => "DONE"}, {"from" => "REVIEW-APP", "to" => "DONE"}].freeze
+  LOOP = {"trigger" => "VERIFY", "target" => "BUILD", "exit" => "checks_pass", "retries" => 2}.freeze
+  SKIP = {"node" => "REVIEW-APP", "reason" => "No UI in this change"}.freeze
+  PUBLISH = {"finish" => "PUBLISH"}.freeze
+
+  GRAPH_FIXTURES = [
+    {},
+    PUBLISH.merge("edges" => [{"from" => "INVESTIGATE", "to" => "WORKTREE"}]),
+    PUBLISH.merge("edges" => [{"from" => "VERIFY", "to" => "PUBLISH"}, {"from" => "REPRODUCE", "to" => "PUBLISH"}]),
+    {"edges" => [{"from" => "VERIFY", "to" => "DESC-SYNC"}] + JOINS},
+    {"skips" => [SKIP]},
+    {"skips" => [{"node" => "INVESTIGATE", "reason" => "Known area"}, SKIP]},
+    {"loops" => [LOOP]},
+    {"loops" => [LOOP.merge("trigger" => "CI-WATCH", "retries" => 5)]},
+    PUBLISH.merge("loops" => [LOOP]),
+    {"finish" => "VERIFY", "loops" => [LOOP]},
+    {"loops" => [LOOP], "skips" => [SKIP]},
+    PUBLISH.merge("edges" => [{"from" => "BUILD", "to" => "BUILD"}]),
+    PUBLISH.merge("edges" => [{"from" => "BUILD", "to" => "PLAN"}]),
+    PUBLISH.merge("edges" => [{"from" => "NOPE", "to" => "PLAN"}]),
+    PUBLISH.merge("edges" => [{"from" => "PLAN", "to" => "NOPE"}]),
+    PUBLISH.merge("edges" => [{"from" => "INVESTIGATE", "to" => "WORKTREE"}] * 2),
+    {"edges" => [{"from" => "INVESTIGATE", "to" => "WORKTREE"}]},
+    {"skips" => [{"node" => "VERIFY", "reason" => "Not needed"}]},
+    {"skips" => [{"node" => "PLAN", "reason" => "Not needed"}]},
+    {"skips" => [{"node" => "BUILD", "reason" => "Not needed"}]},
+    {"skips" => [{"node" => "NOPE", "reason" => "Not needed"}]},
+    {"skips" => [SKIP.merge("reason" => "")]},
+    {"skips" => [SKIP.merge("reason" => "  ")]},
+    {"skips" => [SKIP.merge("reason" => "two\nlines")]},
+    {"skips" => [SKIP.merge("reason" => "x" * 201)]},
+    {"skips" => [SKIP, SKIP]},
+    PUBLISH.merge("skips" => [SKIP]),
+    {"removed" => ["VERIFY"]},
+    {"removed" => ["PLAN"]},
+    {"removed" => ["REPRODUCE"]},
+    {"removed" => ["INVESTIGATE"]},
+    {"removed" => ["INVESTIGATE", "INVESTIGATE"]},
+    {"removed" => ["NOPE"]},
+    {"loops" => [LOOP.merge("retries" => 0)]},
+    {"loops" => [LOOP.merge("retries" => -1)]},
+    {"loops" => [LOOP.merge("retries" => "three")]},
+    {"loops" => [LOOP.merge("retries" => 2.5)]},
+    {"loops" => [LOOP.merge("retries" => nil)]},
+    {"loops" => [LOOP.except("retries")]},
+    {"loops" => [LOOP.merge("exit" => "")]},
+    {"loops" => [LOOP.merge("exit" => "a\nb")]},
+    {"loops" => [LOOP.merge("target" => "PLAN")]},
+    {"loops" => [LOOP.merge("trigger" => "BUILD")]},
+    {"loops" => [LOOP.merge("trigger" => "DONE")]},
+    {"loops" => [LOOP.merge("trigger" => "PLAN")]},
+    {"loops" => [LOOP.merge("trigger" => "NOPE")]},
+    {"loops" => [LOOP.merge("trigger" => "VALIDATE")]},
+    {"finish" => "VERIFY", "loops" => [LOOP.merge("trigger" => "PUBLISH")]},
+    {"loops" => [LOOP, LOOP.merge("retries" => 1)]}
+  ].freeze
+
+  def ruby_graph_outcome(fixture)
+    form = Giraffe::Workflows::Compiler::BASE.merge("id" => "me", "name" => "me", "scope" => "personal",
+                                                    "parent" => "default", "version" => 0).merge(fixture)
+    plan = Giraffe::Workflows::Compiler.new(@config, {"me" => form}).compile("me")
+    {"ok" => true, "steps" => plan["steps"], "dependencies" => plan["dependencies"], "plan" => plan, "form" => form}
+  rescue Invalid => e
+    {"ok" => false, "message" => e.message, "location" => e.location, "form" => form}
+  end
+
+  def test_graph_rules_in_the_editor_mirror_and_the_engine_agree
+    skip "node is not installed" unless system("node", "--version", out: File::NULL, err: File::NULL)
+    runner = File.expand_path("support/mirror_graph.mjs", __dir__)
+    out, err, status = Open3.capture3("node", runner, stdin_data: JSON.generate("fixtures" => GRAPH_FIXTURES))
+    assert status.success?, err
+    mirror = JSON.parse(out)
+    catalog = Giraffe::Workflows::Library.new(@config).index["catalog"]
+    # The sample catalog the mirror reads must carry the same limits the server publishes.
+    assert_equal catalog["optional_stages"].sort, mirror["catalog"]["optional_stages"].sort
+    assert_equal catalog["required_stages"].sort, mirror["catalog"]["required_stages"].sort
+    assert_equal catalog["max_edges"], mirror["catalog"]["max_edges"]
+    assert_equal catalog["max_loops"], mirror["catalog"]["max_loops"]
+
+    validation = Giraffe::Workflows::Validation.new(@config)
+    GRAPH_FIXTURES.zip(mirror["results"]).each do |fixture, js|
+      ruby = ruby_graph_outcome(fixture)
+      label = fixture.inspect
+      assert_equal ruby["ok"], js["ok"], "#{label}: ruby=#{ruby.except("plan", "form").inspect} js=#{js.inspect}"
+      # The editor's check and launch's check are the same rule: what the editor accepts, launch accepts.
+      assert_equal ruby["ok"], editor_accepts?(ruby["form"]), label
+      if ruby["ok"]
+        assert_equal ruby["steps"], js["steps"], label
+        assert_equal ruby["dependencies"], js["dependencies"], label
+        validation.plan!(ruby["plan"])
+      else
+        assert_equal ruby["message"], js["message"], label
+        ruby["location"].nil? ? assert_nil(js["location"], label) : assert_equal(ruby["location"], js["location"], label)
+      end
+    end
+    assert_includes mirror["results"].map { |r| r["ok"] }, false
+    assert_includes mirror["results"].map { |r| r["ok"] }, true
+  end
+
+  def editor_accepts?(form)
+    Giraffe::Workflows::Library.new(@config).validate(form)
+    true
+  rescue Invalid
+    false
+  end
+
+  def test_a_skip_removal_or_loop_cannot_bypass_required_stages
+    %w[VERIFY BUILD PUBLISH DONE].each do |id|
+      refute ruby_graph_outcome("skips" => [{"node" => id, "reason" => "Not needed"}])["ok"], id
+      refute ruby_graph_outcome("removed" => [id])["ok"], id
+    end
+    refute ruby_graph_outcome("loops" => [LOOP.merge("retries" => 0)])["ok"]
+  end
 end

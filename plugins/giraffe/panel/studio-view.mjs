@@ -1,7 +1,7 @@
 import { el, icon, button, connect } from './view.mjs'
 import { title } from './model.mjs'
-import { builtins, declared, kinds, endings, isBuiltin } from './studio-model.mjs'
-import { tool, symbol, nodeFields, metadata, coreFields, picker } from './studio-fields.mjs'
+import { loopExitLabel, builtins, declared, kinds, endings, isBuiltin } from './studio-model.mjs'
+import { tool, symbol, nodeFields, metadata, coreFields, picker, flowFields, stageName } from './studio-fields.mjs'
 
 function row(studio, id) {
   const { plan, draft } = studio
@@ -19,9 +19,62 @@ function row(studio, id) {
   add.classList.add('wf-insert')
   add.disabled = !!node
   if (node) add.hidden = true
-  const wrap = el('div', 'step-wrap wf-wrap' + (node ? ' extension' : ''), main, add)
+  const flow = tool('flow', 'Connections, skip and loop for ' + label, 'branch', id)
+  flow.classList.add('wf-flow')
+  const wrap = el('div', 'step-wrap wf-wrap' + (node ? ' extension' : ''), main, add, flow)
   wrap.dataset.id = id
+  const origins = plan.origins || {}
+  const skip = (plan.skips || []).find(entry => entry.node === id)
+  const loop = (plan.loops || []).find(entry => entry.trigger === id)
+  const tagOf = kind => origins[kind]?.[id] === 'inherited' ? ' · Inherited' : ''
+  if (origins.steps?.[id] === 'inherited' && !node && !isBuiltin(draft)) main.append(icon('lock'))
+  if (skip) wrap.append(el('p', 'wf-spec wf-wrap-text wf-skipped', el('strong', '', 'Skipped' + tagOf('skips') + ' · '), skip.reason))
+  if (loop) {
+    wrap.append(el('p', 'wf-spec wf-wrap-text wf-loop-note', el('strong', '', 'Repair loop' + tagOf('loops') + ' · '),
+      'If ' + label + ' fails, return to Build, up to ' + loop.retries + (loop.retries === 1 ? ' retry' : ' retries') + '. Ends when: ' + loopExitLabel(loop.exit)))
+  }
+  const place = studio.invalid?.location
+  const here = place?.stage === id || (place?.edge && place.edge.split('->').includes(id))
+  if (skip || loop || here) wrap.classList.add('noted')
+  if (here) {
+    wrap.classList.add('wf-invalid')
+    const alert = el('p', 'wf-option-error wf-located', studio.invalid.message)
+    alert.setAttribute('role', 'alert')
+    wrap.append(alert)
+  }
   return wrap
+}
+
+// Each later stage whose prerequisites differ from the saved workflow. Stages that do not change are not listed.
+function effects(studio) {
+  const { changes, plan } = studio
+  const name = id => plan.nodes.find(node => node.id === id)?.name || title(id)
+  const box = el('section', 'wf-effects', el('strong', 'caption', 'Effect on prerequisites'))
+  if (studio.invalid) {
+    box.append(el('p', 'wf-help', 'Fix the problem above to see how prerequisites change.'))
+    return box
+  }
+  if (!changes.length) {
+    box.append(el('p', 'wf-help', 'No stage gains or loses a prerequisite.'))
+    return box
+  }
+  const list = el('ul', 'wf-effect-list')
+  for (const change of changes) {
+    const parts = []
+    if (change.gained.length) parts.push('now waits for ' + change.gained.map(name).join(', '))
+    if (change.lost.length) parts.push('no longer waits for ' + change.lost.map(name).join(', '))
+    list.append(el('li', 'wf-effect ' + change.change, el('strong', '', name(change.stage)), ' ' + parts.join('; ')))
+  }
+  box.append(list)
+  return box
+}
+
+function removedStages(studio) {
+  const removed = studio.draft.removed || []
+  if (!removed.length) return null
+  const box = el('section', 'wf-removed', el('strong', 'caption', 'Removed stages'))
+  for (const id of removed) box.append(el('div', 'between', el('span', '', title(id)), button('compact', 'restore-stage', id, icon('undo'), 'Restore')))
+  return box
 }
 
 export function wire(studio) {
@@ -54,6 +107,11 @@ function diagram(studio) {
   const buttons = el('div', 'wf-bottom', info)
   if (dirty) {
     const apply = button('primary', 'save', '', studio.busy ? 'Validating…' : 'Save workflow', studio.busy ? null : icon('check'))
+    // A draft with a broken graph stays editable but cannot be saved.
+    if (studio.invalid) {
+      apply.disabled = true
+      apply.title = 'Fix the problem shown above before saving.'
+    }
     buttons.append(apply)
   } else {
     buttons.append(button('primary', 'use', '', 'Use for new run', icon('next')))
@@ -62,6 +120,13 @@ function diagram(studio) {
     }
   }
   const area = el('div', 'wf-diagram', heading, templateHeader(studio), map)
+  if (studio.invalid) {
+    const place = studio.invalid.location
+    const where = place?.stage ? title(place.stage) : place?.edge ? place.edge.split('->').map(title).join(' → ') : ''
+    area.insertBefore(error((where ? where + ': ' : '') + studio.invalid.message), map)
+  }
+  if (dirty || studio.invalid) area.append(effects(studio))
+  area.append(...[removedStages(studio)].filter(Boolean))
   if (studio.error) {
     buttons.prepend(error(studio.error))
     if (studio.conflict) buttons.append(button('back', 'recover', '', 'Reload and keep my changes as a copy'))
@@ -92,9 +157,12 @@ function editor(studio) {
   const { mode, editing, selected, library, draft } = studio
   const meta = mode === 'meta'
   const core = mode === 'core'
+  const flow = mode === 'flow'
   const heading = meta ? (editing.version ? 'Workflow settings' : 'New workflow') :
+    flow ? 'Connections · ' + stageName(studio.plan, selected) :
     core ? title(selected) : kinds[editing.kind][0]
-  const form = el('form', 'wf-editor', el('h1', '', heading), meta ? metadata(studio) : core ? coreFields(studio) : nodeFields(studio))
+  const form = el('form', 'wf-editor', el('h1', '', heading),
+    meta ? metadata(studio) : flow ? flowFields(studio) : core ? coreFields(studio) : nodeFields(studio))
   if (studio.error && !studio.optionError) form.append(error(studio.error))
   const cancel = button('compact', 'cancel-edit', '', 'Cancel')
   const confirm = el('button', 'primary', mode === 'node' && !selected ? 'Add node' : 'Apply changes', icon('check'))

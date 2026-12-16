@@ -1,0 +1,35 @@
+# frozen_string_literal: true
+
+module Giraffe
+  # Every return to BUILD, read from the run's edge events: the loop, its trigger, which attempt it was, how much
+  # of the declared budget is left, and the reason the edge already must carry. A retry with no reason is never listed.
+  module RetryHistory
+    module_function
+
+    def call(events, plan)
+      held, seen = budgets(plan), Hash.new(0)
+      returns(events).filter_map { |event| row(event, held[event["from"]], seen[event["from"]] += 1) }
+    end
+
+    def budgets(plan)
+      loops = plan.is_a?(Hash) ? plan["loops"] : nil
+      Array(loops).select { |entry| entry.is_a?(Hash) }.to_h { |entry| [entry["trigger"], entry] }
+    end
+
+    def returns(events)
+      Array(events).select { |event| event["e"] == "edge" && event["to"] == "BUILD" }
+    end
+
+    def row(event, entry, attempt)
+      reason = event["reason"].to_s.strip
+      return if reason.empty?
+      trigger = event["from"]
+      {"loop" => entry ? "#{trigger} -> BUILD" : "#{trigger} repair", "trigger" => trigger, "attempt" => attempt,
+       "remaining" => remaining(entry, attempt), "reason" => reason, "seq" => event["seq"]}
+    end
+
+    def remaining(entry, attempt)
+      [entry["retries"] - attempt, 0].max if entry && entry["retries"].is_a?(Integer)
+    end
+  end
+end

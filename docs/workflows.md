@@ -137,9 +137,58 @@ gate still leaves Build waiting for new evidence.
 Use **Wait for** to connect added nodes at the same insertion point. Nodes
 without a connection share the core step's prerequisites. Every branch must
 finish before the core step can start. The current harness executes eligible
-nodes one at a time, in a stable order. Cycles, missing links, unknown commands
-and illegal placements are rejected. Move a dependent node or clear its link
-before moving its prerequisite. Removing a node clears its local links.
+nodes one at a time, in a stable order. Undeclared cycles, missing links, unknown
+commands and illegal placements are rejected. Move a dependent node or clear its
+link before moving its prerequisite. Removing a node clears its local links.
+
+### Edit the graph
+
+Beyond added nodes, a workflow may reshape the core graph. The editor shows the
+prerequisites each edit adds, removes or changes before you save.
+
+- **Edges.** `edges` is a list of `{from, to}` pairs between stages that are in
+  the workflow. An edge only adds a prerequisite to `to`, so it can fan out into
+  parallel branches and join them again. A self-connection, an unknown or removed
+  stage, a duplicate and any connection that forms an undeclared cycle are rejected.
+- **Removed stages.** `removed` drops an *optional* stage (`INVESTIGATE`,
+  `REPRODUCE`, `REVIEW-APP`, `DESC-SYNC`). Its prerequisites pass
+  to its dependents. A stage with nodes placed before it must have them moved first.
+- **Skips.** `skips` is a list of `{node, reason}`. The stage stays in the graph
+  and is stepped over, and the reason (one line, up to 200 characters) is
+  required. Each stage may be skipped once. The reason appears in the run history.
+- **Required stages.** A stage that produces required evidence, an approval or
+  change authority (for example `BUILD` and `VERIFY`) cannot be removed or
+  skipped, and no edit may let another stage run without it. Every stage must
+  still reach the ending, so an unreachable stage is rejected.
+
+### Bounded repair loops
+
+A cycle is legal only as a declared loop. `loops` is a list of
+`{trigger, target, exit, retries}`:
+
+| Field | Rule |
+| --- | --- |
+| `trigger` | A stage after `BUILD` that is in the workflow and can reach the ending. Not `BUILD` or `DONE`. One loop per trigger. |
+| `target` | Always `BUILD`. |
+| `exit` | One of a closed set of named conditions: `trigger_passes` (the trigger already passed on the current candidate), `checks_pass` (required checks/trigger passed on the current candidate), `no_open_findings` (zero open findings remain), `approval_granted` (a human approval at or after the trigger is recorded for the current candidate). Free text is rejected. The coordinator evaluates the condition against run and journal state when the trigger fails: if it holds, the loop has ended and the repair edge is refused; otherwise the run returns to Build while budget remains. |
+| `retries` | A whole number above zero. Zero, negative, missing and non-numeric budgets are rejected. |
+
+When the trigger fails, the run returns to Build. A new candidate gets fresh
+results from every stage after Build. Results for the earlier candidate stay in
+the history, marked superseded, and never count for the new one. Each retry is
+recorded with its reason. Once the budget is spent, the loop cannot repeat and
+the run stops for inspection.
+
+### Inherited locks and launch-time validation
+
+Stages, edges, loops and settings inherited from a parent are locked. A child can
+add requirements or tighten limits. It cannot delete, bypass, loosen or raise
+those it inherits. Launch does not trust the editor: it runs the same graph
+validation (`Validation#graph!`) on the pinned snapshot, and refuses a stored
+workflow the editor would reject, even when its digest is intact. Nothing starts
+until it passes. The shared fixtures in `tests/workflows_graph_parity_test.rb` run
+every valid and invalid graph through both paths and require the same verdict.
+A run keeps the version it launched with. A later save affects only later launches.
 
 A custom check is additional to the normal Build and Verify checks. Keep those
 mandatory checks in `checks`. The panel can choose a configured label and

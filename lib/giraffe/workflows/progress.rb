@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "contract"
+require_relative "validation"
 
 module Giraffe
   module Workflows
@@ -15,6 +16,7 @@ module Giraffe
         @plan = state.dig("config", "workflow_snapshot")
         @records = state.dig("runtime", "workflow_progress") || {}
         @tools = state.dig("config", "workflow_tools")
+        @config = state["config"]
         @graph = graph
       end
 
@@ -56,6 +58,7 @@ module Giraffe
 
       def assert_ready!(stage)
         raise Invalid, "This engine cannot execute the pinned workflow." unless Contract.compatible?(@plan)
+        Validation.new(@config).plan!(@plan)
         raise Invalid, "The workflow ends before #{stage}." unless @plan["steps"].include?(stage)
         gate = pending(stage)
         raise Invalid, "#{stage} requires #{gate['name']}." if gate
@@ -81,7 +84,10 @@ module Giraffe
 
       # Each repair needs fresh gates before Build, even with the same Plan and Worktree.
       def last_repair
-        edge = @graph.fetch("edges", []).reverse_each.find { |row| row["to"] == "BUILD" && (row["from"] == "VERIFY" || row["finding_id"]) }
+        triggers = Array(@plan["loops"]).filter_map { |entry| entry["trigger"] if entry.is_a?(Hash) && entry["target"] == "BUILD" }
+        edge = @graph.fetch("edges", []).reverse_each.find do |row|
+          row["to"] == "BUILD" && (row["from"] == "VERIFY" || row["finding_id"] || triggers.include?(row["from"]))
+        end
         edge&.fetch("from_attempt_id")
       end
 

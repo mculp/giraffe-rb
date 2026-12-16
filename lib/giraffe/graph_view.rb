@@ -7,6 +7,8 @@ require_relative "node_view"
 require_relative "attempt_provenance"
 require_relative "requirements"
 require_relative "graph_rollup"
+require_relative "run_history"
+require_relative "skipped_gate"
 require_relative "workflows/projection"
 require_relative "workflows/contract"
 
@@ -29,7 +31,8 @@ module Giraffe
       definition = definition_of(@run.graph, @run.coordinator.policy)
       graph = Workflows::Projection.new(@run, view).apply(position(view, definition).merge(projected(view, definition)).merge(controls))
       confirmed = confirm_publication(graph, view).merge("pr_mismatch" => latest_mismatch(graph["candidate_sha"]))
-      confirmed.merge("nodes" => confirmed.fetch("nodes").map { |row| scoped(annotate_attempts(row)) }).merge(@run.state.slice("kind", "parent_run_id").compact)
+      confirmed.merge("nodes" => confirmed.fetch("nodes").map { |row| scoped(annotate_attempts(row)) })
+                .merge(@run.state.slice("kind", "parent_run_id").compact).merge(RunHistory.of(@run, confirmed["candidate_sha"]))
     end
     private :build_own
 
@@ -98,7 +101,7 @@ module Giraffe
     def nodes(view, definition)
       progress = NodeView::Progress.new(run_status: @run.state["status"], questions: @run.state["questions"], state: view["state"], projection: view["projection"])
       rows = definition["nodes"].map { |name, rules| NodeView.new(name, rules, definition["dependencies"].fetch(name), progress).to_h }
-      rows.map { |row| skipped(row, view["projection"]["current_candidate"]) }
+      rows.map { |row| SkippedGate.mark(@run, row, view["projection"]["current_candidate"]) }
     end
 
     RUNNING = %w[active waiting_for_answers paused cancelled].freeze
@@ -143,12 +146,5 @@ module Giraffe
 
     def outside?(row, finish) = !row["kind"] && !Workflows::Contract.stages(finish).include?(row["id"])
 
-    # A conditional gate the run decided not to start for this candidate is shown as skipped, with the rule and the
-    # reason, so that it reads differently from a node that completed and from one outside the run's scope.
-    def skipped(row, candidate)
-      record = @run.state.fetch("runtime", {}).fetch("skipped_steps", {})[row["id"]]
-      return row unless record && record["candidate_sha"] == candidate
-      row.merge("status" => "skipped", "skip" => record.slice("rule", "reason"))
-    end
   end
 end

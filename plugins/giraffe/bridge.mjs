@@ -139,7 +139,13 @@ function refusal(error, fallback) {
   let details
   try { details = JSON.parse(error.stderr) } catch { return failure(fallback) }
   if (['workflow', 'workflow_conflict'].includes(details?.code) && typeof details.error === 'string' &&
-      details.error.length <= 150 && !/[\\/\r\n]/.test(details.error)) return { code: details.code, error: details.error }
+      details.error.length <= 150 && !/[\\/\r\n]/.test(details.error)) {
+    // Forward where the problem is (a stage or a connection) so the panel can mark it. Anything else is dropped.
+    const place = details.location
+    const known = place && typeof place === 'object' && Object.keys(place).length === 1 &&
+      ['stage', 'edge'].some(key => typeof place[key] === 'string' && /^[A-Za-z0-9>_-]{1,120}$/.test(place[key]))
+    return known ? { code: details.code, error: details.error, location: place } : { code: details.code, error: details.error }
+  }
   if (Object.hasOwn(messages, details?.code)) return failure(details.code)
   const message = details?.error || ''
   if (/^stale revision/.test(message)) return failure('stale')

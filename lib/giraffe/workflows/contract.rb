@@ -8,7 +8,19 @@ require_relative "../../../scripts/content_scan"
 
 module Giraffe
   module Workflows
-    class Invalid < Error; end
+    # +location+ names what the message is about, as {"stage" => id} or {"edge" => "from->to"}, so a panel never
+    # has to parse the message text.
+    class Invalid < Error
+      attr_reader :location
+
+      def initialize(message = nil, location: nil)
+        super(message)
+        @location = location
+      end
+
+      def self.stage(id) = {"stage" => id}
+      def self.edge(from, to) = {"edge" => "#{from}->#{to}"}
+    end
     class Conflict < Error; end
 
     # V1 can extend the trusted ticket workflow without inventing new writers,
@@ -46,6 +58,15 @@ module Giraffe
       TEMPLATE_ID = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
       MAX_NODES = 24
 
+      def self.fields!(data, allowed)
+        raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?
+      end
+
+      # A single line of up to 200 characters, as a skip reason or a loop's exit condition must be.
+      def self.line?(value)
+        value.is_a?(String) && !value.strip.empty? && value.size <= 200 && !value.match?(/[[:cntrl:]]/)
+      end
+
       def self.canonical(value)
         case value
         when Hash then value.sort.to_h.transform_values { |v| canonical(v) }
@@ -55,14 +76,22 @@ module Giraffe
       end
 
       def self.digest(value) = Digest::SHA256.hexdigest(JSON.generate(canonical(value)))
-      SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES]).freeze
+      # Stages an author may remove or skip. BUILD, WORKTREE and every required evidence, approval and publish stage stay.
+      OPTIONAL_STAGES = %w[INVESTIGATE REPRODUCE REVIEW-APP DESC-SYNC].freeze
+      MAX_EDGES = 64
+      MAX_LOOPS = 16
+      # The closed set of conditions that end a repair loop. The engine, not free text, decides when one holds.
+      LOOP_EXITS = %w[trigger_passes checks_pass no_open_findings approval_granted].freeze
+      # The signature before explicit edges and removals existed. Older pinned runs remain replayable.
+      EDGELESS_SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES]).freeze
+      SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES, OPTIONAL_STAGES, "edges-v1"]).freeze
       DRAFT_STAGES = STAGES.take(STAGES.index("PUBLISH") + 1).freeze
       PRE_TOOL_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE, STAGES]).freeze
       PRE_DELIVERY_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE.merge("approval" => DRAFT_STAGES, "question" => DRAFT_STAGES,
                                                                             "check" => DRAFT_STAGES.drop(3)), DRAFT_STAGES]).freeze
 
       def self.compatible?(plan)
-        plan["contract"] == SIGNATURE || plan["contract"] == PRE_TOOL_SIGNATURE ||
+        plan["contract"] == SIGNATURE || plan["contract"] == EDGELESS_SIGNATURE || plan["contract"] == PRE_TOOL_SIGNATURE ||
           (plan["contract"] == PRE_DELIVERY_SIGNATURE && DRAFT_STAGES.include?(plan["finish"]))
       end
 
@@ -109,7 +138,7 @@ module Giraffe
 
       def self.catalog(config)
         {"schema_version" => 1, "stages" => STAGES, "dependencies" => DEPENDENCIES, "before" => BEFORE,
-         "goals" => GOALS.keys, "max_nodes" => MAX_NODES, "checks" => check_names(config),
+         "goals" => GOALS.keys, "loop_exits" => LOOP_EXITS, "max_nodes" => MAX_NODES, "checks" => check_names(config),
          "tools" => tools(config).values,
          "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES,
          "declarations" => DECLARATIONS.map { |d| Declarations.entry(d) }}

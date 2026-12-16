@@ -86,7 +86,7 @@ module Giraffe
     HIERARCHY_FIELDS = %w[kind parent_run_id children needs_attention pinned_snapshot drift].freeze
 
     def selected(graph)
-      public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error", "pr_mismatch")
+      public = graph.slice("run_id", "revision", "cursor", "graph_version", "candidate_sha", "status", "terminal", "nodes", "error", "pr_mismatch", "retries", "skips")
       extra = graph.slice(*HIERARCHY_FIELDS).compact
       base = public.merge(extra, "storage" => StorageSummary.new(graph["storage"], @run.state["config"]).to_h, "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
                           "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY), "questions" => graph["questions"].map { |q| q.slice(*QUESTION_FIELDS) })

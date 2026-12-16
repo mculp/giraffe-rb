@@ -50,7 +50,8 @@ module Giraffe
     def pinned(plan = nil)
       return self if data.key?("workflow_snapshot")
       plan ||= Workflows::Library.new(self).resolve
-      self.class.new(data.merge("workflow_snapshot" => plan), resolved: true)
+      # The editor's "preview" describes a draft; it is never part of what a run pins.
+      self.class.new(data.merge("workflow_snapshot" => plan.except("preview")), resolved: true)
     end
 
     private

@@ -16,7 +16,7 @@ module Giraffe
       end
 
       def index(forms = @store.read)
-        response = {"catalog" => Contract.catalog(@config), "revision" => revision(forms), "entries" => Compiler.new(@config, forms).entries}
+        response = {"catalog" => editor_catalog, "revision" => revision(forms), "entries" => Compiler.new(@config, forms).entries}
         raise Invalid, "The workflow library is too large for the panel." if JSON.generate(response).bytesize > 900_000
         response
       end
@@ -28,10 +28,12 @@ module Giraffe
         []
       end
 
+      # The editor's check. Returns the compiled draft plus a "preview" of how its prerequisites differ from
+      # the saved template (or, for a new one, from its parent), per downstream stage. Nothing is saved.
       def validate(form)
         forms = @store.read
-        check!(form, forms)
-        build(form, forms).compile(form["id"])
+        plan = admit(form, forms)
+        plan.merge("preview" => {"changes" => prerequisite_changes(form, forms, plan)})
       end
 
       def save(form, expected)
@@ -41,9 +43,24 @@ module Giraffe
 
       private
 
+      # The panel mirrors the graph rules for instant feedback; these are the limits it mirrors.
+      def editor_catalog
+        Contract.catalog(@config).merge("optional_stages" => Contract::OPTIONAL_STAGES,
+                                        "required_stages" => GraphRules.required_stages,
+                                        "conditional_gates" => {"DONE" => Contract.gates("DONE")},
+                                        "max_edges" => Contract::MAX_EDGES, "max_loops" => Contract::MAX_LOOPS)
+      end
+
       def revision(forms)
         identity = @config.data.slice("github_repo", "repo", "runs_dir", "workflow")
         Contract.digest([identity, Contract.catalog(@config), Contract.execution(@config), forms])
+      end
+
+      # The one validation entry point for the editor's check and for save. It reads only the template store
+      # and never touches a run's pinned snapshot.
+      def admit(form, forms)
+        check!(form, forms)
+        build(form, forms).compile(form["id"])
       end
 
       def check!(form, forms)
@@ -54,11 +71,27 @@ module Giraffe
         raise Conflict unless form["version"] == (previous ? previous["version"] : 0)
       end
 
+      def prerequisite_changes(form, forms, plan)
+        base = forms.key?(form["id"]) ? form["id"] : form["parent"]
+        before = Compiler.new(@config, forms).compile(base)["dependencies"]
+        plan["steps"].filter_map { |stage| change(stage, before[stage], plan["dependencies"][stage]) }
+      rescue Invalid
+        # No saved baseline to compare with; the draft is still valid.
+        []
+      end
+
+      def change(stage, old, new)
+        return if old.nil? && new.empty?
+        gained, lost = new - (old || []), (old || []) - new
+        return if gained.empty? && lost.empty?
+        {"stage" => stage, "change" => gained.empty? ? "lost" : lost.empty? ? "gained" : "changed", "gained" => gained, "lost" => lost}
+      end
+
       def builtin?(id, forms) = id == "default" || (id == Compiler::DRAFT_PRESET && !forms.key?(id))
 
       def updated(old, form, expected)
         raise Conflict unless expected == revision(old)
-        check!(form, old)
+        admit(form, old)
         new_forms = old.merge(form["id"] => form.merge("version" => form["version"] + 1))
         index(new_forms)
         new_forms

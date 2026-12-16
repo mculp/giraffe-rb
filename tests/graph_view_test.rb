@@ -239,7 +239,8 @@ class GraphViewTest < Minitest::Test
     expected = {"schema_version" => 1, "run_id" => @run.id, "revision" => @run.state["revision"], "cursor" => 3, "status" => "paused",
                 "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)), "definition" => definition, "candidate_sha" => "c" * 40,
                 "terminal" => true, "nodes" => NODES.map { |name| quiet_row(name) }, "validation_error" => "a gate is open",
-                "questions" => asking("a1"), "error" => "VERIFY failed", "storage" => sync, "commands" => COMMANDS, "graph_editing" => false, "pr_mismatch" => nil}
+                "questions" => asking("a1"), "error" => "VERIFY failed", "storage" => sync, "commands" => COMMANDS, "graph_editing" => false, "pr_mismatch" => nil,
+                "retries" => [], "skips" => []}
     assert_same_json expected, snapshot
   end
 
@@ -381,7 +382,7 @@ class GraphViewTest < Minitest::Test
      "status" => @run.state["status"], "graph_version" => Digest::SHA256.hexdigest(JSON.generate(definition)), "definition" => definition,
      "candidate_sha" => view["projection"]["current_candidate"], "terminal" => view["projection"]["terminal"], "nodes" => nodes, "validation_error" => nil,
      "questions" => @run.state["questions"], "error" => @run.state["error"], "storage" => {"mode" => "local", "synced" => false},
-     "commands" => COMMANDS, "graph_editing" => false, "pr_mismatch" => nil}
+     "commands" => COMMANDS, "graph_editing" => false, "pr_mismatch" => nil, "retries" => [], "skips" => []}
   end
 
   def triage_brief

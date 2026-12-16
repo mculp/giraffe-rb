@@ -13,9 +13,68 @@ module Giraffe
         @nodes = form.fetch("nodes").to_h { |node| [node["id"], node] }
         @dependencies, @steps = {}, []
         Contract.stages(form.fetch("finish")).each { |stage| wire(stage) }
+        @finish = form.fetch("finish")
+        generalize(form.fetch("edges", []), form.fetch("removed", []))
+      end
+
+      # Every stage this one transitively waits for.
+      def ancestors(id, seen = [])
+        @dependencies.fetch(id, []).each { |dep| ancestors(dep, seen << dep) unless seen.include?(dep) }
+        seen
       end
 
       private
+
+      # Explicit form: removals bridge their prerequisites onto dependents, edges only ever add prerequisites,
+      # so a required stage's own prerequisites can never be bypassed. Absent keys keep the cut form untouched.
+      def generalize(edges, removed)
+        return if edges.empty? && removed.empty?
+        remove(removed)
+        edges.each { |edge| connect(edge["from"], edge["to"]) }
+        sort!
+        reachable!
+      end
+
+      def remove(removed)
+        removed.sort_by { |id| @steps.index(id) || 0 }.each { |id| drop(id) if @steps.include?(id) }
+      end
+
+      def drop(id)
+        raise Invalid.new("#{id} cannot be removed.", location: Invalid.stage(id)) unless Contract::OPTIONAL_STAGES.include?(id)
+        raise Invalid, "Move the nodes placed before #{id} first." if @nodes.values.any? { |n| n["before"] == id }
+        bridge = @dependencies.delete(id)
+        @steps.delete(id)
+        @dependencies.transform_values! { |deps| deps.flat_map { |d| d == id ? bridge : [d] }.uniq }
+      end
+
+      def connect(from, to)
+        edge = Invalid.edge(from, to)
+        [from, to].each { |id| raise Invalid.new("Connection refers to an unknown or removed step.", location: edge) unless @steps.include?(id) }
+        raise Invalid.new("#{from} cannot be connected to itself.", location: edge) if from == to
+        @dependencies[to] = (@dependencies[to] + [from]).uniq
+      end
+
+      def sort!
+        @dependencies = @dependencies.transform_values(&:dup)
+        order = []
+        order << next_ready(order) until order.size == @steps.size
+        @steps = order
+      end
+
+      def next_ready(order)
+        @steps.find { |id| !order.include?(id) && (@dependencies[id] - order).empty? } || begin
+          rest = @steps - order
+          raise Invalid.new("These connections form a cycle through #{rest.join(", ")}.", location: Invalid.stage(rest.first))
+        end
+      end
+
+      def reachable!
+        # Conditional gates are scheduled with the finish; policy decides at run time whether they execute.
+        seen = [@finish] + (Contract.gates(@finish) & @steps)
+        seen.each { |id| seen.concat(@dependencies.fetch(id, []) - seen) }
+        stray = @steps - seen
+        raise Invalid.new("#{stray.join(", ")} cannot reach the end of the workflow.", location: Invalid.stage(stray.first)) unless stray.empty?
+      end
 
       def wire(stage)
         inputs = Contract::DEPENDENCIES.fetch(stage)

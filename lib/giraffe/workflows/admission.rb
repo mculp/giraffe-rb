@@ -2,6 +2,7 @@
 
 require_relative "progress"
 require_relative "settings"
+require_relative "validation"
 require_relative "../run_state"
 
 module Giraffe
@@ -19,6 +20,8 @@ module Giraffe
 
       def self.enforce(state, plan, stage, graph)
         Settings.verify!(plan, state.fetch("config"))
+        # Refuse a stored plan the editor would reject, even when it is pinned and its digest is intact.
+        Validation.new(state.fetch("config")).plan!(plan)
         return if %w[PUBLISH DONE].include?(plan["finish"]) && !Contract.stages(plan["finish"]).include?(stage)
         Progress.new(state, graph).assert_ready!(stage)
       end

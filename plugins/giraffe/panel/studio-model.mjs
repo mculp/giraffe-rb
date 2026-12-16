@@ -75,10 +75,26 @@ export const choices = library => library.entries.map(({ plan }) => ({
 export function duplicate(template, extend = false) {
   const base = isBuiltin(template)
   const fork = base || extend
-  return { ...copy(template), id: uuid(), parent: extend ? template.id : template.parent, version: 0,
+  const result = { ...copy(template), id: uuid(), parent: extend ? template.id : template.parent, version: 0,
     name: base ? 'My workflow' : (template.name.slice(0, 54) + (extend ? ' · Custom' : ' · Copy')),
     nodes: fork ? [] : copy(template.nodes), settings: fork ? {} : copy(template.settings),
     scope: fork ? 'personal' : template.scope }
+  // A child inherits its parent's connections, skips and loops; it must not restate them as its own.
+  if (fork) for (const key of ['edges', 'removed', 'loops', 'skips']) delete result[key]
+  return result
+}
+
+// An edit removed a stage or node: forget every own connection, skip and loop that named it, and drop empty lists.
+export function prune(draft, id) {
+  if (draft.edges) draft.edges = draft.edges.filter(edge => edge.from !== id && edge.to !== id)
+  if (draft.skips) draft.skips = draft.skips.filter(entry => entry.node !== id)
+  if (draft.loops) draft.loops = draft.loops.filter(entry => entry.trigger !== id)
+  return tidy(draft)
+}
+
+export function tidy(draft) {
+  for (const key of ['edges', 'removed', 'loops', 'skips']) if (draft[key] && !draft[key].length) delete draft[key]
+  return draft
 }
 
 // Options a node declares as changeable. The server owns the declarations; the editor only reads them.
@@ -157,22 +173,210 @@ export function locate(catalog, message) {
   return declaration(catalog, node, key) ? { node, key } : null
 }
 
-export function layout(library, draft) {
-  const { catalog } = library
-  const parent = draft.id === 'default' ? null : entry(library, draft.parent)?.plan
-  const active = stages(catalog, draft.finish)
-  const locked = (parent?.nodes || []).filter(node => active.includes(node.before))
-  const nodes = [...locked, ...draft.nodes]
-  for (const node of nodes) if (node.kind === 'tool') checkTool(catalog, node, nodes)
+// ---- Graph rules ------------------------------------------------------------------------------------------------
+// A mirror of lib/giraffe/workflows/{graph,validation}.rb so an edit is drawn and explained at once. The server's
+// answer is what counts: the panel replaces this result with it, and tests/workflow_mirror_parity_test.rb keeps
+// the two in agreement. A graph error carries `graph: true` and, when it names one, a `location`.
+export const invalid = (message, location) => Object.assign(new Error(message), { graph: true }, location ? { location } : {})
+export const stageAt = id => ({ stage: id })
+export const edgeAt = (from, to) => ({ edge: from + '->' + to })
+const unique = list => [...new Set(list)]
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const lineOf = value => typeof value === 'string' && value.trim() !== '' && [...value].length <= 200 && !/[\u0000-\u001f\u007f-\u009f]/.test(value)
+export const optionalStages = catalog => catalog.optional_stages || []
+export const requiredStages = catalog => catalog.required_stages || []
+// Optional stages may be skipped with a reason. Only those that are also not required may be taken out of the graph.
+export const removable = (catalog, id) => optionalStages(catalog).includes(id) && !requiredStages(catalog).includes(id)
+// Conditional gates are scheduled with their target; the policy decides at run time whether they execute.
+const gatesOf = (catalog, finish) => (catalog.conditional_gates || {})[finish] || []
+
+function skippable(catalog, id) {
+  if (removable(catalog, id)) return
+  if (catalog.stages.includes(id)) {
+    const why = requiredStages(catalog).includes(id) ? 'is required for evidence, approval or change authority' : 'is not optional'
+    throw invalid(id + ' ' + why + ' and cannot be removed or skipped.', stageAt(id))
+  }
+  throw invalid('Only optional stages can be removed or skipped.')
+}
+
+function shape(catalog, form) {
+  const edges = form.edges || []
+  const removed = form.removed || []
+  if (edges.length > catalog.max_edges) throw invalid('Use up to ' + catalog.max_edges + ' connections.')
+  for (const edge of edges) {
+    if (typeof edge.from !== 'string' || typeof edge.to !== 'string') throw invalid('Each connection needs a source and a target step.')
+  }
+  if (unique(edges.map(edge => edge.from + '\0' + edge.to)).length !== edges.length) throw invalid('Use unique connections.')
+  if (unique(removed).length !== removed.length) throw invalid('Remove each skipped stage only once.')
+  if (!removed.every(id => typeof id === 'string')) throw invalid('Skip only stages by name.')
+  removed.forEach(id => skippable(catalog, id))
+}
+
+function ancestorsOf(dependencies, id) {
+  const seen = []
+  const queue = [...(dependencies[id] || [])]
+  while (queue.length) {
+    const current = queue.shift()
+    if (seen.includes(current)) continue
+    seen.push(current)
+    queue.push(...(dependencies[current] || []))
+  }
+  return seen
+}
+
+// Removals bridge their prerequisites onto dependents. Edges only ever add prerequisites, so a stage can never
+// be made to run without something it originally waited for.
+function generalize(catalog, nodes, base, finish, edges, removed) {
+  if (!edges.length && !removed.length) return base
+  let steps = [...base.steps]
+  let dependencies = copy(base.dependencies)
+  const start = id => Math.max(steps.indexOf(id), 0)
+  const planned = new Map(removed.map(id => [id, start(id)]))
+  for (const id of [...removed].sort((a, b) => planned.get(a) - planned.get(b))) {
+    if (!steps.includes(id)) continue
+    if (nodes.some(node => node.before === id)) throw invalid('Move the nodes placed before ' + id + ' first.')
+    const bridge = dependencies[id]
+    delete dependencies[id]
+    steps = steps.filter(step => step !== id)
+    for (const key of Object.keys(dependencies)) {
+      dependencies[key] = unique(dependencies[key].flatMap(dep => dep === id ? bridge : [dep]))
+    }
+  }
+  for (const { from, to } of edges) {
+    const where = edgeAt(from, to)
+    if (!steps.includes(from) || !steps.includes(to)) throw invalid('Connection refers to an unknown or removed step.', where)
+    if (from === to) throw invalid(from + ' cannot be connected to itself.', where)
+    dependencies[to] = unique([...dependencies[to], from])
+  }
+  const order = []
+  while (order.length < steps.length) {
+    const ready = steps.find(id => !order.includes(id) && dependencies[id].every(dep => order.includes(dep)))
+    if (!ready) {
+      const rest = steps.filter(id => !order.includes(id))
+      throw invalid('These connections form a cycle through ' + rest.join(', ') + '.', stageAt(rest[0]))
+    }
+    order.push(ready)
+  }
+  const seen = [finish, ...gatesOf(catalog, finish).filter(id => steps.includes(id))]
+  for (const id of seen) seen.push(...(dependencies[id] || []).filter(dep => !seen.includes(dep)))
+  const stray = order.filter(id => !seen.includes(id))
+  if (stray.length) throw invalid(stray.join(', ') + ' cannot reach the end of the workflow.', stageAt(stray[0]))
+  return { steps: order, dependencies }
+}
+
+function requiredPaths(catalog, base, graph) {
+  for (const req of requiredStages(catalog)) {
+    if (!base.steps.includes(req)) continue
+    if (!graph.steps.includes(req)) throw invalid(req + ' is required and cannot be removed or skipped.', stageAt(req))
+    for (const stage of base.steps) {
+      if (!ancestorsOf(base.dependencies, stage).includes(req) || !graph.steps.includes(stage)) continue
+      if (!ancestorsOf(graph.dependencies, stage).includes(req)) throw invalid(stage + ' would run without ' + req + ', which is required.', stageAt(stage))
+    }
+  }
+}
+
+// The closed set of conditions the engine evaluates to end a repair loop, with the labels the Studio shows.
+export const LOOP_EXITS = {
+  trigger_passes: 'The failing stage passes again',
+  checks_pass: 'All required checks pass on the new candidate',
+  no_open_findings: 'No open findings remain',
+  approval_granted: 'Approval is granted'
+}
+export const loopExitLabel = value => LOOP_EXITS[value] || String(value)
+
+function checkLoop(catalog, entry, form, graph) {
+  const { trigger } = entry
+  if (typeof trigger !== 'string' || !catalog.stages.includes(trigger)) throw invalid('A loop needs a trigger stage.')
+  const where = stageAt(trigger)
+  if (entry.target !== 'BUILD') throw invalid(trigger + ' loop must return to BUILD.', where)
+  if (trigger === 'BUILD' || trigger === 'DONE') throw invalid(trigger + ' cannot trigger a loop.', where)
+  if (!graph.steps.includes(trigger)) throw invalid(trigger + ' loop was removed from this workflow.', where)
+  if (!Number.isInteger(entry.retries) || entry.retries <= 0) throw invalid(trigger + ' loop needs a retry budget that is a whole number above zero.', where)
+  if (!Object.hasOwn(LOOP_EXITS, entry.exit)) throw invalid(trigger + ' loop needs an exit condition: ' + Object.keys(LOOP_EXITS).join(', ') + '.', where)
+  if (!ancestorsOf(graph.dependencies, trigger).includes('BUILD')) throw invalid(trigger + ' runs before BUILD, so it cannot return to BUILD.', where)
+  if (trigger === form.finish || ancestorsOf(graph.dependencies, form.finish).includes(trigger) || gatesOf(catalog, form.finish).includes(trigger)) return
+  throw invalid(trigger + ' loop has no path to completion once its budget is spent.', where)
+}
+
+function checkLoops(catalog, form, graph) {
+  const loops = form.loops || []
+  if (loops.length > catalog.max_loops) throw invalid('Use up to ' + catalog.max_loops + ' loops.')
+  for (const entry of loops) checkLoop(catalog, entry, form, graph)
+  const triggers = loops.map(entry => entry.trigger)
+  if (unique(triggers).length !== triggers.length) throw invalid('Declare at most one loop per trigger stage.')
+}
+
+function checkSkips(catalog, form, graph) {
+  const skips = form.skips || []
+  const limit = optionalStages(catalog).filter(id => removable(catalog, id)).length
+  if (skips.length > limit) throw invalid('Use up to ' + limit + ' skips.')
+  for (const { node, reason } of skips) {
+    if (typeof node !== 'string') throw invalid('A skip needs a stage name.')
+    skippable(catalog, node)
+    if (!graph.steps.includes(node)) throw invalid(node + ' is not in this workflow, so it cannot be skipped.', stageAt(node))
+    if (!lineOf(reason)) throw invalid('Skipping ' + node + ' needs a reason of up to 200 characters on a single line.', stageAt(node))
+  }
+  const nodes = skips.map(entry => entry.node)
+  if (unique(nodes).length !== nodes.length) throw invalid('Skip each stage only once.')
+}
+
+// The checks the server runs after the stages are wired, in the same order.
+export function shapeGraph(catalog, form, nodes, base) {
+  shape(catalog, form)
+  const graph = generalize(catalog, nodes, base, form.finish, form.edges || [], form.removed || [])
+  requiredPaths(catalog, base, graph)
+  checkLoops(catalog, form, graph)
+  checkSkips(catalog, form, graph)
+  return graph
+}
+
+// An inherited loop is locked: a child may restate it with no larger budget, never retarget or reword it.
+function mergeLoops(inherited, own) {
+  const byTrigger = new Map(inherited.map(entry => [entry.trigger, entry]))
+  const extra = []
+  for (const entry of own) {
+    const base = entry && typeof entry === 'object' && byTrigger.get(entry.trigger)
+    if (!base) { extra.push(entry); continue }
+    if (entry.target !== base.target || entry.exit !== base.exit) throw invalid(entry.trigger + ' loop is inherited and cannot be rerouted or reworded.')
+    if (Number.isInteger(entry.retries) && entry.retries > base.retries) throw invalid(entry.trigger + ' loop cannot raise its inherited retry budget.')
+    if (Number.isInteger(entry.retries)) byTrigger.set(entry.trigger, { ...base, retries: entry.retries })
+  }
+  return [...byTrigger.values(), ...extra]
+}
+
+const hasGraphFields = form => ['edges', 'removed', 'loops', 'skips'].some(key => (form[key] || []).length)
+
+// Which elements an ancestor supplied and which this workflow added.
+function originsOf(catalog, form, parent, graph) {
+  const tag = inherited => inherited ? 'inherited' : 'own'
+  const oldEdges = parent ? Object.entries(parent.dependencies).flatMap(([to, deps]) => deps.map(from => from + '>' + to)) : []
+  return {
+    nodes: Object.fromEntries(form.nodes.map(node => [node.id, tag(parent?.nodes.some(n => n.id === node.id))])),
+    steps: Object.fromEntries(graph.steps.map(id => [id, tag(parent?.steps.includes(id))])),
+    edges: Object.entries(graph.dependencies).flatMap(([to, deps]) => deps.map(from => ({ from, to, origin: tag(oldEdges.includes(from + '>' + to)) }))),
+    required: Object.fromEntries(requiredStages(catalog).map(id => [id, tag(parent)])),
+    skips: Object.fromEntries((form.skips || []).map(skip => [skip.node, tag(parent?.skips?.some(p => p.node === skip.node))])),
+    loops: Object.fromEntries((form.loops || []).map(loop => [loop.trigger, tag(parent?.loops?.some(p => p.trigger === loop.trigger))]))
+  }
+}
+
+// How each stage's prerequisites differ from the saved workflow (or, for a new one, its parent). Nothing here saves.
+export function prerequisiteChanges(library, draft, plan) {
+  const base = (entry(library, draft.id) || entry(library, draft.parent))?.plan
+  if (!base) return []
+  return plan.steps.flatMap(stage => {
+    const old = base.dependencies[stage]
+    const now = plan.dependencies[stage] || []
+    const gained = now.filter(id => !(old || []).includes(id))
+    const lost = (old || []).filter(id => !now.includes(id))
+    if (!gained.length && !lost.length) return []
+    return [{ stage, change: !gained.length ? 'lost' : !lost.length ? 'gained' : 'changed', gained, lost }]
+  })
+}
+
+function wire(catalog, active, nodes) {
   const dependencies = {}
   const steps = []
-  const settings = {}
-  for (const id of active) {
-    const inherited = parent?.settings[id]
-    const own = draft.settings[id]
-    if (!inherited && !own) continue
-    settings[id] = mergeSettings(catalog, id, inherited, own)
-  }
   for (const stage of active) {
     const inputs = catalog.dependencies[stage]
     const group = nodes.filter(node => node.before === stage)
@@ -189,8 +393,44 @@ export function layout(library, draft) {
   }
   if (nodes.some(n => !steps.includes(n.id))) throw new Error('Move or remove later nodes before changing this stopping point.')
   if (nodes.length > catalog.max_nodes) throw new Error('This workflow has reached its node limit.')
+  return { steps, dependencies }
+}
+
+export function layout(library, draft) {
+  const { catalog } = library
+  const parent = draft.id === 'default' ? null : entry(library, draft.parent)?.plan
+  const active = stages(catalog, draft.finish)
+  const locked = (parent?.nodes || []).filter(node => active.includes(node.before))
+  const nodes = [...locked, ...draft.nodes]
+  for (const node of nodes) if (node.kind === 'tool') checkTool(catalog, node, nodes)
+  const settings = {}
+  for (const id of active) {
+    const inherited = parent?.settings[id]
+    const own = draft.settings[id]
+    if (!inherited && !own) continue
+    settings[id] = mergeSettings(catalog, id, inherited, own)
+  }
+  // The server judges what the author wrote first (for default-parent drafts), then the result of inheriting from the parent.
+  if (hasGraphFields(draft) && draft.parent === 'default') shapeGraph(catalog, draft, draft.nodes, wire(catalog, active, draft.nodes))
+  const kept = parent?.lineage?.length ? (draft.removed || []).filter(id => parent.steps.includes(id)) : []
+  if (kept.length) throw invalid(kept[0] + ' is inherited from the parent workflow and cannot be removed.')
+  const parentSkipNodes = (parent?.skips || []).filter(entry => active.includes(entry.node)).map(entry => entry.node)
+  const keptSkips = parent?.lineage?.length ? (draft.skips || []).filter(entry => parent.steps.includes(entry.node) && !parentSkipNodes.includes(entry.node)) : []
+  if (keptSkips.length) throw invalid(keptSkips[0].node + ' is inherited from the parent workflow and cannot be skipped.')
+  const inheritedSkips = (parent?.skips || []).filter(entry => active.includes(entry.node))
+  const extra = {
+    edges: unique([...(parent?.edges || []), ...(draft.edges || [])].map(edge => JSON.stringify(edge))).map(edge => JSON.parse(edge)),
+    removed: unique([...(parent?.removed || []), ...(draft.removed || [])]),
+    loops: mergeLoops((parent?.loops || []).filter(entry => active.includes(entry.trigger)), draft.loops || []),
+    skips: [...inheritedSkips, ...(draft.skips || []).filter(entry => !parentSkipNodes.includes(entry.node))]
+  }
+  const kept_extra = Object.fromEntries(Object.entries(extra).filter(([, list]) => list.length))
+  const effective = { ...draft, nodes, ...kept_extra }
+  const base = wire(catalog, active, nodes)
+  const graph = shapeGraph(catalog, effective, nodes, base)
   const lineage = parent ? [...parent.lineage, { id: parent.id, name: parent.name, version: parent.version, scope: parent.scope }] : []
-  return { ...draft, steps, nodes, dependencies, settings, lineage }
+  const plan = { ...effective, steps: graph.steps, dependencies: graph.dependencies, settings, lineage }
+  return { ...plan, origins: originsOf(catalog, effective, parent, graph) }
 }
 
 // Sample workflows are confined to this panel. No worker or local storage.
@@ -198,7 +438,10 @@ export function sampleLibrary() {
   const all = Object.keys(builtins)
   const core = all.slice(0, 8)
   const catalog = {
-    stages: all, goals: Object.keys(endings), checks: ['Test suite', 'Sandi'], max_nodes: 24,
+    stages: all, goals: Object.keys(endings), checks: ['Test suite', 'Sandi'], max_nodes: 24, max_edges: 64, max_loops: 16,
+    optional_stages: ['INVESTIGATE', 'REPRODUCE', 'REVIEW-APP', 'DESC-SYNC'],
+    required_stages: ['VERIFY', 'CI-WATCH', 'BOT-FEEDBACK', 'BUILD', 'PUBLISH', 'VALIDATE', 'DONE'],
+    conditional_gates: { DONE: ['VALIDATE', 'REVIEW-APP'] },
     models: ['sonnet', 'opus', 'haiku'], model_stages: core.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
     declarations: [
       ...core.filter(id => id !== 'WORKTREE').flatMap(node => [

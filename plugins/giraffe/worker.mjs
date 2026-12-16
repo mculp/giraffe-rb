@@ -51,8 +51,15 @@ function workflowRequest(action, input) {
   only(input, action === 'save_workflow' ? ['template', 'revision'] : ['template'])
   if (action === 'save_workflow' && !/^[0-9a-f]{64}$/.test(input.revision)) throw new Error('Missing library revision')
   const { template } = input
-  only(template, ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings'])
+  only(template, ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings', 'edges', 'removed', 'loops', 'skips'])
   if (!Array.isArray(template.nodes) || template.nodes.length > 24 || Buffer.byteLength(JSON.stringify(template)) > 49152) throw new Error('Invalid template')
+  // The graph additions are optional. Giraffe judges their content; the worker only fixes their shape.
+  for (const key of ['edges', 'removed', 'loops', 'skips']) {
+    if (template[key] !== undefined && (!Array.isArray(template[key]) || template[key].length > 64)) throw new Error('Invalid template')
+  }
+  for (const edge of template.edges || []) only(edge, ['from', 'to'])
+  for (const entry of template.loops || []) only(entry, ['trigger', 'target', 'exit', 'retries'])
+  for (const entry of template.skips || []) only(entry, ['node', 'reason'])
   for (const node of template.nodes) only(node, ['id', 'kind', 'name', 'before', 'after', 'prompt', 'check', 'model', 'budget'])
   only(template.settings, ['TRIAGE', 'INVESTIGATE', 'REPRODUCE', 'PLAN', 'BUILD', 'VERIFY', 'PUBLISH'])
   for (const options of Object.values(template.settings)) only(options, ['model', 'budget', 'prompt'])

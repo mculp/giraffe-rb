@@ -56,6 +56,7 @@ module Giraffe
       def plan = @run.workflow
 
       def start_next(projection)
+        record_declared_skips
         node = @stages.find { |name| projection["runnable"].include?(name) && !skipped?(name) }
         raise Error, "no supported runnable step; inspect coordinator status" unless node
         return if prepare(node)
@@ -75,9 +76,37 @@ module Giraffe
       def skipped?(node)
         reason = Conditions.new(@run, @services).skip_reason(node)
         return false unless reason
-        row = reason.merge("candidate_sha" => StepContext.new(@run, @services, node, nil).artifact_record("build_manifest").fetch("candidate_sha"))
+        raise Invalid, "Skipping #{node} needs a reason." if reason["reason"].to_s.strip.empty?
+        record_skip(node, reason)
+      end
+
+      def record_skip(node, reason)
+        row = reason.merge("candidate_sha" => candidate_for(node))
         @run.checkpoint_entry("skipped_steps", node, row) unless @run.state.dig("runtime", "skipped_steps", node) == row
         true
+      end
+
+      # Records optional stages declared as skipped in the pinned workflow once their upstream work is ready.
+      def record_declared_skips
+        Array(plan&.dig("skips")).each do |entry|
+          node = entry["node"]
+          next unless @stages.include?(node) && ready_to_record_skip?(node)
+          record_skip(node, {"rule" => "template_skip", "reason" => entry["reason"]})
+        end
+      end
+
+      def ready_to_record_skip?(node)
+        return false unless Contract::OPTIONAL_STAGES.include?(node)
+        before_build = Contract::STAGES.index(node) < Contract::STAGES.index("BUILD")
+        before_build ? true : !candidate_for(node).nil?
+      end
+
+      # Stages before BUILD are skipped before any candidate exists; their skip is not tied to one.
+      def candidate_for(node)
+        return nil if Contract::STAGES.index(node).to_i < Contract::STAGES.index("BUILD")
+        StepContext.new(@run, @services, node, nil).artifact_record("build_manifest").fetch("candidate_sha")
+      rescue Error
+        nil
       end
 
       def prepare(stage)

@@ -3,6 +3,8 @@
 require_relative "validation"
 require_relative "graph"
 require_relative "merge_rules"
+require_relative "inherited_graph"
+require_relative "origins"
 
 module Giraffe
   module Workflows
@@ -22,7 +24,7 @@ module Giraffe
       end
 
       def repository(policy)
-        raise Invalid, "Invalid repository workflow." unless policy.is_a?(Hash) && (policy.keys - %w[name finish settings nodes]).empty?
+        raise Invalid, "Invalid repository workflow." unless policy.is_a?(Hash) && (policy.keys - %w[name finish settings nodes edges removed loops skips]).empty?
         BASE.merge(policy)
       end
 
@@ -49,7 +51,7 @@ module Giraffe
       def snapshot(form)
         @validation.template!(form)
         effective = form["id"] == "default" ? form : extend_parent(form)
-        @validation.template!(effective)
+        @validation.template!(effective, merged: true)
         graph = Graph.new(effective)
         pin(effective, graph)
       end
@@ -73,7 +75,7 @@ module Giraffe
         stages = Contract.stages(form["finish"])
         locked = parent["nodes"].select { |node| stages.include?(node["before"]) }
         settings = parent["settings"].slice(*stages).merge(form["settings"]) { |node, prev, options| tighten(node, prev, options) }
-        form.merge("nodes" => locked + form["nodes"], "settings" => settings)
+        form.merge("nodes" => locked + form["nodes"], "settings" => settings).merge(InheritedGraph.call(form, parent, stages))
       end
 
       # Narrower scopes may only add to an inherited option, never weaken it.
@@ -100,11 +102,16 @@ module Giraffe
 
       def pin(form, graph)
         plan = form.merge("schema_version" => 1, "contract" => Contract::SIGNATURE, "execution" => @execution,
-                          "lineage" => lineage(form), "declarations" => Contract.declarations_digest(form["settings"] || {}),
-                          "settings_digest" => Contract.digest(form["settings"]), "steps" => graph.steps,
-                          "dependencies" => graph.dependencies)
+                          "lineage" => lineage(form), "steps" => graph.steps, "dependencies" => graph.dependencies,
+                          "origins" => origins(form, graph)).merge(digests(form["settings"]))
         plan.merge("digest" => Contract.digest(plan))
       end
+
+      def digests(settings)
+        {"declarations" => Contract.declarations_digest(settings || {}), "settings_digest" => Contract.digest(settings)}
+      end
+
+      def origins(form, graph) = Origins.call(form, graph, form["id"] == "default" ? nil : compile(form["parent"]))
 
       def lineage(form)
         return [] if form["id"] == "default"

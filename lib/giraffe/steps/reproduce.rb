@@ -26,7 +26,13 @@ module Giraffe
         @context.ask("reproduce", inputs) { |output| save(output) }
       end
 
-      def inputs = {"investigation" => @context.artifact("investigation_report"), "outcomes" => @context.clause_ids, "base_sha" => @context.base_sha}
+      def inputs = {"investigation" => optional_artifact("investigation_report"), "outcomes" => @context.clause_ids, "base_sha" => @context.base_sha}.compact
+
+      def optional_artifact(family)
+        @context.artifact(family)
+      rescue Error
+        nil
+      end
 
       def not_applicable
         @context.put("repro_report", {"status" => "not_applicable", "base_sha" => @context.base_sha, "reason" => "Ticket triage identifies a feature, not a reported defect."})

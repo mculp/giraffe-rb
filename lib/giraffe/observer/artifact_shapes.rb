@@ -48,7 +48,8 @@ module Giraffe
                                            seed_manifest: {seeded: :boolean, script_sha256: :digest}),
         "description" => DELIVERY.merge(diff_sha256: :digest, body_sha256: :digest, edited: :boolean,
                                         proof_sha256: :digest, missing_clause_ids: [:text]),
-        "done_manifest" => DELIVERY.merge(gates: [{node: :text, status: :text}], skipped_gates: [{node: :text, reason: :text, rule: :text}])
+        "done_manifest" => DELIVERY.merge(gates: [{node: :text, status: :text}], skipped_gates: [{node: :text, reason: :text, rule: :text}],
+                                              retries: [{loop: :text, trigger: :text, attempt: :integer, remaining: :integer, reason: :text}])
       }.freeze
     end
   end

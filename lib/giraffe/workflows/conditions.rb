@@ -2,6 +2,7 @@
 
 require_relative "../errors"
 require_relative "../step_context"
+require_relative "contract"
 
 module Giraffe
   module Workflows
@@ -13,12 +14,16 @@ module Giraffe
         @run, @services = run, services
       end
 
-      # nil when the node is not conditional or its prerequisite is met, else {"rule" =>, "reason" =>}.
+      # Run-state prerequisites of the conditional gates. They are unchanged by template skips.
+      CONDITIONAL = {"VALIDATE" => :no_proof_reason, "REVIEW-APP" => :no_review_app_reason}.freeze
+
+      # nil when the node is not skipped, else {"rule" =>, "reason" =>}. A skip the workflow declares for an optional
+      # node comes first and is never chosen at run time; otherwise a conditional gate's own prerequisite decides.
       def skip_reason(node, context = StepContext.new(@run, @services, node, nil))
-        case node
-        when "VALIDATE" then no_proof_reason(context)
-        when "REVIEW-APP" then no_review_app_reason(context)
-        end
+        declared = declared_skip(node)
+        return declared if declared
+        check = CONDITIONAL[node]
+        check && send(check, context)
       end
 
       # The argument array VALIDATE runs: the run's proof_command, or the workflow check that the triage brief or the
@@ -36,6 +41,15 @@ module Giraffe
       end
 
       private
+
+      # Only an optional node with a stated reason in the pinned plan is skipped; anything else is ignored.
+      def declared_skip(node)
+        entry = Array(@run.workflow&.dig("skips")).find { |skip| skip.is_a?(Hash) && skip["node"] == node }
+        return unless entry && Contract::OPTIONAL_STAGES.include?(node)
+        reason = entry["reason"]
+        return unless reason.is_a?(String) && !reason.strip.empty?
+        {"rule" => "template_skip", "reason" => reason}
+      end
 
       def named_proof(context, family)
         context.artifact(family)["proof_check"]

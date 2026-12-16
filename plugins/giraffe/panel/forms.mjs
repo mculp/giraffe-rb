@@ -1,6 +1,6 @@
 import { button, el, icon, money, short } from './view.mjs'
 import { evidenceState, names, title } from './model.mjs'
-import { choices, endings, uuid } from './studio-model.mjs'
+import { choices, endings, loopExitLabel, uuid } from './studio-model.mjs'
 import { select } from './studio-fields.mjs'
 import { previewView } from './project-view.mjs'
 import { analyzePreview } from './project-model.mjs'
@@ -126,10 +126,15 @@ function overview(workflow) {
     const node = workflow.nodes.find(n => n.id === id)
     const settings = node || workflow.settings[id]
     const note = [settings?.prompt, settings?.check, settings?.model, settings?.budget && money(settings.budget)].filter(Boolean).join(' · ')
-    return el('li', node ? 'added' : '', node?.name || title(id), note ? el('div', 'muted', note) : null)
+    const skip = (workflow.skips || []).find(entry => entry.node === id)
+    const loop = (workflow.loops || []).find(entry => entry.trigger === id)
+    return el('li', node ? 'added' : '', node?.name || title(id), note ? el('div', 'muted', note) : null,
+      skip ? el('div', 'muted', 'Skipped · ' + skip.reason) : null,
+      loop ? el('div', 'muted', 'Returns to Build on failure · up to ' + loop.retries + ' ' + (loop.retries === 1 ? 'retry' : 'retries') + ' · ' + loopExitLabel(loop.exit)) : null)
   })
   const parents = workflow.lineage?.map(t => t.name + ' v' + t.version).join(' → ')
   return el('details', 'wf-overview', summary, parents ? el('p', 'wf-help', 'Based on ' + parents) : null, el('ol', '', ...rows),
+    el('p', 'wf-help', 'This version is pinned when the run starts. Later edits apply to new runs only.'),
     workflow.digest ? el('code', 'muted', 'Workflow ' + workflow.digest.slice(0, 12)) : null)
 }
 

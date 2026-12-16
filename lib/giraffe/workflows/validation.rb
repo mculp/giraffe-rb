@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "contract"
+require_relative "graph_rules"
 require_relative "option_validation"
 require_relative "tool_validation"
 
@@ -16,17 +17,37 @@ module Giraffe
 
       def initialize(config) = @config = config
 
-      def template!(form)
-        fields!(form, %w[id name scope parent version finish nodes settings])
+      # `merged: true` marks a form with its parent already combined in, so its graph is always judged.
+      def template!(form, merged: false)
+        fields!(form, TEMPLATE_KEYS)
         identity!(form)
         validate_size!(form)
-        raise Invalid, "Choose a valid stopping point." unless Contract::GOALS.key?(form["finish"])
-        details!(form)
+        graph!(form, author: !merged)
       end
 
-      def details!(form)
+      TEMPLATE_KEYS = %w[id name scope parent version finish nodes settings edges removed loops skips].freeze
+
+      # The single graph entry point: the editor (Library#validate and #save, through Compiler) and launch
+      # (Admission and Progress#assert_ready!) both end up here, so they cannot disagree. What an author wrote for
+      # an inheriting workflow refers to the parent's nodes, so its graph is judged once the parent is merged in.
+      def graph!(form, author: false)
+        raise Invalid, "Choose a valid stopping point." unless Contract::GOALS.key?(form["finish"])
+        details!(form, graph: !author || form["parent"] == "default")
+      end
+
+      # A pinned snapshot carries derived keys; judge only the part an author could have written.
+      def plan!(plan)
+        raise Invalid, "Invalid workflow snapshot." unless plan.is_a?(Hash)
+        # Plans pinned before the stopping point was recorded ran to the end of delivery.
+        form = {"finish" => "DONE", "nodes" => [], "settings" => {}}.merge(plan.slice(*TEMPLATE_KEYS))
+        fields!(form, TEMPLATE_KEYS)
+        graph!(form)
+      end
+
+      def details!(form, graph: true)
         nodes!(form["nodes"], Contract.stages(form.fetch("finish")))
         settings!(form["settings"], Contract.stages(form.fetch("finish")))
+        GraphRules.check!(form) if graph
       end
 
       private

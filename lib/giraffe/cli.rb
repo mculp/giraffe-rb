@@ -33,7 +33,7 @@ module Giraffe
     private
 
     def failure(error)
-      return {"code" => "workflow", "error" => error.message} if error.is_a?(Workflows::Invalid)
+      return {"code" => "workflow", "error" => error.message, "location" => error.location}.compact if error.is_a?(Workflows::Invalid)
       return conflict_failure(error) if error.is_a?(Workflows::Conflict)
       return {"code" => error.message} if error.is_a?(Control::Refusal) || error.is_a?(Observer::Artifact::Unavailable)
       {"path" => (@run || @controller&.run)&.path, "error" => error.message}.compact

@@ -31,6 +31,115 @@ class WorkflowsTest < Minitest::Test
   def save(template) = @lib.save(template, @lib.index["revision"])
   def invalid(**fields) = assert_raises(Invalid) { @lib.validate(form(**fields)) }
 
+  def compiled(**changes) = @lib.validate(form(**changes))
+
+  def test_validate_previews_prerequisite_changes_against_the_saved_template
+    save(form)
+    same = @lib.validate(form(version: 1))
+    # an unchanged draft lists nothing
+    assert_equal [], same["preview"]["changes"]
+    plan = @lib.validate(form(version: 1, removed: %w[REPRODUCE]))
+    changes = plan["preview"]["changes"]
+    assert_equal %w[PLAN], changes.map { |c| c["stage"] }
+    assert_includes %w[lost changed gained], changes.first["change"]
+    assert_includes changes.first["lost"], "REPRODUCE"
+  end
+
+  def test_validation_errors_carry_a_structured_location
+    stage = assert_raises(Invalid) { @lib.validate(form(removed: %w[VERIFY])) }
+    assert_equal({"stage" => "VERIFY"}, stage.location)
+    edge = assert_raises(Invalid) { @lib.validate(form(edges: [{"from" => "BUILD", "to" => "BUILD"}])) }
+    assert_equal({"edge" => "BUILD->BUILD"}, edge.location)
+  end
+
+  def test_explicit_edges_fan_out_join_and_removals_bridge_prerequisites
+    contract = Giraffe::Workflows::Contract
+    a = named("w-a", before: "VERIFY")
+    b = named("w-b", before: "VERIFY")
+    graph = Giraffe::Workflows::Graph.new(form(nodes: [a, b], edges: [{"from" => "BUILD", "to" => "w-a"}, {"from" => "w-a", "to" => "VERIFY"}], removed: %w[REPRODUCE]))
+    refute_includes graph.steps, "REPRODUCE"
+    assert_equal %w[INVESTIGATE WORKTREE], graph.dependencies["PLAN"].sort & %w[INVESTIGATE WORKTREE]
+    assert_includes graph.dependencies["VERIFY"], "w-a"
+    assert_includes graph.dependencies["w-a"], "BUILD"
+    assert_operator graph.steps.index("w-a"), :>, graph.steps.index("BUILD")
+    assert_equal %w[TRIAGE], Giraffe::Workflows::Graph.new(form(removed: %w[INVESTIGATE])).dependencies["WORKTREE"]
+    assert contract.compatible?({"contract" => contract::EDGELESS_SIGNATURE, "finish" => "DONE"})
+    refute_equal contract::SIGNATURE, contract::EDGELESS_SIGNATURE
+  end
+
+  def test_invalid_edges_and_removals_are_refused
+    graph = ->(**c) { Giraffe::Workflows::Graph.new(form(**c)) }
+    assert_raises(Invalid) { graph.call(removed: %w[BUILD]) }
+    assert_raises(Invalid) { @lib.validate(form(removed: %w[BUILD])) }
+    assert_raises(Invalid) { graph.call(edges: [{"from" => "VERIFY", "to" => "BUILD"}]) }
+    assert_raises(Invalid) { graph.call(edges: [{"from" => "BUILD", "to" => "BUILD"}]) }
+    assert_raises(Invalid) { graph.call(edges: [{"from" => "BUILD", "to" => "NOPE"}]) }
+    assert_raises(Invalid) { @lib.validate(form(edges: [{"from" => "BUILD"}])) }
+  end
+
+  def test_graph_rules_name_the_stage_and_protect_required_stages
+    message = ->(**c) { assert_raises(Invalid) { @lib.validate(form(**c)) }.message }
+    %w[VERIFY PUBLISH CI-WATCH DONE].each { |id| assert_match(/\A#{id} is required/, message.call(removed: [id])) }
+    assert_match(/\ATRIAGE is not optional/, message.call(removed: %w[TRIAGE]))
+    assert_match(/BUILD/, message.call(removed: %w[BUILD]))
+    assert_match(/cannot be connected to itself/, message.call(edges: [{"from" => "BUILD", "to" => "BUILD"}]))
+    assert_match(/cycle through/, message.call(edges: [{"from" => "VERIFY", "to" => "BUILD"}]))
+    @lib.validate(form(removed: %w[REPRODUCE DESC-SYNC]))
+  end
+
+  def test_declared_skip_needs_an_optional_stage_and_a_reason
+    skip_of = ->(node, reason) { {"node" => node, "reason" => reason} }
+    plan = compiled(skips: [skip_of.("REPRODUCE", "No bug to reproduce here")])
+    assert_equal [skip_of.("REPRODUCE", "No bug to reproduce here")], plan["skips"]
+    assert_includes plan["steps"], "REPRODUCE"
+    message = ->(*entries) { assert_raises(Invalid) { @lib.validate(form(skips: entries)) }.message }
+    assert_match(/needs a reason/, message.call(skip_of.("REPRODUCE", "")))
+    assert_match(/needs a reason/, message.call(skip_of.("REPRODUCE", nil)))
+    assert_match(/needs a reason/, message.call({"node" => "REPRODUCE"}.merge("reason" => "  ")))
+    assert_match(/VERIFY is required/, message.call(skip_of.("VERIFY", "faster")))
+    assert_match(/TRIAGE is not optional/, message.call(skip_of.("TRIAGE", "faster")))
+    removed = assert_raises(Invalid) { @lib.validate(form(removed: %w[REPRODUCE], skips: [skip_of.("REPRODUCE", "x")])) }
+    assert_match(/not in this workflow/, removed.message)
+    assert_match(/only once/, message.call(skip_of.("REPRODUCE", "a"), skip_of.("REPRODUCE", "b")))
+  end
+
+  def test_declared_skip_is_read_from_the_pinned_plan_only_for_optional_stages
+    run = Struct.new(:workflow).new(compiled(skips: [{"node" => "REPRODUCE", "reason" => "No bug"}]))
+    conditions = Giraffe::Workflows::Conditions.new(run, nil)
+    assert_equal({"rule" => "template_skip", "reason" => "No bug"}, conditions.skip_reason("REPRODUCE", nil))
+    assert_nil conditions.skip_reason("INVESTIGATE", nil)
+    forged = Struct.new(:workflow).new({"skips" => [{"node" => "VERIFY", "reason" => "x"}, {"node" => "INVESTIGATE", "reason" => ""}]})
+    conditions = Giraffe::Workflows::Conditions.new(forged, nil)
+    assert_nil conditions.skip_reason("VERIFY", nil)
+    assert_nil conditions.skip_reason("INVESTIGATE", nil)
+  end
+
+  def repair_loop(**over) = {"trigger" => "VERIFY", "target" => "BUILD", "exit" => "checks_pass", "retries" => 2}.merge(over)
+
+  def test_declared_bounded_loop_is_accepted_without_a_budget_ceiling
+    @lib.validate(form(loops: [repair_loop]))
+    plan = compiled(loops: [repair_loop("retries" => 1_000_000)])
+    assert_equal 1_000_000, plan["loops"].first["retries"]
+  end
+
+  def test_loops_without_a_bound_exit_or_valid_shape_are_refused
+    message = ->(entry) { assert_raises(Invalid) { @lib.validate(form(loops: [entry])) }.message }
+    [0, -1, nil, "2", 1.5].each { |n| assert_match(/retry budget/, message.call(repair_loop("retries" => n))) }
+    assert_match(/exit condition/, message.call(repair_loop("exit" => "")))
+    assert_match(/exit condition/, message.call(repair_loop.except("exit")))
+    assert_match(/exit condition/, message.call(repair_loop("exit" => "checks pass")), "free text is not an engine condition")
+    Giraffe::Workflows::Contract::LOOP_EXITS.each { |name| @lib.validate(form(loops: [repair_loop("exit" => name)])) }
+    assert_match(/return to BUILD/, message.call(repair_loop("target" => "PLAN")))
+    assert_match(/cannot trigger/, message.call(repair_loop("trigger" => "BUILD")))
+    assert_match(/before BUILD/, message.call(repair_loop("trigger" => "PLAN")))
+    assert_raises(Invalid) { @lib.validate(form(loops: [repair_loop, repair_loop("retries" => 3)])) }
+    assert_raises(Invalid) { @lib.validate(form(loops: [repair_loop("extra" => 1)])) }
+  end
+
+  def test_undeclared_cycle_is_still_refused
+    assert_raises(Invalid) { @lib.validate(form(edges: [{"from" => "VERIFY", "to" => "BUILD"}])) }
+  end
+
   def test_declared_options_per_node_are_accepted_and_undeclared_ones_name_the_node
     @lib.validate(form(settings: {"PLAN" => {"required_sections" => ["Migration", "Rollback"]},
                                   "DESC-SYNC" => {"attach_proof" => true, "prompt" => "Attach demos"}}))
@@ -174,8 +283,9 @@ class WorkflowsTest < Minitest::Test
   end
 
   def chain_rows
-    base = @lib.validate(form)
-    grown = @lib.validate(form(nodes: [named("w-gate")])).merge("base_digest" => base["digest"])
+    # The editor's preview describes a draft; a pinned snapshot never carries it.
+    base = @lib.validate(form).except("preview")
+    grown = @lib.validate(form(nodes: [named("w-gate")])).except("preview").merge("base_digest" => base["digest"])
     point = {"before" => "PUBLISH", "node_id" => "w-gate"}
     marker = {"id" => 2, "parent_revision_id" => 1, "actor" => "operator", "request_id" => "req-1",
               "insertion_point" => point, "run_id" => "r1"}
@@ -236,6 +346,25 @@ class WorkflowsTest < Minitest::Test
     invalid(finish: "PLAN", nodes: [named("w-a")])
     invalid(nodes: 25.times.map { |index| named("w-#{index}") })
     refute File.exist?(@config["runs_dir"])
+  end
+
+  def test_optional_stages_can_be_removed_from_the_default_but_not_from_a_stage_a_broader_workflow_kept
+    @lib.validate(form(removed: %w[REPRODUCE INVESTIGATE]))
+    save(form(id: "payments", scope: "project"))
+    invalid(id: "bad", parent: "payments", removed: %w[REPRODUCE])
+    @lib.validate(form(id: "mine", parent: "payments", nodes: []))
+  end
+
+  def test_inherited_loops_are_locked_and_elements_carry_their_origin
+    loop_entry = {"trigger" => "VALIDATE", "target" => "BUILD", "exit" => "checks_pass", "retries" => 2}
+    save(form(id: "payments", scope: "project", nodes: [named("w-pci")], loops: [loop_entry]))
+    invalid(id: "bad", parent: "payments", loops: [loop_entry.merge("retries" => 3)])
+    invalid(id: "bad", parent: "payments", loops: [loop_entry.merge("exit" => "no_open_findings")])
+    plan = save(form(parent: "payments", nodes: [named("w-read", after: ["w-pci"])], loops: [loop_entry.merge("retries" => 1)]))["entries"].last["plan"]
+    assert_equal 1, plan["loops"].first["retries"]
+    assert_equal "inherited", plan.dig("origins", "nodes", "w-pci")
+    assert_equal "own", plan.dig("origins", "nodes", "w-read")
+    assert_equal "inherited", plan.dig("origins", "loops", "VALIDATE")
   end
 
   def test_inheritance_is_additive_and_the_review_digest_changes_if_a_parent_changes
@@ -299,7 +428,7 @@ class WorkflowsTest < Minitest::Test
   end
 
   def test_pin_records_declarations_and_settings_and_verify_blocks_with_a_settings_changed_reason
-    plan = @lib.validate(form(settings: {"PLAN" => {"required_sections" => ["Rollback"]}}))
+    plan = @lib.validate(form(settings: {"PLAN" => {"required_sections" => ["Rollback"]}})).except("preview")
     assert_equal Giraffe::Workflows::Contract.declarations_digest(plan["settings"]), plan["declarations"]
     refute_equal Giraffe::Workflows::Contract.declarations_digest({}), plan["declarations"]
     unrelated = Giraffe::Workflows::Contract.declarations_digest({"DESC-SYNC" => {"attach_proof" => true}})

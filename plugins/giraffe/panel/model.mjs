@@ -242,6 +242,15 @@ export function buildReview(run) {
   return items
 }
 
+// Retries and skips side by side for the run history. An entry without a reason is never shown as history.
+export function history(run) {
+  const reasoned = row => typeof row?.reason === 'string' && row.reason.trim() !== ''
+  const retries = (run.retries || []).filter(reasoned).map(row => ({ kind: 'retry', title: `${title(row.trigger)} → Build · attempt ${row.attempt}`,
+    detail: row.remaining == null ? null : `${row.remaining} ${row.remaining === 1 ? 'retry' : 'retries'} left`, reason: row.reason.trim() }))
+  const skips = (run.skips || []).filter(reasoned).map(row => ({ kind: 'skip', title: `${title(row.node)} skipped`, detail: row.rule || null, reason: row.reason.trim() }))
+  return [...retries, ...skips]
+}
+
 const redSources = ['VERIFY', 'CI-WATCH', 'BOT-FEEDBACK', 'VALIDATE', 'REVIEW-APP']
 
 // Steps whose red result sent the run back to Build, with their failure evidence.

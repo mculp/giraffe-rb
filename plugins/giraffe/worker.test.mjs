@@ -1,7 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomUUID } from 'node:crypto'
 import * as worker from './worker.mjs'
-import { buildReview, evidenceState, groups, loops, mergeRun } from './panel/model.mjs'
+import { buildReview, evidenceState, groups, history, loops, mergeRun } from './panel/model.mjs'
 import { entry, layout, sampleLibrary, saveSample } from './panel/studio-model.mjs'
 import { samples } from './panel/sample.mjs'
 import { controllerOptions } from './bridge.mjs'
@@ -138,6 +138,15 @@ test('a failed post-publication step is shown as a loop back to Build', () => {
   assert.equal(loop.evidence, 'lint job failed')
 })
 
+test('retries and skips are listed with their reasons and never without one', () => {
+  const rows = history({ retries: [{ trigger: 'VERIFY', attempt: 1, remaining: 2, reason: 'lint failed' }, { trigger: 'VERIFY', attempt: 2, remaining: 1, reason: ' ' }],
+    skips: [{ node: 'REVIEW-APP', rule: 'no ui', reason: 'no UI change' }, { node: 'DESC-SYNC', reason: '' }] })
+  assert.deepEqual(rows.map(r => r.kind), ['retry', 'skip'])
+  assert.equal(rows[0].reason, 'lint failed')
+  assert.match(rows[0].detail, /2 retries left/)
+  assert.equal(rows[1].reason, 'no UI change')
+})
+
 // The repository smoke test supplies a real, disposable directory and Ruby.
 // No path is taken from a workspace or a panel.
 if (process.env.GIRAFFE_TEST_ROOT) {
@@ -269,6 +278,25 @@ test('workflow authoring never accepts executable content or client paths', asyn
   await assert.rejects(send('propose_edit', { id, request_id: randomUUID(), revision: 1, text: 'x', before: 'PUBLISH' }))
   await assert.rejects(send('confirm_edit', { id, request_id: randomUUID(), revision: 1, node_type: 'approval', before: 'PUBLISH', expected_revision: 0 }))
   assert.equal((await send('workflows', {})).code, 'configuration')
+  await instance.deactivate()
+})
+
+test('workflow authoring accepts connections, skips and loops but only in their declared shape', async () => {
+  const instance = await mountWorker(worker, { host: mockHost() })
+  const send = (action, data) => instance.request('runs.' + action, data)
+  const template = { id: 'preset', name: 'Guided', scope: 'personal', parent: 'default', version: 0, finish: 'PUBLISH', settings: {}, nodes: [] }
+  const graph = {
+    edges: [{ from: 'INVESTIGATE', to: 'WORKTREE' }], removed: [],
+    skips: [{ node: 'REVIEW-APP', reason: 'No UI' }],
+    loops: [{ trigger: 'VERIFY', target: 'BUILD', exit: 'checks_pass', retries: 2 }]
+  }
+  // Valid shapes get past the worker. Without a configured Giraffe the controller then reports the missing setup.
+  assert.equal((await send('validate_workflow', { template: { ...template, ...graph } })).code, 'configuration')
+  await assert.rejects(send('validate_workflow', { template: { ...template, edges: [{ from: 'A', to: 'B', command: 'x' }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...template, loops: [{ ...graph.loops[0], script: 'x' }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...template, skips: [{ node: 'DESC-SYNC', reason: 'x', extra: 1 }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...template, edges: 'all' } }))
+  await assert.rejects(send('validate_workflow', { template: { ...template, other: [] } }))
   await instance.deactivate()
 })
 

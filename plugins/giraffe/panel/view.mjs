@@ -1,4 +1,4 @@
-import { buildReview, describe, draftFor, evidenceState, groups, loops, names, stateOf, states, timeline, requirementsView, title, toolReport } from './model.mjs'
+import { buildReview, describe, draftFor, evidenceState, groups, history, loops, names, stateOf, states, timeline, requirementsView, title, toolReport } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 import { canEdit, connection, editView } from './gate.mjs'
 import { breadcrumb, childrenView } from './project-view.mjs'
@@ -182,8 +182,10 @@ function summary({ run, preview, error, draft }) {
   }
   header.append(meta)
   if (run.workflow) {
-    const workflow = el('div', 'meta wf-version', icon('flow'), run.workflow.name + ' · v' + run.workflow.version)
-    if (run.workflow.digest) workflow.title = run.workflow.digest
+    // The run keeps the workflow it started with. Saving an edit later does not change it.
+    const workflow = el('div', 'meta wf-version', icon('flow'), run.workflow.name + ' · v' + run.workflow.version + ' · pinned' +
+      (run.workflow.digest ? ' · ' + run.workflow.digest.slice(0, 8) : ''))
+    if (run.workflow.digest) workflow.title = 'Pinned workflow ' + run.workflow.digest
     header.append(workflow)
   }
   if (preview) header.append(el('div', 'notice', 'Sample run. No branch pushed or draft PR opened.'))
@@ -401,6 +403,11 @@ function workflow(state) {
     root.append(el('section', 'notice loop', el('strong', '', loop.name + ' failed · back to Build'),
       el('p', 'reason', loop.evidence),
       loop.sha ? el('p', 'reason', 'Head ', el('code', 'sha', short(loop.sha))) : null))
+  }
+  const past = history(run)
+  if (past.length) {
+    root.append(el('section', 'notice history', el('strong', '', 'Retries and skips'),
+      ...past.map(row => el('p', 'reason ' + row.kind, el('strong', '', row.title), row.detail ? ' · ' + row.detail : '', ' — ', row.reason))))
   }
   const mismatch = run.pr_mismatch
   if (mismatch) {

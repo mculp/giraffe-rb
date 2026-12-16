@@ -1,4 +1,4 @@
-import { copy, declared, duplicate, entry, isBuiltin, kinds, layout, locate, saveSample, scopes, stages, uuid } from './studio-model.mjs'
+import { copy, declared, duplicate, entry, isBuiltin, kinds, layout, locate, prerequisiteChanges, prune, saveSample, scopes, stages, tidy, uuid } from './studio-model.mjs'
 import { drawStudio, wire } from './studio-view.mjs'
 import { annotate, optionsFrom, reuseFrom, settingsFrom, toolFrom } from './studio-fields.mjs'
 
@@ -34,8 +34,25 @@ export class Studio {
     let reply
     try { reply = await this.host.request('runs.' + name, input, { timeoutMs: 20000 }) }
     catch { throw new Error('Could not reach Giraffe. Check the library before saving again.') }
-    if (reply?.error) throw Object.assign(new Error(reply.error), { code: reply.code })
+    if (reply?.error) throw Object.assign(new Error(reply.error), { code: reply.code, location: reply.location })
     return reply
+  }
+
+  // The server's verdict on the current draft replaces the local one: its plan, its error and its prerequisite preview.
+  async verify(draft) {
+    if (this.preview) return
+    const token = this.token
+    try {
+      const { preview, ...plan } = await this.request('validate_workflow', { template: draft })
+      if (token !== this.token) return
+      this.plan = plan
+      this.changes = preview?.changes || this.changes
+      this.invalid = null
+    } catch (error) {
+      if (token !== this.token || error.code !== 'workflow') return
+      this.invalid = { message: error.message, location: error.location }
+    }
+    if (this.root.isConnected && this.mode === 'diagram') drawStudio(this)
   }
 
   async open() {
@@ -61,6 +78,9 @@ export class Studio {
     this.error = null
     this.saved = false
     this.conflict = false
+    this.invalid = null
+    this.changes = []
+    this.token = (this.token || 0) + 1
     this.show('diagram')
   }
 
@@ -104,20 +124,35 @@ export class Studio {
 
   change(next, focus, history = true) {
     let plan
+    this.token = (this.token || 0) + 1
     try { plan = layout(this.library, next) }
     catch (error) {
-      return this.errorMessage(error.message)
+      if (!error.graph) return this.errorMessage(error.message)
+      // A broken graph is kept so it can be fixed in place. It is marked where it breaks and cannot be saved.
+      this.record(next, history)
+      this.invalid = { message: error.message, location: error.location }
+      this.changes = []
+      this.error = null
+      this.saved = false
+      return this.show('diagram', focus)
     }
+    this.record(next, history)
+    this.plan = plan
+    this.invalid = null
+    this.changes = prerequisiteChanges(this.library, next, plan)
+    this.error = null
+    this.saved = false
+    this.show('diagram', focus)
+    void this.verify(next)
+  }
+
+  record(next, history) {
     if (history) {
       this.past.push(this.draft)
       this.past = this.past.slice(-40)
       this.future = []
     }
     this.draft = next
-    this.plan = plan
-    this.error = null
-    this.saved = false
-    this.show('diagram', focus)
   }
 
   writable() { return isBuiltin(this.draft) ? duplicate(this.draft) : copy(this.draft) }
@@ -185,9 +220,37 @@ export class Studio {
         const next = this.writable()
         next.nodes = next.nodes.filter(n => n.id !== this.selected)
         next.nodes.forEach(n => { n.after = n.after.filter(id => id !== this.selected) })
-        return this.change(next, this.editing.before)
+        return this.change(prune(next, this.selected), this.editing.before)
+      }
+      case 'flow':
+        this.selected = value
+        return this.show('flow')
+      case 'remove-stage': {
+        const next = this.writable()
+        next.removed = [...(next.removed || []), value]
+        return this.change(prune(next, value), value)
+      }
+      case 'restore-stage': {
+        const next = this.writable()
+        next.removed = (next.removed || []).filter(id => id !== value)
+        return this.change(tidy(next), value)
       }
     }
+  }
+
+  // One stage's connections, skip and loop, read from the flow form. Inherited elements are never in the form.
+  applyFlow(data) {
+    const id = this.selected
+    const next = this.writable()
+    next.edges = [...(next.edges || []).filter(edge => edge.to !== id), ...data.getAll('link').map(from => ({ from, to: id }))]
+    next.skips = (next.skips || []).filter(entry => entry.node !== id)
+    if (data.get('skip')) next.skips.push({ node: id, reason: (data.get('skip_reason') || '').trim() })
+    next.loops = (next.loops || []).filter(entry => entry.trigger !== id)
+    if (data.get('loop')) {
+      const retries = (data.get('loop_retries') || '').trim()
+      next.loops.push({ trigger: id, target: 'BUILD', exit: (data.get('loop_exit') || '').trim(), retries: retries === '' ? null : Number(retries) })
+    }
+    this.change(tidy(next), id)
   }
 
   add(kind) {
@@ -263,6 +326,7 @@ export class Studio {
       if (Object.keys(updated.settings).some(id => !active.includes(id))) return this.errorMessage('Reset settings for later steps before changing the stopping point.')
       return this.change(updated)
     }
+    if (this.mode === 'flow') return this.applyFlow(data)
     const next = this.writable()
     if (this.mode === 'core') {
       const options = settingsFrom(data, declared(this.library.catalog, this.selected))
@@ -295,6 +359,7 @@ export class Studio {
   }
 
   async save() {
+    if (this.invalid) return
     this.busy = true
     drawStudio(this)
     try {

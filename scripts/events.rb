@@ -71,7 +71,7 @@ begin
     path = ARGV.shift || usage!
     usage! if ARGV.any?
     events = log.validate_file!(path)
-    puts JSON.pretty_generate(log.validate_sequence!(events))
+    puts JSON.pretty_generate(log.validate_sequence!(events, path: path))
   else
     usage!
   end

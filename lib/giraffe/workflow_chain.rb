@@ -8,7 +8,8 @@ module Giraffe
   # snapshot; each later one is a linked, single-insertion edit of its parent.
   # Rows that carry no "workflow_revision" repeat the revision in force.
   module WorkflowChain
-    SNAPSHOT_EDITABLE = %w[digest base_digest nodes steps dependencies].freeze
+    # "origins" is derived from nodes, steps and dependencies, so it moves with an insertion.
+    SNAPSHOT_EDITABLE = %w[digest base_digest nodes steps dependencies origins].freeze
     REVISION_FIELDS = %w[id parent_revision_id actor request_id insertion_point run_id].freeze
 
     # Returns the accepted revisions in order as {"id", "snapshot", "revision"}.

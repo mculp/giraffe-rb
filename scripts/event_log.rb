@@ -54,11 +54,25 @@ module PrGraph
 
     def validate_file!(path)
       events = read(path)
-      validate_sequence!(events)
+      validate_sequence!(events, path: path)
       events
     end
 
-    def validate_event!(event)
+    # Loops a run's pinned workflow plan declares. Only a loop that returns to the writer node from a
+    # later core node, with a finite retry budget and an exit condition, makes an edge legal; any
+    # other entry is ignored, so it can never widen the closed edge list. A run with no journal declares
+    # none. A journal that exists but cannot be read fails closed: the retry budget is a safety bound, so it
+    # is never dropped silently.
+    def declared_loops(path, run_id)
+      journal = path.to_s.sub(/\.jsonl\z/, ".state.jsonl")
+      return [] if journal == path.to_s || !File.file?(journal)
+
+      plan = pinned_plan(journal, run_id)
+      loops = plan.is_a?(Hash) ? plan["loops"] : nil
+      Array(loops).select { |entry| valid_loop?(entry) }
+    end
+
+    def validate_event!(event, loop_edges: nil)
       error!("event must be a JSON object") unless event.is_a?(Hash)
 
       envelope = contract.fetch("envelope")
@@ -82,15 +96,17 @@ module PrGraph
 
       if event_name == "edge"
         edge = [event["from"], event["to"]]
-        error!("illegal graph edge #{edge.join(' -> ')}") unless legal_edges.include?(edge)
+        error!("illegal graph edge #{edge.join(' -> ')}") unless legal_edges.include?(edge) || Array(loop_edges).include?(edge)
+        error!("reason must not be empty") if event["reason"].to_s.strip.empty?
       end
       true
     end
 
-    def validate_sequence!(events, allow_empty: false)
+    def validate_sequence!(events, allow_empty: false, path: nil)
       return projection_for([], {}, {}) if allow_empty && events.empty?
       error!("event log is empty; recovery: start a new v#{version} run") if events.empty?
 
+      loop_edges = path ? declared_loops(path, events.first["run_id"]).map { |entry| [entry["trigger"], entry["target"]] } : []
       attempts = {}
       wakes = {}
       run_id = nil
@@ -100,7 +116,7 @@ module PrGraph
 
       events.each_with_index do |event, index|
         position = index + 1
-        validate_event!(event)
+        validate_event!(event, loop_edges: loop_edges)
         error!("event after terminal done at sequence #{position}") if terminal
         error!("sequence #{event['seq']} must be #{position}") unless event["seq"] == position
 
@@ -168,7 +184,7 @@ module PrGraph
       File.open(lock_path, File::WRONLY | File::CREAT, 0o600) do |lock|
         lock.flock(File::LOCK_EX)
         events = read(path, allow_empty: true)
-        validate_sequence!(events, allow_empty: true)
+        validate_sequence!(events, allow_empty: true, path: path)
 
         seen = Set.new
         events.each { |event| seen << event[unique_by] if unique_by && event[unique_by] }
@@ -189,7 +205,7 @@ module PrGraph
         end
         return [] if additions.empty?
 
-        validate_sequence!(events + additions)
+        validate_sequence!(events + additions, path: path)
         append!(path, additions)
         additions
       end
@@ -211,6 +227,26 @@ module PrGraph
 
     def legal_edges
       @legal_edges ||= contract.fetch("graph").fetch("legal_edges").to_set
+    end
+
+    def pinned_plan(journal, run_id)
+      require_relative "../lib/giraffe/workflows/admission"
+      Giraffe::Workflows::Admission.latest(journal, run_id)&.dig("config", "workflow_snapshot")
+    rescue StandardError => e
+      error!("cannot read the declared repair loops of this run (#{e.class}); refusing to run without their retry budgets")
+    end
+
+    def valid_loop?(entry)
+      return false unless entry.is_a?(Hash) && entry["target"] == "BUILD" && nodes.include?(entry["trigger"])
+      return false if %w[BUILD DONE].include?(entry["trigger"]) || !entry["retries"].is_a?(Integer) || !entry["retries"].positive?
+
+      %w[trigger_passes checks_pass no_open_findings approval_granted].include?(entry["exit"]) && downstream_of?(entry["trigger"], "BUILD")
+    end
+
+    def downstream_of?(node, ancestor, seen = Set.new)
+      contract.fetch("graph").fetch("dependencies").fetch(node, []).any? do |dep|
+        dep == ancestor || (seen.add?(dep) && downstream_of?(dep, ancestor, seen))
+      end
     end
 
     def error!(message)

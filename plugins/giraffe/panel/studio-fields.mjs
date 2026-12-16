@@ -1,6 +1,6 @@
 import { button, el, icon, money } from './view.mjs'
 import { title } from './model.mjs'
-import { builtins, declaration, declared, endings, entry, isBuiltin, kinds, optionState, scopes, stages, toolOf } from './studio-model.mjs'
+import { LOOP_EXITS, builtins, declaration, declared, endings, entry, isBuiltin, kinds, optionalStages, optionState, removable, scopes, stages, toolOf } from './studio-model.mjs'
 
 export function tool(action, label, glyph, value = '') {
   const b = button('tool', action, value, icon(glyph))
@@ -317,6 +317,102 @@ export function nodeFields(studio) {
   if (studio.locked) {
     for (const field of area.querySelectorAll('input,select,textarea')) field.disabled = true
     area.append(el('p', 'wf-note', 'This node is required by the parent workflow.'))
+  }
+  return area
+}
+
+export const stageName = (plan, id) => plan.nodes.find(node => node.id === id)?.name || title(id)
+
+function lockedNote(text) {
+  return el('p', 'wf-note wf-locked', icon('lock'), ' ' + text)
+}
+
+// One stage's place in the graph: what it waits for, whether it is skipped, whether it can be removed and the repair
+// loop it triggers. Inherited and built-in elements are shown and cannot be changed. The server has the final say.
+export function flowFields(studio) {
+  const { library, plan, draft, selected: id } = studio
+  const { catalog } = library
+  const origins = plan.origins || {}
+  const own = draft.edges || []
+  const core = catalog.stages.includes(id)
+  const area = el('div', 'wf-fields', el('p', 'wf-help', 'Edit how ' + stageName(plan, id) + ' connects to the rest of the workflow.'))
+
+  const earlier = plan.steps.slice(0, plan.steps.indexOf(id))
+  const links = el('fieldset', 'wf-links wf-flow-links', el('legend', 'caption', 'Waits for'))
+  for (const from of earlier) {
+    const held = plan.dependencies[id].includes(from)
+    const mine = own.some(edge => edge.from === from && edge.to === id)
+    const input = el('input', '')
+    input.type = 'checkbox'
+    input.name = 'link'
+    input.value = from
+    input.checked = held
+    input.disabled = held && !mine
+    const origin = origins.edges?.find(edge => edge.from === from && edge.to === id)?.origin
+    const why = input.disabled ? origin === 'inherited' ? ' · Inherited' : ' · Built in' : ''
+    links.append(el('label', input.disabled ? 'wf-locked' : '', input, stageName(plan, from) + why))
+  }
+  links.append(el('p', 'wf-help', earlier.length ? 'Choose several to join branches. Added connections only add prerequisites; built-in ones stay.' :
+    'Nothing runs before this stage.'))
+  area.append(links)
+
+  if (core) {
+    const optional = optionalStages(catalog).includes(id)
+    const skipped = (plan.skips || []).find(entry => entry.node === id)
+    const inheritedSkip = origins.skips?.[id] === 'inherited'
+    if (optional) {
+      const box = el('input', '')
+      box.type = 'checkbox'
+      box.name = 'skip'
+      box.checked = !!skipped
+      box.disabled = inheritedSkip
+      const reason = textField('skip_reason', skipped?.reason)
+      reason.required = false
+      reason.maxLength = 200
+      reason.disabled = inheritedSkip
+      reason.placeholder = 'Why is this stage skipped?'
+      area.append(el('fieldset', 'wf-links wf-skip', el('legend', 'caption', 'Skip'),
+        el('label', '', box, 'Skip this stage'), reason,
+        el('p', 'wf-help', 'A skipped stage stays in the graph and is recorded in the run history with this reason.')))
+      if (inheritedSkip) area.append(lockedNote('This skip comes from a parent workflow.'))
+      const inheritedStage = origins.steps?.[id] === 'inherited'
+      if (!removable(catalog, id)) area.append(lockedNote('Required for evidence, approval or change authority. It can be skipped but not removed.'))
+      else if (inheritedStage) area.append(lockedNote('This stage is inherited from the parent workflow and cannot be removed.'))
+      else area.append(button('back wf-before', 'remove-stage', id, icon('trash'), 'Remove ' + stageName(plan, id)))
+    } else {
+      area.append(lockedNote('Required for evidence, approval or change authority. It cannot be skipped or removed.'))
+    }
+
+    const buildAt = plan.steps.indexOf('BUILD')
+    if (id !== 'BUILD' && id !== 'DONE' && buildAt >= 0 && plan.steps.indexOf(id) > buildAt) {
+      const current = (plan.loops || []).find(entry => entry.trigger === id)
+      const inheritedLoop = origins.loops?.[id] === 'inherited'
+      const on = el('input', '')
+      on.type = 'checkbox'
+      on.name = 'loop'
+      on.checked = !!current
+      on.disabled = inheritedLoop
+      const exit = el('select', '')
+      exit.name = 'loop_exit'
+      exit.append(...[['', 'Choose when the loop ends'], ...Object.entries(LOOP_EXITS)].map(([value, text]) => {
+        const option = el('option', '', text)
+        option.value = value
+        option.selected = (current?.exit || '') === value
+        return option
+      }))
+      exit.disabled = inheritedLoop
+      const retries = textField('loop_retries', current?.retries === undefined ? '' : String(current.retries))
+      retries.type = 'number'
+      retries.min = '1'
+      retries.step = '1'
+      retries.required = false
+      retries.disabled = inheritedLoop
+      area.append(el('fieldset', 'wf-links wf-loop', el('legend', 'caption', 'Repair loop'),
+        el('label', '', on, 'If ' + stageName(plan, id) + ' fails, return to Build'),
+        field('Exit condition', exit, 'The run stops looping when this condition holds or the retry budget is spent. The engine rejects a retry once either is true.'),
+        field('Retry budget', retries, 'Whole number above zero. Each retry builds a new candidate and reruns every later check.')))
+      if (inheritedLoop) area.append(lockedNote('This loop comes from a parent workflow. A child may not reroute it or raise its budget.'))
+    }
   }
   return area
 }

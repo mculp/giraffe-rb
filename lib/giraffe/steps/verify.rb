@@ -93,6 +93,8 @@ module Giraffe
         report = artifact("repro_report")
         return false unless report["status"] == "reproduced"
         @git.call(worktree, "diff", "--name-only", "--diff-filter=AMR", base_sha, candidate).lines.map(&:strip).include?(report.fetch("rerun"))
+      rescue Error
+        false
       end
 
       # One for every picture: a suite can pass with a screen no one would ship, and only a look can say.

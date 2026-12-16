@@ -100,7 +100,7 @@ flowchart LR
 | **Mutation guard (`git.clean!`)** | Strict across every node boundary | Broken if write/lint/commit split across nodes | Strict across every top-level & `VERIFY` sub-op |
 | **State planes** | Split (`run.jsonl` vs `workflow_progress`) | Unified, but 3–5× leases/events/artifacts | Unified for boundary nodes; bounded internal state for `BUILD` |
 | **Orca readability** | Clean (~8–14 rows), opaque inside `BUILD`/`VERIFY` | Severe clutter (25–40+ rows, exceeds `MAX_NODES=24`) | Clean default stage list + expandable stage detail |
-| **Repair routing for tools** | Synthetic `VERIFY` attempt (`GateRepair`) | Native edges, complex recurrence across ~20 nodes | Native bounded repair edge to `BUILD` (`GIR-74`) |
+| **Repair routing for tools** | Synthetic `VERIFY` attempt (`GateRepair`) | Native edges, complex recurrence across ~20 nodes | Native bounded repair edge to `BUILD` (`GIR-74`). **Status:** declared, bounded loops are validated and admitted (`GIR-74`), but the `GateRepair` shim is still in use (`gate.rb`, `schedule.rb`) and is not yet retired. |
 | **Migration / runtime cost** | Zero today; growing shim tax in `GIR-73`/`74` | Full coordinator v2 rewrite + pinned-run migration | Incremental; preserves `execution-contract-v1.json` |
 
 ---
