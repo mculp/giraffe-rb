@@ -183,7 +183,22 @@ function validate(action, input) {
   return {}
 }
 
-function checkedArtifact(result, query) {
+function validTruncated(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const entries = Object.entries(value)
+  return entries.length > 0 && entries.length <= 64 &&
+    entries.every(([k, v]) => typeof k === 'string' && k.length > 0 && k.length <= 128 && Number.isSafeInteger(v) && v > 0)
+}
+
+function validClauseStatements(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const entries = Object.entries(value)
+  return entries.length > 0 && entries.length <= 200 &&
+    Buffer.byteLength(JSON.stringify(value)) <= 32 * 1024 &&
+    entries.every(([k, v]) => typeof k === 'string' && k.length > 0 && k.length <= 128 && typeof v === 'string' && v.length > 0 && v.length <= 2048)
+}
+
+export function checkedArtifact(result, query) {
   if (result?.error) {
     const known = ['artifact_private', 'artifact_large', 'timeout', 'executable', 'configuration', 'version']
     return failure(known.includes(result.code) ? result.code : 'artifact_unavailable')
@@ -193,8 +208,17 @@ function checkedArtifact(result, query) {
       !Number.isSafeInteger(result.content_bytes) || result.content_bytes < 1 || typeof result.limited !== 'boolean' ||
       !result.content || typeof result.content !== 'object' || Array.isArray(result.content) ||
       !Object.keys(result.content).length || Buffer.byteLength(JSON.stringify(result.content)) > 60 * 1024) return failure('version')
-  const { schema_version, run_id, artifact_id, family, content_sha256, content_bytes, content, limited } = result
-  return { schema_version, run_id, artifact_id, family, content_sha256, content_bytes, content, limited }
+  const { schema_version, run_id, artifact_id, family, content_sha256, content_bytes, content, limited, truncated, clause_statements } = result
+  const extra = {}
+  if (truncated !== undefined) {
+    if (!validTruncated(truncated)) return failure('version')
+    extra.truncated = truncated
+  }
+  if (clause_statements !== undefined) {
+    if (!validClauseStatements(clause_statements)) return failure('version')
+    extra.clause_statements = clause_statements
+  }
+  return { schema_version, run_id, artifact_id, family, content_sha256, content_bytes, content, limited, ...extra }
 }
 
 function checked(result, query) {

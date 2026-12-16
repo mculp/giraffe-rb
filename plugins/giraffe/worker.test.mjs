@@ -1,5 +1,8 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomUUID } from 'node:crypto'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import * as worker from './worker.mjs'
 import { buildReview, evidenceState, groups, history, loops, mergeRun } from './panel/model.mjs'
 import { entry, layout, sampleLibrary, saveSample } from './panel/studio-model.mjs'
@@ -47,6 +50,52 @@ test('an artifact read accepts only two IDs', async () => {
   }
   assert.equal((await request(valid)).code, 'configuration')
   await instance.deactivate()
+})
+
+test('runs.artifact preserves GIR-103 truncated and clause_statements and rejects malformed shapes', async () => {
+  const artifactId = randomUUID()
+  const payload = {
+    schema_version: 1,
+    run_id: id,
+    artifact_id: artifactId,
+    family: 'verification',
+    content_sha256: 'a'.repeat(64),
+    content_bytes: 512,
+    limited: true,
+    content: { failures: 0, checks: [{ label: 'bin/test', exit_code: 0 }] },
+    truncated: { mutation_proofs: 30 },
+    clause_statements: { 'outcome:greet': 'Greets the operator cleanly.' },
+    smuggled: 'drop-me'
+  }
+  const checked = worker.checkedArtifact(payload, { id, artifact_id: artifactId })
+  assert.deepEqual(checked.truncated, { mutation_proofs: 30 })
+  assert.deepEqual(checked.clause_statements, { 'outcome:greet': 'Greets the operator cleanly.' })
+  assert.equal(Object.hasOwn(checked, 'smuggled'), false)
+
+  assert.equal(worker.checkedArtifact({ ...payload, truncated: { mutation_proofs: -1 } }, { id, artifact_id: artifactId }).code, 'version')
+  assert.equal(worker.checkedArtifact({ ...payload, truncated: [] }, { id, artifact_id: artifactId }).code, 'version')
+  assert.equal(worker.checkedArtifact({ ...payload, clause_statements: { P1: 123 } }, { id, artifact_id: artifactId }).code, 'version')
+
+  const dir = mkdtempSync(join(tmpdir(), 'giraffe-worker-artifact-'))
+  try {
+    const cli = join(dir, 'fake-giraffe')
+    const outPath = join(dir, 'artifact.json')
+    writeFileSync(outPath, JSON.stringify(payload))
+    writeFileSync(cli, `#!/bin/sh\ncat "${outPath}"\n`)
+    chmodSync(cli, 0o755)
+    const host = mockHost({ settings: { giraffePath: cli, runsDir: dir } })
+    const instance = await mountWorker(worker, { host })
+    try {
+      const response = await instance.request('runs.artifact', { id, artifact_id: artifactId })
+      assert.deepEqual(response.truncated, { mutation_proofs: 30 })
+      assert.deepEqual(response.clause_statements, { 'outcome:greet': 'Greets the operator cleanly.' })
+      assert.equal(Object.hasOwn(response, 'smuggled'), false)
+    } finally {
+      await instance.deactivate()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('the frame can request only an index, an ID, and a safe cursor', () => {
