@@ -584,7 +584,7 @@ class HarnessTest < Minitest::Test
     step = Class.new do
       define_method(:call) do |given|
         context = given
-        given.put("triage_brief", brief)
+        given.put("triage_brief", content: brief)
         given.checkpoint("probe", value: "seen")
         given.finish
       end
