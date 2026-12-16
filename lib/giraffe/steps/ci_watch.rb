@@ -32,16 +32,47 @@ module Giraffe
       end
 
       def observe(wake)
-        MAX_POLLS.times { (manifest = settled(wake)) and return manifest }
+        @started_at = Time.now.utc
+        MAX_POLLS.times { |index| (manifest = settled(wake, index + 1)) and return manifest }
         raise Error, "CI was still pending after #{MAX_POLLS} checks; resume the run to keep waiting"
       end
 
-      # The result once it is no longer pending; otherwise waits and answers nil.
-      def settled(wake)
+      # The result once it is no longer pending; otherwise emits a heartbeat, waits, and answers nil.
+      def settled(wake, poll_number)
         manifest = poll(wake)
         return manifest unless manifest["overall"] == "pending"
+        heartbeat(manifest, poll_number)
         @sleeper.call(INTERVAL)
         nil
+      end
+
+      def heartbeat(manifest, poll_number)
+        progress = ci_progress(manifest, poll_number)
+        context.checkpoint("ci_watch_progress", progress.merge("attempt_id" => context.attempt))
+        context.run.coordinator.partial(context.node, context.attempt, note: heartbeat_note(progress))
+      end
+
+      def ci_progress(manifest, poll_number)
+        counts = check_counts(manifest)
+        elapsed = [(Time.now.utc - @started_at).round, 0].max
+        counts.merge("polls" => poll_number, "max_polls" => MAX_POLLS, "elapsed_seconds" => elapsed,
+                     "observed_at" => manifest["observed_at"] || Time.now.utc.iso8601)
+      end
+
+      def check_counts(manifest)
+        checks = authoritative_checks(manifest)
+        {"passed" => checks.count { |c| c["state"] == "passed" }, "pending" => checks.count { |c| c["state"] == "pending" },
+         "failed" => checks.count { |c| %w[failed cancelled].include?(c["state"]) }}
+      end
+
+      def authoritative_checks(manifest)
+        current = Array(manifest["authoritative_run_ids"])
+        checks = Array(manifest["checks"])
+        current.empty? ? checks : checks.select { |check| current.include?(check["run_id"]) }
+      end
+
+      def heartbeat_note(progress)
+        "Poll #{progress['polls']}/#{progress['max_polls']} · #{progress['passed']} passed, #{progress['pending']} pending, #{progress['failed']} failed · #{progress['elapsed_seconds']}s elapsed"
       end
 
       def poll(wake)

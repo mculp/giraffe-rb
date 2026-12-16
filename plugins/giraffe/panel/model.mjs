@@ -24,6 +24,32 @@ export function buildRoundText({ review, review_limit, fixes } = {}) {
   return progress + (Number.isInteger(fixes) ? ` · ${fixes} ${fixes === 1 ? 'fix' : 'fixes'}` : '')
 }
 
+export function usageText(usage) {
+  if (!usage || !Number.isFinite(Number(usage.cost_usd))) return ''
+  const cost = '$' + Number(usage.cost_usd).toFixed(2)
+  const turns = Number.isInteger(usage.turns) ? usage.turns : 0
+  return turns > 0 ? `${cost} · ${turns} ${turns === 1 ? 'turn' : 'turns'}` : cost
+}
+
+function formatElapsed(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0))
+  if (total < 60) return total + 's'
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  if (mins < 60) return secs ? `${mins}m ${secs}s` : `${mins}m`
+  const hrs = Math.floor(mins / 60)
+  return `${hrs}h ${mins % 60}m`
+}
+
+export function ciProgressText(progress) {
+  if (!progress || !Number.isInteger(progress.polls)) return ''
+  const poll = progress.max_polls ? `Poll ${progress.polls}/${progress.max_polls}` : `Poll ${progress.polls}`
+  const counts = `${progress.passed ?? 0} passed, ${progress.pending ?? 0} pending, ${progress.failed ?? 0} failed`
+  return Number.isFinite(Number(progress.elapsed_seconds))
+    ? `${poll} · ${counts} · ${formatElapsed(progress.elapsed_seconds)}`
+    : `${poll} · ${counts}`
+}
+
 export function sandiStatus(report) {
   const raw = report.raw_offenses
   const baseline = report.baseline_limit
@@ -54,7 +80,9 @@ export function draftFor(run) {
 export function describe(event, publication) {
   switch (event.e) {
     case 'run_start': return 'Run started'
-    case 'node': return title(event.node) + ' ' + ({ start: 'started', partial: 'checkpointed', done: 'closed' }[event.phase] || event.phase)
+    case 'node':
+      if (event.phase === 'partial' && event.note) return title(event.node) + ' · ' + event.note
+      return title(event.node) + ' ' + ({ start: 'started', partial: 'checkpointed', done: 'closed' }[event.phase] || event.phase)
     case 'edge': return title(event.from) + ' → ' + title(event.to)
     case 'publish':
       if (publication && event.pr === publication.number && event.candidate_sha === publication.head_sha) {

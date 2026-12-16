@@ -171,4 +171,107 @@ class ObserverTest < Minitest::Test
     FileUtils.cp_r(run.directory, link)
     assert_raises(Giraffe::Error) { read(run.id) }
   end
+
+  def test_projects_usage_build_progress_blocking_findings_and_ci_watch_heartbeats
+    run = start
+    build_id = SecureRandom.uuid
+    sha1 = "1" * 40
+    sha2 = "2" * 40
+    run.store.event_log.emit(run.path, run_id: run.id, session: run.state["session"],
+                             payload: {"e" => "node", "node" => "BUILD", "phase" => "start", "attempt_id" => build_id, "iteration" => 1})
+    ci_id = SecureRandom.uuid
+    run.store.event_log.emit(run.path, run_id: run.id, session: run.state["session"],
+                             payload: {"e" => "node", "node" => "CI-WATCH", "phase" => "start", "attempt_id" => ci_id, "iteration" => 1})
+    run.store.event_log.emit(run.path, run_id: run.id, session: run.state["session"],
+                             payload: {"e" => "node", "node" => "CI-WATCH", "phase" => "partial", "attempt_id" => ci_id, "iteration" => 1,
+                                       "note" => "Poll 3/120 · 2 passed, 1 pending, 0 failed · 60s elapsed"})
+    run.update(
+      status: "paused",
+      runtime: {
+        "calls" => {
+          "c1" => {"role" => "build", "charge" => 5.36, "state" => "finished", "usage" => {"cost_usd" => 5.36, "turns" => 368}},
+          "c2" => {"role" => "review", "charge" => 1.32, "state" => "finished", "usage" => {"cost_usd" => 1.32, "turns" => 10}},
+          "r1" => {
+            "role" => "review", "attempt" => build_id,
+            "output" => {
+              "questions" => [],
+              "findings" => [
+                {"id" => "f-1", "severity" => "blocking", "file" => "lib/giraffe/view.rb", "reason" => "Handle nil state cleanly"},
+                {"id" => "f-2", "severity" => "nit", "file" => "lib/giraffe/view.rb", "reason" => "Minor style"},
+                {"id" => "f-3", "severity" => "blocking", "file" => "/Users/secret/path.rb", "reason" => "Contains /Users/secret/path.rb"}
+              ]
+            }
+          }
+        },
+        "build_commits" => {
+          "build:#{build_id}:S1" => sha1,
+          "build:#{build_id}:fix-0" => sha2
+        },
+        "ci_watch_progress" => {
+          "attempt_id" => ci_id, "polls" => 3, "max_polls" => 120,
+          "passed" => 2, "pending" => 1, "failed" => 0, "elapsed_seconds" => 60
+        }
+      }
+    )
+
+    observed = read(run.id).fetch("run")
+    assert_equal [
+      {"role" => "build", "cost_usd" => 5.36, "turns" => 368, "calls" => 1},
+      {"role" => "review", "cost_usd" => 1.32, "turns" => 10, "calls" => 1}
+    ], observed.fetch("usage_by_role")
+
+    build_node = observed.fetch("nodes").find { |row| row["id"] == "BUILD" }
+    assert_equal 6.68, build_node.dig("usage", "cost_usd")
+    assert_equal 378, build_node.dig("usage", "turns")
+    assert_equal [{"unit" => "S1", "sha" => sha1}, {"unit" => "fix-0", "sha" => sha2}], build_node.fetch("build_commits")
+    assert_equal [{"id" => "f-1", "file" => "lib/giraffe/view.rb", "reason" => "Handle nil state cleanly"}], build_node.fetch("blocking_findings")
+
+    ci_node = observed.fetch("nodes").find { |row| row["id"] == "CI-WATCH" }
+    assert_equal 3, ci_node.dig("ci_progress", "polls")
+    assert_equal 2, ci_node.dig("ci_progress", "passed")
+    assert_equal 1, ci_node.dig("ci_progress", "pending")
+    partial_event = observed.fetch("events").find { |e| e["node"] == "CI-WATCH" && e["phase"] == "partial" }
+    assert_equal "Poll 3/120 · 2 passed, 1 pending, 0 failed · 60s elapsed", partial_event&.fetch("note")
+    refute_includes JSON.generate(observed), "/Users/secret"
+  end
+
+  def test_ci_watch_emits_partial_heartbeat_and_progress_checkpoint_while_pending
+    checkpoints = []
+    partials = []
+    polls = 0
+    coordinator = Struct.new(:partials) do
+      def partial(node, attempt, note:) = partials << [node, attempt, note]
+    end.new(partials)
+    run = Struct.new(:coordinator) do
+      def check_cancelled! = nil
+    end.new(coordinator)
+    github = Struct.new(:calls) do
+      def reconcile_ci(**)
+        self.calls += 1
+        overall = calls == 1 ? "pending" : "passed"
+        {"overall" => overall, "authoritative_run_ids" => %w[r1 r2],
+         "checks" => [{"run_id" => "r1", "state" => "passed"}, {"run_id" => "r2", "state" => overall == "pending" ? "pending" : "passed"}]}
+      end
+    end.new(0)
+    context = Struct.new(:run, :github, :checkpoints) do
+      def node = "CI-WATCH"
+      def attempt = "att-ci-1"
+      def checkpoint(key, value) = checkpoints << [key, value]
+      def artifact(_family) = {"repository" => {"name_with_owner" => "example/app"}, "pull_request" => {"number" => 7}}
+      def candidate = "a" * 40
+    end.new(run, github, checkpoints)
+
+    step = Giraffe::Steps::CiWatch.new(sleeper: ->(_) { polls += 1 })
+    step.instance_variable_set(:@context, context)
+    step.instance_variable_set(:@published, {"repository" => {"name_with_owner" => "example/app"}, "pull_request" => {"number" => 7}})
+    result = step.send(:observe, "wake-1")
+    assert_equal "passed", result["overall"]
+    assert_equal 1, polls
+    assert_equal 1, partials.size
+    assert_equal ["CI-WATCH", "att-ci-1"], partials.first.first(2)
+    assert_match(/Poll 1\/120 · 1 passed, 1 pending, 0 failed/, partials.first.last)
+    assert_equal "ci_watch_progress", checkpoints.first.first
+    assert_equal({"attempt_id" => "att-ci-1", "polls" => 1, "max_polls" => 120, "passed" => 1, "pending" => 1, "failed" => 0},
+                 checkpoints.first.last.slice("attempt_id", "polls", "max_polls", "passed", "pending", "failed"))
+  end
 end

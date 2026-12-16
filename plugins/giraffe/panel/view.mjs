@@ -1,4 +1,4 @@
-import { buildReview, buildRoundText, describe, draftFor, evidenceState, groups, history, loops, names, sandiStatus, stateOf, states, timeline, requirementsView, title, toolReport } from './model.mjs'
+import { buildReview, buildRoundText, ciProgressText, describe, draftFor, evidenceState, groups, history, loops, names, sandiStatus, stateOf, states, timeline, requirementsView, title, toolReport, usageText } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 import { canEdit, connection, editView } from './gate.mjs'
 import { breadcrumb, childrenView } from './project-view.mjs'
@@ -269,6 +269,29 @@ function buildRecovery(node, run) {
     run.inspection?.read_only ? null : el('p', '', 'Resume grants one additional reviewed fix round.'))
 }
 
+function usageRoles(roles) {
+  if (!roles?.length) return null
+  return el('ul', 'usage-roles', ...roles.map(row =>
+    el('li', '', el('code', '', row.role), ': ', usageText(row))))
+}
+
+function buildCommitsList(commits) {
+  if (!commits?.length) return null
+  return el('div', 'build-slices', el('strong', 'tool-head', 'Slice commits'),
+    el('ul', 'slice-commits', ...commits.map(row => {
+      const sha = el('code', 'sha', short(row.sha))
+      sha.title = row.sha
+      return el('li', '', el('code', '', row.unit), ' · ', sha)
+    })))
+}
+
+function blockingFindingsList(findings) {
+  if (!findings?.length) return null
+  return el('div', 'build-findings', el('strong', 'tool-head', 'Blocking review findings'),
+    el('ul', 'blocking-findings', ...findings.map(row =>
+      el('li', '', row.file ? el('code', '', row.file) : null, row.file ? ' — ' : null, row.reason))))
+}
+
 function detail(node, state) {
   const box = el('section', 'detail')
   const name = id => state.run.nodes.find(n => n.id === id)?.name || title(id)
@@ -279,9 +302,16 @@ function detail(node, state) {
   }
   if (node.candidate_sha) box.append(label('Candidate', node.candidate_sha))
   if (node.approved_at) box.append(label('Approved', when(node.approved_at)))
+  if (node.usage) {
+    box.append(label('Usage', usageText(node.usage)))
+    if (node.usage.roles?.length > 1) box.append(usageRoles(node.usage.roles))
+  }
+  if (node.ci_progress) box.append(label('CI polling', ciProgressText(node.ci_progress)))
   if (['blocked', 'changes_requested'].includes(node.status)) {
     for (const reason of node.blocked_reasons) box.append(el('p', 'reason', reason))
   }
+  if (node.build_commits?.length) box.append(buildCommitsList(node.build_commits))
+  if (node.blocking_findings?.length) box.append(blockingFindingsList(node.blocking_findings))
   if (!node.attempts.length) box.append(el('p', 'muted', 'No attempts recorded'))
   for (const attempt of [...node.attempts].reverse()) {
     const seq = attempt.start_seq ? '#' + attempt.start_seq + (attempt.done_seq ? ' – #' + attempt.done_seq : '') : ''
@@ -379,8 +409,11 @@ function step(node, state) {
   const explain = ['skipped', 'out_of_scope', 'pending', 'failed'].includes(place) || node.status === 'paused'
   const note = explain && reason ? el('p', 'reason', reason) : null
   const round = buildRoundText(node.build_round)
+  const ci = ciProgressText(node.ci_progress)
   const row = el('div', 'step-wrap ' + place + (open ? ' selected' : ''), heading, note,
-    round ? el('p', 'reason build-round', round) : null, buildRecovery(node, state.run), results(node, state.run),
+    round ? el('p', 'reason build-round', round) : null,
+    ci ? el('p', 'reason ci-progress', ci) : null,
+    buildRecovery(node, state.run), results(node, state.run),
     open ? detail(node, state) : null)
   row.dataset.id = node.id
   return row
@@ -610,6 +643,7 @@ function footer(run) {
   const cost = money(run.charged_usd) + ' / ' + money(run.budget_usd)
   return el('footer', '', el('div', 'between', el('span', '', 'Run budget'), el('code', '', cost)),
     el('meter', 'budget'), run.reserved_usd ? el('div', '', 'Includes ' + money(run.reserved_usd) + ' reserved') : null,
+    usageRoles(run.usage_by_role),
     storagePlace(run.storage),
     el('div', 'between', el('code', 'run-id', run.run_id), mode))
 }

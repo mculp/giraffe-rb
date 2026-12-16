@@ -1,13 +1,15 @@
 # frozen_string_literal: true
 
 require_relative "../steps/build/round_progress"
+require_relative "build_progress"
+require_relative "usage_summary"
 
 module Giraffe
   class Observer
     # Diagnostics come from the same recorded attempts as the graph, even when the event page starts later.
     class Diagnostics
       def initialize(run, state)
-        @run = run
+        @run, @usage = run, UsageSummary.new(run)
         @edges = state.fetch("edges").select { |row| row["to"] == "BUILD" }
         @by_attempt = @edges.to_h { |row| [row["from_attempt_id"], row] }
       end
@@ -31,9 +33,16 @@ module Giraffe
       def annotate_node(node, error)
         node["attempts"].each { |attempt| annotate_attempt(attempt) }
         latest = node["attempts"].last
+        attach_usage_and_reason(node, latest, error)
+        annotate_build(node, latest, error) if node["id"] == "BUILD" && latest
+        annotate_ci(node, latest) if node["id"] == "CI-WATCH" && latest
+      end
+
+      def attach_usage_and_reason(node, latest, error)
+        usage = @usage.for_node(node["id"], node["attempts"])
+        node["usage"] = usage if usage
         node["reason"] = error if node["status"] == "paused" && error
         node["reason"] = latest["reason"] if node["status"] == "failed" && latest&.key?("reason")
-        annotate_build(node, latest, error) if node["id"] == "BUILD" && latest
       end
 
       def annotate_attempt(attempt)
@@ -47,8 +56,22 @@ module Giraffe
       def annotate_build(node, attempt, error)
         progress = Steps::Build::RoundProgress.read(@run, attempt["attempt_id"])
         node["build_round"] = progress if progress
+        attach_build_details(node, attempt["attempt_id"])
         return unless node["status"] == "paused" && error == Steps::Build::RoundProgress::LIMIT_REASON
         node["build_recovery"] = {"reason" => "fix_round_limit", "worktree" => local_worktree}.compact
+      end
+
+      def attach_build_details(node, attempt_id)
+        commits = BuildProgress.commits(@run, attempt_id)
+        node["build_commits"] = commits unless commits.empty?
+        findings = BuildProgress.blocking_findings(@run, attempt_id)
+        node["blocking_findings"] = findings unless findings.empty?
+      end
+
+      def annotate_ci(node, attempt)
+        return unless attempt["state"] == "open"
+        progress = BuildProgress.ci_progress(@run, attempt["attempt_id"])
+        node["ci_progress"] = progress if progress
       end
 
       def local_worktree

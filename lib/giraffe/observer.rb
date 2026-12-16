@@ -4,6 +4,7 @@ require_relative "observer/catalog"
 require_relative "observer/artifact"
 require_relative "observer/diagnostics"
 require_relative "observer/interruption_summary"
+require_relative "observer/usage_summary"
 require_relative "artifact_integrity"
 require_relative "storage_summary"
 require_relative "graph_view"
@@ -100,8 +101,8 @@ module Giraffe
       ledger = CallLedger.new(@run)
       reserved = ledger.entries.values.select { |call| call["state"] == "started" }.sum { |call| call["charge"] }
       {"budget_usd" => @run.state.dig("config", "run_budget_usd"), "charged_usd" => ledger.spent, "reserved_usd" => reserved,
-       "created_at" => @run.state["created_at"], "ticket" => @run.state["ticket"].slice("id", "title"), "cancel_requested" => @run.cancel_requested?,
-       "inspection" => inspection, "build_interruption" => InterruptionSummary.of(@run)}.compact
+       "usage_by_role" => UsageSummary.new(@run).by_role.then { |r| r unless r.empty? }, "created_at" => @run.state["created_at"],
+       "ticket" => @run.state["ticket"].slice("id", "title"), "cancel_requested" => @run.cancel_requested?, "inspection" => inspection, "build_interruption" => InterruptionSummary.of(@run)}.compact
     end
 
     # A restored run is read-only. Whether its original repository and worktree exist here is reported as a state,
@@ -123,6 +124,7 @@ module Giraffe
 
     def public_event(row)
       fields = row.slice(*EVENT_FIELDS)
+      return fields.merge("note" => row["note"]) if row["e"] == "node" && row["phase"] == "partial" && row["node"] == "CI-WATCH" && row["note"].is_a?(String)
       return fields unless row["e"] == "edge" && row["to"] == "BUILD"
       fields.merge(row.slice("finding_id", "from_attempt_id"), "reason" => Diagnostics.edge_reason(row))
     end
