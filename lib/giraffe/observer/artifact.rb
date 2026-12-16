@@ -13,8 +13,8 @@ module Giraffe
 
       MAX_BYTES = PrGraph::ContentScan::MAX_BYTES
 
-      def initialize(directory)
-        @directory = directory
+      def initialize(directory, index: RecordIndex.new)
+        @directory, @index = directory, index
       end
 
       def read(run_id, artifact_id:) = safely { read_artifact(run_id, artifact_id: artifact_id) }
@@ -26,7 +26,7 @@ module Giraffe
 
       private
 
-      attr_reader :directory
+      attr_reader :directory, :index
 
       def read_artifact(run_id, artifact_id:)
         raise Unavailable, "artifact_unavailable" unless uuid?(run_id) && uuid?(artifact_id)
@@ -55,14 +55,16 @@ module Giraffe
       end
 
       def evidence_for(run, artifact_id:)
-        Blob.new(run, artifact_id: artifact_id).read { recorded_artifact(run, artifact_id: artifact_id) }
+        Blob.new(run, artifact_id: artifact_id).read { index.lookup(run, artifact_id: artifact_id) }
       end
 
-      def recorded_artifact(run, artifact_id:)
-        record = run.coordinator.recorded_view(verify_blobs: false).fetch("state").fetch("artifacts").find do |row|
-          row["run_id"] == run.id && row["artifact_id"] == artifact_id
+      class RecordIndex
+        def lookup(run, artifact_id:)
+          record = run.coordinator.recorded_view(verify_blobs: false).fetch("state").fetch("artifacts").find do |row|
+            row["run_id"] == run.id && row["artifact_id"] == artifact_id
+          end
+          record || raise(Unavailable, "artifact_unavailable")
         end
-        record || raise(Unavailable, "artifact_unavailable")
       end
 
       def response(run, record:, bytes:)

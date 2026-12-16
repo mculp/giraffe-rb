@@ -11,7 +11,7 @@ class BuildRoundsTimeoutTest < Minitest::Test
 
   FakeGit = Struct.new(:sha) do
     def head(_wt) = sha
-    def diff(_wt, _base) = "diff --git a/app.rb b/app.rb\n"
+    def diff(_wt, base:) = "diff --git a/app.rb b/app.rb\n"
   end
 
   FakeRun = Struct.new(:config, :state) do
@@ -32,40 +32,56 @@ class BuildRoundsTimeoutTest < Minitest::Test
     def worktree = "/tmp/fake-wt"
     def base_sha = "0" * 40
     def attempt = "att-1"
-    def runtime = @run.state.fetch("runtime")
+    def runtime = run.state.fetch("runtime")
     def checkpoint(_key, value:) = nil
 
     def read_only_checks
-      @check_runs += 1
-      @check_sequence.shift || [{"command" => ["bin/test"], "exit_code" => 0, "excerpt" => ""}]
+      @check_runs = check_runs + 1
+      check_sequence.shift || [{"command" => ["bin/test"], "exit_code" => 0, "excerpt" => ""}]
     end
 
     def ask(role, inputs:, unit: nil)
-      @review_calls << [role, unit, inputs["checks"]]
+      review_calls << [role, unit, inputs["checks"]]
       {"questions" => [], "summary" => "Reviewed", "findings" => []}
     end
+
+    private
+
+    attr_reader :check_sequence
   end
 
-  def test_transient_exit_124_timeout_is_not_cached_on_unchanged_head
-    context = FakeContext.new(check_sequence: [
+  RETRY_SEQUENCE = [
       [{"command" => ["bin/test"], "exit_code" => Giraffe::Checks::OVER_LIMIT, "excerpt" => "command timed out"}],
       [{"command" => ["bin/test"], "exit_code" => 0, "excerpt" => "ok"}]
-    ])
+    ].freeze
+
+  def test_transient_exit_124_timeout_is_not_cached_on_unchanged_head
+    context = FakeContext.new(check_sequence: RETRY_SEQUENCE)
     rounds = Giraffe::Steps::Build::Rounds.new(context, plan: {"steps" => []}, batch: NoEditBatch)
 
+    assert_retried_checks(rounds: rounds, context: context)
+  end
+
+  private def assert_retried_checks(rounds:, context:)
     reviewed = rounds.call
     assert reviewed.passes?, "expected second pass on unchanged HEAD to re-run checks and pass after exit-124 timeout"
     assert_equal 2, context.check_runs
     assert_equal 2, context.review_calls.size
   end
 
-  def test_deterministic_non_timeout_failure_stays_cached_on_unchanged_head
-    context = FakeContext.new(check_sequence: [
+  FAILURE_SEQUENCE = [
       [{"command" => ["bin/test"], "exit_code" => 1, "excerpt" => "1 failure"}],
       [{"command" => ["bin/test"], "exit_code" => 0, "excerpt" => "should not run"}]
-    ])
+    ].freeze
+
+  def test_deterministic_non_timeout_failure_stays_cached_on_unchanged_head
+    context = FakeContext.new(check_sequence: FAILURE_SEQUENCE)
     rounds = Giraffe::Steps::Build::Rounds.new(context, plan: {"steps" => []}, batch: NoEditBatch)
 
+    assert_cached_failure(rounds: rounds, context: context)
+  end
+
+  private def assert_cached_failure(rounds:, context:)
     error = assert_raises(Giraffe::Error) { rounds.call }
     assert_equal Giraffe::Steps::Build::RoundProgress::LIMIT_REASON, error.message
     assert_equal 1, context.check_runs
