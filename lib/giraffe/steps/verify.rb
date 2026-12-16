@@ -130,7 +130,8 @@ module Giraffe
 
       def regression_result(sha, result)
         excerpt = result["excerpt"].strip.empty? ? "exit #{result['exit_code']}" : result["excerpt"]
-        {"sha" => sha, "result" => result["exit_code"].zero? ? "pass" : "fail", "excerpt" => excerpt}
+        outcome = !result["exit_code"].zero? ? "fail" : (Checks::TestSummary.skipped?(result) ? "untested" : "pass")
+        {"sha" => sha, "result" => outcome, "excerpt" => excerpt}
       end
     end
   end

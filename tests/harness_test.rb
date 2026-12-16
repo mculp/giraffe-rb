@@ -2696,6 +2696,45 @@ class HarnessTest < Minitest::Test
     assert @git.call(File.join(run.directory, "worktree"), "status", "--porcelain").empty?
   end
 
+  def test_skipped_regression_candidate_is_recorded_as_untested_and_rejected
+    data = bug_script
+    skipped_spec = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../app"
+      class GreetingTest < Minitest::Test
+        def test_greeting
+          greeting("Ada") == "Hello Ada" ? skip("skipped on candidate") : flunk("wrong greeting")
+        end
+      end
+    RUBY
+    real_spec = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../app"
+      class GreetingTest < Minitest::Test
+        def test_greeting
+          assert_equal "Hello Ada", greeting("Ada")
+        end
+      end
+    RUBY
+    data["build"][0]["writes"]["test/greeting_test.rb"] = skipped_spec
+    data["build"] << {"output" => {"questions" => [], "summary" => "Execute regression assertion"},
+                      "writes" => {"test/greeting_test.rb" => real_spec}}
+    data["review"] << data["review"][0]
+    data["audit"] << data["audit"][0]
+    data["spec_audit"] << copy(data["spec_audit"][0])
+    run = start_bug
+    execute(run, data)
+    assert_equal "draft_pr", run.state["status"]
+    verifications = run.coordinator.snapshot["artifacts"].select { |a| a["family"] == "verification" }
+                       .map { |a| JSON.parse(File.read(File.join(run.directory, a["content_ref"]))) }
+    assert_equal 2, verifications.length
+    assert_equal "fail", verifications[0].dig("regression", "base", "result")
+    assert_equal "untested", verifications[0].dig("regression", "candidate", "result")
+    assert_equal 1, verifications[0]["failures"]
+    assert_equal "pass", verifications[1].dig("regression", "candidate", "result")
+    assert_equal 0, verifications[1]["failures"]
+  end
+
   def test_verify_red_edge_is_rebuilt_and_old_evidence_is_invalidated
     data = script
     first = Marshal.load(Marshal.dump(data["audit"][0]))

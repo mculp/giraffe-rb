@@ -94,8 +94,9 @@ module PrGraph
         run = regression[side]
         require_exact_fields!(run, %w[sha result excerpt], "regression #{side} run")
         error!("regression #{side} run must be on #{sha}") unless run["sha"] == sha
-        allowed = strict ? [result] : %w[pass fail]
-        error!("regression spec must #{result} on the #{side}") unless allowed.include?(run["result"])
+        allowed = strict ? [result] : %w[pass fail untested]
+        detail = run["result"] == "untested" ? " (skipped execution is untested)" : ""
+        error!("regression spec must #{result} on the #{side}#{detail}") unless allowed.include?(run["result"])
         require_text!(run["excerpt"], "regression #{side} excerpt")
       end
     end

@@ -88,7 +88,10 @@ prove.call({}, report: {"status" => "not_applicable"})
 rejected("must record the regression spec run") { prove.call({}) }
 rejected("must be added or changed by the candidate") { prove.call(regression, changed: ["app/fix.rb"]) }
 rejected("regression spec must fail on the base") { prove.call(regression(base: {"result" => "pass"})) }
+rejected("regression spec must fail on the base (skipped execution is untested)") { prove.call(regression(base: {"result" => "untested"})) }
 rejected("regression spec must pass on the candidate") { prove.call(regression(candidate: {"result" => "fail"})) }
+rejected("regression spec must pass on the candidate (skipped execution is untested)") { prove.call(regression(candidate: {"result" => "untested"})) }
+contract.validate_regression!(reproduced, regression(candidate: {"result" => "untested"}), candidate_sha: CANDIDATE, changed_paths: ["spec/regression_spec.rb"], strict: false)
 rejected("regression base run must be on #{SHA}") { prove.call(regression(base: {"sha" => CANDIDATE})) }
 rejected("regression candidate run must be on #{CANDIDATE}") { prove.call(regression(candidate: {"sha" => SHA})) }
 TESTS << "a reproduced bug needs a committed spec that fails on the base and passes on the candidate"
