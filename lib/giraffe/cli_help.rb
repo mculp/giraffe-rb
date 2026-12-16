@@ -9,7 +9,9 @@ module Giraffe
              giraffe project_tick RUN.jsonl
              giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N]
              giraffe status|graph|events|preview_proof|harness|sync|cancel RUN.jsonl
-             giraffe answer RUN.jsonl QUESTION_ID ANSWER
+             giraffe answer RUN.jsonl QUESTION_ID ANSWER [--summary]
+             giraffe answer RUN.jsonl --answer QUESTION_ID=ANSWER [--answer ...] [--summary]
+             giraffe answer RUN.jsonl --batch FILE|-|JSON [--summary]
              giraffe approve RUN.jsonl APPROVAL_ID
              giraffe request_changes RUN.jsonl APPROVAL_ID [NOTE]
              giraffe catalog_nodes RUN.jsonl
@@ -23,6 +25,8 @@ module Giraffe
       Use --actor NAME to record who approved, requested changes or confirmed an edit (default: local).
       A BUILD batch paused with edits keeps them on resume (--keep-edits, the default); --discard-edits removes them.
       --extra-turns N adds N turns to a unit that stopped on max_turns; pinned turns plus N may not exceed 200.
+      Use --batch (JSON file, - for stdin, or inline JSON) or repeated --answer ID=TEXT to answer multiple questions at once.
+      Use --summary on answer for a concise response without the full graph snapshot.
       Use --expected-revision N on changes to an existing run to reject stale commands.
     TEXT
   end

@@ -27,14 +27,32 @@ module Giraffe
       @run = run
     end
 
+    def answer(question_id, text, expected_revision: nil, &after) = within_lock(expected_revision, after) { call(question_id, text) }
+    def answer_batch(pairs, expected_revision: nil, &after) = within_lock(expected_revision, after) { call_batch(pairs) }
+
     def call(question_id, text)
-      changes = RunState.answer(@run.state, question_id, text, stops: active_stops)
-      validate_storable!(changes)
-      @run.coordinator.record_human_answer(question_id: question_id) if File.exist?(@run.path)
-      @run.update(**changes)
+      apply([question_id], RunState.answer(@run.state, question_id, text, stops: active_stops))
+    end
+
+    def call_batch(pairs)
+      apply(pairs.map(&:first), RunState.answer_batch(@run.state, pairs, stops: active_stops))
     end
 
     private
+
+    def within_lock(expected_revision, after)
+      @run.lock(expected_revision: expected_revision) do
+        @run.check_cancelled!
+        yield
+        after&.call
+      end
+    end
+
+    def apply(question_ids, changes)
+      validate_storable!(changes)
+      question_ids.each { |id| @run.coordinator.record_human_answer(question_id: id) } if File.exist?(@run.path)
+      @run.update(**changes)
+    end
 
     def active_stops
       return [] unless File.exist?(@run.path)

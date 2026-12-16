@@ -136,13 +136,8 @@ module Giraffe
       raise Error, "stale revision: expected #{revision}, current #{state['revision']}"
     end
 
-    def answer(question_id, text, expected_revision: nil)
-      lock(expected_revision: expected_revision) do
-        check_cancelled!
-        RunAnswer.new(self).call(question_id, text)
-        yield if block_given?
-      end
-    end
+    def answer(question_id, text, expected_revision: nil, &after) = RunAnswer.new(self).answer(question_id, text, expected_revision: expected_revision, &after)
+    def answer_batch(pairs, expected_revision: nil, &after) = RunAnswer.new(self).answer_batch(pairs, expected_revision: expected_revision, &after)
 
     def check_cancelled!
       raise Cancelled, "run cancelled" if state["status"] == "cancelled" || cancel_requested?

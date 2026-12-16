@@ -80,6 +80,28 @@ module Giraffe
       save_answer(state, question, text)
     end
 
+    def self.answer_batch(state, pairs, stops: [])
+      raise Error, "at least one answer is required" if pairs.empty?
+      check_unique_questions!(pairs)
+      updated = pairs.reduce(state) { |current, (id, text)| merge_answer(current, answer(current, id, text, stops: stops)) }
+      batch_changes(state, updated)
+    end
+
+    def self.check_unique_questions!(pairs)
+      seen = {}
+      pairs.each do |id, _|
+        raise Error, "duplicate question #{id}" if seen[id]
+        seen[id] = true
+      end
+    end
+
+    def self.merge_answer(state, changes) = state.merge(changes.transform_keys(&:to_s))
+
+    def self.batch_changes(original, updated)
+      changes = {answers: updated["answers"], questions: updated["questions"], status: updated["status"]}
+      original["error"] && updated["error"].nil? ? changes.merge(error: nil) : changes
+    end
+
     def self.question_for(state, id, stops)
       state.fetch("questions").find { |row| row["id"] == id } || stop_question(stops, id)
     end
@@ -91,7 +113,9 @@ module Giraffe
 
     def self.save_answer(state, question, text)
       answers = state["answers"].merge(question["id"] => {"question" => question["text"], "answer" => text})
-      changes = {answers: answers, questions: state["questions"] - [question], status: "paused"}
+      remaining = state["questions"] - [question]
+      status = remaining.empty? ? "paused" : "waiting_for_answers"
+      changes = {answers: answers, questions: remaining, status: status}
       question["kind"] == "recurrence_stop" ? changes.merge(error: nil) : changes
     end
 

@@ -2,6 +2,7 @@
 
 require "optparse"
 require_relative "cli_help"
+require_relative "cli_answer"
 require_relative "controller"
 require_relative "tickets"
 require_relative "graph_view"
@@ -17,9 +18,9 @@ module Giraffe
     INSPECTIONS = %w[observe artifact].freeze
     FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor].freeze
 
-    def initialize(args)
+    def initialize(args, stdin: $stdin)
       @command = args.shift
-      @args, @options = args, {}
+      @args, @options, @stdin = args, {}, stdin
     end
 
     def call
@@ -45,7 +46,7 @@ module Giraffe
     end
 
     def parse
-      @parser = OptionParser.new { |opts| flags(opts) }
+      @parser = OptionParser.new(USAGE) { |opts| flags(opts) }
       @parser.parse!(@args)
       help if !@command || %w[-h --help].include?(@command)
       validate
@@ -53,10 +54,10 @@ module Giraffe
     end
 
     def flags(opts)
-      opts.banner = USAGE
       FLAGS.each { |key| opts.on("--#{key} VALUE") { |v| @options[key.tr("-", "_").to_sym] = v } }
       %w[dry-run background keep-edits discard-edits].each { |key| opts.on("--#{key}") { @options[key.tr("-", "_").to_sym] = true } }
       %w[after expected-revision extra-turns].each { |key| opts.on("--#{key} N", Integer) { |v| @options[key.tr("-", "_").to_sym] = v } }
+      CliAnswer.flags(opts, @options)
       opts.on("-h", "--help") { help }
     end
 
@@ -72,6 +73,7 @@ module Giraffe
       raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume project_start].include?(@command)
       raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
       ResumeRecovery.check!(@command, @options)
+      CliAnswer.check!(@command, @options)
     end
 
     def help(code = 0) = (puts(@parser); exit(code))
@@ -110,8 +112,8 @@ module Giraffe
       help(1) unless (MUTATIONS + %w[graph events status preview_proof]).include?(@command)
       @run = Run.load(@args.shift || raise(Error, "run path is required"))
       return ProofPreview.call(@run) if @command == "preview_proof"
-      result = @controller.change(@run, @command, @args) if MUTATIONS.include?(@command)
-      result || display(GraphView.new(@run))
+      return CliAnswer.new(@options, stdin: @stdin).call(@run, @controller, @args) { display(GraphView.new(@run)) } if @command == "answer"
+      (@controller.change(@run, @command, @args) if MUTATIONS.include?(@command)) || display(GraphView.new(@run))
     end
 
     def display(view)

@@ -98,6 +98,7 @@ module Giraffe
     end
 
     def answer(args)
+      return @run.answer_batch(args, expected_revision: @revision) { @run.sync } if args.first.is_a?(Array)
       @run.answer(args.first, args.drop(1).join(" "), expected_revision: @revision) { @run.sync }
     end
 
