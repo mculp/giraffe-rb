@@ -39,11 +39,7 @@ module PrGraph
         validate_id!(actor["id"], "actor #{index + 1} id")
         require_mechanism_free!(actor["situation"], "actor #{actor['id']} situation")
       end
-      (positive + negative).each do |clause|
-        require_exact_fields!(clause, rules.fetch("clause_fields"), "outcome clause")
-        validate_id!(clause["id"], "outcome clause id")
-        require_mechanism_free!(clause["statement"], "outcome clause #{clause['id']}")
-      end
+      (positive + negative).each { |clause| validate_clause!(clause, rules.fetch("clause_fields")) }
       gaps.each do |gap|
         require_exact_fields!(gap, rules.fetch("gap_fields"), "declared gap")
         validate_id!(gap["id"], "declared gap id")
@@ -85,6 +81,27 @@ module PrGraph
     end
 
     private
+
+    def validate_clause!(clause, fields)
+      allowed = clause.is_a?(Hash) && clause.key?("alternatives") ? fields + ["alternatives"] : fields
+      require_exact_fields!(clause, allowed, "outcome clause")
+      validate_id!(clause["id"], "outcome clause id")
+      require_mechanism_free!(clause["statement"], "outcome clause #{clause['id']}")
+      validate_alternatives!(clause) if clause.key?("alternatives")
+    end
+
+    def validate_alternatives!(clause)
+      alternatives = require_array!(clause["alternatives"], "outcome clause alternatives")
+      ids = alternatives.map { |option| alternative_id!(option) }
+      error!("outcome clause #{clause['id']} requires at least two distinct alternatives") if ids.size < 2 || ids.uniq != ids
+    end
+
+    def alternative_id!(option)
+      require_exact_fields!(option, %w[id statement], "outcome alternative")
+      validate_id!(option["id"], "outcome alternative id")
+      require_mechanism_free!(option["statement"], "outcome alternative #{option['id']}")
+      option["id"]
+    end
 
     def error!(message)
       raise OutcomeError, message

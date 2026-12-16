@@ -48,6 +48,10 @@ but may be empty, which explicitly declares that TRIAGE found no deliberate gap.
 across planning and evidence. Register prose cannot name code identifiers, paths, commands,
 framework components, storage structures, or similar implementation mechanisms.
 
+A positive or negative clause can contain an `alternatives` array with at least two entries. Each entry has an `id` unique within that clause and a mechanism-free `statement`. Planning and coverage still use the parent clause ID. VERIFY checks one permitted alternative, or the option selected in a recorded INVESTIGATE answer.
+
+Operator choices and waivers are kept in the answer journal and attributed in the INVESTIGATE and VERIFY artifacts. A waived clause has a `waived` audit disposition with the originating question ID and reason. It contributes no VERIFY witness.
+
 ## Grounded implementation plan
 
 The `implementation_plan` body contains one or more classified steps:

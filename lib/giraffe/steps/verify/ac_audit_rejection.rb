@@ -11,8 +11,8 @@ module Giraffe
           @clause_ids = clause_ids
         end
 
-        def call(content, candidate)
-          @contract.validate!(content, clause_ids: @clause_ids, candidate_sha: candidate)
+        def call(content, candidate, scope: [])
+          @contract.validate!(content, clause_ids: @clause_ids, candidate_sha: candidate, scope: scope)
           "Acceptance criteria remain unverifiable" if content.dig("ac_audit", "clauses").any? { |row| row["verdict"] == "unverifiable" }
         rescue PrGraph::AcAuditContract::AuditError => error
           error.message

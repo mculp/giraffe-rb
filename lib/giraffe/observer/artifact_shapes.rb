@@ -6,7 +6,10 @@ module Giraffe
     module ArtifactShapes
       CHECK = {exit_code: :integer}.freeze
       EVIDENCE = {ref: :text, note: :text}.freeze
-      RULING = {clause_id: :text, criterion: :text, source: :text, verdict: :text, reason: :text, evidence: [EVIDENCE]}.freeze
+      RULING = {clause_id: :text, criterion: :text, source: :text, verdict: :text, reason: :text, question_id: :text, evidence: [EVIDENCE]}.freeze
+      SCOPE = {clause_id: :text, action: :text, alternative_id: :text, reason: :text, question_id: :text,
+               attempt_id: :text, answer_revision: :integer}.freeze
+      OUTCOME = {id: :text, statement: :text, alternatives: [{id: :text, statement: :text}]}.freeze
       INVESTIGATION = {summary: :text, findings: [{ref: :text, claim: :text}]}.freeze
       REGRESSION_RESULT = {sha: :sha, result: :text, exit_code: :integer}.freeze
       DELIVERY = {candidate_sha: :sha, pr_number: :integer, observed_at: :text, status: :text}.freeze
@@ -14,10 +17,9 @@ module Giraffe
         "triage_brief" => {
           summary: :text, ui: :boolean, bug: :boolean, ticket: {id: :text, title: :text},
           outcome_register: {why: :text, actors: [{id: :text, situation: :text}],
-                             positive_postconditions: [{id: :text, statement: :text}],
-                             negative_face: [{id: :text, statement: :text}], declared_gaps: [{id: :text, reason: :text}]}
+                             positive_postconditions: [OUTCOME], negative_face: [OUTCOME], declared_gaps: [{id: :text, reason: :text}]}
         },
-        "investigation_report" => {reports: {ticket: INVESTIGATION, prior_art: INVESTIGATION, codebase: INVESTIGATION}},
+        "investigation_report" => {reports: {ticket: INVESTIGATION, prior_art: INVESTIGATION, codebase: INVESTIGATION}, scope_rulings: [SCOPE]},
         "implementation_plan" => {steps: [{id: :text, classification: :text, intent: :text, outcome_ids: [:text],
                                           evidence: [{role: :text, kind: :text, ref: :text, claim: :text, reason: :text, searched: [:text]}]}]},
         "test_plan" => {coverage: [{outcome_id: :text, status: :text, planned_node: :text, strategy: :text, reason: :text}]},
@@ -27,7 +29,7 @@ module Giraffe
         "build_manifest" => {candidate_sha: :sha, base_sha: :sha, steps: [:text], checks: [CHECK]},
         "verification" => {
           candidate_sha: :sha, failures: :integer, reason: :check_reason, checks: [CHECK],
-          ac_audit: {candidate_sha: :sha, clauses: [RULING], missed: [RULING]},
+          ac_audit: {candidate_sha: :sha, clauses: [RULING], missed: [RULING], scope_rulings: [SCOPE]},
           screens: [{name: :text, verdict: :text, note: :text}],
           screenshots: [{name: :text, sha256: :sha, bytes: :integer}],
           spec_audit: {candidate_sha: :sha, base_sha: :sha,

@@ -224,6 +224,72 @@ class HarnessTest < Minitest::Test
     assert_includes calls.last[:prompt], "Use fixed"
   end
 
+  def investigate_scope(run, data, directive)
+    data["investigate"].unshift("questions" => ["Which scope should this run use?"])
+    runner = Giraffe::Runners::Scripted.new(data)
+    execute(run, runner)
+    question = run.state.fetch("questions").first
+    assert_equal "investigate", question["role"]
+    yield run, question if block_given?
+    run.answer(question.fetch("id"), directive)
+    resumed = Giraffe::Run.load(run.path)
+    execute(resumed, runner)
+    [resumed, question]
+  end
+
+  def test_investigate_selects_one_disjunctive_alternative_for_verify
+    data = script
+    alternatives = [{"id" => "A", "statement" => "The greeting uses the new wording."},
+                    {"id" => "B", "statement" => "The existing greeting gets a correction notice."}]
+    data["triage"][0].dig("outcome_register", "positive_postconditions").first["alternatives"] = alternatives
+    run, question = investigate_scope(start, data, "scope choose outcome:greeting A") do |parked, open_question|
+      id = open_question.fetch("id")
+      error = assert_raises(Giraffe::Error) { parked.answer(id, "scope choose outcome:greeting C") }
+      assert_includes error.message, "unknown alternative C"
+      refute parked.state.fetch("answers").key?(id)
+    end
+    assert_equal "draft_pr", run.state["status"]
+    prompt = @runner.calls.find { |call| call[:step] == "audit" }.fetch(:prompt)
+    assert_includes prompt, alternatives.first.fetch("statement")
+    refute_includes prompt, alternatives.last.fetch("statement")
+    audit = verification_of(run).fetch("ac_audit")
+    assert_equal clauses, audit.fetch("clauses").map { |row| row["clause_id"] }
+    ruling = audit.fetch("scope_rulings").first
+    assert_equal ["choose", "outcome:greeting", "A", question["id"]], ruling.values_at("action", "clause_id", "alternative_id", "question_id")
+
+    unmet = copy(verification_of(run))
+    unmet["ac_audit"]["clauses"][0] = {"clause_id" => clauses.first, "verdict" => "unmet", "reason" => "The selected greeting is absent."}
+    error = assert_raises(PrGraph::AcAuditContract::AuditError) do
+      run.coordinator.validate_verification!(unmet, worktree: build_worktree(run))
+    end
+    assert_includes error.message, "unmet criteria: outcome:greeting"
+  end
+
+  def test_investigate_waiver_passes_verify_with_operator_attribution_after_reload
+    data = script
+    data["audit"][0]["clauses"].last.replace("clause_id" => clauses.last, "verdict" => "unmet", "reason" => "Input behavior changed.")
+    reason = "The operator accepted the input change."
+    data["plan"][0].dig("test_plan", "coverage").last.replace("outcome_id" => clauses.last, "status" => "uncovered", "reason" => reason)
+    run, question = investigate_scope(start, data, "scope waive constraint:input -- #{reason}")
+    verification = verification_of(run)
+    assert_equal "draft_pr", run.state["status"]
+    assert_equal 0, verification["failures"]
+    waived = verification.dig("ac_audit", "clauses").last
+    assert_equal({"clause_id" => clauses.last, "verdict" => "waived", "reason" => reason, "question_id" => question["id"]}, waived)
+    ruling = run.state.dig("answers", question["id"], "scope_rulings").first
+    assert_equal question.fetch("attempt_id"), ruling["attempt_id"]
+    assert_equal [ruling], verification.dig("ac_audit", "scope_rulings")
+    verification_record = run.coordinator.snapshot.fetch("artifacts").find { |row| row["family"] == "verification" }
+    assert_equal [clauses.first], verification_record.fetch("covered_outcomes")
+
+    forged = copy(verification)
+    forged.dig("ac_audit", "clauses").last["question_id"] = "different-answer"
+    error = assert_raises(PrGraph::AcAuditContract::AuditError) do
+      run.coordinator.validate_verification!(forged, worktree: build_worktree(run))
+    end
+    assert_includes error.message, "do not match the operator"
+  end
+
   def workflow_node(kind, before, **fields)
     {"id" => "w-#{kind}", "kind" => kind, "name" => kind.capitalize, "before" => before,
      "after" => []}.merge(fields.transform_keys(&:to_s))

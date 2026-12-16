@@ -1090,7 +1090,9 @@ module PrGraph
         return
       end
       candidate = metadata["candidate_sha"]
-      @ac_audit_contract.validate_shape!(doc, clause_ids: clause_ids, candidate_sha: candidate) if doc.key?("ac_audit")
+      if doc.key?("ac_audit")
+        @ac_audit_contract.validate_shape!(doc, clause_ids: clause_ids, candidate_sha: candidate, scope: investigation_scope(state))
+      end
       if doc.key?("spec_audit")
         worktree = read_lease!(attempt_id)["worktree"]
         base = spec_audit_base(state)
@@ -1243,8 +1245,16 @@ module PrGraph
       @ac_audit_contract.validate!(
         verification,
         clause_ids: register.fetch("clause_ids"),
-        candidate_sha: current_candidate!(state)
+        candidate_sha: current_candidate!(state),
+        scope: investigation_scope(state)
       )
+    end
+
+    def investigation_scope(state)
+      report, duplicate = current_artifacts(state, "investigation_report")
+      return [] unless report
+      error!("scope requires exactly one current investigation report") if duplicate
+      AuditScope.rulings_from(read_structured_artifact!(report), report.fetch("attempt_id"))
     end
 
     def validate_spec_audit!(verification, state, worktree)

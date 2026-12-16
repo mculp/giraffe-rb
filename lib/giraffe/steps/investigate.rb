@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../investigation_scope"
+
 module Giraffe
   module Steps
     # Reads the ticket three ways, each a call of its own that starts from the same triage brief: the ticket itself,
@@ -10,11 +12,17 @@ module Giraffe
       def call(context)
         @context = context
         reports = PERSPECTIVES.to_h { |perspective| [perspective, investigate(perspective)] }
-        context.put("investigation_report", {"reports" => reports})
+        context.put("investigation_report", report(reports))
         context.finish
       end
 
       private
+
+      def report(reports)
+        rulings = InvestigationScope.effective(@context.run, @context.attempt)
+        result = {"reports" => reports}
+        rulings.empty? ? result : result.merge("scope_rulings" => rulings)
+      end
 
       def investigate(perspective)
         @context.ask("investigate", {"perspective" => perspective, "triage" => @context.artifact("triage_brief")}, unit: perspective)

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../safe_path"
-require_relative "verify/ac_audit_rejection"
+require_relative "verify/acceptance_audit"
 require_relative "verify/checks_cache"
 require_relative "verify/failure_identity"
 require_relative "verify/mutation_proofs"
@@ -14,20 +14,27 @@ module Giraffe
       def step_verify
         candidate = @git.head(worktree)
         @git.clean!(worktree)
-        if (saved = attempted_artifact("verification"))
-          finish_verification(saved)
-          return
-        end
+        saved = attempted_artifact("verification")
+        saved ? finish_verification(saved) : verify_candidate(candidate)
+      end
+
+      def verify_candidate(candidate)
+        audit = AcceptanceAudit.new(@context)
         checks = ChecksCache.new(@run).fetch_or_run(candidate) { read_only_checks(@run.config["checks"] + @run.config["lint"]) }
         content = {"candidate_sha" => candidate, "checks" => checks}
-        reason = if checks.all? { |check| check["exit_code"].zero? }
-                   @git.read_only(worktree) { screen_rejection(content, candidate) || audit_candidate(content, candidate) }
-                 else
-                   "Executable verification failed"
-                 end
+        save_verification(content, rejection(content, candidate, audit), audit.required_outcomes)
+      end
+
+      def rejection(content, candidate, audit)
+        return "Executable verification failed" unless content.fetch("checks").all? { |check| check["exit_code"].zero? }
+        @git.read_only(worktree) { screen_rejection(content, candidate) || audit_candidate(content, candidate, audit) }
+      end
+
+      def save_verification(content, reason, covered)
+        candidate = content.fetch("candidate_sha")
         content["failures"] = reason ? 1 : 0
         content["reason"] = reason
-        put("verification", content, candidate: candidate, perspective: "automated_check", covered: clause_ids)
+        put("verification", content, candidate: candidate, perspective: "automated_check", covered: covered)
         finish_verification(content)
       end
 
@@ -67,18 +74,12 @@ module Giraffe
       def ui_ticket? = runtime["ui"] || artifact("triage_brief")["ui"]
 
       # Fills in the audits and returns why the candidate does not pass them, or nil.
-      def audit_candidate(content, candidate)
-        shots = content["screenshots"].to_a
-        # Deliberately exclude the implementation and test plans from the acceptance call.
-        ask("audit", {"triage_brief" => artifact("triage_brief"), "diff" => @git.diff(worktree, base_sha), "checks" => content["checks"], "screenshots" => shots}) do |output|
-          content["ac_audit"] = output.slice("clauses", "missed").merge("candidate_sha" => candidate, "inputs" => ["triage_brief"])
-          ac_audit_contract.validate_shape!(content, clause_ids: clause_ids, candidate_sha: candidate)
-          content["screens"] = rulings(output, shots)
-        end
+      def audit_candidate(content, candidate, audit)
+        audit.call(content, candidate) { |output| content["screens"] = rulings(output, content["screenshots"].to_a) }
         # Before the spec audit, which is not worth paying for on a candidate that has to change.
         broken = content["screens"].select { |row| row["verdict"] == "broken" }
         return "Screens look broken: #{broken.map { |row| "#{row['name']}: #{row['note']}" }.join(' ')}" if broken.any?
-        rejected = AcAuditRejection.new(ac_audit_contract, clause_ids).call(content, candidate)
+        rejected = audit.rejection(content, candidate)
         return rejected if rejected
         content["spec_audit"], content["mutation_proofs"] = SpecAudit.new(@context, candidate).call
         content["regression"] = regression(candidate) if regression_spec_written?(candidate)

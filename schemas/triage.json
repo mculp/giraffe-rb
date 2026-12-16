@@ -69,6 +69,19 @@
                   "statement": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "alternatives": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {"type": "string", "minLength": 1},
+                        "statement": {"type": "string", "minLength": 1}
+                      },
+                      "required": ["id", "statement"],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -91,6 +104,19 @@
                   "statement": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "alternatives": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {"type": "string", "minLength": 1},
+                        "statement": {"type": "string", "minLength": 1}
+                      },
+                      "required": ["id", "statement"],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [

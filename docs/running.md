@@ -206,6 +206,8 @@ Linear reads `LINEAR_API_KEY`. A ticket file contains `id`, `title`, and `descri
 `url`. `--dry-run` fetches/validates the ticket and configuration and prints the proposed stages and
 checks; it creates no run or worktree, makes no model call, and performs no external writes.
 
+An INVESTIGATE answer can set the scope for this run. Put each directive on its own line, using the IDs from the TRIAGE brief. For example, `scope choose P1 A` selects alternative A for clause P1, and `scope waive N4 -- Preserve the existing behavior` waives clause N4 with a reason. Ordinary answers still work. VERIFY audits the chosen alternative with independent evidence and records a waiver with its originating answer ID. The original TRIAGE brief and answer history remain available.
+
 `status` and graph reads use local state without refreshing remote services. An answer is stored
 before resuming the asking step in a fresh context. Cancel writes a local request which the active
 command supervisor checks; it terminates the subprocess group. Cancellation leaves evidence and

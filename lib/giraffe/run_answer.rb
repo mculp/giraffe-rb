@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "investigation_scope"
+
 module Giraffe
   # Records a person's answer in run state, resets failure recurrence (and lifts active recurrence stops),
   # and formats the question opened when a coordinator recurrence stop pauses a run.
@@ -49,6 +51,7 @@ module Giraffe
     end
 
     def apply(question_ids, changes)
+      changes = InvestigationScope.new(@run).attach(changes, question_ids)
       validate_storable!(changes)
       question_ids.each { |id| @run.coordinator.record_human_answer(question_id: id) } if File.exist?(@run.path)
       @run.update(**changes)

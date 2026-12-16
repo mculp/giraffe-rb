@@ -25,7 +25,7 @@ module Giraffe
         # One row per clause: its id, criterion and the proof found for it (empty when missing).
         def rows = @rows ||= rulings.then { |table| @context.clause_ids.map { |id| row(id, table[id]) } }
 
-        def missing = rows.select { |row| row["proof"].empty? }.map { |row| row["clause_id"] }
+        def missing = rows.select { |row| row["proof"].empty? && !row["waived"] }.map { |row| row["clause_id"] }
 
         def text
           lines = [item("heading", HEADING), "", item("head", "Evidence for head `#{@candidate}`.")]
@@ -49,6 +49,7 @@ module Giraffe
         end
 
         def row(id, ruling)
+          return {"clause_id" => id, "criterion" => "", "proof" => [], "waived" => ruling["question_id"]} if ruling&.dig("verdict") == "waived"
           refs = ruling && ruling["verdict"] == "met" ? Array(ruling["evidence"]).map { |entry| entry["ref"].to_s } : nil
           {"clause_id" => id, "criterion" => ruling&.dig("criterion").to_s, "proof" => refs ? proof_for(refs) : []}
         end
@@ -79,6 +80,11 @@ module Giraffe
         end
 
         def line(row)
+          return "- `#{row['clause_id']}` · Waived by operator (answer `#{row['waived']}`)." if row["waived"]
+          proof_line(row)
+        end
+
+        def proof_line(row)
           label = row["criterion"].gsub(/\s+/, " ").strip
           label = label.empty? ? "" : " #{label}"
           missing = row["proof"].empty?
