@@ -621,7 +621,7 @@ class HarnessFailureExcerptsTest < Minitest::Test
   private def assert_review_call_for_build_review_and_repair(review_call:, repair_call:)
     refute review_call[:writable]
     assert repair_call[:writable]
-    refute repair_call.key?(:profile)
+    assert repair_call[:profile].sandboxed?
   end
 
   private def assert_build_review_and(run)

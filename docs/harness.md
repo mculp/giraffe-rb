@@ -191,9 +191,10 @@ A runner call takes:
 - **Prompt:** that step's instructions, kept in `prompts/<step>.md`, plus its input artifacts read
   from Temper.
 - **Tools:** the call's allowlist. Read-only calls get read and search tools. BUILD's writer gets
-  edit tools and a shell limited to the spec and lint commands. REPRODUCE gets edit tools and a
-  shell limited to the probe runner (`bin/rails runner`, or `rspec -I spec`), both scoped to the
-  run's state directory. No call gets `git push`, `gh`, or a Linear or Temper write.
+  edit tools and an unrestricted shell inside Claude Code's sandbox, with git checked after the call
+  (see BUILD's shell in `docs/running.md`). REPRODUCE gets edit tools and a shell limited to the
+  probe runner (`bin/rails runner`, or `rspec -I spec`), scoped to the run's state directory. No
+  call gets `gh`, a git credential, or a Linear or Temper write.
 - **Output:** the call's JSON schema, built from the existing v1 contracts. The harness validates
   it with the contract scripts before `finish`.
 - **Budget and model:** `--max-budget-usd` and `--max-turns` per call, and the model from the Lanes
@@ -229,6 +230,8 @@ version older than 2.1.312, where probe 1 passed. Each call runs with:
   those tools, and a shell command outside them is denied without a prompt. On their own they
   restrict nothing: under the engineer's auto mode, a call given only `--allowedTools Read` ran a
   shell command.
+- `--settings` with a `sandbox` block for a call whose role has the sandboxed shell. Claude Code
+  loads it whatever `--setting-sources` says.
 - `--json-schema`, which rejects output that fails the schema. A call that never returns
   structured output, or hits `--max-turns` first, still exits 0 with `subtype: success`, so the
   harness fails any call whose result has no `structured_output`.

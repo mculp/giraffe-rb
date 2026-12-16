@@ -147,8 +147,40 @@ project environment and the worktree guard.
 
 Instruction and skill files are explicitly selected, snapshotted with hashes, and supplied only to the
 named roles. Arbitrary user/project settings, hooks, commands, MCP servers, and session history are
-not loaded. The Claude process receives Read/Grep/Glob and, for BUILD only, scoped Edit/Write. The
-harness runs all checks. CLI permissions are defense in depth, not isolation from hostile source code.
+not loaded. The Claude process receives Read/Grep/Glob and, for BUILD only, scoped Edit/Write and a
+sandboxed shell. The harness still runs every check itself. CLI permissions are defense in depth, not
+isolation from hostile source code.
+
+### BUILD's shell
+
+BUILD's writer has an unrestricted Bash tool, so it can run `bundle install` or `bundle lock`, read installed
+gems, and run the project's specs in its own turn instead of asking a person. Three things contain it:
+
+- **Claude Code's sandbox**, passed with `--settings`. Commands write only in the run's worktree, the temporary
+  directories, `shell_writes` (default `~/.bundle` and `~/.gem`) and the running Ruby's gem directory. They read
+  nothing in the home directory but what a screen check may read (the worktree, git's configuration, the tools on
+  PATH and the `lib` and `libexec` beside them) plus those write paths, and never the credential stores in
+  `lib/giraffe/sandbox/seatbelt.rb`. Shell startup files in home are unreadable, so a token they export does not reach
+  a command. The network reaches only `shell_domains` (default RubyGems and GitHub). A command cannot ask to leave the
+  sandbox, and a machine where the sandbox cannot start refuses the call.
+- **A scrubbed environment.** The call inherits only what a check may inherit, plus the model login, which Claude
+  Code strips from the commands it runs. Git gets no credential helper and never prompts, because the sandbox cannot
+  keep a command from the keychain, where a system git configuration's helper finds a GitHub login.
+- **A git-state check after every writer call.** The branch, HEAD, origin, every ref this run could make or move,
+  git's configuration and its hooks must be as they were before the call. Only the engine commits. Any difference
+  refuses the batch and stops the run, naming what changed. Refs belonging to another run's worktree are left out, so
+  runs on one repository do not trip each other.
+
+```json
+"shell_roles": ["build"],
+"shell_writes": ["~/.bundle", "~/.gem"],
+"shell_domains": ["rubygems.org", "*.rubygems.org", "github.com", "codeload.github.com", "*.githubusercontent.com"]
+```
+
+`shell_roles` names the writer roles that get the shell; any other step keeps read and edit tools only. A project whose
+Ruby is not the one running Giraffe adds its gem directory to `shell_writes`. A host that is not on `shell_domains`
+is refused, so a Gemfile with another source needs that host added. VERIFY is unchanged: it re-runs the specs, the
+mutation checks and the acceptance audit on its own.
 
 ### Screen checks
 

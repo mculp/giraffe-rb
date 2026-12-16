@@ -5,15 +5,17 @@ require_relative "../errors"
 module Giraffe
   module Runners
     # What a call may use beyond reading and editing: shell commands that start with one of a few named prefixes,
-    # subagents on a named model, and an effort level. Giraffe's own steps use none of it. A caller that runs a
-    # writer which must run the project's checks itself, such as a builder landing straight on main, opts in.
-    ToolProfile = Data.define(:bash, :subagents, :effort) do
-      def shell? = bash.any?
+    # or any command inside Claude Code's sandbox; subagents on a named model; and an effort level. BUILD's writer
+    # gets the sandboxed shell (Model gives it to the roles config["shell_roles"] names). A caller that runs a writer
+    # which must run the project's checks itself, such as a builder landing straight on main, opts in to the rest.
+    ToolProfile = Data.define(:bash, :subagents, :effort, :sandbox) do
+      def shell? = bash.any? || sandboxed?
       def subagents? = !subagents.nil?
+      def sandboxed? = !sandbox.nil?
 
       # Claude Code matches "Bash(prefix:*)" against each command in a compound line, so "git status && curl x"
-      # is refused unless both parts match.
-      def bash_rules = bash.map { |prefix| "Bash(#{prefix}:*)" }
+      # is refused unless both parts match. A sandboxed shell runs any command: the sandbox is what holds it.
+      def bash_rules = sandboxed? ? ["Bash"] : bash.map { |prefix| "Bash(#{prefix}:*)" }
     end
 
     # A prefix names a program and its leading arguments. Anything that could join, redirect or substitute
@@ -25,9 +27,20 @@ module Giraffe
     class << ToolProfile
       alias_method :raw_new, :new
 
-      def new(bash: [], subagents: nil, effort: nil)
+      def new(bash: [], subagents: nil, effort: nil, sandbox: nil)
         validate!(bash: bash, subagents: subagents, effort: effort)
-        raw_new(bash: bash.dup.freeze, subagents: subagents, effort: effort)
+        raw_new(bash: bash.dup.freeze, subagents: subagents, effort: effort, sandbox: sandbox)
+      end
+
+      # Any command, in Claude Code's sandbox: writes only in the call's directory, its temporary directory and
+      # `writes`; the network only to `domains`; no read of `hidden` but what `readable` opens again inside it. No
+      # command may ask to leave the sandbox, and a machine where it cannot start refuses the call rather than
+      # running it bare.
+      def sandboxed(writes:, domains:, hidden:, readable: [])
+        [writes, domains, hidden, readable].each { |list| validate_list!(list) }
+        new(sandbox: {"enabled" => true, "failIfUnavailable" => true, "allowUnsandboxedCommands" => false,
+                      "filesystem" => {"allowWrite" => writes, "denyRead" => hidden, "allowRead" => readable},
+                      "network" => {"allowedDomains" => domains}})
       end
 
       # From a configuration hash with string keys, as JSON gives it.
@@ -41,6 +54,10 @@ module Giraffe
         bash.each { |prefix| validate_prefix!(prefix) }
         raise Error, "subagents must name a model" unless subagents.nil? || subagents.to_s.match?(ToolProfile::MODEL)
         raise Error, "effort must be one of #{ToolProfile::EFFORTS.join(', ')}" unless effort.nil? || ToolProfile::EFFORTS.include?(effort)
+      end
+
+      def validate_list!(list)
+        raise Error, "a sandbox list must hold nonempty strings" unless list.is_a?(Array) && list.all? { |item| item.is_a?(String) && !item.strip.empty? }
       end
 
       def validate_prefix!(prefix)

@@ -12,6 +12,9 @@ module Giraffe
       MIN_VERSION = Gem::Version.new("2.1.312")
       # Where the answer comes back: ClaudeArgv sends the schema one level down under this name.
       ENVELOPE = ClaudeArgv::ENVELOPE
+      # The sandbox cannot keep a command from the keychain, where a system git configuration's credential helper finds
+      # a GitHub login. So git is given no credential helper, and never prompts for one.
+      NO_GIT_CREDENTIALS = {"GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "credential.helper", "GIT_CONFIG_VALUE_0" => ""}.freeze
       def initialize(config, command: Command.new)
         @config, @command = config, command
         @checked = false
@@ -35,13 +38,17 @@ module Giraffe
       end
 
       # Only model authentication is inherited. A call that may run commands has them run with that authentication
-      # scrubbed, so project code never holds it; its subagents run on the profile's model.
+      # scrubbed, so project code never holds it, and gets what project code may inherit, such as where gems go;
+      # its subagents run on the profile's model.
       def environment(profile)
-        env = ENV.slice(*Command::BASE_ENV, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN").merge("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1")
+        env = ENV.slice(*inherited(profile), "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN").merge("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1")
         env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1" if profile.shell?
+        env.merge!(NO_GIT_CREDENTIALS) if profile.sandboxed?
         env["CLAUDE_CODE_SUBAGENT_MODEL"] = profile.subagents if profile.subagents?
         env
       end
+
+      def inherited(profile) = profile.shell? ? Command::PROJECT_ENV : Command::BASE_ENV
 
       # What claude printed: its answer and what it cost, or why it is not an answer.
       def read(step:, result:)

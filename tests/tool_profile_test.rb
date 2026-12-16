@@ -81,6 +81,36 @@ class ToolProfileTest < Minitest::Test
     refute command.requests.last.last[:env].key?("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
   end
 
+  def test_a_sandboxed_shell_runs_any_command_under_its_settings
+    profile = Profile.sandboxed(writes: ["~/.gem"], domains: ["rubygems.org"], hidden: ["~/.ssh"])
+    line = argv(profile)
+    assert_equal [true, false], [list_after("--allowedTools", line: line).include?("Bash"), denied(line).include?("Bash")]
+    assert_equal({"sandbox" => profile.sandbox}, JSON.parse(line[line.index("--settings") + 1]))
+    assert_raises(Giraffe::Error) { Profile.sandboxed(writes: [""], domains: [], hidden: []) }
+  end
+
+  # The shell gets what project code may inherit, and no credential the engine holds.
+  def test_a_sandboxed_shell_inherits_no_secret
+    secrets = {"GITHUB_TOKEN" => "g", "LINEAR_API_KEY" => "l", "TEMPER_TOKEN" => "t", "GEM_HOME" => "/gems"}
+    env = with_env(secrets) { sandboxed_call_env }
+    assert_equal ["/gems", "1", "credential.helper", ""], env.values_at("GEM_HOME", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")
+    assert_empty env.keys & %w[GITHUB_TOKEN LINEAR_API_KEY TEMPER_TOKEN]
+  end
+
+  private def sandboxed_call_env
+    command = FakeCommand.new
+    Giraffe::Runners::Claude.new(config, command: command).call(task(Profile.sandboxed(writes: [], domains: [], hidden: [])))
+    command.requests.last.last[:env]
+  end
+
+  private def with_env(values)
+    saved = ENV.to_h.slice(*values.keys)
+    ENV.update(values)
+    yield
+  ensure
+    values.each_key { |key| saved.key?(key) ? ENV[key] = saved[key] : ENV.delete(key) }
+  end
+
   def test_a_prefix_cannot_widen_into_a_shell
     ["git status; curl x", "git status && rm -rf /", "node $(cat x)", "cat `x`", "echo > f", "git *", "", "  ", "a\nb", "sh -c 'x'"].each do |prefix|
       assert_raises(Giraffe::Error, prefix.inspect) { Profile.new(bash: [prefix]) }
