@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
+require "json"
 require_relative "command"
 require_relative "checks/excerpt"
+require_relative "checks/tool_outputs"
 require_relative "sandbox/seatbelt"
 
 module Giraffe
@@ -22,7 +24,37 @@ module Giraffe
       end
     end
 
+    # Runs a registered tool's argv (never supplied by a panel or model) and returns its structured outputs.
+    # "status" is "ok" for a clean run, "failed" for a nonzero exit, "limit" for a timeout or oversized output, and
+    # "invalid" for stdout that is not a JSON object naming exactly the declared outputs. Only "ok" is a pass.
+    def run_tool(cwd, tool)
+      with_warnings(tool, ToolOutputs.result(capture_tool(cwd, tool), tool.fetch("outputs")))
+    rescue CommandLimit => error
+      with_warnings(tool, ToolOutputs.build("limit", OVER_LIMIT, {}, error.message))
+    rescue Errno::ENOENT, Errno::EACCES, Errno::ENOEXEC, Errno::E2BIG => error
+      with_warnings(tool, ToolOutputs.build("failed", 127, {}, error.message))
+    end
+
     private
+
+    # With sandbox_checks off, a declared network: false or writes: false is not enforced by the OS. Say so on the
+    # evidence instead of implying it was confined.
+    def with_warnings(tool, result)
+      warnings = @config["sandbox_checks"] ? [] : ToolOutputs.unenforced_warnings(tool.fetch("capabilities"))
+      warnings.empty? ? result : result.merge("warnings" => warnings)
+    end
+
+    def capture_tool(cwd, tool)
+      limits = tool.fetch("limits")
+      @command.capture(tool_argv(cwd, tool), cwd: cwd, env: ENV.slice(*Command::PROJECT_ENV).merge("CI" => "1"), clean_env: true,
+                                             timeout: limits.fetch("timeout_seconds"), limit: limits.fetch("max_output_bytes"))
+    end
+
+    def tool_argv(cwd, tool)
+      caps = tool.fetch("capabilities")
+      return tool.fetch("argv") unless @config["sandbox_checks"]
+      @sandbox.wrap(tool.fetch("argv"), cwd: cwd, network: caps["network"] == true, writes: caps["writes"] == true)
+    end
 
     def capture(argv, cwd, env)
       result = @command.capture(argv, cwd: cwd, env: env, clean_env: true, timeout: @config["check_timeout"])

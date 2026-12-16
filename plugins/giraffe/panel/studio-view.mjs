@@ -14,7 +14,7 @@ function row(studio, id) {
   const badge = node ? (type === label ? 'Before ' + title(node.before) : type) : id === draft.finish ? 'Finish' : tuned ? 'Custom' : ''
   const main = button('wf-node', 'inspect-node', id, mark, el('strong', '', label),
     locked ? icon('lock') : null, badge ? el('span', 'wf-tag', badge) : null, icon('arrow'))
-  main.title = node?.prompt || node?.check || builtins[id]?.[1] || label
+  main.title = node?.prompt || node?.check || node?.tool || builtins[id]?.[1] || label
   const add = tool('insert', 'Insert before ' + label, 'plus', id)
   add.classList.add('wf-insert')
   add.disabled = !!node

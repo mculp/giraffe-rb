@@ -210,7 +210,16 @@ check = <<~'HTML'
       $('#wf-name').value = 'Mobile release'
       click('[type=submit]')
       action('insert', 'PUBLISH')
-      assert(document.querySelectorAll('.wf-choice').length === 4, 'catalog')
+      const toolChoice = $('.wf-choice[data-value="tool"]')
+      assert(toolChoice && !toolChoice.disabled && toolChoice.textContent.includes('tool'), 'catalog lists registered tools as an addable step')
+      assert(document.querySelectorAll('.wf-choice').length === 5, 'catalog lists registered tools')
+      action('choose-kind', 'tool')
+      const toolText = $('.wf-fields').textContent
+      assert(toolText.includes('1.2.0') && toolText.includes('network none') && toolText.includes('timeout seconds 30'), 'tool version, capabilities and limits')
+      assert(![...document.querySelectorAll('.wf-editor [name]')].some(f => /command|shell|env|cwd|dir|argv/i.test(f.name)), 'no command fields')
+      assert($('[name="bind:candidate"]') && !$('[name="bind:tests"]'), 'only declared inputs')
+      action('cancel-edit')
+      action('insert', 'PUBLISH')
       action('choose-kind', 'check')
       $('#wf-name').value = 'Lint with Sandi'
       choose('#wf-check', 'Sandi')

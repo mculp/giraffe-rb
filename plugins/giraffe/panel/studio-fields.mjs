@@ -1,6 +1,6 @@
 import { button, el, icon, money } from './view.mjs'
 import { title } from './model.mjs'
-import { builtins, endings, entry, isBuiltin, kinds, scopes, stages } from './studio-model.mjs'
+import { builtins, endings, entry, isBuiltin, kinds, scopes, stages, toolOf } from './studio-model.mjs'
 
 export function tool(action, label, glyph, value = '') {
   const b = button('tool', action, value, icon(glyph))
@@ -84,6 +84,7 @@ export function picker(studio) {
   const { library, plan, target } = studio
   const area = el('div', 'wf-palette')
   for (const [kind, [name, description]] of Object.entries(kinds)) {
+    if (kind === 'tool' && !(library.catalog.tools?.length && library.catalog.before.tool)) continue
     const allowed = library.catalog.before[kind].filter(id => plan.steps.includes(id))
     const disabled = target ? !allowed.includes(target) : !allowed.length
     const hint = disabled ? (kind === 'review' ? 'Requires a built candidate.' : 'Requires an isolated worktree.') : description
@@ -96,7 +97,7 @@ export function picker(studio) {
 }
 
 export function symbol(kind, glyph = kind) {
-  return el('span', 'wf-symbol ' + kind, icon(glyph === 'check' ? 'terminal' : glyph))
+  return el('span', 'wf-symbol ' + kind, icon(glyph === 'check' || glyph === 'tool' ? 'terminal' : glyph))
 }
 
 export function coreFields(studio) {
@@ -141,7 +142,9 @@ export function nodeFields(studio) {
     links.append(el('p', 'wf-help', 'Unchecked nodes can run independently at this step.'))
     area.append(links)
   }
-  if (node.kind === 'check') {
+  if (node.kind === 'tool') {
+    area.append(...toolBlock(studio, node))
+  } else if (node.kind === 'check') {
     area.append(field('Trusted check', select('check', node.check, catalog.checks.map(label => [label, label])),
       'Choose from checks defined in the repository configuration.'))
   } else {
@@ -154,6 +157,60 @@ export function nodeFields(studio) {
     area.append(el('p', 'wf-note', 'This node is required by the parent workflow.'))
   }
   return area
+}
+
+// The server publishes capabilities as { network, writes } booleans; an array of names is also accepted.
+const capabilityText = capabilities => {
+  const names = Array.isArray(capabilities)
+    ? capabilities.map(String)
+    : Object.entries(capabilities || {}).map(([key, value]) => key + ' ' + (value ? 'allowed' : 'none'))
+  return names.join(', ') || 'None declared'
+}
+const limitText =limits => Object.entries(limits || {}).map(([key, value]) => key.replaceAll('_', ' ') + ' ' + value).join(', ') || 'None declared'
+
+// Read-only description of a registered tool, then one binding control per declared input.
+function toolBlock(studio, node) {
+  const { catalog } = studio.library
+  const registered = toolOf(catalog, node.tool)
+  const spec = (name, text) => el('div', 'wf-spec wf-wrap-text', el('span', 'muted', name), el('span', '', text))
+  const parts = [field('Registered tool', select('tool', node.tool, catalog.tools.map(item => [item.label, item.label])),
+    'Only tools registered in the repository configuration are offered.')]
+  if (!registered) return parts
+  parts.push(spec('Version', registered.version), spec('Capabilities', capabilityText(registered.capabilities)),
+    spec('Limits', limitText(registered.limits)), spec('Outputs', (registered.outputs || []).join(', ') || 'None'))
+  const sources = studio.plan.nodes.filter(other => other.kind === 'tool' && other.id !== node.id &&
+    catalog.stages.indexOf(other.before) <= catalog.stages.indexOf(node.before))
+  for (const name of registered.inputs || []) {
+    const binding = (node.inputs || {})[name] || {}
+    const options = [['', 'Not set'], ['value', 'Enter a value']]
+    for (const source of sources) {
+      for (const output of toolOf(catalog, source.tool)?.outputs || []) options.push(['from|' + source.id + '|' + output, source.name + ' · ' + output])
+    }
+    const mode = binding.from ? 'from|' + binding.from.node + '|' + binding.from.output : binding.value !== undefined ? 'value' : ''
+    const text = el('input', 'entry')
+    text.name = 'value:' + name
+    text.autocomplete = 'off'
+    text.maxLength = 1000
+    text.value = binding.value || ''
+    const choice = select('bind:' + name, options.some(([id]) => id === mode) ? mode : '', options)
+    parts.push(el('fieldset', 'wf-links wf-input', el('legend', 'caption', 'Input · ' + name), choice, text,
+      el('p', 'wf-help', 'Link an earlier tool’s named output, or enter a value. This is not a command.')))
+  }
+  return parts
+}
+
+export function toolFrom(data, catalog) {
+  const registered = toolOf(catalog, data.get('tool'))
+  const inputs = {}
+  for (const name of registered?.inputs || []) {
+    const mode = data.get('bind:' + name) || ''
+    if (mode === 'value') inputs[name] = { value: data.get('value:' + name) || '' }
+    else if (mode.startsWith('from|')) {
+      const [, node, output] = mode.split('|')
+      inputs[name] = { from: { node, output } }
+    }
+  }
+  return { tool: data.get('tool'), inputs }
 }
 
 export function optionsFrom(data) {

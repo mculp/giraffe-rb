@@ -22,7 +22,9 @@ module Giraffe
       GRAPH = JSON.parse(File.read("#{ROOT}/execution-contract-v1.json")).fetch("graph")
       POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
       DEPENDENCIES = GRAPH.fetch("dependencies").slice(*STAGES).freeze
-      BEFORE = {"approval" => STAGES, "question" => STAGES, "check" => STAGES.drop(3), "review" => %w[VERIFY PUBLISH]}.freeze
+      BEFORE = {"approval" => STAGES, "question" => STAGES, "check" => STAGES.drop(3), "tool" => %w[VERIFY PUBLISH],
+                "review" => %w[VERIFY PUBLISH]}.freeze
+      PRE_TOOL_BEFORE = BEFORE.except("tool").freeze
       NODE_ID = /\Aw-[a-z0-9-]{1,48}\z/
       TEMPLATE_ID = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
       MAX_NODES = 24
@@ -38,18 +40,29 @@ module Giraffe
       def self.digest(value) = Digest::SHA256.hexdigest(JSON.generate(canonical(value)))
       SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES]).freeze
       DRAFT_STAGES = STAGES.take(STAGES.index("PUBLISH") + 1).freeze
-      PRE_DELIVERY_SIGNATURE = digest([GRAPH, POLICY, BEFORE.merge("approval" => DRAFT_STAGES, "question" => DRAFT_STAGES,
-                                                                   "check" => DRAFT_STAGES.drop(3)), DRAFT_STAGES]).freeze
+      PRE_TOOL_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE, STAGES]).freeze
+      PRE_DELIVERY_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE.merge("approval" => DRAFT_STAGES, "question" => DRAFT_STAGES,
+                                                                            "check" => DRAFT_STAGES.drop(3)), DRAFT_STAGES]).freeze
 
       def self.compatible?(plan)
-        plan["contract"] == SIGNATURE || (plan["contract"] == PRE_DELIVERY_SIGNATURE && DRAFT_STAGES.include?(plan["finish"]))
+        plan["contract"] == SIGNATURE || plan["contract"] == PRE_TOOL_SIGNATURE ||
+          (plan["contract"] == PRE_DELIVERY_SIGNATURE && DRAFT_STAGES.include?(plan["finish"]))
+      end
+
+      # Trusted tools as the UI may see them: never argv.
+      def self.tools(config)
+        (config["workflow_tools"] || {}).to_h do |label, tool|
+          [label, {"label" => label, "version" => tool["version"], "role" => tool["role"],
+                   "inputs" => tool["inputs"], "outputs" => tool["outputs"],
+                   "capabilities" => tool["capabilities"], "limits" => tool["limits"]}.compact]
+        end
       end
 
       # A catalog label can stay the same while its trusted executable changes.
       # Bind the actual checks and model limits without disclosing argv to the UI.
       def self.execution(config)
         keys = %w[runner model models workflow_models call_budget_usd run_budget_usd checks workflow_checks lint screen_checks spec_command sandbox_checks]
-        keys.concat(%w[proof_command review_app_command review_app_seed].select { |key| config[key] })
+        keys.concat(%w[proof_command review_app_command review_app_seed workflow_tools].select { |key| config[key] })
         digest(keys.map { |key| [key, config[key]] })
       end
 
@@ -80,6 +93,7 @@ module Giraffe
       def self.catalog(config)
         {"schema_version" => 1, "stages" => STAGES, "dependencies" => DEPENDENCIES, "before" => BEFORE,
          "goals" => GOALS.keys, "max_nodes" => MAX_NODES, "checks" => check_names(config),
+         "tools" => tools(config).values,
          "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES}
       end
     end

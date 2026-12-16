@@ -35,6 +35,78 @@ class ChecksTest < Minitest::Test
     @checks.run(@tmp, [[RbConfig.ruby, "-e", body]]).first
   end
 
+  def run_tool(body, outputs: %w[selected], limits: {"timeout_seconds" => 10, "max_output_bytes" => 10_000})
+    tool = {"argv" => [RbConfig.ruby, "-e", body], "outputs" => outputs, "limits" => limits,
+            "capabilities" => {"network" => false, "writes" => false}}
+    @checks.run_tool(@tmp, tool)
+  end
+
+  def test_tool_returns_declared_outputs_as_parsed_json
+    result = run_tool("require 'json'; puts JSON.generate('selected' => ['a_test.rb'])")
+    assert_equal "ok", result["status"]
+    assert_equal 0, result["exit_code"]
+    assert_equal({"selected" => ["a_test.rb"]}, result["outputs"])
+  end
+
+  def test_tool_redacts_secrets_in_structured_outputs
+    secret = "ghp_" + ("A1b2C3d4E5f6G7h8I9j0" * 2)
+    result = run_tool("require 'json'; puts JSON.generate('selected' => [{'path' => 'a.rb', 'reason' => 'tok #{secret}'}])")
+    assert_equal "ok", result["status"]
+    reason = result["outputs"]["selected"].first["reason"]
+    assert_includes reason, "[REDACTED]"
+    refute_includes reason, "ghp_"
+  end
+
+  def test_missing_tool_executable_returns_structured_failure
+    tool = {"argv" => ["/nonexistent/giraffe-missing-tool-bin"], "outputs" => %w[tests],
+            "limits" => {"timeout_seconds" => 5, "max_output_bytes" => 1000},
+            "capabilities" => {"network" => false, "writes" => false}}
+    result = @checks.run_tool(@tmp, tool)
+    assert_equal "failed", result["status"]
+    assert_equal 127, result["exit_code"]
+    assert_empty result["outputs"]
+  end
+
+  def test_seatbelt_denies_writes_inside_temporary_worktree_for_read_only_tool
+    skip "Seatbelt requires macOS" unless RbConfig::CONFIG["host_os"].include?("darwin")
+    sandboxed = Giraffe::Checks.new({"sandbox_checks" => true, "check_timeout" => 10})
+    tool = {"argv" => [RbConfig.ruby, "-e", 'File.write("touched.txt", "nope"); puts "{\"ok\":true}"'],
+            "outputs" => %w[ok], "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 1000},
+            "capabilities" => {"network" => false, "writes" => false}}
+    result = sandboxed.run_tool(@tmp, tool)
+    assert_equal "failed", result["status"]
+    refute File.exist?(File.join(@tmp, "touched.txt"))
+  end
+
+  def test_unsandboxed_tool_declaring_no_network_or_writes_carries_a_capability_unenforced_warning
+    result = run_tool("require 'json'; puts JSON.generate('selected' => [])")
+    assert_equal "ok", result["status"]
+    assert_match(/\Acapability_unenforced: .*network: false, writes: false/, result["warnings"].first)
+    tool = {"argv" => [RbConfig.ruby, "-e", "puts '{\"selected\":[]}'"], "outputs" => %w[selected],
+            "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 1000},
+            "capabilities" => {"network" => true, "writes" => true}}
+    refute @checks.run_tool(@tmp, tool).key?("warnings")
+  end
+
+  def test_tool_failures_are_distinct_and_never_a_pass
+    cases = {
+      "limit" => [run_tool("sleep 5", limits: {"timeout_seconds" => 1, "max_output_bytes" => 1000}),
+                  run_tool('print "x" * 5000', limits: {"timeout_seconds" => 10, "max_output_bytes" => 100})],
+      "invalid" => [run_tool('puts "not json"'), run_tool("puts '[1]'"), run_tool("puts '{}'"),
+                    run_tool("puts '{\"selected\":[],\"extra\":1}'"), run_tool("puts '{\"selected\":null}'")],
+      "failed" => [run_tool("exit 3")]
+    }
+    cases.each do |status, results|
+      results.each do |result|
+        assert_equal status, result["status"]
+        assert_empty result["outputs"]
+        refute_equal 0, result["exit_code"] if status != "invalid"
+        assert_kind_of String, result["excerpt"]
+        refute_empty result["excerpt"] unless status == "failed"
+      end
+    end
+  end
+
   def assert_valid_bounded_excerpt(result, expected_exit:)
     excerpt = result.fetch("excerpt")
     assert_equal expected_exit, result["exit_code"]

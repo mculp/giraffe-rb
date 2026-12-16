@@ -211,6 +211,18 @@ class ControlTest < Minitest::Test
     assert_empty actions.call(changed.merge("workflow_models" => ["haiku"]))
     assert_empty actions.call(changed.merge("checks" => [["false"]]))
     assert_includes actions.call(changed), "cancel"
+    tool = {"version" => "1", "argv" => ["sel"], "inputs" => [], "outputs" => ["tests"],
+            "capabilities" => {"network" => false, "writes" => false},
+            "limits" => {"timeout_seconds" => 5, "max_output_bytes" => 100}}
+    pinned_config = @config.merge("workflow_tools" => {"Sel" => tool})
+    File.write(@path, JSON.generate(pinned_config))
+    row = settled(control(**launch)["run_id"])
+    with_tools = ->(tools) { actions.call("workflow_tools" => tools) }
+    assert_includes with_tools.call("Sel" => tool, "Other" => tool), "cancel"
+    assert_empty with_tools.call("Sel" => tool.merge("version" => "2"))
+    assert_empty with_tools.call("Sel" => tool.merge("argv" => ["other"]))
+    assert_empty with_tools.call({})
+    File.write(@path, JSON.generate(pinned_config))
     assert_equal "accepted", control(**change(row, "cancel"))["status"]
   end
 

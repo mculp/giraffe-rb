@@ -132,6 +132,7 @@ gate still leaves Build waiting for new evidence.
 | Ask a question | Before any included stage | Waits for text. Later model calls receive the answer. |
 | Repository check | Before Reproduce, Plan, Build, Verify or Publish | Runs one trusted command under the project's check policy. A nonzero exit pauses the run. |
 | Independent review | Before Verify or Publish | Performs a read-only review of the candidate. Blocking findings pause the run. The inspector shows the count and up to three matching files from the diff. Review prose stays private. |
+| Registered tool | Before Verify or Publish | Runs a tool registered in the repository's trusted configuration. The panel chooses the label and fills declared inputs only. See [Registered tool nodes](#registered-tool-nodes). |
 
 Use **Wait for** to connect added nodes at the same insertion point. Nodes
 without a connection share the core step's prerequisites. Every branch must
@@ -171,6 +172,91 @@ The panel also limits the size of the expanded library.
 Adding a check or model to the trusted catalog leaves the controls for
 earlier runs available. Removing a previously configured option or changing
 its command disables those controls. An existing run keeps its pinned copy.
+
+## Registered tool nodes
+
+A tool node runs a repository's own tool and hands its named outputs to later
+nodes. Registration happens only in the repository's trusted configuration,
+under `workflow_tools`, and is scoped to that repository. A panel, a personal
+template or a model cannot register a tool. They can only add a node that names
+an already registered label and fill that tool's declared inputs. A node can
+never carry a command, shell text, environment or working directory, and a
+workflow naming an unregistered tool is rejected.
+
+Each entry has exactly these keys:
+
+| Key | Meaning |
+| --- | --- |
+| `version` | Non-empty string, pinned at launch. |
+| `argv` | The fixed command, as an array of strings. |
+| `inputs` | Unique names the panel may configure or link. |
+| `outputs` | Unique names later nodes may link to. Linking an undeclared output is rejected. |
+| `capabilities` | `network` and `writes`, each true or false. |
+| `limits` | `timeout_seconds` and `max_output_bytes`, positive integers. A tool that exceeds a limit is stopped and reported as a failure. Undeclared `network` and `writes` capabilities are enforced by the check sandbox, which needs `sandbox_checks` and macOS Seatbelt (including explicit denial on temporary worktrees when `writes: false`); without it only the read-only worktree guard applies to writes and network access is not restricted. When `sandbox_checks` is off and a tool declares `network: false` or `writes: false`, the tool still runs, and its evidence and report carry a visible `capability_unenforced` warning. When `sandbox_checks` is on and no sandbox is available, the tool is refused. |
+| `role` *(optional)* | `selector`, `test_runner`, `check`, or `tool`. Only a `selector` feeds test selections with fail-closed fallback; non-selector outputs (such as Sandi `counts`) pass through as structured JSON values and fail closed if unavailable or stale. |
+
+Full tool outputs are stored per attempt under `tool_outputs/` with SHA-256 verification so large reports stay within the run state journal's size budget. Small linked or literal inputs are passed as `--<name>=<value>`; values larger than 32 KiB are written to a read-only temporary file and passed as `--<name>-file=<path>` so large linked reports do not hit OS argument-size limits. Launch pins the full registered tool entry (version, argv, inputs, outputs, capabilities, limits and optional role). If the registered entry differs afterward, the node fails with `tool_changed` rather than using the different tool.
+
+### Selecting tests
+
+Link a selector's output to a test node's input to narrow what that node runs.
+The inspector shows what was selected and why, and separately what actually ran.
+Required checks (`checks` and `lint`) always run, whatever the selector chose,
+including a selection that names none of them, and also when the selection
+falls back to the full set. A failing required check stops the node. A test
+node with no linked selection runs its full set and records no required checks
+of its own, because the pipeline runs them for the candidate regardless.
+
+A selection is used only when it is complete, valid and fresh. Otherwise the
+node fails closed and runs the full configured test set, and the record states
+the situation and the action taken. The count of tests run is never silently
+zero, and none of these cases is reported as a plain success.
+
+| Case | Code | Safe behavior |
+| --- | --- | --- |
+| Empty | `selection_empty` | The selector chose nothing. The full test set runs. |
+| Invalid | `selection_invalid` | The output is malformed, or names a test the candidate lacks or a path outside it. The full test set runs. |
+| Unavailable | `selection_unavailable` | The selector did not complete or is not registered. The full test set runs. |
+| Stale | `selection_stale` | The selection was made for a different candidate. It is not applied. The full test set runs. |
+
+A selection is stale after any change to the candidate commit. After a repair
+changes the candidate, the selector and its dependent tests run again and the
+new results replace the earlier ones. If the full test set cannot run either,
+for example because the test tool itself is unavailable, the run stops with the
+stated reason.
+
+## Sandi as a registered tool
+
+`scripts/sandi_tool.rb` registers Sandi as a reusable blocking node. It runs the
+same argv as the required Sandi check (`bundle exec sandi` with the same
+environment), so the verdict is Sandi's own exit status. Existing repositories
+that list Sandi under `checks` and `workflow_checks` need no change and block
+exactly as before; this entry is optional and does not replace them. Merge it
+into the repository's own configuration (not `docs/giraffe-local.json`):
+
+```json
+{
+  "workflow_tools": {
+    "Sandi": {
+      "version": "1",
+      "argv": ["ruby", "scripts/sandi_tool.rb"],
+      "inputs": [],
+      "outputs": ["pass", "counts", "regressed", "excerpt"],
+      "capabilities": {"network": false, "writes": true},
+      "limits": {"timeout_seconds": 1800, "max_output_bytes": 200000}
+    }
+  }
+}
+```
+
+Outputs: `pass`, `counts` (per file, offenses now against `.sandi-baseline.json`),
+`regressed` (files that rose or are new) and `excerpt`. When `pass` is not `true`
+the node fails, records bounded `evidence` on the attempt, and routes the run
+back to `BUILD` through the coordinator's `VERIFY -> BUILD` repair path so `BUILD`
+produces a fresh candidate commit and `build_manifest`. `Progress.assert_ready!`
+keeps the stage from starting while the gate is failed, and the changed candidate
+gets a fresh attempt that runs Sandi again. Counts explain a failure but never
+decide it.
 
 ## Configure a local Giraffe run
 

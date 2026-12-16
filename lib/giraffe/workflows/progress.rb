@@ -7,10 +7,13 @@ module Giraffe
     # Use the candidate and the actual prerequisite attempts, not a display
     # label or the journal cursor. Repairing a build invalidates its old gates.
     class Progress
-      ATTEMPT_KEYS = %w[attempt_id iteration result candidate_sha approved_at actor request_id note started_at finished_at evidence_sha256].freeze
+      ATTEMPT_KEYS = %w[attempt_id iteration result candidate_sha approved_at actor request_id note started_at finished_at
+                        evidence_sha256 tool_version resolved_inputs outputs outputs_ref outputs_sha256 selection
+                        required_checks reason_code evidence warnings].freeze
       def initialize(state, graph)
         @plan = state.dig("config", "workflow_snapshot")
         @records = state.dig("runtime", "workflow_progress") || {}
+        @tools = state.dig("config", "workflow_tools")
         @graph = graph
       end
 
@@ -20,11 +23,10 @@ module Giraffe
       end
 
       def subject(node)
-        stage = node.fetch("before")
-        attempts = Contract::DEPENDENCIES.fetch(stage).map { |name| last_completed(name) }
-        repair = last_repair if stage == "BUILD"
-        attempts << repair if repair
-        Contract.digest([base_digest, node.fetch("id"), attempts, commit(node)])
+        attempts = Contract::DEPENDENCIES.fetch(node.fetch("before")).map { |name| last_completed(name) }
+        attempts << last_repair if node["before"] == "BUILD" && last_repair
+        parts = [base_digest, node.fetch("id"), attempts, commit(node)]
+        Contract.digest(node["kind"] == "tool" ? parts << tool_pin(node) : parts)
       end
 
       # An inserted gate changes the plan's own digest. Existing nodes stay
@@ -59,6 +61,22 @@ module Giraffe
       end
 
       private
+
+      # A tool node's result depends on the pinned tool version, its declared inputs and what the nodes
+      # it reads produced for this candidate. Any change makes the earlier attempt stale.
+      def tool_pin(node)
+        version = (@tools || {}).dig(node["tool"], "version")
+        inputs = node.fetch("inputs", {}).transform_values { |binding| pin_input(binding) }
+        {"tool" => node["tool"], "version" => version, "inputs" => inputs}
+      end
+
+      def pin_input(binding)
+        from = binding["from"]
+        return binding["value"] unless from
+        upstream = @records[from["node"]] || {}
+        {"from" => from, "attempt_id" => upstream["attempt_id"], "subject" => upstream["subject"],
+         "outputs_digest" => upstream["outputs_sha256"] || upstream["outputs"]}
+      end
 
       # Each repair needs fresh gates before Build, even with the same Plan and Worktree.
       def last_repair

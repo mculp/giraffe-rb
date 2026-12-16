@@ -31,6 +31,97 @@ class WorkflowsTest < Minitest::Test
   def save(template) = @lib.save(template, @lib.index["revision"])
   def invalid(**fields) = assert_raises(Invalid) { @lib.validate(form(**fields)) }
 
+  def tool(**changes)
+    {"version" => "1.0", "argv" => ["selector", "--json"], "inputs" => ["candidate"], "outputs" => ["tests"],
+     "capabilities" => {"network" => false, "writes" => false},
+     "limits" => {"timeout_seconds" => 30, "max_output_bytes" => 10_000}}.merge(changes.transform_keys(&:to_s))
+  end
+
+  def test_workflow_tools_registry_accepts_a_valid_entry_and_rejects_malformed_ones
+    Giraffe::Workflows::Settings.validate!({"workflow_tools" => {"Selector" => tool}})
+    Giraffe::Workflows::Settings.validate!({})
+    bad = [tool(argv: []), tool(argv: ["a\0b"]), tool(version: ""), tool(inputs: ["Bad Name"]), tool(outputs: "tests"),
+      tool(capabilities: {"network" => "yes", "writes" => false}), tool(limits: {"timeout_seconds" => 0, "max_output_bytes" => 1}),
+      tool(extra: 1), tool.except("limits")]
+    bad.each do |entry|
+      assert_raises(Invalid) { Giraffe::Workflows::Settings.validate!({"workflow_tools" => {"Selector" => entry}}) }
+    end
+    assert_raises(Invalid) { Giraffe::Workflows::Settings.validate!({"workflow_tools" => []}) }
+  end
+
+  def test_the_documented_sandi_tool_is_valid_and_runs_the_same_argv_as_the_required_check
+    sandi = tool(argv: ["ruby", "scripts/sandi_tool.rb"], inputs: [], outputs: %w[pass counts regressed excerpt],
+                 capabilities: {"network" => false, "writes" => true}, limits: {"timeout_seconds" => 1800, "max_output_bytes" => 200_000})
+    Giraffe::Workflows::Settings.validate!({"workflow_tools" => {"Sandi" => sandi}})
+    script = File.read(File.expand_path("../scripts/sandi_tool.rb", __dir__))
+    check = JSON.parse(File.read(File.expand_path("../docs/giraffe-local.json", __dir__))).fetch("workflow_checks").fetch("Sandi")
+    assert_includes script, "SANDI = %w[#{check.join(' ').sub('--cache false', '--cache\\ false')}]"
+  end
+
+  def test_tool_kind_is_placed_like_a_review_and_catalog_never_discloses_argv
+    contract = Giraffe::Workflows::Contract
+    # A tool runs on a built candidate, so it is placed before VERIFY or PUBLISH only.
+    assert_equal contract::BEFORE.fetch("review"), contract::BEFORE.fetch("tool")
+    assert_equal %w[VERIFY PUBLISH], contract::BEFORE.fetch("tool")
+    refute_includes contract::BEFORE.fetch("tool"), "TRIAGE"
+    config = Giraffe::Config::DEFAULTS.merge("checks" => [["true"]],"workflow_tools" => {"Selector" => tool})
+    entry = contract.catalog(config).fetch("tools").first
+    assert_equal %w[capabilities inputs label limits outputs version], entry.keys.sort
+    refute_includes JSON.generate(contract.catalog(config)), "selector"
+    refute_equal contract.execution(config), contract.execution(config.merge("workflow_tools" => {"Selector" => tool(version: "2.0")}))
+    refute_equal contract.execution(config), contract.execution(config.merge("workflow_tools" => {"Selector" => tool(argv: ["other"])}))
+    refute_equal contract.execution(config), contract.execution(config.merge("workflow_tools" => {"Selector" => tool(limits: {"timeout_seconds" => 5, "max_output_bytes" => 1})}))
+  end
+
+  def tool_lib
+    sel = tool(outputs: ["tests"], inputs: ["candidate"])
+    runner = tool(inputs: ["tests"], outputs: ["report"])
+    data = @config.data.merge("workflow_tools" => {"Selector" => sel, "Runner" => runner})
+    Giraffe::Workflows::Library.new(Giraffe::Config.new(data))
+  end
+
+  def tool_node(id, label, inputs = {}, **attrs)
+    {"id" => id, "name" => "Tool #{id}", "kind" => "tool", "tool" => label, "inputs" => inputs,
+     "after" => [], "before" => "VERIFY"}.merge(attrs.transform_keys(&:to_s))
+  end
+
+  def test_tool_nodes_bind_declared_inputs_to_literals_or_earlier_outputs
+    lib = tool_lib
+    link = {"from" => {"node" => "w-sel", "output" => "tests"}}
+    ok = [tool_node("w-sel", "Selector", {"candidate" => {"value" => "abc"}}),
+          tool_node("w-run", "Runner", {"tests" => link}, after: ["w-sel"])]
+    lib.validate(form(nodes: ok))
+    bad = [
+      tool_node("w-sel", "Missing"),
+      tool_node("w-sel", "Selector", {"bogus" => {"value" => "x"}}),
+      tool_node("w-sel", "Selector", {"candidate" => {"value" => 1}}),
+      tool_node("w-sel", "Selector", {"candidate" => "x"}),
+      tool_node("w-sel", "Selector", argv: ["sh"]),
+      tool_node("w-sel", "Selector", env: {"A" => "b"}),
+      tool_node("w-sel", "Selector", cwd: "/"),
+      tool_node("w-sel", "Selector", command: "ls")
+    ]
+    bad.each { |node| assert_raises(Invalid) { lib.validate(form(nodes: [node])) } }
+    [{"node" => "w-sel", "output" => "nope"}, {"node" => "w-gone", "output" => "tests"}].each do |from|
+      nodes = [ok[0], tool_node("w-run", "Runner", {"tests" => {"from" => from}}, after: ["w-sel"])]
+      assert_raises(Invalid) { lib.validate(form(nodes: nodes)) }
+    end
+    # Same stage without an ordering link, or a link to a later node, is rejected.
+    assert_raises(Invalid) { lib.validate(form(nodes: [ok[0], ok[1].merge("after" => [])])) }
+    later = [ok[0].merge("before" => "PUBLISH"), ok[1]]
+    assert_raises(Invalid) { lib.validate(form(nodes: later)) }
+    error = assert_raises(Invalid) { lib.validate(form(nodes: [tool_node("w-x", "Missing")])) }
+    assert_equal "Select a registered tool.", error.message
+  end
+
+  def test_plans_signed_before_the_tool_kind_stay_compatible
+    contract = Giraffe::Workflows::Contract
+    refute_equal contract::SIGNATURE, contract::PRE_TOOL_SIGNATURE
+    assert contract.compatible?({"contract" => contract::PRE_TOOL_SIGNATURE, "finish" => "DONE"})
+    assert contract.compatible?({"contract" => contract::SIGNATURE, "finish" => "DONE"})
+    refute contract.compatible?({"contract" => "bogus", "finish" => "DONE"})
+  end
+
   def test_default_and_graph_with_a_fork_and_join
     assert_equal Giraffe::Harness::ORDER, @lib.resolve["steps"]
     assert_equal [["default", "DONE"], ["giraffe-draft-pr", "PUBLISH"]], @lib.choices.map { |choice| choice.values_at("id", "finish") }
