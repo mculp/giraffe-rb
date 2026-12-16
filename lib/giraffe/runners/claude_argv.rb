@@ -13,10 +13,11 @@ module Giraffe
       # The most turns any one call may be given, however many were granted.
       MAX_TURNS = 200
       # No shell, remote connector, subagent or publishing tools in any model call, unless its task's profile names
-      # them. A profile can open shell commands by prefix and subagents, and nothing else on DENIED.
+      # them. A profile can open the shell, by prefix or inside the sandbox, and subagents, and nothing else on DENIED.
       READING = %w[Read Grep Glob].freeze
       WRITING = %w[Edit Write].freeze
-      # Neither the engineer's settings nor any connector reaches a call.
+      # Neither the engineer's settings nor any connector reaches a call. A sandboxed profile's settings come with
+      # --settings, which Claude Code loads whatever the setting sources.
       ISOLATION = ["--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk"].freeze
       # What no call may use, and the paths a writer may not edit.
       DENIED = ["--disallowedTools", "Bash", "Agent", "Task", "WebFetch", "WebSearch", "mcp__*",
@@ -31,7 +32,7 @@ module Giraffe
 
       def to_a
         [config["claude_bin"], "-p", "--output-format", "json", "--json-schema", JSON.generate(enveloped), *ISOLATION,
-         "--tools", tools.join(","), "--allowedTools", *allowed, *denied, *STATELESS,
+         "--tools", tools.join(","), "--allowedTools", *allowed, *denied, *sandbox, *STATELESS,
          "--max-turns", max_turns.to_s, "--max-budget-usd", task.budget_usd.to_s, "--model", model, *effort]
       end
 
@@ -45,6 +46,7 @@ module Giraffe
       # A deny outranks any allow, so what the profile opens leaves the deny list. Every other entry stays.
       def denied = DENIED - opened - (profile.subagents? ? ["Task"] : [])
       def opened = [*("Bash" if profile.shell?), *("Agent" if profile.subagents?)]
+      def sandbox = profile.sandboxed? ? ["--settings", JSON.generate({"sandbox" => profile.sandbox})] : []
       def effort = profile.effort ? ["--effort", profile.effort] : []
       def profile = task.profile
       # The task's turn limit wins over the pinned config, which is never changed; no call exceeds the cap.

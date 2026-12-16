@@ -14,7 +14,10 @@ module Giraffe
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
       "max_fix_rounds" => 3, "instructions" => [], "skills" => {}, "dry_run" => false,
-      "max_active_milestones" => 2, "max_active_issues" => 2, "per_milestone_cap" => nil
+      "max_active_milestones" => 2, "max_active_issues" => 2, "per_milestone_cap" => nil,
+      # BUILD's sandboxed shell: the roles that get it, where it may write beyond its worktree, and the hosts it may reach.
+      "shell_roles" => ["build"], "shell_writes" => ["~/.bundle", "~/.gem"],
+      "shell_domains" => ["rubygems.org", "*.rubygems.org", "github.com", "codeload.github.com", "*.githubusercontent.com"]
     }.freeze
     attr_reader :data
 

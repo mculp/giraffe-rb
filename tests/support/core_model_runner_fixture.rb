@@ -11,6 +11,7 @@ module CoreModelRunnerFixture
   class StillGit
     def head(_cwd) = "0123abc"
     def fingerprint(_cwd) = {"head" => "0123abc"}
+    def writer_state(_cwd) = {"head" => "0123abc"}
     def unchanged!(_cwd, before:) = nil
   end
 

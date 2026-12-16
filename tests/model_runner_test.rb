@@ -62,15 +62,30 @@ class ModelClaudeRunnerTest < Minitest::Test
   private def assert_claude_build_flags(argv:)
     assert_equal "claude", argv.first
     assert_equal({"type" => "object", "properties" => {"output" => role_schema("build")}, "required" => ["output"], "additionalProperties" => false}, JSON.parse(argv[argv.index("--json-schema") + 1]))
-    assert_equal "Read,Grep,Glob,Edit,Write", argv[argv.index("--tools") + 1]
-    assert_equal "1.5", argv[argv.index("--max-budget-usd") + 1]
-    assert_equal "sonnet", argv[argv.index("--model") + 1]
+    assert_equal "Read,Grep,Glob,Edit,Write,Bash", argv[argv.index("--tools") + 1]
+    assert_build_sandbox(argv: argv)
+    assert_equal ["1.5", "sonnet"], [argv[argv.index("--max-budget-usd") + 1], argv[argv.index("--model") + 1]]
+  end
+
+  # The shell runs any command, but only inside the sandbox the config describes.
+  private def assert_build_sandbox(argv:)
+    sandbox = JSON.parse(argv[argv.index("--settings") + 1]).fetch("sandbox")
+    assert_equal [true, true, false], sandbox.values_at("enabled", "failIfUnavailable", "allowUnsandboxedCommands")
+    assert_equal Giraffe::Config::DEFAULTS["shell_domains"], sandbox.dig("network", "allowedDomains")
+    assert_build_files(sandbox.fetch("filesystem"))
+  end
+
+  private def assert_build_files(files)
+    assert_equal ["~/.bundle", "~/.gem", Gem.dir], files.fetch("allowWrite")
+    assert_equal ["~/", File.join(File.realpath(Dir.home), ".ssh")], files.fetch("denyRead").first(2)
+    assert_includes files.fetch("allowRead"), File.realpath(tmp)
   end
 
   def test_claude_is_asked_to_only_read_when_the_request_is_not_writable
     argv = claude_read_only_argv
     assert_equal "Read,Grep,Glob", argv[argv.index("--tools") + 1]
     refute_includes argv, "Edit(/**)"
+    refute_includes argv, "--settings"
   end
 
   private def claude_read_only_argv

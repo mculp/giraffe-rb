@@ -7,6 +7,7 @@ require_relative "call_ledger"
 require_relative "schema"
 require_relative "git"
 require_relative "runners/task"
+require_relative "sandbox/claude_shell"
 require_relative "model/request"
 require_relative "../../scripts/event_log"
 
@@ -15,8 +16,6 @@ module Giraffe
   # before receiving its bill. Losing a result cannot silently reset the run's spend.
   class Model
     ROOT = File.expand_path("../..", __dir__)
-    # What a writer may not change, unlike its working tree.
-    IDENTITY = %w[head branch common_git_dir origin push_origin].freeze
     MAX_TURNS = 200
 
     def initialize(run, runner:, git: Git.new, ledger: CallLedger.new(run))
@@ -60,9 +59,15 @@ module Giraffe
 
     def paid_call(request, key:)
       limit = budget
-      task = request.for_runner(prompt: prompt(request, refusal: ledger.refusal(key)), budget: limit).with(model: options&.dig("model"))
+      task = request.for_runner(prompt: prompt(request, refusal: ledger.refusal(key)), budget: limit).with(model: options&.dig("model"), profile: tool_profile(request))
       task = task.with(max_turns: effective_turns(granted_turns(request))) if granted_turns(request)
       guarded(request) { billed(key, request: request, limit: limit) { runner.call(task) } }
+    end
+
+    # A writer in one of config["shell_roles"] gets a shell, in Claude Code's sandbox.
+    def tool_profile(request)
+      return Runners::ToolProfile::NONE unless request.writable && Array(run.config["shell_roles"]).include?(request.role)
+      Sandbox::ClaudeShell.new(run.config).profile(request.cwd)
     end
 
     # Extra turns recorded for this writable unit, read from run state; the pinned config and earlier calls stay as they were.
@@ -75,7 +80,7 @@ module Giraffe
     def effective_turns(extra) = [Integer(run.config["max_turns"]) + extra, MAX_TURNS].min
 
     def guarded(request)
-      before = git.fingerprint(request.cwd)
+      before = request.writable ? git.writer_state(request.cwd) : git.fingerprint(request.cwd)
       yield.tap { guard_repository!(request, before: before) }
     end
 
@@ -95,8 +100,9 @@ module Giraffe
 
     def guard_repository!(request, before:)
       return git.unchanged!(request.cwd, before: before) unless request.writable
-      return if before.slice(*IDENTITY) == git.fingerprint(request.cwd).slice(*IDENTITY)
-      raise Error, "writer changed repository identity or committed outside the harness"
+      after = git.writer_state(request.cwd)
+      changed = before.keys.reject { |key| before[key] == after[key] }
+      raise Error, "writer changed git state outside the harness (#{changed.join(', ')}); its batch is refused" if changed.any?
     end
 
     def deliver_or_retry(call, request:, key:, &accept)

@@ -338,12 +338,35 @@ class HarnessWriterIdentityBillingTest < Minitest::Test
     assert_billed_identity_change { [["switch", "-qc", "elsewhere"]] }
   end
 
+  def test_writer_that_resets_is_stopped_and_still_billed
+    assert_billed_identity_change { |cwd| [["reset", "-q", git.call(cwd, "commit-tree", "HEAD^{tree}", "-m", "elsewhere")]] }
+  end
+
+  def test_writer_that_pushes_is_stopped_and_still_billed
+    assert_billed_identity_change { [["-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD"]] }
+  end
+
+  def test_writer_that_tags_is_stopped_and_still_billed
+    assert_billed_identity_change { [["tag", "elsewhere"]] }
+  end
+
+  def test_writer_that_edits_git_config_is_stopped_and_still_billed
+    assert_billed_identity_change { [["config", "core.hooksPath", "/tmp/elsewhere"]] }
+  end
+
+  def test_writer_that_adds_a_hook_is_stopped_and_still_billed
+    assert_billed_identity_change do |cwd|
+      File.write(File.join(git.common(cwd), "hooks", "pre-push"), "#!/bin/sh\n")
+      []
+    end
+  end
+
   private
 
   def assert_billed_identity_change(&change)
     data = script.merge("build" => [writer_with_identity_change(change)])
     run = start
-    assert_match(/writer changed repository identity/, assert_raises(Giraffe::Error) { execute(run, data: data) }.message)
+    assert_match(/writer changed git state outside the harness .+; its batch is refused/, assert_raises(Giraffe::Error) { execute(run, data: data) }.message)
     assert_in_delta 0.4, spent(run)
     assert_empty github.calls
   end

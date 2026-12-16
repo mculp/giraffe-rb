@@ -4,6 +4,7 @@ require "digest"
 require "pathname"
 require_relative "command"
 require_relative "git/checkouts"
+require_relative "git/writer_state"
 
 module Giraffe
   class Git
@@ -25,6 +26,7 @@ module Giraffe
     def resolve_commit(repo, ref:) = call(repo, "rev-parse", "--verify", "#{ref}^{commit}")
 
     def fingerprint(repo) = identity(repo).merge(working_tree(repo))
+    def writer_state(repo) = WriterState.new(git: self, identity: identity(repo)).call(repo)
 
     def unchanged!(repo, before:)
       raise Error, "read-only step changed the candidate or working tree" unless fingerprint(repo) == before
@@ -93,7 +95,7 @@ module Giraffe
 
     attr_reader :command, :checkouts
 
-    # What a writer may not change, unlike its working tree: Model::IDENTITY names these keys.
+    # What a writer may not change, unlike its working tree.
     def identity(repo)
       {"head" => head(repo), "branch" => call(repo, "symbolic-ref", "--quiet", "--short", "HEAD"), "common_git_dir" => common(repo),
        "origin" => call(repo, "remote", "get-url", "origin"), "push_origin" => call(repo, "remote", "get-url", "--push", "origin")}
