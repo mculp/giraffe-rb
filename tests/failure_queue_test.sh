@@ -72,7 +72,7 @@ if output=$(record "$conflict" 2>&1); then
   fail "conflicting duplicate revision was accepted"
 fi
 [ "$before" = "$(wc -c < "$failures" | tr -d ' ')" ] || fail "conflicting duplicate mutated the queue"
-printf '%s' "$output" | grep -Fq "conflicts with persisted finding" || fail "duplicate conflict was hidden"
+case "$output" in *"conflicts with persisted finding"*) ;; *) fail "duplicate conflict was hidden" ;; esac
 ok "rejects a conflicting duplicate without mutating the journal"
 
 self_finding="{\"failure_id\":\"failure:shared\",\"source_node\":\"SELF-REVIEW\",\"source_attempt_id\":\"${self_attempt}\",\"candidate_sha\":\"${sha}\",\"revision\":\"review-1\",\"reason\":\"same regression\",\"artifact_ids\":[\"${artifact_two}\"]}"
@@ -132,7 +132,7 @@ ok "repairs a missing recurrence stop during an idempotent finding retry"
 if output=$("$COORDINATE" start "$session" TRIAGE 2>&1); then
   fail "coordinator authorized work after a recurrence stop"
 fi
-printf '%s' "$output" | grep -Fq "run stopped by recurring failure(s): failure:recurring" || fail "coordinator stop diagnostic was hidden"
+case "$output" in *"run stopped by recurring failure(s): failure:recurring"*) ;; *) fail "coordinator stop diagnostic was hidden" ;; esac
 resume=$("$COORDINATE" resume "$session")
 printf '%s' "$resume" | ruby -r json -e 'value=JSON.parse($stdin.read); abort unless value.dig("failure_queue", "stopped")' || fail "resume lost durable stop state"
 ok "prevents further node starts and preserves stopped state across resume"
@@ -156,7 +156,7 @@ set -e
 chmod 700 "$readonly_dir"
 [ "$readonly_status" -ne 0 ] || fail "unwritable queue accepted a finding"
 [ ! -e "$readonly_failures" ] || fail "unwritable queue left a partial journal"
-printf '%s' "$output" | grep -Fq "Permission denied" || fail "queue persistence failure was hidden"
+case "$output" in *"Permission denied"*) ;; *) fail "queue persistence failure was hidden" ;; esac
 ok "fails closed without a memory-only queue when persistence is unavailable"
 
 missing="${TEST_ROOT}/absent.failures.jsonl"
@@ -201,7 +201,7 @@ bad_status=$?
 set -e
 [ "$bad_status" -ne 0 ] || fail "unknown stop lift was accepted"
 [ "$before_bytes" = "$(wc -c < "$failures" | tr -d ' ')" ] || fail "failed resume mutated the failure log"
-printf '%s' "$bad_lift" | grep -Fq "unknown stop" || fail "unknown stop lift diagnostic was hidden"
+case "$bad_lift" in *"unknown stop"*) ;; *) fail "unknown stop lift diagnostic was hidden" ;; esac
 ok "refuses a resume event for an unknown stop without mutating the journal"
 
 ruby -I "$SCRIPTS" -r failure_log -r json -e '
@@ -255,7 +255,7 @@ repeat_status=$?
 set -e
 [ "$repeat_status" -ne 0 ] || fail "duplicate lift of the same stop was accepted"
 [ "$before_repeat_bytes" = "$(wc -c < "$failures" | tr -d ' ')" ] || fail "duplicate lift mutated the failure log"
-printf '%s' "$repeat_lift" | grep -Fq "was already lifted" || fail "duplicate lift diagnostic was hidden"
+case "$repeat_lift" in *"was already lifted"*) ;; *) fail "duplicate lift diagnostic was hidden" ;; esac
 ok "refuses to lift an already-lifted stop without mutating the journal"
 
 echo "1..${tests}"
