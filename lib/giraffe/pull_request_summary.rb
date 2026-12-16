@@ -36,18 +36,32 @@ module Giraffe
     end
 
     ITEM = /\A(?<text>.*?) ?<!-- giraffe:item:(?<id>[\w.-]+):(?<digest>\h{8}) -->\s*\z/
+    HEAD_SHA = /\bhead `(?<sha>[0-9a-f]{7,40})`/i
 
     def self.digest(text) = Digest::SHA256.hexdigest(text.strip)[0, 8]
+    def self.parse_lines(text) = text.lines.map { |line| line.chomp.then { |raw| [raw, ITEM.match(raw)] } }
 
-    # Refreshes the Giraffe-owned items of the existing region by id. Edited items and lines a person added after the
-    # first item are kept. Text before the first item is the generated prose and is refreshed with it. A line whose
-    # marker a person deleted is theirs to keep, unless its text is exactly a line Giraffe is writing anyway, which would
-    # only duplicate it.
+    # Refreshes the Giraffe-owned items of the existing region by id. On the same candidate head, edited items survive
+    # in place. When the candidate head changes, fresh proof items are never replaced by older edited proof lines; prior
+    # human edits are preserved separately with their original head visible.
     def self.merge(current, summary)
-      old = current.lines.map { |line| line.chomp.then { |text| [text, ITEM.match(text)] } }
+      old, fresh = parse_lines(current), parse_lines(summary)
       edited, lines = edited_items(old), summary.lines.map(&:chomp)
-      kept = unreplaced_edits(edited, lines) + extras(old, summary)
-      place(lines.map { |line| edited.fetch(ITEM.match(line)&.[](:id), line) }, kept)
+      old_head, new_head = head_sha(old), head_sha(fresh)
+      return merge_new_head(old, lines, edited, old_head) if old_head && new_head && old_head != new_head
+      place(lines.map { |line| edited.fetch(ITEM.match(line)&.[](:id), line) }, unreplaced_edits(edited, lines) + extras(old, summary))
+    end
+
+    def self.merge_new_head(old, lines, edited, old_head)
+      notes = edited.reject { |id, _| id == "head" }.values.map { |line| archived_note(old_head, line) }
+      place(lines, (notes + extras(old, lines.join("\n"))).uniq)
+    end
+
+    def self.archived_note(head, line) = "> Previous note (head `#{head[0, 8]}`): #{ITEM.match(line)[:text]}"
+
+    def self.head_sha(rows)
+      entry = rows.find { |_, m| m && m[:id] == "head" }
+      entry && HEAD_SHA.match(entry.last[:text])&.[](:sha)
     end
 
     def self.unreplaced_edits(edited, lines)

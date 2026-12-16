@@ -3,6 +3,7 @@
 require_relative "../errors"
 require_relative "../requirements"
 require_relative "contract"
+require_relative "tool_selection"
 
 module Giraffe
   module Workflows
@@ -26,8 +27,14 @@ module Giraffe
       def run_one(label, rows)
         tool = verified_tool!(label)
         result = @context.git.read_only(@context.worktree) { @context.checks.run_tool(@context.worktree, tool) }
-        return [result["outputs"], rows + [met_row(label, tool)]] if result["status"] == "ok"
-        block!(label, rows, "Tool did not complete (#{result['status']})")
+        check_result!(label, tool, result, rows)
+        [result["outputs"], rows + [met_row(label, tool)]]
+      end
+
+      def check_result!(label, tool, result, rows)
+        block!(label, rows, "Tool did not complete (#{result['status']})") unless result["status"] == "ok"
+        return unless Array(tool["outputs"]).include?("pass") && result.dig("outputs", "pass") != true
+        block!(label, rows, ToolReport.blocked(label, result["outputs"]))
       end
 
       def verified_tool!(label)

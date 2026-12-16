@@ -81,6 +81,31 @@ class PlanRequiredSectionsTest < Minitest::Test
     assert_equal "blocked", Giraffe::Requirements.outcome([])
   end
 
+  def test_non_latin_heading_is_not_stripped_to_empty_match
+    _run, _context, error = save({"PLAN" => {"required_sections" => ["ロールバック"]}}, output("## デプロイ\n手順"))
+    assert_match(/lacks the required section ロールバック/, error.message)
+    _run, _context, error = save({"PLAN" => {"required_sections" => ["ロールバック"]}}, output("## ロールバック\n手順"))
+    assert_nil error
+  end
+
+  def test_step_tool_exiting_zero_with_pass_false_blocks_and_records_unmet_requirement
+    tool = {"version" => "1", "argv" => ["check"], "inputs" => [], "outputs" => %w[pass regressed],
+            "capabilities" => {"network" => false, "writes" => false},
+            "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 1024}}
+    config = {"workflow_tools" => {"Gate" => tool}}
+    run = Struct.new(:workflow, :config, :state).new({"settings" => {"PLAN" => {"tools" => ["Gate"]}}}, config, {"config" => config})
+    recorded = nil
+    ctx = Object.new
+    ctx.define_singleton_method(:run) { run }
+    ctx.define_singleton_method(:worktree) { "/tmp" }
+    ctx.define_singleton_method(:git) { Struct.new(:ok).new(true).tap { |g| g.define_singleton_method(:read_only) { |_w, &b| b.call } } }
+    ctx.define_singleton_method(:checks) { Object.new.tap { |c| c.define_singleton_method(:run_tool) { |_w, _t| {"status" => "ok", "outputs" => {"pass" => false, "regressed" => ["lib/a.rb"]}} } } }
+    ctx.define_singleton_method(:record_requirements) { |rows| recorded = rows }
+    error = assert_raises(Giraffe::Error) { Giraffe::Workflows::StepTools.new(ctx, "PLAN").run }
+    assert_match(/PLAN tool Gate/, error.message)
+    assert_equal ["unmet"], recorded.map { |row| row["status"] }
+  end
+
   def test_default_workflow_records_nothing_extra
     _run, context, error = save(nil, output("anything"))
     assert_nil error

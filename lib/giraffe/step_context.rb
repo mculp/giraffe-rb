@@ -3,6 +3,7 @@
 require "json"
 require_relative "errors"
 require_relative "model"
+require_relative "attempt_provenance"
 require_relative "requirements"
 
 module Giraffe
@@ -37,6 +38,7 @@ module Giraffe
     def artifact_record(family)
       records = state.fetch("artifacts").select { |row| row["family"] == family && row["status"] == "current" }
       raise Error, "expected one current #{family}" unless records.one?
+      AttemptProvenance.record_read(@run, @attempt, records.first)
       records.first
     end
 

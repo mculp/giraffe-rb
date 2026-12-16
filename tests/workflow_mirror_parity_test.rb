@@ -26,6 +26,7 @@ class WorkflowMirrorParityTest < Minitest::Test
     {node: "DESC-SYNC", parent: {"attach_proof" => true}, own: {"attach_proof" => true}},
     {node: "DESC-SYNC", parent: {"attach_proof" => false}, own: {"attach_proof" => true}},
     {node: "DESC-SYNC", parent: {"attach_proof" => true}, own: {"attach_proof" => false}},
+    {node: "DESC-SYNC", parent: {"attach_proof" => true}, own: {"evidence_sources" => ["verification"]}},
     {node: "DESC-SYNC", parent: {"evidence_sources" => ["verification"]}, own: {"evidence_sources" => ["validation"]}},
     {node: "DESC-SYNC", parent: {"proof_format" => "checklist"}, own: {"proof_format" => "bullets"}},
     {node: "PLAN", parent: {"output_format" => "detailed"}, own: {"output_format" => "standard"}},

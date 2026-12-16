@@ -62,6 +62,21 @@ class DescSyncProofTest < Minitest::Test
     refute_includes proof.text, "validation passed"
   end
 
+  def test_browser_only_sources_still_map_passing_demos_via_current_audit
+    audit = {"candidate_sha" => HEAD, "screenshots" => [{"name" => "home", "sha256" => "c" * 64, "bytes" => 10}],
+             "ac_audit" => {"candidate_sha" => HEAD, "missed" => [], "clauses" => [
+               {"clause_id" => "c1", "criterion" => "Checkout works", "verdict" => "met", "evidence" => [{"ref" => "checkout", "note" => "ok"}]}
+             ]}}
+    browser = {"candidate_sha" => HEAD, "scenarios" => [{"name" => "checkout", "status" => "passed"}]}
+    proof = Giraffe::Steps::DescSync::ProofSection.new(
+      Context.new("verification" => audit, "browser_review" => browser, "validation" => {"candidate_sha" => HEAD, "status" => "passed", "exit_code" => 0}),
+      HEAD, sources: ["browser_review"], format: "checklist"
+    )
+    assert_includes proof.text, "- [x] `c1` Checkout works: demo checkout (passed)"
+    refute_includes proof.text, "screenshot"
+    refute_includes proof.text, "validation passed"
+  end
+
   def test_evidence_for_another_head_is_stale
     proof = section("verification" => verification(OLD), "validation" => {"candidate_sha" => OLD, "status" => "passed", "exit_code" => 0})
     assert_equal %w[c1 c2 c3], proof.missing

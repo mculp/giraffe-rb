@@ -79,7 +79,14 @@ module Giraffe
       # Narrower scopes may only add to an inherited option, never weaken it.
       # Each declaration's merge rule decides what "add" means.
       def tighten(node, previous, options)
-        previous.merge(options) { |key, old, new_value| combine_option(node, key, old, new_value) }
+        base = implied_defaults(node, previous, options)
+        base.merge(options) { |key, old, new_value| combine_option(node, key, old, new_value) }
+      end
+
+      def implied_defaults(node, previous, options)
+        return previous unless node == "DESC-SYNC" && previous["attach_proof"] == true &&
+          !previous.key?("evidence_sources") && options.key?("evidence_sources")
+        previous.merge("evidence_sources" => Contract.declaration("DESC-SYNC", "evidence_sources").limits[:choices])
       end
 
       def combine_option(node, key, old, new_value)

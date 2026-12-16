@@ -30,7 +30,7 @@ module Giraffe
         def text
           lines = [item("heading", HEADING), "", item("head", "Evidence for head `#{@candidate}`.")]
           lines += rows.map { |row| item("clause-#{row['clause_id']}", line(row)) }
-          lines += ["", item("stale", "Ignored as stale (not for this head): #{@stale.join(', ')}.")] if @stale.any?
+          lines += ["", item("stale", "Ignored as stale (not for this head): #{@stale.uniq.join(', ')}.")] if @stale.any?
           lines.join("\n")
         end
 
@@ -41,9 +41,9 @@ module Giraffe
         # Each family read once and in a fixed order, so the stale ones are named the same way every time.
         def evidence = @evidence ||= @sources.to_h { |family| [family, current(family)] }
 
-        # The audit's ruling for each clause, only when the audit was made for this head.
+        # The audit's ruling for each clause is structural mapping input, read independently of display sources.
         def rulings
-          audit = evidence["verification"]&.dig("ac_audit")
+          audit = (evidence["verification"] || current("verification"))&.dig("ac_audit")
           return {} unless audit && audit["candidate_sha"] == @candidate
           audit.fetch("clauses", []).to_h { |ruling| [ruling["clause_id"], ruling] }
         end
@@ -60,16 +60,19 @@ module Giraffe
         end
 
         def screenshots(refs)
+          return [] unless @sources.include?("verification")
           Array(evidence["verification"]&.dig("screenshots")).select { |shot| refs.include?(shot["name"]) }
             .map { |shot| "screenshot #{shot['name']} (sha256 #{shot['sha256'].to_s[0, 12]}, #{shot['bytes']} bytes)" }
         end
 
         def demos(refs)
+          return [] unless @sources.include?("browser_review")
           Array(evidence["browser_review"]&.dig("scenarios")).select { |scenario| refs.include?(scenario["name"]) && scenario["status"] == "passed" }
             .map { |scenario| "demo #{scenario['name']} (passed)" }
         end
 
         def validations
+          return [] unless @sources.include?("validation")
           validation = evidence["validation"]
           return [] unless validation && validation["status"] == "passed"
           ["validation passed (exit #{validation['exit_code']})"]

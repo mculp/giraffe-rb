@@ -69,6 +69,29 @@ class PullRequestSummaryTest < Minitest::Test
     refute_includes out, "Old text."
   end
 
+  def test_new_candidate_head_never_reuses_old_edited_proof_line_and_keeps_note_separately
+    head_a = "a" * 40
+    head_b = "b" * 40
+    first = S.wrap([
+      "Written text.", "",
+      S.item("heading", "### Proof for acceptance criteria"),
+      S.item("head", "Evidence for head `#{head_a}`."),
+      S.item("clause-c1", "- [x] `c1` Shows home: screenshot home")
+    ].join("\n"))
+    edited_on_a = first.sub("- [x] `c1` Shows home: screenshot home", "- [x] `c1` Shows home: screenshot home (checked by Alice)")
+    fresh_on_b = S.wrap([
+      "Written text.", "",
+      S.item("heading", "### Proof for acceptance criteria"),
+      S.item("head", "Evidence for head `#{head_b}`."),
+      S.item("clause-c1", "- [ ] `c1` Shows home: **MISSING PROOF** (not counted as satisfied)")
+    ].join("\n"))
+    out = S.replace(edited_on_a, fresh_on_b)
+    assert_includes out, "Evidence for head `#{head_b}`."
+    assert_includes out, "- [ ] `c1` Shows home: **MISSING PROOF** (not counted as satisfied)"
+    assert_includes out, "> Previous note (head `#{head_a[0, 8]}`): - [x] `c1` Shows home: screenshot home (checked by Alice)"
+    assert_equal out, S.replace(out, fresh_on_b)
+  end
+
   def test_refusal_of_bad_markers_is_kept
     assert_raises(Giraffe::Error) { S.replace("#{S::START}\nx", summary) }
     assert_raises(Giraffe::Error) { S.replace("#{summary}\n#{summary}", summary) }

@@ -84,10 +84,10 @@ module Giraffe
       # "Rollback:"). The name merely appearing inside a sentence does not count.
       def section?(name, *parts)
         wanted = normalize(name)
-        headings(*parts).any? { |heading| normalize(heading) == wanted }
+        !wanted.empty? && headings(*parts).any? { |heading| normalize(heading) == wanted }
       end
 
-      def normalize(text) = text.to_s.downcase.gsub(/[^a-z0-9]+/, " ").strip
+      def normalize(text) = text.to_s.unicode_normalize.downcase.gsub(/[^\p{L}\p{M}\p{N}]+/, " ").strip
 
       def headings(*parts) = parts.flat_map { |part| part_headings(part) }
 

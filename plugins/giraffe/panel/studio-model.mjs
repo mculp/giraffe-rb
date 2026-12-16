@@ -106,14 +106,23 @@ export function combine(node, key, rule, old, value) {
   }
 }
 
+function impliedDefaults(catalog, node, inherited = {}, own = {}) {
+  if (node === 'DESC-SYNC' && inherited.attach_proof === true && !('evidence_sources' in inherited) && 'evidence_sources' in own) {
+    const choices = declaration(catalog, 'DESC-SYNC', 'evidence_sources')?.limits?.choices
+    if (choices) return { ...inherited, evidence_sources: [...choices] }
+  }
+  return inherited
+}
+
 function mergeSettings(catalog, node, inherited = {}, own = {}) {
   if (catalog.declarations) {
     for (const key of Object.keys(own)) if (!declaration(catalog, node, key)) throw new Error(node + ' ' + key + ' cannot be customized.')
   }
-  const result = { ...inherited }
+  const base = impliedDefaults(catalog, node, inherited, own)
+  const result = { ...base }
   for (const [key, value] of Object.entries(own)) {
     const rule = declaration(catalog, node, key)?.merge
-    result[key] = key in inherited && rule ? combine(node, key, rule, inherited[key], value) : value
+    result[key] = key in base && rule ? combine(node, key, rule, base[key], value) : value
   }
   return result
 }
@@ -130,9 +139,12 @@ export function ancestors(library, template) {
 // One declared option: the inherited value, who set it, and the value after the override.
 export function optionState(library, draft, decl, own) {
   const parent = draft.id === 'default' ? null : entry(library, draft.parent)
-  const inherited = parent?.plan.settings[decl.node]?.[decl.key]
+  const implied = decl.node === 'DESC-SYNC' && decl.key === 'evidence_sources' &&
+    parent?.plan.settings['DESC-SYNC']?.attach_proof === true && parent.plan.settings['DESC-SYNC'].evidence_sources === undefined
+  const inherited = implied ? [...(decl.limits?.choices || [])] : parent?.plan.settings[decl.node]?.[decl.key]
   const origins = ancestors(library, draft)
-    .filter(template => template.settings?.[decl.node]?.[decl.key] !== undefined)
+    .filter(template => template.settings?.[decl.node]?.[decl.key] !== undefined ||
+      (implied && template.settings?.['DESC-SYNC']?.attach_proof === true))
     .map(template => ({ scope: template.scope, name: template.name }))
   if (own !== undefined) origins.push({ scope: isBuiltin(draft) ? 'personal' : draft.scope, name: draft.name })
   const effective = own === undefined ? inherited : inherited === undefined ? own : combine(decl.node, decl.key, decl.merge, inherited, own)

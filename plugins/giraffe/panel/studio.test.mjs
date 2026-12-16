@@ -39,6 +39,10 @@ test('option state reports the inherited value and where it came from', () => {
   const state = optionState(library, personal, decl, undefined)
   assert.equal(state.effective, true)
   assert.deepEqual(state.origins, [{ scope: 'project', name: 'proj' }])
+  const sourcesDecl = declared(library.catalog, 'DESC-SYNC').find(d => d.key === 'evidence_sources')
+  const sourcesState = optionState(library, personal, sourcesDecl, undefined)
+  assert.deepEqual(sourcesState.effective, ['verification', 'validation', 'browser_review'])
+  assert.deepEqual(sourcesState.origins, [{ scope: 'project', name: 'proj' }])
 })
 
 test('the editor never reads or reuses an option a node did not declare', () => {

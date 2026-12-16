@@ -16,6 +16,15 @@ module Giraffe
       run.checkpoint_entry(SECTION, attempt, describe(run, node, settings))
     end
 
+    # Records an artifact digest actually read during an open attempt, without overwriting earlier reads.
+    def self.record_read(run, attempt, record)
+      return unless attempt && record && run.respond_to?(:checkpoint_entry)
+      entry = run.state.fetch("runtime").fetch(SECTION, {})[attempt]
+      return unless entry && !entry["evidence_digests"].key?(record["family"])
+      updated = entry["evidence_digests"].merge(record["family"] => record["content_sha256"])
+      run.checkpoint_entry(SECTION, attempt, entry.merge("evidence_digests" => updated))
+    end
+
     def self.describe(run, node, settings)
       plan = run.respond_to?(:workflow) ? run.workflow : run.state.dig("config", "workflow_snapshot")
       {"definition" => definition(plan), "settings_sha256" => Workflows::Contract.digest(settings || {}),

@@ -379,6 +379,9 @@ class HarnessTest < Minitest::Test
     build = nodes.fetch("BUILD")["attempts"].last
     assert_equal Giraffe::Workflows::Contract.digest({}), build["settings_sha256"]
     assert_equal 64, build["evidence_digests"].fetch("implementation_plan").size
+    assert_equal 64, plan["evidence_digests"].fetch("triage_brief").size
+    assert_equal 64, plan["evidence_digests"].fetch("investigation_report").size
+    assert_equal 64, plan["evidence_digests"].fetch("repro_report").size
     assert_empty plan["evidence_digests"].keys & %w[implementation_plan]
   end
 
