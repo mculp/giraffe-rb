@@ -5,15 +5,6 @@
       "evals/candidate_test.rb": {
         "MethodLength": 3
       },
-      "lib/giraffe/backends/temper.rb": {
-        "ClassLength": 1,
-        "MethodLength": 5,
-        "ParameterLists": 1
-      },
-      "lib/giraffe/local_store.rb": {
-        "ClassLength": 1,
-        "MethodLength": 2
-      },
       "lib/giraffe/model.rb": {
         "MethodLength": 1
       },
@@ -24,68 +15,8 @@
       "lib/giraffe/run.rb": {
         "MethodLength": 2
       },
-      "lib/giraffe/shapes.rb": {
-        "MethodLength": 3,
-        "ParameterLists": 1
-      },
       "lib/giraffe/steps/verify.rb": {
         "MethodLength": 4
-      },
-      "lib/giraffe/store.rb": {
-        "ClassLength": 1,
-        "MethodLength": 9
-      },
-      "scripts/artifacts.rb": {
-        "MethodLength": 3
-      },
-      "scripts/coordinate.rb": {
-        "MethodLength": 5
-      },
-      "scripts/coordinator_runtime.rb": {
-        "ClassLength": 1,
-        "MethodLength": 53,
-        "ParameterLists": 12
-      },
-      "scripts/events.rb": {
-        "MethodLength": 2
-      },
-      "scripts/github_feedback.rb": {
-        "ClassLength": 1,
-        "MethodLength": 18,
-        "ParameterLists": 2
-      },
-      "scripts/github_pr_ci.rb": {
-        "ClassLength": 1,
-        "MethodLength": 10,
-        "ParameterLists": 2
-      },
-      "scripts/metrics.rb": {
-        "MethodLength": 9
-      },
-      "scripts/outcomes.rb": {
-        "MethodLength": 1
-      },
-      "scripts/pr_ci.rb": {
-        "MethodLength": 1
-      },
-      "scripts/program.rb": {
-        "ClassLength": 1,
-        "MethodLength": 13
-      },
-      "scripts/seed.rb": {
-        "MethodLength": 1
-      },
-      "scripts/seed_runtime.rb": {
-        "ClassLength": 1,
-        "MethodLength": 13,
-        "ParameterLists": 5
-      },
-      "scripts/spec_audit.rb": {
-        "MethodLength": 1
-      },
-      "scripts/usage_hook.rb": {
-        "MethodLength": 4,
-        "ParameterLists": 1
       },
       "tests/admission_cache_test.rb": {
         "MethodLength": 3
@@ -313,29 +244,7 @@
   },
   "rule 4": {
     "counter": "distinct constants a script calls methods on outside any def, read with Prism; limit 1",
-    "counts": {
-      "scripts/artifacts.rb": {
-        "Constants": 4
-      },
-      "scripts/coordinate.rb": {
-        "Constants": 2
-      },
-      "scripts/events.rb": {
-        "Constants": 2
-      },
-      "scripts/failures.rb": {
-        "Constants": 2
-      },
-      "scripts/pr_ci.rb": {
-        "Constants": 3
-      },
-      "scripts/seed.rb": {
-        "Constants": 2
-      },
-      "scripts/usage_hook.rb": {
-        "Constants": 3
-      }
-    }
+    "counts": {}
   },
   "rules": {
     "counter": "HideInstanceVariables, ArgumentOrder, ExplicitDefaults, AvoidSuper, ShallowHierarchy, NoPrivateTestCalls read with Prism",
@@ -349,25 +258,6 @@
       },
       "lib/giraffe/attempt_provenance.rb": {
         "ArgumentOrder": 5
-      },
-      "lib/giraffe/backends.rb": {
-        "ExplicitDefaults": 1
-      },
-      "lib/giraffe/backends/home.rb": {
-        "ArgumentOrder": 1,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 6
-      },
-      "lib/giraffe/backends/kind_map.rb": {
-        "ArgumentOrder": 1
-      },
-      "lib/giraffe/backends/sqlite.rb": {
-        "HideInstanceVariables": 5
-      },
-      "lib/giraffe/backends/temper.rb": {
-        "ArgumentOrder": 4,
-        "AvoidSuper": 1,
-        "HideInstanceVariables": 20
       },
       "lib/giraffe/build_interruptions.rb": {
         "ArgumentOrder": 1,
@@ -433,9 +323,6 @@
         "ArgumentOrder": 4,
         "HideInstanceVariables": 4
       },
-      "lib/giraffe/current_destination.rb": {
-        "ArgumentOrder": 3
-      },
       "lib/giraffe/graph_rollup.rb": {
         "ArgumentOrder": 14,
         "ExplicitDefaults": 1,
@@ -470,11 +357,6 @@
       "lib/giraffe/landing.rb": {
         "ArgumentOrder": 3,
         "HideInstanceVariables": 8
-      },
-      "lib/giraffe/local_store.rb": {
-        "ArgumentOrder": 7,
-        "AvoidSuper": 3,
-        "HideInstanceVariables": 10
       },
       "lib/giraffe/model.rb": {
         "ArgumentOrder": 14,
@@ -562,10 +444,6 @@
         "ExplicitDefaults": 4,
         "HideInstanceVariables": 35
       },
-      "lib/giraffe/replay.rb": {
-        "ArgumentOrder": 1,
-        "HideInstanceVariables": 3
-      },
       "lib/giraffe/requirements.rb": {
         "ArgumentOrder": 3
       },
@@ -579,7 +457,7 @@
       },
       "lib/giraffe/run.rb": {
         "ArgumentOrder": 6,
-        "HideInstanceVariables": 4
+        "HideInstanceVariables": 3
       },
       "lib/giraffe/run_activity.rb": {
         "ArgumentOrder": 6,
@@ -599,20 +477,13 @@
       "lib/giraffe/run_state.rb": {
         "ArgumentOrder": 15
       },
-      "lib/giraffe/shapes.rb": {
-        "ArgumentOrder": 4
-      },
       "lib/giraffe/skipped_gate.rb": {
         "ArgumentOrder": 1
-      },
-      "lib/giraffe/state_journal.rb": {
-        "ArgumentOrder": 3,
-        "HideInstanceVariables": 13
       },
       "lib/giraffe/step_context.rb": {
         "ArgumentOrder": 9,
         "ExplicitDefaults": 1,
-        "HideInstanceVariables": 51
+        "HideInstanceVariables": 42
       },
       "lib/giraffe/steps/bot_feedback/judgment.rb": {
         "ArgumentOrder": 6,
@@ -728,134 +599,13 @@
       "lib/giraffe/steps/verify/spec_command.rb": {
         "HideInstanceVariables": 2
       },
-      "lib/giraffe/store.rb": {
-        "ArgumentOrder": 14,
-        "AvoidSuper": 8,
-        "HideInstanceVariables": 18
-      },
       "lib/giraffe/workflow_chain.rb": {
         "ArgumentOrder": 13,
         "ExplicitDefaults": 2
       },
-      "lib/giraffe/workflows/admission.rb": {
-        "ArgumentOrder": 3,
-        "HideInstanceVariables": 2
-      },
-      "lib/giraffe/workflows/approval.rb": {
-        "ArgumentOrder": 4,
-        "HideInstanceVariables": 13
-      },
-      "lib/giraffe/workflows/edit.rb": {
-        "ArgumentOrder": 8,
-        "ExplicitDefaults": 1
-      },
-      "lib/giraffe/workflows/gate.rb": {
-        "ArgumentOrder": 3,
-        "HideInstanceVariables": 59
-      },
-      "lib/giraffe/workflows/gate_review.rb": {
-        "HideInstanceVariables": 14
-      },
-      "lib/giraffe/workflows/gate_view.rb": {
-        "ArgumentOrder": 1,
-        "HideInstanceVariables": 6
-      },
-      "lib/giraffe/workflows/node_repair.rb": {
-        "ArgumentOrder": 6,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 18
-      },
-      "lib/giraffe/workflows/progress.rb": {
-        "ArgumentOrder": 3,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 16
-      },
-      "lib/giraffe/workflows/projection.rb": {
-        "ArgumentOrder": 4,
-        "ExplicitDefaults": 1,
-        "HideInstanceVariables": 28
-      },
-      "lib/giraffe/workflows/promotion.rb": {
-        "ArgumentOrder": 14,
-        "ExplicitDefaults": 1
-      },
-      "lib/giraffe/workflows/revision.rb": {
-        "ArgumentOrder": 10,
-        "ExplicitDefaults": 4
-      },
-      "lib/giraffe/workflows/schedule.rb": {
-        "ArgumentOrder": 3,
-        "HideInstanceVariables": 30
-      },
-      "lib/giraffe/workflows/step_tools.rb": {
-        "ArgumentOrder": 5,
-        "ExplicitDefaults": 1,
-        "HideInstanceVariables": 10
-      },
-      "lib/giraffe/workflows/tool_node.rb": {
-        "ArgumentOrder": 6,
-        "AvoidSuper": 1,
-        "ExplicitDefaults": 1,
-        "HideInstanceVariables": 32
-      },
-      "lib/giraffe/workflows/tool_selection.rb": {
-        "ArgumentOrder": 6,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 11
-      },
-      "lib/giraffe/workflows/tool_store.rb": {
-        "ArgumentOrder": 6
-      },
-      "lib/giraffe/workflows/tool_validation.rb": {
-        "ArgumentOrder": 4,
-        "HideInstanceVariables": 3
-      },
       "lib/giraffe/writer_lock.rb": {
         "ArgumentOrder": 1,
         "HideInstanceVariables": 19
-      },
-      "scripts/coordinate.rb": {
-        "ArgumentOrder": 2
-      },
-      "scripts/coordinator_runtime.rb": {
-        "ArgumentOrder": 77,
-        "AvoidSuper": 1,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 69,
-        "ShallowHierarchy": 1
-      },
-      "scripts/github_feedback.rb": {
-        "ArgumentOrder": 20,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 18
-      },
-      "scripts/github_pr_ci.rb": {
-        "ArgumentOrder": 5,
-        "ExplicitDefaults": 4,
-        "HideInstanceVariables": 10
-      },
-      "scripts/metrics.rb": {
-        "ArgumentOrder": 2,
-        "ExplicitDefaults": 6
-      },
-      "scripts/program.rb": {
-        "ArgumentOrder": 13,
-        "ExplicitDefaults": 2,
-        "HideInstanceVariables": 10
-      },
-      "scripts/run_minitest.rb": {
-        "ArgumentOrder": 3
-      },
-      "scripts/sandi_tool.rb": {
-        "ArgumentOrder": 3
-      },
-      "scripts/seed_runtime.rb": {
-        "ArgumentOrder": 11,
-        "HideInstanceVariables": 2
-      },
-      "scripts/usage_hook.rb": {
-        "ArgumentOrder": 4,
-        "ExplicitDefaults": 11
       },
       "tests/answer_cli_test.rb": {
         "HideInstanceVariables": 19,
@@ -928,7 +678,7 @@
         "ArgumentOrder": 34,
         "AvoidSuper": 18,
         "HideInstanceVariables": 443,
-        "NoPrivateTestCalls": 8,
+        "NoPrivateTestCalls": 7,
         "ShallowHierarchy": 1
       },
       "tests/landing_test.rb": {
@@ -951,7 +701,7 @@
         "HideInstanceVariables": 50
       },
       "tests/observer_test.rb": {
-        "ArgumentOrder": 2,
+        "ArgumentOrder": 1,
         "HideInstanceVariables": 21,
         "NoPrivateTestCalls": 3
       },
@@ -1021,8 +771,7 @@
         "NoPrivateTestCalls": 1
       },
       "tests/sync_failure_test.rb": {
-        "HideInstanceVariables": 2,
-        "NoPrivateTestCalls": 1
+        "HideInstanceVariables": 2
       },
       "tests/tickets_linear_test.rb": {
         "ArgumentOrder": 1,

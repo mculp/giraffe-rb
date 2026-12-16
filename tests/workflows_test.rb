@@ -199,9 +199,9 @@ class WorkflowsTest < Minitest::Test
     sandi = tool(argv: ["ruby", "scripts/sandi_tool.rb"], inputs: [], outputs: %w[pass counts regressed excerpt],
                  capabilities: {"network" => false, "writes" => true}, limits: {"timeout_seconds" => 1800, "max_output_bytes" => 200_000})
     Giraffe::Workflows::Settings.validate!({"workflow_tools" => {"Sandi" => sandi}})
-    script = File.read(File.expand_path("../scripts/sandi_tool.rb", __dir__))
+    require_relative "../lib/pr_graph/cli/sandi_tool"
     check = JSON.parse(File.read(File.expand_path("../docs/giraffe-local.json", __dir__))).fetch("workflow_checks").fetch("Sandi")
-    assert_includes script, "SANDI = %w[#{check.join(' ').sub('--cache false', '--cache\\ false')}]"
+    assert_equal check, PrGraph::Cli::SandiTool::SANDI
   end
 
   def test_tool_kind_is_placed_like_a_review_and_catalog_never_discloses_argv
