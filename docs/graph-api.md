@@ -106,6 +106,9 @@ the latest 100 events. Pass `next_cursor` as `--after` to fetch up to 100 subseq
 events. Use the new snapshot on every response, even with an empty page. Keep
 events only for the same run ID. A sequence outside the current history is refused.
 
+For Adopt PR, `run.ticket.pull_request` identifies the source repository,
+PR number, `base_sha` and `head_sha`. This is not a publication.
+
 The selected run also includes `publication`. It is null until the current
 candidate has a closed Publish attempt, a publish event and a matching draft
 manifest. The object contains `repository`, `number`, `head_sha` and `github_com`.
@@ -136,7 +139,7 @@ the local observer and refuses all other operations.
 | `runs.workflows` | Empty object | Catalog, library revision, entries with editable `template` and resolved `plan` |
 | `runs.validate_workflow` | `template` | Compiled plan without persisting it |
 | `runs.save_workflow` | `template`, library `revision` | Updated library and new revision after validating all descendants |
-| `runs.review` | `issue`, optional `workflow_id` | Issue ID and title, effective `workflow`, project, `base_sha`, `fingerprint` and new `request_id` |
+| `runs.review` | `issue` (Linear issue or GitHub PR), optional `workflow_id` | ID and title, effective `workflow`, project, `base_sha`, `fingerprint` and new `request_id` |
 | `runs.start` | Same `issue` and `workflow_id`, `fingerprint`, `request_id` from review | Accepted background run |
 | `runs.answer` | `id`, `revision`, `request_id`, `question_id`, `answer` | Saved answer of up to 16 KiB |
 | `runs.approve` | `id`, `revision`, `request_id`, `question_id` | Explicit approval for the current inputs, followed by a paused run |
@@ -154,6 +157,13 @@ resolves the issue via Orca and replaces `issue` with a `ticket` containing
 over stdin. The panel cannot supply a ticket body, executable, config, path,
 shell command or arbitrary graph. It can ask only for a validated insertion
 (`propose_edit`, `confirm_edit`); the controller decides.
+
+For **Adopt PR** (`adopt-pr`), the worker sends `pull_request` with a positive
+`number` and optional `repository` instead of a Linear `ticket`. The controller
+reads GitHub on both review and start. The review response includes `pull_request`
+with the repository, number, `base_ref`, `base_sha`, `head_ref` and `head_sha`.
+The top-level `base_sha` is the starting commit for the worktree: the PR head.
+The comparison uses the PR's base, not the configured issue starting point.
 
 Review binds the request ID, resolved workflow digest, configuration, ticket and base SHA.
 Start recomputes it, rejects changes, and pins that SHA before starting the

@@ -1,9 +1,13 @@
 # Workflow Studio
 
-A workflow is a reusable definition for **one Linear issue**. Choose where
+A workflow is a reusable definition for one issue or pull request. Choose where
 Giraffe should stop, tune how it handles individual steps, and add requirements
 at specific points. The Ruby harness resolves the graph when you review a run.
 A model can produce work and evidence. Giraffe decides which step may run next.
+
+[Adopt PR](orca.md#review-an-existing-pull-request) reviews an existing change
+and stops at **Plan** with findings and a handoff. It keeps repository requirements
+through Plan. Use the other workflows for Linear issues.
 
 ## Try a human gate
 

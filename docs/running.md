@@ -254,8 +254,8 @@ before retrying. Recovery from a saved response never pushes or creates a second
 
 ## Background execution
 
-In [Orca](orca.md), choose **New run**, paste a Linear identifier or link,
-pick the workflow and select **Review run**. Confirm the repository, commit,
+In [Orca](orca.md), choose **New run** and enter a Linear issue or GitHub PR.
+A PR selects **Adopt PR**. Select **Review run** and confirm the repository, commit,
 budget and stopping point before choosing **Start run**. The sidebar uses
 the same background controller as the CLI. It pins the reviewed graph and commit.
 

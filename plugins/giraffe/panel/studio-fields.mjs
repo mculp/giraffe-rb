@@ -1,6 +1,6 @@
 import { button, el, icon, money } from './view.mjs'
 import { title } from './model.mjs'
-import { builtins, declaration, declared, endings, entry, isBuiltin, kinds, optionState, scopes, stages, toolOf } from './studio-model.mjs'
+import { adoptPrId, builtins, declaration, declared, endings, entry, isBuiltin, kinds, optionState, scopes, stages, toolOf } from './studio-model.mjs'
 
 export function tool(action, label, glyph, value = '') {
   const b = button('tool', action, value, icon(glyph))
@@ -65,7 +65,7 @@ export function metadata(studio) {
   const form = studio.editing
   const parent = entry(library, form.parent)
   const finish = stages(library.catalog, parent.plan.finish)
-  const possible = library.entries.filter(({ template: t }) => t.id !== form.id &&
+  const possible = library.entries.filter(({ template: t }) => t.id !== form.id && t.id !== adoptPrId &&
     (t.id === 'default' || scopes.indexOf(t.scope) < scopes.indexOf(form.scope)))
   const block = el('div', 'wf-fields',
     field('Workflow name', textField('name', form.name)),
@@ -220,6 +220,15 @@ export function coreFields(studio) {
   const area = el('div', 'wf-fields', el('div', 'wf-description', symbol('core', glyph), el('span', '', description)),
     el('div', 'wf-spec', el('span', 'muted', 'Requires'), deps.join(' + ') || 'A reviewed issue'),
     el('div', 'wf-spec', el('span', 'muted', 'Authority'), authority[selected] || 'Read only'))
+  if (!library.catalog.model_stages.includes(selected)) return area
+  if (draft.id === adoptPrId) {
+    const configured = plan.settings[selected]
+    if (configured?.prompt) area.append(el('p', 'wf-note', 'Built-in instructions · ' + configured.prompt))
+    if (configured?.model) area.append(el('div', 'wf-spec', el('span', 'muted', 'Model'), title(configured.model)))
+    if (configured?.budget) area.append(el('div', 'wf-spec', el('span', 'muted', 'Per call · USD'), money(configured.budget)))
+    area.append(el('p', 'wf-help', 'Adopt PR is a read-only built-in workflow.'))
+    return area
+  }
   if (!decls.length) return area
   if (isBuiltin(draft)) area.append(el('p', 'wf-help', 'Applying changes creates a personal copy.'))
   for (const decl of decls) area.append(optionRow(studio, decl, own[decl.key]))

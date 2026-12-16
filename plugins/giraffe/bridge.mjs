@@ -10,12 +10,13 @@ const messages = {
   executable: 'Check the executable paths, permissions and Ruby version in Giraffe settings.',
   linear: 'Could not read that issue. Check the identifier and your Linear connection in Orca.',
   ticket: 'The ticket is incomplete or too large. Check the issue in Linear.',
+  pull_request: 'Could not read that pull request. Check that it is open in the configured repository and that GitHub CLI is signed in.',
   sensitive: 'Giraffe detected possible credentials. Remove them before continuing.',
   base: 'The base ref is missing. Fetch the target repository or check the configured base.',
   origin: 'The Git push destination does not match the configured GitHub repository.',
   dirty: 'The target checkout has local changes. Commit or set them aside before starting.',
   dry_run: 'This configuration only permits a dry run.',
-  changed: 'The ticket, configuration or base commit changed. Review the updated run before starting.',
+  changed: 'The ticket, pull request, configuration or base commit changed. Review the updated run before starting.',
   stale: 'This run changed. Refresh the run before trying again.',
   unavailable: 'This action is no longer available. Refresh to see the latest state.',
   project: 'This run was created with different settings. Open it with the original configuration.',
@@ -36,15 +37,15 @@ export const failure = code => ({ code, error: messages[code] })
 
 // Use an explicit environment for each process. Orca resolves Linear itself.
 // Neither the controller nor the harness needs the Orca pairing or Linear token.
-function environment(ruby, keys) {
+function environment(ruby, keys, source = process.env) {
   const allow = ['HOME', 'USER', 'TMPDIR', 'LANG', 'LC_ALL', ...keys]
-  const env = Object.fromEntries(allow.filter(k => process.env[k]).map(k => [k, process.env[k]]))
+  const env = Object.fromEntries(allow.filter(k => source[k]).map(k => [k, source[k]]))
   // GUI launches can inherit no locale, leaving Ruby's journal reader in US-ASCII.
   // The detached writer must inherit the same UTF-8 locale as the controller.
   if (!/utf-?8$/i.test(env.LC_ALL || env.LANG || '')) {
     env.LC_ALL = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8'
   }
-  const paths = [ruby && dirname(ruby), ...(process.env.PATH || '/usr/bin:/bin').split(delimiter),
+  const paths = [ruby && dirname(ruby), ...(source.PATH || '/usr/bin:/bin').split(delimiter),
     '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin'), '/Applications/Orca.app/Contents/Resources/bin']
   env.PATH = [...new Set(paths.filter(p => p && isAbsolute(p)))].join(delimiter)
   return env
@@ -150,8 +151,18 @@ function refusal(error, fallback) {
 }
 
 const reading = action => ['observe', 'artifact', 'review', 'workflows', 'validate_workflow', 'catalog_nodes', 'propose_edit'].includes(action)
+const pullRequestReview = query => query?.action === 'review' && Boolean(query.pull_request)
+const ghCredentials = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR']
+const credentials = ['SSH_AUTH_SOCK', ...ghCredentials, 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN']
 
-export function controllerOptions(action, signal) {
+export function controllerEnvironment(ruby, query, source = process.env) {
+  const extra = pullRequestReview(query) ? ghCredentials
+    : reading(query?.action) || query?.action === 'save_workflow' ? [] : credentials
+  return environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...extra], source)
+}
+
+export function controllerOptions(action, signal, query) {
+  if (action === 'review' && query?.pull_request) return { signal, timeout: 30000 }
   if (reading(action)) return { signal, timeout: 12000 }
   // Each backend upload has its own deadline. Catching up many journal
   // entries can take longer than the panel waits for the controller.
@@ -164,11 +175,10 @@ export async function execute(paths, query, args, signal) {
   const checking = reading(query.action)
   const argv = config ? ['control', '--config', config] : [query.action, ...args, '--runs-dir', root]
   if (ruby) argv.unshift(cli)
-  const credentials = ['SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN']
-  const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...(checking || query.action === 'save_workflow' ? [] : credentials)])
+  const env = controllerEnvironment(ruby, query)
   try {
     const result = await invoke(ruby || cli, argv, env, {
-      ...controllerOptions(query.action, signal), body: config ? query : undefined
+      ...controllerOptions(query.action, signal, query), body: config ? query : undefined
     })
     if (Buffer.byteLength(JSON.stringify(result)) > 950000) return failure('large')
     return result

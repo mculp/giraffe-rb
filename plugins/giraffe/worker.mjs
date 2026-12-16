@@ -1,8 +1,12 @@
 import { isAbsolute } from 'node:path'
 import { execute, failure, issueFromOrca, projectFromOrca } from './bridge.mjs'
+import { pullRequest } from './panel/pull-request.mjs'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+const sha = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i
+const repository = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/
 const identifier = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
+const adoptWorkflow = 'adopt-pr'
 const authoring = ['workflows', 'validate_workflow', 'save_workflow']
 const inspections = ['observe', 'artifact']
 const edits = ['catalog_nodes', 'propose_edit', 'confirm_edit']
@@ -42,8 +46,21 @@ function ticketReference(input) {
     return { kind: 'issue', reference: 'https://linear.app/' + issueMatch[1] + '/issue/' + key, key }
   }
   const projectMatch = value.match(/^https:\/\/linear\.app\/([a-z0-9_-]+)\/project\/([a-z0-9][a-z0-9_-]*)(?:[/?#]\S*)?$/i)
-  if (!projectMatch) throw new Error('Invalid Linear link')
+  if (!projectMatch) return null
   return { kind: 'project', reference: 'https://linear.app/' + projectMatch[1] + '/project/' + projectMatch[2], key: projectMatch[2] }
+}
+
+function subjectFor(input, workflowId) {
+  if (typeof input !== 'string' || input.length > 1024) throw new Error('Invalid ticket')
+  const pr = pullRequest(input)
+  if (pr) {
+    if (workflowId !== adoptWorkflow) return { mismatch: 'Use Adopt PR to review a pull request.' }
+    return { pr }
+  }
+  const linear = ticketReference(input)
+  if (!linear) throw new Error(workflowId === adoptWorkflow ? 'Invalid pull request' : 'Invalid Linear link')
+  if (workflowId === adoptWorkflow) return { mismatch: 'Adopt PR requires a pull request.' }
+  return linear
 }
 
 function workflowRequest(action, input) {
@@ -83,7 +100,7 @@ function validate(action, input) {
       validId(input.request_id)
       if (typeof input.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(input.fingerprint)) throw new Error('Missing review')
     }
-    return ticketReference(input.issue)
+    return subjectFor(input.issue, input.workflow_id)
   }
   const fields = ['id', 'revision', 'request_id']
   if (action === 'approve' || action === 'request_changes') {
@@ -126,6 +143,35 @@ function checkedArtifact(result, query) {
   return { schema_version, run_id, artifact_id, family, content_sha256, content_bytes, content, limited }
 }
 
+function checkedPullRequestReview(result, expected) {
+  const pr = result?.pull_request
+  if (!result?.project || typeof result.project !== 'object' || Array.isArray(result.project) ||
+      typeof result.project.github_repo !== 'string' ||
+      result.workflow?.id !== adoptWorkflow || result.ticket?.id !== 'PR-' + expected.number ||
+      typeof result.ticket?.title !== 'string' || !result.ticket.title ||
+      !uuid.test(result.request_id) || !/^[0-9a-f]{64}$/.test(result.fingerprint) ||
+      !pr || typeof pr !== 'object' || Array.isArray(pr) ||
+      pr.number !== expected.number || typeof pr.repository !== 'string' ||
+      !repository.test(pr.repository) || /\/\.{1,2}$/.test(pr.repository) ||
+      pr.repository.toLowerCase() !== result.project.github_repo.toLowerCase() ||
+      (expected.repository && pr.repository.toLowerCase() !== expected.repository.toLowerCase()) ||
+      typeof pr.base_sha !== 'string' || !sha.test(pr.base_sha) ||
+      typeof pr.head_sha !== 'string' || !sha.test(pr.head_sha) ||
+      result.base_sha !== pr.head_sha ||
+      typeof pr.base_ref !== 'string' || !pr.base_ref ||
+      typeof pr.head_ref !== 'string' || !pr.head_ref) return failure('version')
+  const { number, repository: repo, base_sha, head_sha, base_ref, head_ref } = pr
+  return {
+    project: result.project,
+    ticket: { id: result.ticket.id, title: result.ticket.title },
+    workflow: result.workflow,
+    base_sha: result.base_sha,
+    pull_request: { number, repository: repo, base_sha, head_sha, base_ref, head_ref },
+    fingerprint: result.fingerprint,
+    request_id: result.request_id
+  }
+}
+
 function checked(result, query) {
   if (query.action === 'artifact') return checkedArtifact(result, query)
   if (result?.error) return result
@@ -145,6 +191,7 @@ function checked(result, query) {
     return result
   }
   if (query.action === 'review') {
+    if (query.pull_request) return checkedPullRequestReview(result, query.pull_request)
     const expectedId = query.project ? query.project.project?.id : query.ticket?.id
     if (!result?.project || result.ticket?.id !== expectedId || !uuid.test(result.request_id) ||
         !/^[0-9a-f]{64}$/.test(result.fingerprint)) return failure('version')
@@ -163,7 +210,8 @@ function checked(result, query) {
 }
 
 async function handle(settings, action, input, signal, lookup, projectLookup) {
-  const { args, kind, reference, key } = validate(action, input)
+  const { args, kind, reference, key, pr, mismatch } = validate(action, input)
+  if (mismatch) return { code: 'workflow', error: mismatch }
   const paths = await settings.get()
   const { giraffePath, configPath, runsDir, rubyPath } = paths
   if (!giraffePath || !(configPath || runsDir)) return action === 'observe' ? { setup: true } : failure('configuration')
@@ -171,7 +219,10 @@ async function handle(settings, action, input, signal, lookup, projectLookup) {
   if (!inspections.includes(action) && !configPath) return failure('configuration')
 
   const query = { action, ...input }
-  if (reference) {
+  if (pr) {
+    delete query.issue
+    query.pull_request = pr
+  } else if (reference) {
     delete query.issue
     if (kind === 'project') {
       try { query.project = await projectLookup(reference, action === 'review' ? signal : undefined) }

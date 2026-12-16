@@ -12,7 +12,8 @@ module Giraffe
       DELIVERY = {candidate_sha: :sha, pr_number: :integer, observed_at: :text, status: :text}.freeze
       SHAPES = {
         "triage_brief" => {
-          summary: :text, ui: :boolean, bug: :boolean, ticket: {id: :text, title: :text},
+          summary: :text, ui: :boolean, bug: :boolean,
+          ticket: {id: :text, title: :text, pull_request: {repository: :text, number: :integer, base_sha: :sha, head_sha: :sha}},
           outcome_register: {why: :text, actors: [{id: :text, situation: :text}],
                              positive_postconditions: [{id: :text, statement: :text}],
                              negative_face: [{id: :text, statement: :text}], declared_gaps: [{id: :text, reason: :text}]}

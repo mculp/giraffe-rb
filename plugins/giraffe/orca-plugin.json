@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "giraffe",
   "name": "Giraffe",
-  "description": "Design project workflows, launch Linear issues and review decisions with Giraffe’s enforced checks and approvals.",
+  "description": "Design project workflows, launch Linear issues or adopt pull requests, and review decisions with Giraffe’s enforced checks and approvals.",
   "version": "0.3.0",
   "engines": { "orca": ">=1.4.246" },
   "pluginApi": 1,

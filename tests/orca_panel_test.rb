@@ -260,7 +260,54 @@ check = <<~'HTML'
       fits()
       click('#new')
       assert($('#preferred').checked && $('#workflow').selectedOptions[0].textContent.includes('Mobile release'), 'personal default')
+      const type = text => {
+        $('#entry').focus()
+        $('#entry').value = text
+        $('#entry').dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      assert([...$('#workflow').options].some(o => o.value === 'adopt-pr'), 'Adopt PR built-in in preview')
+      const originalEntry = $('#entry')
+      type('#4')
+      type('#42')
+      assert($('#entry') === originalEntry && $('.target').textContent.includes('PR #42'), 'keep input mounted while typing a PR number')
+      type('example/storefront#42')
+      assert($('#workflow').value === 'adopt-pr', 'auto-select Adopt PR on PR input')
+      assert([...$('#workflow').options].map(o => o.value).join(',') === 'adopt-pr', 'prevent selecting non-PR workflow for PR run')
+      assert(!$('#preferred'), 'PR mode keeps normal manual issue workflow preference untouched')
+      assert(document.activeElement.id === 'entry', 'PR detection keeps focus on entry')
+      assert($('.target').textContent.includes('example/storefront#42') && $('.target').textContent.includes('Stop after') && $('.target').textContent.includes('Plan'), 'show PR target and Plan ending')
+      type('PR-42')
+      assert($('#workflow').selectedOptions[0].textContent.includes('Mobile release') && $('#preferred').checked, 'restore prior issue workflow and do not hijack Linear PR-42')
+      type('https://github.com/example/storefront/pull/42/files?w=1')
+      assert($('#workflow').value === 'adopt-pr', 'auto-select Adopt PR on GitHub PR URL')
+      action('studio')
+      assert(!$('.wf-add') && !$('[data-action="meta"]') && !$('[data-action="duplicate"]') && !$('[data-action="extend"]'), 'Adopt PR is read-only in Studio')
+      action('inspect-node', 'PLAN')
+      assert($('.wf-note').textContent.includes('takeover') && !$('[type=submit]'), 'Adopt PR stage instructions are read-only')
+      action('studio-back')
+      action('studio-back')
+      assert($('#workflow').value === 'adopt-pr' && $('#entry').value.includes('/pull/42'), 'Studio round trip preserves PR input and Adopt PR')
+      click('[type=submit]')
+      await tick()
+      assert($('.issue-preview').textContent.includes('PR-42') && !$('.controls').textContent.includes('DEMO-42'), 'PR review shows PR identity without DEMO-42')
+      assert($('.target').textContent.includes('a4c91e2f') && $('.target').textContent.includes('9f8e7d6c'), 'PR review renders both head and base pins')
+      assert($('.target').textContent.includes('fix/checkout-tax-rounding') && $('.target').textContent.includes('main'), 'PR review renders both branch refs')
+      fits()
       action('back')
+      assert($('#workflow').value === 'adopt-pr', 'back from review keeps Adopt PR for PR input')
+      type('DEMO-42')
+      assert($('#workflow').selectedOptions[0].textContent.includes('Mobile release'), 'back still restores prior issue workflow for Linear')
+      type('example/storefront#42')
+      click('[type=submit]')
+      await tick()
+      click('[type=submit]')
+      await tick()
+      assert($('.summary').textContent.includes('PR-42') && $('.summary .planned'), 'PR preview opens planned PR graph')
+      assert($('.summary').textContent.includes('Adopt PR') && !$('#content').textContent.includes('DEMO-42'), 'PR graph has no stale DEMO-42')
+      assert(!$('[data-id="BUILD"]') && !$('[data-id="PUBLISH"]') && !$('.later') && !$('.publication'), 'PR graph stops at Plan without Publish')
+      click('[data-value="Evidence"]')
+      assert($('.proofs').textContent.includes('Investigation report') && $('.proofs').textContent.includes('Implementation plan'), 'PR graph includes findings and takeover plan')
+      fits()
       assert(calls.length === before, 'preview cannot change a live template')
 
       let project = { github_repo: 'example/app', base: 'origin/main', pr_base: 'main', model: 'sonnet', runner: 'claude',
@@ -530,6 +577,44 @@ check = <<~'HTML'
       click('#new')
       assert($('.target').textContent.includes('Temper') && $('.target').textContent.includes('+your-team/giraffe-runs'),
         'Temper review shows backend and context destination')
+      fits()
+      const localProject = { ...project, workflows: [
+        { id: 'default', name: 'Giraffe', version: 1, finish: 'PUBLISH', scope: 'repository' },
+        { id: 'adopt-pr', name: 'Adopt PR', version: 1, finish: 'PLAN', scope: 'project' }
+      ] }
+      const localReview = []
+      window.orca.plugin.request = async (name, payload) => {
+        if (name === 'runs.observe') return { runs: [live], project: localProject, run: live }
+        if (name === 'runs.review') {
+          localReview.push(payload)
+          return {
+            ticket: { id: 'PR-77', title: 'Tighten webhook signature check' },
+            base_sha: '1111222233334444555566667777888899990000',
+            pull_request: {
+              number: 77, repository: 'example/app', base_ref: 'main', head_ref: 'fix/webhook-hmac',
+              base_sha: 'aaaa1111bbbb2222cccc3333dddd4444eeee5555',
+              head_sha: '1111222233334444555566667777888899990000'
+            },
+            project: localProject,
+            workflow: { id: 'adopt-pr', name: 'Adopt PR', version: 1, finish: 'PLAN', steps: ['TRIAGE', 'WORKTREE', 'INVESTIGATE', 'REPRODUCE', 'PLAN'], nodes: [], settings: {} },
+            fingerprint: 'b'.repeat(64), request_id: '7f772641-d049-4893-b01f-9c09fcf1a0f9'
+          }
+        }
+        return { run_id: launched, status: 'accepted' }
+      }
+      click('[data-action="back"]')
+      await tick()
+      click('#refresh')
+      await tick()
+      click('#new')
+      const localIds = [...$('#workflow').options].map(o => o.value)
+      assert(localIds.includes('adopt-pr') && !localIds.includes('example'), 'local mode uses controller built-in workflows only')
+      enter('#77')
+      assert($('#workflow').value === 'adopt-pr', 'local mode auto-selects Adopt PR')
+      click('[type=submit]')
+      await tick()
+      assert(localReview.length === 1 && localReview[0].issue === '#77' && localReview[0].workflow_id === 'adopt-pr', 'panel sends original PR input and adopt-pr workflow_id')
+      assert($('.target').textContent.includes('11112222') && $('.target').textContent.includes('aaaa1111'), 'local PR review renders both pins')
       fits()
     }
   </script>

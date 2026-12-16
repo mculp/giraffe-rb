@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../requirements"
+require_relative "../workflows/adopt_pr"
 require_relative "../workflows/step_tools"
 
 module Giraffe
@@ -17,9 +18,10 @@ module Giraffe
       private
 
       def inputs
+        diff = Workflows::AdoptPr.diff(@context)
         base = {"triage" => @context.artifact("triage_brief"), "investigation" => @context.artifact("investigation_report"),
                 "reproduction" => @context.artifact("repro_report"), "screen_checks" => @context.run.config["screen_checks"].to_a}
-        base.merge(custom_inputs)
+        base.merge(custom_inputs).merge("diff" => diff).compact
       end
 
       def custom_inputs

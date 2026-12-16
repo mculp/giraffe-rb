@@ -1,10 +1,10 @@
-import { sampleById, samples, sampleRun } from './sample.mjs'
+import { sampleById, samples, sampleRun, samplePrReview, samplePrRun } from './sample.mjs'
 import { Studio } from './studio.mjs'
-import { sampleLibrary, entry, choices } from './studio-model.mjs'
+import { adoptPrId, sampleLibrary, entry, choices } from './studio-model.mjs'
 import { browser, connect, el, icon, inspect } from './view.mjs'
 import { openArtifact } from './artifact.mjs'
 import { mergeRun } from './model.mjs'
-import { formView, intent, newRun, prefer, runAction } from './forms.mjs'
+import { chooseWorkflow, formView, intent, newRun, prefer, runAction, updateEntry } from './forms.mjs'
 import { advance, openEdit } from './gate.mjs'
 import { analyzePreview, arrival, jumpPath, leaveLevel, levelStore, rootTrail, trailFor } from './project-model.mjs'
 
@@ -46,10 +46,7 @@ function draw() {
   $('browse').setAttribute('aria-pressed', String(state.browse))
   $('notice').replaceChildren()
   if (state.error) $('notice').append(el('div', 'notice failed', state.error + (state.run && !state.browse ? ' Showing the last snapshot.' : '')))
-  if (state.form) {
-    $('content').replaceChildren(formView(state))
-    return
-  }
+  if (state.form) return $('content').replaceChildren(formView(state))
   $('content').replaceChildren(state.browse || !state.run ? browser(state) : inspect(state))
   filterRuns()
   if (search) {
@@ -281,7 +278,10 @@ function openStudio() {
         if (state.preview) state.samples = library
         else state.project = { ...state.project, workflows: choices(library) }
       }
-      if (id || previous) return show(newRun(state, previous?.text, id || previous?.workflow?.id))
+      if (id || previous) {
+        const issueWorkflow = id && id !== adoptPrId ? id : previous?.issueWorkflow?.id
+        return show(newRun(state, previous?.text, id || previous?.workflow?.id, { issueWorkflow }))
+      }
       draw()
       if (host && !state.preview) void refresh(currentId(), true)
     }
@@ -292,18 +292,25 @@ function back() {
   const { form } = state
   if (form.busy) return
   if (form.pending) return local()
-  if (form.action === 'start') return show(newRun(state, form.text, form.workflow?.id))
+  if (form.action === 'start') {
+    return show(newRun(state, form.text, form.workflow?.id, { issueWorkflow: form.issueWorkflow }))
+  }
   state.form = null
   draw()
   if (!state.preview && host) void refresh(currentId(), true)
 }
 
 function sample(form) {
+  if (form.action === 'start') {
+    return form.plan?.pull_request ? { run_id: 'preview-pr-' + form.plan.pull_request.number } :
+      { run_id: samples.find(item => item.ticket.id === form.plan.ticket.id)?.run_id }
+  }
+  const plan = entry(state.samples, form.workflow.id).plan
+  if (form.pr) return samplePrReview(form.pr, form.project, plan)
+  if (plan.id === adoptPrId) return { code: 'workflow', error: 'Adopt PR requires a pull request.' }
   const row = samples.find(item => item.ticket.id === form.text.trim().toUpperCase())
-  if (!row) return { error: 'Try DEMO-42, DEMO-41 or DEMO-39.' }
-  if (form.action === 'review') return { ticket: row.ticket, base_sha: row.candidate_sha, project: form.project,
-    workflow: entry(state.samples, form.workflow.id).plan }
-  return { run_id: row.run_id }
+  if (!row) return { error: 'Try DEMO-42, DEMO-41, DEMO-39 or example/storefront#42.' }
+  return { ticket: row.ticket, base_sha: row.candidate_sha, project: form.project, workflow: plan }
 }
 
 async function editStep(action, value) {
@@ -343,6 +350,7 @@ async function submit(form) {
   if (form.action === 'start' && form.plan?.project_graph && !analyzePreview(form.plan.project_graph).launchable) return
   const checking = form.action === 'review'
   if (checking && (!form.project || form.project.workflows?.length === 0)) return
+  if (checking && form.pr && form.project?.workflows && form.workflow?.id !== adoptPrId) return
   if ((checking || form.action === 'answer') && !form.text.trim()) return
   const limit = { answer: 16384, request_changes: 4096 }[form.action]
   if (limit && new TextEncoder().encode(form.text).length > limit) {
@@ -357,7 +365,9 @@ async function submit(form) {
   try {
     reply = state.preview ? sample(form) : await host.request('runs.' + form.action, payload, { timeoutMs: 100000 })
   } catch {
-    reply = checking ? { error: 'Could not review this issue. Enter an ID like GIR-123 or a link from linear.app.' } :
+    reply = checking ? { error: form.pr ?
+      'Could not review this pull request. Enter #42, owner/repo#42 or a GitHub pull request link.' :
+      'Could not review this issue. Enter an ID like GIR-123 or a link from linear.app.' } :
       { code: 'unknown', error: 'No confirmation arrived. Retry the same request or check local runs.' }
   }
   if (state.form !== form) return
@@ -367,9 +377,13 @@ async function submit(form) {
     draw()
     return
   }
-  if (checking) return show({ action: 'start', text: form.text, plan: reply, project: reply.project, workflow: form.workflow })
+  if (checking) return show({
+    action: 'start', text: form.text, pr: form.pr, plan: reply, project: reply.project, workflow: form.workflow,
+    issueWorkflow: form.issueWorkflow?.id
+  })
   if (state.preview) {
-    select(sampleRun(samples.find(row => row.run_id === reply.run_id), form.plan.workflow))
+    select(form.plan.pull_request ? samplePrRun(form.plan) :
+      sampleRun(samples.find(row => row.run_id === reply.run_id), form.plan.workflow))
     draw()
     return
   }
@@ -397,10 +411,7 @@ $('content').oninput = event => {
   }
   if (event.target.id === 'entry') {
     if (event.target.readOnly || event.target.disabled) return
-    state.form.text = event.target.value
-    const next = event.target.form.querySelector('[type="submit"]')
-    if (next) next.disabled = state.form.action !== 'request_changes' && !state.form.text.trim()
-    return
+    return updateEntry(state, event.target)
   }
   if (!event.target.classList.contains('search')) return
   state.query = event.target.value
@@ -410,8 +421,7 @@ $('content').onchange = event => {
   if (studio || state.form?.busy) return
   if (event.target.id === 'preferred') return prefer(state.form, event.target.checked, state.preview)
   if (event.target.id !== 'workflow') return
-  state.form.workflow = state.form.project.workflows.find(w => w.id === event.target.value)
-  state.form.error = null
+  chooseWorkflow(state.form, event.target.value)
   draw()
   $('workflow').focus({ preventScroll: true })
 }

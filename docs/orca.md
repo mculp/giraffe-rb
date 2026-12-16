@@ -1,10 +1,28 @@
 # Giraffe in Orca
 
-Open **Giraffe → New run**, paste a Linear identifier or issue link, select a
-workflow and choose **Review run**. Expand the workflow to check its steps.
+Open **Giraffe → New run** and paste a Linear issue or GitHub pull request.
+A PR selects **Adopt PR**. Choose **Review run** and expand the workflow to check its steps.
 Check the target, commit, budget and where the run stops.
 **Start run** launches a separate Giraffe process and opens its workflow.
 Only the harness can choose the next step, execute checks or publish a draft PR.
+
+## Review an existing pull request
+
+Enter `#42`, `42`, `owner/repo#42` or a GitHub PR link. Numbers refer to the
+configured repository. Switching back to a Linear issue restores your issue
+workflow. In Preview, try `https://github.com/example/storefront/pull/42`.
+
+For a local run, sign in to `gh` and choose an open PR from the configured
+repository. Forks are not supported. Check the PR title, base and head in
+**Review run**. If either commit changes before **Start run**, review again.
+Only start PRs you trust: checkout hooks and required repository checks can run
+code from the PR.
+
+Giraffe creates an isolated branch at the reviewed head and stops at **Plan**.
+In **Evidence**, open the investigation report for findings and the implementation
+and test plans for what to change or verify. The triage brief records both commits.
+To take over locally, use the `worktree` directory under `runs_dir/<run ID>`.
+Giraffe does not edit the PR, post a review, push commits or open another PR.
 
 ## Verify the result
 
@@ -150,7 +168,7 @@ your choice in this panel, using local browser storage when available. Clear
 the checkbox to return to the repository default. See [Workflow Studio](workflows.md)
 for inheritance, portable templates, trusted checks and the local Giraffe preset.
 
-## Start a run
+## Start from a Linear issue
 
 1. With an empty configured directory the panel opens **New run** automatically.
    Otherwise choose **New run** in the header. Enter `ENG-123` or paste a
