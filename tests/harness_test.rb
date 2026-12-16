@@ -5120,7 +5120,8 @@ class HarnessTest < Minitest::Test
 
     refute_includes File.read(run.path), "ADOPT_PR_DIFF_SENTINEL"
     graph = Giraffe::GraphView.new(run).snapshot
-    assert_equal %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN], graph["nodes"].map { |row| row["id"] }
+    assert_equal %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN], graph["nodes"].take(5).map { |row| row["id"] }
+    assert_equal "out_of_scope", graph["nodes"].find { |row| row["id"] == "BUILD" }["run_state"]
     refute_includes JSON.generate(graph), "ADOPT_PR_DIFF_SENTINEL"
   end
 end

@@ -118,7 +118,6 @@ module Giraffe
       return summary unless Workflows::AdoptPr.adopted?(@run.workflow) && pr.is_a?(Hash)
       summary.merge("pull_request" => pr.slice("repository", "number", "base_sha", "head_sha"))
     end
-    end
 
     def activity(events, after)
       after ||= [events.length - PAGE, 0].max

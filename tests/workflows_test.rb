@@ -125,7 +125,7 @@ class WorkflowsTest < Minitest::Test
 
   def test_default_and_graph_with_a_fork_and_join
     assert_equal Giraffe::Harness::ORDER, @lib.resolve["steps"]
-    assert_equal [["default", "DONE"], ["giraffe-draft-pr", "PUBLISH"]], @lib.choices.map { |choice| choice.values_at("id", "finish") }
+    assert_equal [["default", "DONE"], ["giraffe-draft-pr", "PUBLISH"], ["adopt-pr", "PLAN"]], @lib.choices.map { |choice| choice.values_at("id", "finish") }
     assert_equal "PUBLISH", @lib.resolve("giraffe-draft-pr")["steps"].last
     assert_equal "DONE", @lib.validate(form(finish: "DONE"))["steps"].last
     assert_equal ["Check 1", "Lint"], @lib.index.dig("catalog", "checks")

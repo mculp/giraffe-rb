@@ -602,6 +602,8 @@ check = <<~'HTML'
         }
         return { run_id: launched, status: 'accepted' }
       }
+      click('[data-action="back"]')
+      await tick()
       click('#refresh')
       await tick()
       click('#new')
