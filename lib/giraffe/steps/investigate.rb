@@ -18,14 +18,16 @@ module Giraffe
 
       private
 
+      attr_reader :context
+
       def report(reports)
-        rulings = InvestigationScope.effective(@context.run, attempt_id: @context.attempt)
+        rulings = InvestigationScope.effective(context.run, attempt_id: context.attempt)
         result = {"reports" => reports}
         rulings.empty? ? result : result.merge("scope_rulings" => rulings)
       end
 
       def investigate(perspective)
-        @context.ask("investigate", inputs: {"perspective" => perspective, "triage" => @context.artifact("triage_brief")}, unit: perspective)
+        context.ask("investigate", inputs: {"perspective" => perspective, "triage" => context.artifact("triage_brief")}, unit: perspective)
       end
     end
   end

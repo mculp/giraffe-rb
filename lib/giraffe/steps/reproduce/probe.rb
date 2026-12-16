@@ -17,14 +17,16 @@ module Giraffe
         # exit code and excerpt.
         def run(source, repo:, sha:)
           path = store(source)
-          @git.at_commit(repo, sha: sha) { |tree| @checks.run(tree, commands: [[RbConfig.ruby, path]]).first }
+          git.at_commit(repo, sha: sha) { |tree| checks.run(tree, commands: [[RbConfig.ruby, path]]).first }
         end
 
         private
 
+        attr_reader :git, :checks, :directory
+
         def store(source)
-          FileUtils.mkdir_p(@directory, mode: 0o700)
-          File.join(@directory, "probe.rb").tap { |path| File.write(path, source, mode: "w", perm: 0o600) }
+          FileUtils.mkdir_p(directory, mode: 0o700)
+          File.join(directory, "probe.rb").tap { |path| File.write(path, source, mode: "w", perm: 0o600) }
         end
       end
     end

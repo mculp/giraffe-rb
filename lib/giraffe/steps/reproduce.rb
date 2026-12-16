@@ -20,44 +20,46 @@ module Giraffe
 
       private
 
+      attr_reader :context
+
       def reproduce
-        return not_applicable unless @context.artifact("triage_brief").fetch("bug")
+        return not_applicable unless context.artifact("triage_brief").fetch("bug")
         # The model reads the repo from its normal cwd and returns probe source as structured data.
-        @context.ask("reproduce", inputs: inputs) { |output| save(output) }
+        context.ask("reproduce", inputs: inputs) { |output| save(output) }
       end
 
-      def inputs = {"investigation" => optional_artifact("investigation_report"), "outcomes" => @context.clause_ids, "base_sha" => @context.base_sha}.compact
+      def inputs = {"investigation" => optional_artifact("investigation_report"), "outcomes" => context.clause_ids, "base_sha" => context.base_sha}.compact
 
       def optional_artifact(family)
-        @context.artifact(family)
+        context.artifact(family)
       rescue Error
         nil
       end
 
       def not_applicable
-        @context.put("repro_report", content: {"status" => "not_applicable", "base_sha" => @context.base_sha, "reason" => "Ticket triage identifies a feature, not a reported defect."})
+        context.put("repro_report", content: {"status" => "not_applicable", "base_sha" => context.base_sha, "reason" => "Ticket triage identifies a feature, not a reported defect."})
       end
 
       # The reproduction is checkpointed before the report is put, so that BUILD has it whenever the report exists.
       def save(output)
-        RegressionSpec.new(output.fetch("regression_spec"), git: @context.git, worktree: @context.worktree).check!
-        result = probe.run(output.fetch("source"), repo: @context.worktree, sha: @context.base_sha)
-        confirm!(output, result)
-        @context.checkpoint("reproduction", value: output)
-        @context.put("repro_report", content: report(output, result))
+        RegressionSpec.new(output.fetch("regression_spec"), git: context.git, worktree: context.worktree).check!
+        result = probe.run(output.fetch("source"), repo: context.worktree, sha: context.base_sha)
+        confirm!(output: output, result: result)
+        context.checkpoint("reproduction", value: output)
+        context.put("repro_report", content: report(output: output, result: result))
       end
 
-      def probe = Probe.new(git: @context.git, checks: @context.checks, directory: File.join(@context.run.directory, "probe"))
+      def probe = Probe.new(git: context.git, checks: context.checks, directory: File.join(context.run.directory, "probe"))
 
-      def confirm!(output, result)
+      def confirm!(output:, result:)
         return if result["exit_code"] == output["expected_exit"] && result["excerpt"].include?(output["expected_output"])
         raise InvalidOutput, "the harness could not reproduce the reported base behavior: expected exit #{output['expected_exit']} and output containing " \
                              "#{output['expected_output']}, got exit #{result['exit_code']}: #{Command.tail(result['excerpt'])}"
       end
 
-      def report(output, result)
+      def report(output:, result:)
         output.slice("steps", "expected", "observed", "code_path", "clause_ids").merge(
-          "status" => "reproduced", "base_sha" => @context.base_sha, "rerun" => output.fetch("regression_spec"),
+          "status" => "reproduced", "base_sha" => context.base_sha, "rerun" => output.fetch("regression_spec"),
           "evidence" => [{"command" => "ruby stored-probe.rb", "excerpt" => result["excerpt"]}])
       end
     end

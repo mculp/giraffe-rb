@@ -16,30 +16,32 @@ module Giraffe
 
       private
 
+      attr_reader :context, :tool_outputs, :tool_rows, :requirements
+
       def inputs
-        base = {"triage" => @context.artifact("triage_brief"), "investigation" => optional_artifact("investigation_report"),
-                "reproduction" => optional_artifact("repro_report"), "screen_checks" => @context.run.config["screen_checks"].to_a}.compact
+        base = {"triage" => context.artifact("triage_brief"), "investigation" => optional_artifact("investigation_report"),
+                "reproduction" => optional_artifact("repro_report"), "screen_checks" => context.run.config["screen_checks"].to_a}.compact
         base.merge(custom_inputs)
       end
 
       def optional_artifact(family)
-        @context.artifact(family)
+        context.artifact(family)
       rescue Error
         nil
       end
 
       def custom_inputs
-        settings = @context.run.workflow&.dig("settings", "PLAN") || {}
+        settings = context.run.workflow&.dig("settings", "PLAN").to_h
         extra = settings.slice("required_sections", "output_format").compact
-        @tool_outputs.to_h.empty? ? extra : extra.merge("tool_outputs" => @tool_outputs)
+        tool_outputs.to_h.empty? ? extra : extra.merge("tool_outputs" => tool_outputs)
       end
 
       def save(output)
         validate_plan!(output)
         check_required_sections!(output)
-        @context.put("implementation_plan", content: output.fetch("implementation_plan"))
-        @context.put("test_plan", content: output.fetch("test_plan"))
-        @context.checkpoint("ui", value: output.fetch("ui"))
+        context.put("implementation_plan", content: output.fetch("implementation_plan"))
+        context.put("test_plan", content: output.fetch("test_plan"))
+        context.checkpoint("ui", value: output.fetch("ui"))
       end
 
       PLAN_CONTRACT = "The plan meets the engine's plan contract"
@@ -47,8 +49,8 @@ module Giraffe
       # Missing or invalid output blocks: the unmet requirement is kept for the attempt before the error is raised.
       def validate_plan!(output)
         complete!(output)
-        @context.run.coordinator.validate_plan!(output["implementation_plan"], test_plan: output["test_plan"])
-        @requirements = Array(@tool_rows) + [Requirements.row(PLAN_CONTRACT, met: true, reason: "The coordinator accepted the plan and test plan")]
+        context.run.coordinator.validate_plan!(output["implementation_plan"], test_plan: output["test_plan"])
+        @requirements = Array(tool_rows) + [Requirements.row(PLAN_CONTRACT, met: true, reason: "The coordinator accepted the plan and test plan")]
       rescue PrGraph::ContentError => error
         unmet!(error)
       end
@@ -59,15 +61,15 @@ module Giraffe
       end
 
       def unmet!(error)
-        @context.record_requirements([Requirements.row(PLAN_CONTRACT, met: false, reason: error.message)])
+        context.record_requirements([Requirements.row(PLAN_CONTRACT, met: false, reason: error.message)])
         raise error
       end
 
       # The declared required_sections rule from the pinned workflow layers on top of the engine's own check; it can
       # only add requirements. Each result is kept as a structured pass/unmet list, and an unmet one blocks the plan.
       def check_required_sections!(output)
-        required = Array(@context.run.workflow&.dig("settings", "PLAN", "required_sections"))
-        return @context.record_requirements(@requirements) if required.empty?
+        required = Array(context.run.workflow&.dig("settings", "PLAN", "required_sections"))
+        return context.record_requirements(requirements) if required.empty?
         parts = [output["implementation_plan"], output["test_plan"]]
         results = required.map { |name| {"section" => name, "status" => section?(name, *parts) ? "pass" : "unmet"} }
         report_sections(results)
@@ -75,8 +77,8 @@ module Giraffe
 
       def report_sections(results)
         unmet = results.select { |row| row["status"] == "unmet" }.map { |row| row["section"] }
-        @context.checkpoint("plan_required_sections", value: {"rule" => "required_sections", "results" => results, "complete" => unmet.empty?})
-        @context.record_requirements(@requirements + results.map { |row| section_requirement(row) })
+        context.checkpoint("plan_required_sections", value: {"rule" => "required_sections", "results" => results, "complete" => unmet.empty?})
+        context.record_requirements(requirements + results.map { |row| section_requirement(row) })
         return if unmet.empty?
         raise PrGraph::InvalidContent, "The plan is incomplete: it lacks the required section#{'s' if unmet.size > 1} #{unmet.join(', ')}."
       end

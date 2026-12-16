@@ -18,10 +18,14 @@ module Giraffe
         # From the cheapest to the dearest: the name alone, then the tree on disk (SafePath refuses a path that leaves
         # it), then git.
         def check!
-          raise InvalidOutput, "regression_spec must be a file path, not a command or filter: #{@path}" if @path.match?(%r{[\s:]|/\z})
-          raise InvalidOutput, "regression_spec must be a file path, not a directory: #{@path}" if File.directory?(SafePath.new(@worktree).target(@path))
-          raise InvalidOutput, "regression_spec is gitignored, so no commit can carry it: #{@path}" if @git.ignored?(@worktree, path: @path)
+          raise InvalidOutput, "regression_spec must be a file path, not a command or filter: #{path}" if path.match?(%r{[\s:]|/\z})
+          raise InvalidOutput, "regression_spec must be a file path, not a directory: #{path}" if File.directory?(SafePath.new(worktree).target(path))
+          raise InvalidOutput, "regression_spec is gitignored, so no commit can carry it: #{path}" if git.ignored?(worktree, path: path)
         end
+
+        private
+
+        attr_reader :path, :git, :worktree
       end
     end
   end
