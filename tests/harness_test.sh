@@ -3,6 +3,27 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+# bin/test uses the wrapper's Ruby paths to exclude suites it already runs.
+harness_suites=(
+  "ruby tests/harness_budget_test.rb"
+  "ruby tests/harness_build_test.rb"
+  "ruby tests/harness_delivery_test.rb"
+  "ruby tests/harness_intake_test.rb"
+  "ruby tests/harness_mutation_test.rb"
+  "ruby tests/harness_publish_test.rb"
+  "ruby tests/harness_recovery_test.rb"
+  "ruby tests/harness_repro_test.rb"
+  "ruby tests/harness_resume_test.rb"
+  "ruby tests/harness_sharding_test.rb"
+  "ruby tests/harness_sqlite_test.rb"
+  "ruby tests/harness_temper_test.rb"
+  "ruby tests/harness_verify_test.rb"
+  "ruby tests/harness_workflow_test.rb"
+  "ruby tests/harness_worktree_test.rb"
+)
+GIRAFFE_HARNESS_FILES="$(printf '%s\n' "${harness_suites[@]#ruby }")"
+export GIRAFFE_HARNESS_FILES
+
 jobs="${GIRAFFE_TEST_JOBS:-4}"
 case "$jobs" in '' | *[!0-9]* | 0) jobs=1 ;; esac
 if [ "$jobs" -eq 1 ]; then
