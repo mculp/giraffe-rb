@@ -61,7 +61,8 @@ module Giraffe
       # With verbose on, which ~/.claude.json can set past --setting-sources, claude prints every event as one array.
       def result_event(parsed)
         return parsed unless parsed.is_a?(Array)
-        parsed.reverse.find { |event| event.is_a?(Hash) && event["type"] == "result" } || {}
+        # No result event reports no cost, so the call's reservation stays, as it does for malformed JSON.
+        parsed.reverse.find { |event| event.is_a?(Hash) && event["type"] == "result" } || raise(InvalidOutput, "Claude returned no result")
       end
 
       def succeeded?(result:, doc:)

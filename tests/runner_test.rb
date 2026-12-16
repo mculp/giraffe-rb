@@ -203,7 +203,7 @@ class ClaudeOutputTest < Minitest::Test
   def test_verbose_output_is_read_from_its_result_event
     events = [{"type" => "system", "subtype" => "init"}, {"type" => "assistant"}, success]
     assert_equal call(success), call(events)
-    assert_raises(Giraffe::Error) { call(events.first(2)) }
+    assert_nil assert_raises(Giraffe::InvalidOutput) { call(events.first(2)) }.usage
   end
 
   def test_structured_output_returns_with_its_usage_for_the_caller_to_judge
