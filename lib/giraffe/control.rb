@@ -61,7 +61,7 @@ module Giraffe
       return Restore.new(@config).call(input) if input["action"] == "restore"
       return observe(input) if input["action"] == "observe"
       raise Refusal, "invalid" unless input.keys.sort == %w[action artifact_id id]
-      Observer::Artifact.new(@config["runs_dir"]).read(input["id"], input["artifact_id"])
+      Observer::Artifact.new(@config["runs_dir"]).read(input["id"], artifact_id: input["artifact_id"])
     end
 
     def workflows(input)

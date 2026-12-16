@@ -85,7 +85,7 @@ class ObserverArtifactTest < Minitest::Test
 
   def teardown = FileUtils.remove_entry(@root)
 
-  def read(record, run_id: @journal.id) = @reader.read(run_id, record.fetch("artifact_id"))
+  def read(record, run_id: @journal.id) = @reader.read(run_id, artifact_id: record.fetch("artifact_id"))
 
   def refusal(code, &block)
     error = assert_raises(Reader::Unavailable, &block)
@@ -157,8 +157,8 @@ class ObserverArtifactTest < Minitest::Test
     FileUtils.cp(@journal.blob(record), other.blob(record))
     refusal("artifact_unavailable") { read(record, run_id: other.id) }
     refusal("artifact_unavailable") { read(record, run_id: "../outside") }
-    refusal("artifact_unavailable") { @reader.read(@journal.id, nil) }
-    refusal("artifact_unavailable") { @reader.read(@journal.id, SecureRandom.uuid) }
+    refusal("artifact_unavailable") { @reader.read(@journal.id, artifact_id: nil) }
+    refusal("artifact_unavailable") { @reader.read(@journal.id, artifact_id: SecureRandom.uuid) }
 
     FileUtils.cp_r(@journal.directory, File.join(@root, "duplicate"))
     refusal("artifact_unavailable") { read(record) }
@@ -189,7 +189,7 @@ class ObserverArtifactTest < Minitest::Test
     reader = Class.new(Reader) do
       private
 
-      def recorded_artifact(run, artifact_id)
+      def recorded_artifact(run, artifact_id:)
         super.tap do |row|
           path = File.join(run.directory, row.fetch("content_ref"))
           File.binwrite(path, File.binread(path).sub("original", "tampered"))
@@ -197,7 +197,7 @@ class ObserverArtifactTest < Minitest::Test
       end
     end.new(@root)
 
-    refusal("artifact_unavailable") { reader.read(@journal.id, record.fetch("artifact_id")) }
+    refusal("artifact_unavailable") { reader.read(@journal.id, artifact_id: record.fetch("artifact_id")) }
   end
 
   def test_rejects_symlinked_blob_directory_and_escaped_record_reference

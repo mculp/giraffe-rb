@@ -15,10 +15,10 @@ module Giraffe
         entries = log.open_entries
         return nil if entries.empty?
         pinned = Integer(run.state.dig("config", "max_turns") || Config::DEFAULTS.fetch("max_turns"))
-        build(entries.map { |entry| unit_summary(entry, log, pinned) })
+        build(entries.map { |entry| unit_summary(entry, log: log, pinned: pinned) })
       end
 
-      def unit_summary(entry, log, pinned)
+      def unit_summary(entry, log:, pinned:)
         granted = log.turn_grant(entry["unit_key"])&.fetch("amount", 0) || 0
         current = pinned + granted
         {"unit_key" => entry["unit_key"], "reason" => entry["reason"], "modified" => Array(entry["modified"]),
@@ -39,6 +39,8 @@ module Giraffe
         {"current_turns" => exhausted.map { |u| u["current_turns"] }.max,
          "remaining_turns" => exhausted.map { |u| u["remaining_turns"] }.min}
       end
+
+      private_class_method :unit_summary, :build, :turn_limits
     end
   end
 end

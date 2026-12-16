@@ -1404,9 +1404,9 @@ class HarnessTest < Minitest::Test
 
     # Explicit read remains strict for tampered and missing blobs, while intact blobs remain readable.
     reader = Giraffe::Observer::Artifact.new(File.join(@tmp, "runs"))
-    assert_raises(Giraffe::Observer::Artifact::Unavailable) { reader.read(run.id, tampered_row["artifact_id"]) }
-    assert_raises(Giraffe::Observer::Artifact::Unavailable) { reader.read(run.id, missing_row["artifact_id"]) }
-    assert_equal intact_row["artifact_id"], reader.read(run.id, intact_row["artifact_id"])["artifact_id"]
+    assert_raises(Giraffe::Observer::Artifact::Unavailable) { reader.read(run.id, artifact_id: tampered_row["artifact_id"]) }
+    assert_raises(Giraffe::Observer::Artifact::Unavailable) { reader.read(run.id, artifact_id: missing_row["artifact_id"]) }
+    assert_equal intact_row["artifact_id"], reader.read(run.id, artifact_id: intact_row["artifact_id"])["artifact_id"]
   end
 
   def test_a_run_from_another_context_cannot_be_restored

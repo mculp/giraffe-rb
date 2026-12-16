@@ -8,34 +8,36 @@ module Giraffe
     class ArtifactExtras
       GROUPS = %w[positive_postconditions negative_face].freeze
 
-      def self.for(run, record, preview, reader)
-        new(run, record, preview, reader).call
+      def self.for(run, record:, preview:, reader:)
+        new(run, record: record, preview: preview, reader: reader).call
       end
 
-      def initialize(run, record, preview, reader)
+      def initialize(run, record:, preview:, reader:)
         @run, @record, @preview, @reader = run, record, preview, reader
       end
 
       def call
         extra = {}
-        extra["truncated"] = @preview.truncated unless @preview.truncated.empty?
-        clauses = @record["family"] == "verification" ? clause_statements : {}
+        extra["truncated"] = preview.truncated unless preview.truncated.empty?
+        clauses = record["family"] == "verification" ? clause_statements : {}
         extra["clause_statements"] = clauses unless clauses.empty?
         extra
       end
 
       private
 
+      attr_reader :run, :record, :preview, :reader
+
       def clause_statements
-        record = current_triage
-        record ? statements(@reader.preview_for(@run, record)["outcome_register"]) : {}
+        triage = current_triage
+        triage ? statements(reader.preview_for(run, record: triage)["outcome_register"]) : {}
       rescue Error, PrGraph::ContractError, SystemCallError, IOError, JSON::ParserError
         {}
       end
 
       def current_triage
-        artifacts = @run.coordinator.recorded_view(verify_blobs: false).fetch("state").fetch("artifacts")
-        artifacts.reverse.find { |row| row["run_id"] == @run.id && row["family"] == "triage_brief" && row["status"] == "current" }
+        artifacts = run.coordinator.recorded_view(verify_blobs: false).fetch("state").fetch("artifacts")
+        artifacts.reverse.find { |row| row["run_id"] == run.id && row["family"] == "triage_brief" && row["status"] == "current" }
       end
 
       def statements(register)

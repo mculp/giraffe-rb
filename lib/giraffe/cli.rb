@@ -109,7 +109,8 @@ module Giraffe
 
     def artifact(directory)
       raise Error, "expected a run ID and artifact ID" unless @args.size == 2 && @options.keys == [:runs_dir]
-      Observer::Artifact.new(directory).read(*@args)
+      run_id, artifact_id = @args
+      Observer::Artifact.new(directory).read(run_id, artifact_id: artifact_id)
     end
 
     def existing

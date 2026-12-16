@@ -15,7 +15,7 @@ class NodeViewTest < Minitest::Test
     Progress.new(run_status: run_status, questions: questions, state: state, projection: {"runnable" => runnable, "blocked" => blocked})
   end
 
-  def view(name = "BUILD", rules: {}, dependencies: [], **given) = Giraffe::NodeView.new(name, rules, dependencies, progress(**given))
+  def view(name = "BUILD", rules: {}, dependencies: [], **given) = Giraffe::NodeView.new(name, rules: rules, dependencies: dependencies, progress: progress(**given))
   def status(...) = view(...).to_h["status"]
 
   def attempt(node, id, start_seq, state: "open", **more)
@@ -109,7 +109,7 @@ class NodeViewTest < Minitest::Test
     given = progress(attempts: [closed("VERIFY", "a1", 4), attempt("VERIFY", "a2", 6)], artifacts: [artifact("VERIFY", "x1")], manifests: {"a1" => result("failed")},
                      questions: [{"attempt_id" => "a2"}], blocked: {"VERIFY" => ["waiting"]}, runnable: ["PLAN"])
     frozen = Progress.new(**given.to_h.transform_values { |held| deep_freeze(held) })
-    node = Giraffe::NodeView.new("VERIFY", deep_freeze({"retired" => false}), deep_freeze(["BUILD"]), frozen)
+    node = Giraffe::NodeView.new("VERIFY", rules: deep_freeze({"retired" => false}), dependencies: deep_freeze(["BUILD"]), progress: frozen)
     assert_equal "waiting_for_answers", node.to_h["status"]
   end
 end
