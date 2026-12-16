@@ -72,8 +72,9 @@ module Giraffe
       end
 
       def self.digest(value) = Digest::SHA256.hexdigest(JSON.generate(canonical(value)))
-      # Stages an author may remove or skip: every stage except the one a workflow ends at (Graph and GraphRules check that).
-      OPTIONAL_STAGES = STAGES
+      # Stages an author may remove or skip: every stage but DONE, which ends delivery, and except the one a workflow
+      # ends at (Graph and GraphRules check that).
+      OPTIONAL_STAGES = (STAGES - %w[DONE]).freeze
       MAX_EDGES = 64
       MAX_LOOPS = 16
       # The closed set of conditions that end a repair loop. The engine, not free text, decides when one holds.

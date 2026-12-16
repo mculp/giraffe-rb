@@ -57,9 +57,8 @@ module Giraffe
       end
 
       def skippable!(id)
+        raise Invalid.at("#{id} is where this workflow ends. Choose another ending before removing or skipping it.", location: Invalid.stage(id)) if id == form["finish"]
         raise Invalid, "Only workflow stages can be removed or skipped." unless Contract::OPTIONAL_STAGES.include?(id)
-        return unless id == form["finish"]
-        raise Invalid.at("#{id} is where this workflow ends. Choose another ending before removing or skipping it.", location: Invalid.stage(id))
       end
 
       # A skip is declared in the workflow: a stage that stays in the graph, with the reason it is stepped over.

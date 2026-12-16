@@ -26,6 +26,7 @@ module WorkflowsGraphParityCases
   INVALID = {
     "ending removed" => {"removed" => ["DONE"]},
     "ending skipped" => {"skips" => [{"node" => "DONE", "reason" => "Not needed"}]},
+    "DONE removed past a shorter ending" => {"finish" => "PUBLISH", "removed" => ["DONE"]},
     "skip without a reason" => {"skips" => [{"node" => "DESC-SYNC", "reason" => " "}]},
     "skip of a stage that is not present" => {"removed" => ["REPRODUCE"], "skips" => [{"node" => "REPRODUCE", "reason" => "Gone"}]},
     "skip declared twice" => {"skips" => [{"node" => "DESC-SYNC", "reason" => "a"}, {"node" => "DESC-SYNC", "reason" => "b"}]},

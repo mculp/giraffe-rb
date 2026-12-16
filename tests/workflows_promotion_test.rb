@@ -18,12 +18,6 @@ class WorkflowsPromotionChainTest < Minitest::Test
     assert_subject_anchored(rows)
   end
 
-  def test_continuing_to_done_restores_a_done_the_draft_pr_workflow_removed
-    promoted = Promotion.grow(draft_plan.merge("removed" => %w[DONE DESC-SYNC]))
-    assert_equal [%w[DESC-SYNC], "DONE"], [promoted["removed"], promoted["steps"].last]
-    Giraffe::Workflows::Validation.new(config).plan!(promoted)
-  end
-
   def test_workflow_chain_accepts_promotion_after_live_gate_insertion_and_rejects_tampering
     proposal = Edit.propose({"status" => "running", "snapshot" => draft_plan, "revision" => 1, "attempts" => {}, "events" => []}, node_type: "approval", before: "PUBLISH")
     promoted = Promotion.grow(proposal["snapshot"])

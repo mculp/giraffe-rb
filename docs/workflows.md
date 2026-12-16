@@ -151,13 +151,13 @@ prerequisites each edit adds, removes or changes before you save.
   the workflow. An edge only adds a prerequisite to `to`, so it can fan out into
   parallel branches and join them again. A self-connection, an unknown or removed
   stage, a duplicate and any connection that forms an undeclared cycle are rejected.
-- **Removed stages.** `removed` drops any stage except the one the workflow
-  ends at. Its prerequisites pass to its dependents. A removal past the ending
+- **Removed stages.** `removed` drops any stage except `DONE`, which ends
+  delivery, and the one the workflow ends at. Its prerequisites pass to its dependents. A removal past the ending
   has no effect until the ending moves past it. A stage with nodes placed
   before it must have them moved first. To remove the ending, choose another ending.
 - **Skips.** `skips` is a list of `{node, reason}`. The stage stays in the graph
   and is stepped over, and the reason (one line, up to 200 characters) is
-  required. Each stage may be skipped once, except the ending. The reason appears
+  required. Each stage may be skipped once, except `DONE` and the ending. The reason appears
   in the run history.
 - **Dropped requirements.** A stage reads what earlier stages produce, and some
   of it must pass (for example, `DONE` requires a passing verification, CI result

@@ -184,7 +184,7 @@ const unique = list => [...new Set(list)]
 const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const lineOf = value => typeof value === 'string' && value.trim() !== '' && [...value].length <= 200 && !/[\u0000-\u001f\u007f-\u009f]/.test(value)
 export const optionalStages = catalog => catalog.optional_stages || []
-// Any stage but the one the workflow ends at may be skipped with a reason or taken out of the graph.
+// Any stage but DONE and the one the workflow ends at may be skipped with a reason or taken out of the graph.
 export const removable = (catalog, id, finish) => optionalStages(catalog).includes(id) && id !== finish
 // The inputs kept stages no longer require because every stage producing them is removed or skipped.
 export function droppedRequirements(catalog, plan) {
@@ -196,9 +196,8 @@ export function droppedRequirements(catalog, plan) {
 const gatesOf = (catalog, finish) => (catalog.conditional_gates || {})[finish] || []
 
 function skippable(catalog, id, finish) {
-  if (removable(catalog, id, finish)) return
   if (id === finish) throw invalid(id + ' is where this workflow ends. Choose another ending before removing or skipping it.', stageAt(id))
-  throw invalid('Only workflow stages can be removed or skipped.')
+  if (!removable(catalog, id, finish)) throw invalid('Only workflow stages can be removed or skipped.')
 }
 
 function shape(catalog, form) {
@@ -432,7 +431,7 @@ export function sampleLibrary() {
   const core = all.slice(0, 8)
   const catalog = {
     stages: all, goals: Object.keys(endings), checks: ['Test suite', 'Sandi'], max_nodes: 24, max_edges: 64, max_loops: 16,
-    optional_stages: all,
+    optional_stages: all.filter(id => id !== 'DONE'),
     requirements: [
       { stage: 'DONE', family: 'verification', pass_required: true, producers: ['VERIFY'] },
       { stage: 'DONE', family: 'ci_result', pass_required: true, producers: ['CI-WATCH'] },
