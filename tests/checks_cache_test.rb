@@ -38,6 +38,13 @@ class ChecksCacheTest < Minitest::Test
     assert_empty run.state["runtime"]
   end
 
+  def test_a_change_to_unsandboxed_checks_misses
+    run = run_with
+    cache(run).store("abc", [{"exit_code" => 0}])
+    run.config["unsandboxed_checks"] = [%w[a]]
+    assert_nil cache(run).fetch("abc")
+  end
+
   def test_storing_a_new_candidate_evicts_the_previous_one
     run = run_with
     first = [{"exit_code" => 0, "excerpt" => "first"}]

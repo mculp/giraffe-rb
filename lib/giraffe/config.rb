@@ -5,6 +5,7 @@ require "digest"
 require_relative "../../scripts/pr_ci_contract"
 require_relative "../../scripts/temper_cli"
 require_relative "backends"
+require_relative "config/check_commands"
 require_relative "errors"
 require_relative "post_publication_config"
 require_relative "workflows/settings"
@@ -57,7 +58,7 @@ module Giraffe
     private
 
     def validate!
-      unknown = data.keys - DEFAULTS.keys - %w[repo runs_dir context database github_repo script profiles] - PostPublicationConfig::KEYS - Workflows::Settings::KEYS
+      unknown = data.keys - DEFAULTS.keys - %w[repo runs_dir context database github_repo script profiles unsandboxed_checks] - PostPublicationConfig::KEYS - Workflows::Settings::KEYS
       unknown.delete("workflow_snapshot") if @resolved
       raise Error, "unknown configuration key(s): #{unknown.join(', ')}" if unknown.any?
       Workflows::Settings.validate!(@data).tap { PostPublicationConfig.validate!(data) }
@@ -71,10 +72,7 @@ module Giraffe
       raise Error, "github_repo must be OWNER/NAME" unless data["github_repo"].to_s.match?(PrGraph::PrCiContract::REPOSITORY_NAME)
       raise Error, "base must be a Git ref" if data["base"].to_s.empty? || data["base"].start_with?("-") || data["base"].match?(/[\r\n]/)
       # A run started before screen_checks existed has none, and stays readable.
-      %w[checks lint screen_checks].each do |key|
-        commands = data.fetch(key, [])
-        raise Error, "#{key} must be an array of command argument arrays" unless commands.is_a?(Array) && commands.all? { |argv| argv.is_a?(Array) && argv.any? && argv.all? { |v| v.is_a?(String) && !v.include?("\0") } }
-      end
+      CheckCommands.validate!(data)
       validate_spec_command!(data["spec_command"]) unless @resolved
       raise Error, "pr_base must be a ref name" unless data["pr_base"].is_a?(String) && !data["pr_base"].empty? && !data["pr_base"].start_with?("-")
       raise Error, "at least one executable check is required" if data["checks"].empty?

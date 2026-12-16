@@ -2020,6 +2020,18 @@ class HarnessTest < Minitest::Test
     assert_equal 1, checks.runs.length, "a failing baseline never runs the mutation"
   end
 
+  def test_mutation_runner_treats_skips_as_untested_on_either_side
+    checks = Giraffe::Checks.new(config, command: @command)
+    runner = mutation_runner(checks)
+    [true, false].each do |skip_baseline|
+      code = "skip = File.read('app.rb').include?('base') == #{skip_baseline}; " \
+             'puts "1 runs, 0 assertions, 0 failures, 0 errors, #{skip ? 1 : 0} skips"'
+      proof = runner.prove(app_patch("puts 'one'"), [RbConfig.ruby, "-e", code])
+      assert_equal "skipped", proof.fetch("result")
+      assert_equal skip_baseline, proof.fetch("baseline_skipped", false)
+    end
+  end
+
   def test_mutation_runner_asks_the_injected_policy_what_counts_as_production
     checks = ScriptedChecks.new(0)
     runner = mutation_runner(checks, production: ->(_path) { false })

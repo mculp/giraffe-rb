@@ -110,4 +110,12 @@ class ChecksSandboxTest < Minitest::Test
     assert_empty @sandbox.asked
     assert_equal [%w[make test]], @command.requests.map(&:first)
   end
+
+  def test_unsandboxed_opt_in_matches_only_the_exact_command
+    allowed = %w[bin/test]
+    results = checks(unsandboxed_checks: [allowed]).run("/work", [allowed, %w[bin/test other]])
+    assert_equal [%w[bin/test], %w[fenced bin/test other]], @command.requests.map(&:first)
+    assert_equal false, results.first.fetch("sandbox")
+    refute results.last.key?("sandbox")
+  end
 end

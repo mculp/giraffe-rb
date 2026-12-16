@@ -4,6 +4,7 @@ require "json"
 require_relative "command"
 require_relative "checks/excerpt"
 require_relative "checks/sandi_status"
+require_relative "checks/test_summary"
 require_relative "checks/tool_outputs"
 require_relative "sandbox/seatbelt"
 
@@ -40,8 +41,15 @@ module Giraffe
 
     def check_result(argv, status, output)
       row = {"command" => argv, "label" => check_label(argv), "exit_code" => status, "excerpt" => Excerpt.new(output, exit_code: status).to_s}
+      row.merge!(test_evidence(output))
+      row["sandbox"] = false if unsandboxed?(argv)
       sandi = SandiStatus.command?(argv) && SandiStatus.read(output.scrub, status)
       sandi ? row.merge("sandi" => sandi) : row
+    end
+
+    def test_evidence(output)
+      summary = TestSummary.read(output)
+      summary.empty? ? {} : {"test_summary" => summary}
     end
 
     def check_label(argv)
@@ -81,6 +89,11 @@ module Giraffe
     end
 
     # Unsandboxed only when the configuration says so, never because the host has no sandbox: it refuses instead.
-    def confined(argv, cwd, network) = @config["sandbox_checks"] ? @sandbox.wrap(argv, cwd: cwd, network: network) : argv
+    def confined(argv, cwd, network)
+      return argv if !@config["sandbox_checks"] || unsandboxed?(argv)
+      @sandbox.wrap(argv, cwd: cwd, network: network)
+    end
+
+    def unsandboxed?(argv) = @config["unsandboxed_checks"].to_a.include?(argv)
   end
 end

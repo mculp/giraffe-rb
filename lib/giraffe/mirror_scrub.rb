@@ -10,7 +10,7 @@ module Giraffe
     HOST_CONFIG_KEYS = %w[repo runs_dir script].freeze
     FINGERPRINT_KEYS = %w[fingerprint initial_fingerprint final_fingerprint].freeze
     ARGV_KEYS = %w[spec_command proof_command review_app_command].freeze
-    COMMAND_LIST_KEYS = %w[checks lint screen_checks].freeze
+    COMMAND_LIST_KEYS = %w[checks lint screen_checks unsandboxed_checks].freeze
     ABS_PATH = %r{\A(?:/|~/|[A-Za-z]:[\\/])}
     FLAG_ABS_PATH = %r{\A(--?[A-Za-z0-9_.-]+=|-[A-Za-z])((?:/|~/|[A-Za-z]:[\\/])\S+)\z}
 

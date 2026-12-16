@@ -35,6 +35,27 @@ class ChecksTest < Minitest::Test
     @checks.run(@tmp, [[RbConfig.ruby, "-e", body]]).first
   end
 
+  def test_unsandboxed_config_rejects_undeclared_or_malformed_commands
+    [[["bin/unknown"]], "bin/test"].each do |commands|
+      assert_raises(Giraffe::Error) { Giraffe::Config.new(config.data.merge("unsandboxed_checks" => commands)) }
+    end
+    allowed = config["checks"]
+    assert_equal allowed, Giraffe::Config.new(config.data.merge("unsandboxed_checks" => allowed))["unsandboxed_checks"]
+  end
+
+  def test_suite_summaries_survive_excerpt_truncation
+    result = run_script(<<~RUBY)
+      puts "GIRAFFE_TEST_SUITE tests/early_test.sh 0 12 0 0 3"
+      puts "x" * 14_000
+      puts "GIRAFFE_TEST_SUITE tests/browser_test.sh 0 - - - 1"
+    RUBY
+    refute_includes result.fetch("excerpt"), "early_test.sh"
+    assert_equal [
+      {"suite" => "tests/early_test.sh", "exit_code" => 0, "runs" => 12, "failures" => 0, "errors" => 0, "skips" => 3},
+      {"suite" => "tests/browser_test.sh", "exit_code" => 0, "runs" => nil, "failures" => nil, "errors" => nil, "skips" => 1}
+    ], result.fetch("test_summary")
+  end
+
   def run_tool(body, outputs: %w[selected], limits: {"timeout_seconds" => 10, "max_output_bytes" => 10_000})
     tool = {"argv" => [RbConfig.ruby, "-e", body], "outputs" => outputs, "limits" => limits,
             "capabilities" => {"network" => false, "writes" => false}}

@@ -109,6 +109,7 @@ module Giraffe
       def self.execution(config)
         keys = %w[runner model models workflow_models call_budget_usd run_budget_usd checks workflow_checks lint screen_checks spec_command sandbox_checks]
         keys.concat(%w[proof_command review_app_command review_app_seed workflow_tools].select { |key| config[key] })
+        keys << "unsandboxed_checks" unless config["unsandboxed_checks"].to_a.empty?
         digest(keys.map { |key| [key, config[key]] })
       end
 

@@ -11,17 +11,17 @@ module Giraffe
     def initialize(git:, checks:, worktree:, candidate:, production: nil)
       @git, @checks, @worktree, @candidate = git, checks, worktree, candidate
       @production = production || ->(path) { PrGraph::SpecAuditContract.production_source?(path, root: @worktree) }
-      @passed = {}
+      @baselines = {}
     end
 
     # The command's result with the patch applied. Raises InvalidOutput for a patch that is not a real mutation
     # of production source, and BaselineFailed when the command fails without one.
     def prove(patch, command)
       refuse_new_files!(patch)
-      @passed[command] ||= passes_unmutated!(command)
+      baseline = @baselines[command] ||= unmutated!(command)
       @git.at_commit(@worktree, @candidate) do |tree|
         apply_mutation(tree, patch)
-        run(tree, command)
+        proof_result(baseline, run(tree, command))
       end
     end
 
@@ -47,12 +47,20 @@ module Giraffe
       raise InvalidOutput, "mutation must change existing production source only: #{outside.join(', ')}" if outside.any?
     end
 
-    def passes_unmutated!(command)
+    def unmutated!(command)
       result = @git.at_commit(@worktree, @candidate) { |tree| run(tree, command) }
-      return true if result["exit_code"].zero?
+      return result if result["exit_code"].zero?
       raise BaselineFailed, "#{command.join(' ')} fails from a clean checkout with no mutation applied " \
                             "(exit #{result['exit_code']}): #{Command.tail(result['excerpt'])}"
     end
+
+    def proof_result(baseline, mutation)
+      return mutation.merge("result" => "skipped", "baseline_skipped" => true) if skipped?(baseline)
+      return mutation.merge("result" => "fail") unless mutation["exit_code"].zero?
+      mutation.merge("result" => skipped?(mutation) ? "skipped" : "pass")
+    end
+
+    def skipped?(check) = check["test_summary"].to_a.any? { |suite| suite["skips"].to_i.positive? }
 
     def run(tree, command) = @checks.run(tree, [command]).first
   end

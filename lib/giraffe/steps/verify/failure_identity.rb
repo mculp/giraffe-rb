@@ -2,6 +2,7 @@
 
 require "digest"
 require "json"
+require_relative "../../../../scripts/spec_audit_contract"
 
 module Giraffe
   module Steps
@@ -67,7 +68,8 @@ module Giraffe
         end
 
         def spec_entry(spec)
-          classes = spec["classes"].to_a + (spec.dig("mutation", "result") == "pass" ? ["passes_without_change"] : [])
+          unproved = PrGraph::SpecAuditContract::UNPROVED_MUTATIONS[spec.dig("mutation", "result")]
+          classes = spec["classes"].to_a + [unproved].compact
           unique = classes.uniq.sort
           [spec["ref"], unique] if unique.any?
         end

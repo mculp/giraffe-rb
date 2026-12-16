@@ -21,7 +21,8 @@ module PrGraph
       duplicate_or_unplanned
       passes_without_change
     ].freeze
-    MUTATION_RESULTS = %w[fail pass].freeze
+    MUTATION_RESULTS = %w[fail pass skipped].freeze
+    UNPROVED_MUTATIONS = {"pass" => "passes_without_change", "skipped" => "untested"}.freeze
     # Each language's naming conventions for a test. A changed file named nothing like these owes no audit, so a
     # convention missing here is a spec nobody proves.
     SPEC_PATH = Regexp.union(
@@ -96,7 +97,7 @@ module PrGraph
       audit = validate_shape!(verification, candidate_sha: candidate_sha, base_sha: base_sha, spec_paths: spec_paths)
       flagged = audit["specs"].filter_map do |spec|
         classes = spec["classes"]
-        classes += ["passes_without_change"] if spec.dig("mutation", "result") == "pass"
+        classes += [UNPROVED_MUTATIONS[spec.dig("mutation", "result")]].compact
         "#{spec['ref']} (#{classes.uniq.join(', ')})" if classes.any?
       end
       error!("spec_audit flagged spec(s) that do not pin behavior: #{flagged.join('; ')}") if flagged.any?

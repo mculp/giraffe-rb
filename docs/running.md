@@ -140,6 +140,10 @@ work. That includes macOS's per-user temporary directory (`_CS_DARWIN_USER_TEMP_
 host and explicitly configure `"sandbox_checks": false`; a Linux sandbox backend is not implemented.
 Repositories needing databases or external services need an execution environment that provides them.
 The current macOS profile denies network access, including network-based database connections.
+To run an individual trusted check outside Seatbelt, list its exact argument array in
+`unsandboxed_checks` as well as in `checks` or `lint`. For example, `"unsandboxed_checks": [["bin/test"]]`
+lets that suite launch its own sandboxes and browser. The check still uses the filtered
+project environment and the worktree guard.
 
 Instruction and skill files are explicitly selected, snapshotted with hashes, and supplied only to the
 named roles. Arbitrary user/project settings, hooks, commands, MCP servers, and session history are

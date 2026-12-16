@@ -10,7 +10,7 @@ module Giraffe
       # so a resume after a pause for a person does not run the same checks again.
       class ChecksCache
         SECTION = "verify_checks_cache"
-        SETTINGS = %w[checks lint sandbox_checks check_timeout workflow_tools].freeze
+        SETTINGS = %w[checks lint sandbox_checks unsandboxed_checks check_timeout workflow_tools].freeze
 
         def initialize(run)
           @run = run

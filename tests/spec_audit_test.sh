@@ -61,7 +61,7 @@ TESTS << "every changed spec file is audited, and nothing outside the change is"
 rejected("ref must be path:line") { check.call(audit([spec("ref" => "spec/models/vendor_spec.rb")])) }
 rejected("unknown class(es) nitpick") { check.call(audit([spec("classes" => ["nitpick"])])) }
 rejected("repeats a class") { check.call(audit([spec("classes" => %w[mocks_subject mocks_subject])])) }
-rejected("mutation result must be one of fail, pass") { check.call(audit([spec("mutation" => {"change" => "x", "result" => "skipped"})])) }
+rejected("spec/models/vendor_spec.rb:12 (untested)") { check.call(audit([spec("mutation" => {"change" => "x", "result" => "skipped"})])) }
 rejected("mutation change must be non-empty text") { check.call(audit([spec("mutation" => {"change" => " ", "result" => "fail"})])) }
 rejected("behavior must be non-empty text") { check.call(audit([spec("behavior" => "")])) }
 TESTS << "a malformed entry is refused"

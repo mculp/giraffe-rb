@@ -168,15 +168,29 @@ while [ "$s" -lt "$workers" ]; do
 done
 
 failed=()
+reports=()
 i=0
 while [ "$i" -lt "$total" ]; do
   # shellcheck disable=SC2086
   set -- ${suites[$i]}
   echo "== $2"
   cat "$tmp/$i.out"
+  reports+=("$2" "${rcs[$i]:-1}" "$tmp/$i.out")
   if [ "${rcs[$i]:-1}" -ne 0 ]; then failed+=("$2"); fi
   i=$((i + 1))
 done
+
+# Emit the compact evidence after the raw output. The engine reads it before truncating the excerpt.
+ruby -Ilib -rgiraffe/checks/test_summary -e '
+  summary = Giraffe::Checks::TestSummary
+  skipped = 0
+  ARGV.each_slice(3) do |suite, status, path|
+    line = summary.suite_line(suite, status, File.read(path, encoding: "UTF-8").scrub)
+    puts line
+    skipped += line.split.last.to_i
+  end
+  puts "Reported #{skipped} skipped tests or suites."
+' "${reports[@]}" || exit 1
 
 if [ "${#failed[@]}" -gt 0 ]; then
   printf 'FAILED: %s\n' "${failed[@]}" >&2
@@ -188,4 +202,4 @@ if [ "$discovered" -eq 0 ]; then
   exit 1
 fi
 echo "Ran $total suites in ${SECONDS}s."
-echo "All tests passed."
+echo "All suites exited successfully."
