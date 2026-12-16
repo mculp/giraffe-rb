@@ -1695,8 +1695,8 @@ class HarnessTest < Minitest::Test
     assert_equal %w[candidate_sha checks ac_audit screens spec_audit mutation_proofs regression failures reason], proof.keys
     assert_recorded_spec_audit(proof, run, [{"ref" => "test/greeting_test.rb:1", "behavior" => "Requested greeting keeps the name", "classes" => [],
                                              "mutation" => {"change" => MUTATION, "result" => "fail"}}])
-    assert_equal %w[command exit_code excerpt], proof["mutation_proofs"].first.keys
-    assert_equal [[RbConfig.ruby, "test/greeting_test.rb"], 1], proof["mutation_proofs"].first.values_at("command", "exit_code")
+    assert_equal %w[command label exit_code excerpt ref], proof["mutation_proofs"].first.keys
+    assert_equal [[RbConfig.ruby, "test/greeting_test.rb"], 1, "test/greeting_test.rb:1"], proof["mutation_proofs"].first.values_at("command", "exit_code", "ref")
   end
 
   def assert_recorded_spec_audit(proof, run, specs)

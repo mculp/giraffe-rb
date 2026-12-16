@@ -259,7 +259,7 @@ class SandboxProfileTest < Minitest::Test
   end
 
   def test_the_result_names_the_command_as_declared_not_as_wrapped
-    assert_equal [{"command" => %w[make test], "exit_code" => 0, "excerpt" => ""}], execute(%w[make test])
+    assert_equal [{"command" => %w[make test], "label" => "make test", "exit_code" => 0, "excerpt" => ""}], execute(%w[make test])
   end
 
   def test_the_wrapped_command_runs_where_and_how_the_bare_one_would
