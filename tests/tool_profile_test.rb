@@ -25,12 +25,12 @@ class ToolProfileTest < Minitest::Test
   def config = {"claude_bin" => "claude", "max_turns" => 10, "call_timeout" => 60, "model" => "opus"}
   def builder = Profile.new(bash: ["node tools/check.mjs", "git status", "git diff"], subagents: "sonnet", effort: "medium")
   def task(profile = Profile::NONE, writable: true) = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: Dir.pwd, writable: writable, budget_usd: 2, profile: profile)
-  def argv(profile = Profile::NONE, **) = Giraffe::Runners::ClaudeArgv.new(config, task(profile, **)).to_a
+  def argv(profile = Profile::NONE, **) = Giraffe::Runners::ClaudeArgv.new(config: config, task: task(profile, **)).to_a
   def list_after(flag, line) = line[(line.index(flag) + 1)..].take_while { |part| !part.start_with?("--") }
   def denied(line) = list_after("--disallowedTools", line)
 
   def test_no_profile_leaves_the_command_line_as_it_was
-    assert_equal argv, Giraffe::Runners::ClaudeArgv.new(config, Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: Dir.pwd, writable: true, budget_usd: 2)).to_a
+    assert_equal argv, Giraffe::Runners::ClaudeArgv.new(config: config, task: Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: Dir.pwd, writable: true, budget_usd: 2)).to_a
     assert_includes denied(argv), "Bash"
     refute_includes argv, "--effort"
   end

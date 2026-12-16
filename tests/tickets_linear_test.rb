@@ -21,7 +21,7 @@ class TicketsLinearTest < Minitest::Test
 
     def initialize(reply) = (@reply, @posts = reply, [])
 
-    def post(url, headers, body)
+    def post(url, headers:, body:)
       @posts << [url, headers, body]
       @reply
     end
@@ -104,7 +104,7 @@ class TicketsHttpsTest < Minitest::Test
 
   def post(response = Response.new("200", "{}"))
     @net = FakeNet.new(response)
-    Giraffe::Tickets::Https.new(net: @net).post(URL, HEADERS, '{"a":1}')
+    Giraffe::Tickets::Https.new(net: @net).post(URL, headers: HEADERS, body: '{"a":1}')
   end
 
   def test_it_connects_over_tls_with_the_limits_a_fetch_has_always_had

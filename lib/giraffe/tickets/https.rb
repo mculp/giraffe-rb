@@ -15,16 +15,18 @@ module Giraffe
 
       def initialize(net: Net::HTTP) = @net = net
 
-      def post(url, headers, body)
+      def post(url, headers:, body:)
         uri = URI(url)
-        request = request_for(uri, headers, body)
-        response = @net.start(uri.host, uri.port, **CONNECTION) { |http| http.request(request) }
+        request = request_for(uri, headers: headers, body: body)
+        response = net.start(uri.host, uri.port, **CONNECTION) { |http| http.request(request) }
         Reply.new(response.code, response.body)
       end
 
       private
 
-      def request_for(uri, headers, body)
+      attr_reader :net
+
+      def request_for(uri, headers:, body:)
         Net::HTTP::Post.new(uri).tap do |request|
           headers.each { |name, value| request[name] = value }
           request.body = body

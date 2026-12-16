@@ -48,7 +48,7 @@ module Giraffe
 
       # The model writes the pull request's title and body, and GitHub is handed the body as a file.
       def write_description(diff)
-        written, summary = PullRequestSummary.generate(@context, diff)
+        written, summary = PullRequestSummary.generate(@context, diff: diff)
         file = File.join(@context.run.directory, "pr-body.md")
         File.write(file, summary, mode: "w", perm: 0o600)
         [written.fetch("title"), file]

@@ -36,7 +36,7 @@ module Giraffe
 
         private
 
-        def item(id, text) = PullRequestSummary.item(id, text)
+        def item(id, text) = PullRequestSummary.item(id, text: text)
 
         # Each family read once and in a fixed order, so the stale ones are named the same way every time.
         def evidence = @evidence ||= @sources.to_h { |family| [family, current(family)] }

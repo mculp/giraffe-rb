@@ -15,12 +15,14 @@ module Giraffe
       def initialize(source) = @source = source
 
       def fetch
-        check(@source.fetch)
+        check(source.fetch)
       rescue JSON::ParserError => e
         raise Error, "invalid ticket JSON: #{e.message}"
       end
 
       private
+
+      attr_reader :source
 
       def check(ticket)
         require_text!(ticket)

@@ -13,7 +13,7 @@ class ProjectPreviewTest < Minitest::Test
 
     def initialize(reply) = (@reply, @posts = reply, [])
 
-    def post(url, headers, body)
+    def post(url, headers:, body:)
       @posts << [url, headers, body]
       @reply
     end
@@ -101,7 +101,7 @@ class ProjectPreviewTest < Minitest::Test
 
     def initialize(&answer) = (@answer, @posts = answer, [])
 
-    def post(_url, _headers, body)
+    def post(_url, headers: nil, body:)
       doc = JSON.parse(body)
       @posts << doc["variables"]
       Reply.new("200", JSON.generate(@answer.call(doc["variables"])))

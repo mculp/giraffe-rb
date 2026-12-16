@@ -95,7 +95,7 @@ module Giraffe
 
       def send_edit(file, fields)
         body = context.github.read_pr_body(repo: repo, pr_number: pr_number, candidate_sha: candidate)
-        updated = PullRequestSummary.replace(body, File.read(file))
+        updated = PullRequestSummary.replace(body, summary: File.read(file))
         update_body(updated) unless updated == body
         fields.merge("edited" => updated != body)
       end
@@ -110,7 +110,7 @@ module Giraffe
 
       # The body is generated once and saved before the intent is recorded, so a replay edits with the same bytes.
       def written_body(diff, file)
-        written, summary = PullRequestSummary.generate(context, diff, proof: (proof.text if attach_proof?), tool_outputs: @tool_outputs)
+        written, summary = PullRequestSummary.generate(context, diff: diff, proof: (proof.text if attach_proof?), tool_outputs: @tool_outputs)
         File.write(file, summary, mode: "w", perm: 0o600)
         [summary, written.fetch("title")]
       end

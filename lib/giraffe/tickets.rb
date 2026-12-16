@@ -10,9 +10,9 @@ module Giraffe
   # Where a run's ticket comes from. A source answers `fetch` with the ticket's fields, and Validated holds any
   # source to the same rules.
   module Tickets
-    def self.load(identifier: nil, file: nil) = Validated.new(source(identifier, file)).fetch
+    def self.load(identifier: nil, file: nil) = Validated.new(source(identifier: identifier, file: file)).fetch
 
-    def self.source(identifier, file)
+    def self.source(identifier:, file:)
       return JsonFile.new(file) if file
       raise Error, "a ticket identifier or --ticket-file is required" if identifier.to_s.empty?
       Linear.new(identifier, http: Https.new, env: ENV)

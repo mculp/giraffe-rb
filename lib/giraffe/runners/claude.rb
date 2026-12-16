@@ -18,18 +18,20 @@ module Giraffe
       end
 
       def call(task)
-        check_version!(task.cwd) unless @checked
-        read(task.step, capture(task))
+        check_version!(task.cwd) unless checked
+        read(step: task.step, result: capture(task))
       rescue JSON::ParserError
         raise InvalidOutput, "Claude returned malformed JSON"
       end
 
       private
 
+      attr_reader :config, :command, :checked
+
       # Input travels over stdin, never in process arguments.
       def capture(task)
-        @command.capture(ClaudeArgv.new(@config, task).to_a, cwd: task.cwd, env: environment(task.profile), clean_env: true, input: task.prompt,
-                         timeout: @config["call_timeout"])
+        command.capture(ClaudeArgv.new(config: config, task: task).to_a, cwd: task.cwd, env: environment(task.profile), clean_env: true,
+                        input: task.prompt, timeout: config["call_timeout"])
       end
 
       # Only model authentication is inherited. A call that may run commands has them run with that authentication
@@ -42,14 +44,14 @@ module Giraffe
       end
 
       # What claude printed: its answer and what it cost, or why it is not an answer.
-      def read(step, result)
+      def read(step:, result:)
         doc = JSON.parse(result["stdout"])
         usage = reported_usage(doc)
-        return {"output" => doc["structured_output"][ENVELOPE], "usage" => usage} if succeeded?(result, doc)
-        raise failure(step, result, doc).tap { |error| error.usage = usage }
+        return {"output" => doc["structured_output"][ENVELOPE], "usage" => usage} if succeeded?(result: result, doc: doc)
+        raise failure(step: step, result: result, doc: doc).tap { |error| error.usage = usage }
       end
 
-      def succeeded?(result, doc)
+      def succeeded?(result:, doc:)
         result["status"].zero? && doc["type"] == "result" && doc["subtype"] == "success" && !doc["is_error"] &&
           doc["structured_output"].is_a?(Hash) && doc["structured_output"].key?(ENVELOPE)
       end
@@ -59,14 +61,16 @@ module Giraffe
         billing.merge(ModelUsage.tokens(doc["usage"]))
       end
 
-      def failure(step, result, doc)
-        reason = doc["result"] || doc["subtype"] || result["status"]
+      def failure(step:, result:, doc:)
+        reason = failure_reason(result: result, doc: doc)
         kind = doc["subtype"] == "error_max_turns" ? MaxTurns : Error
         kind.new("Claude #{step} did not return a successful structured result: #{Command.tail(reason.to_s)}")
       end
 
+      def failure_reason(result:, doc:) = [doc["result"], doc["subtype"], result["status"]].compact.first
+
       def check_version!(cwd)
-        version = @command.run!([@config["claude_bin"], "--version"], cwd: cwd, timeout: 15)[/\d+\.\d+\.\d+/]
+        version = command.run!([config["claude_bin"], "--version"], cwd: cwd, timeout: 15)[/\d+\.\d+\.\d+/]
         raise Error, "Claude Code #{MIN_VERSION} or newer is required" unless version && Gem::Version.new(version) >= MIN_VERSION
         @checked = true
       end

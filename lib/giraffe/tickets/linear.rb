@@ -5,7 +5,7 @@ require_relative "../errors"
 
 module Giraffe
   module Tickets
-    # One issue from Linear's GraphQL API, found by its identifier. `http` answers post(url, headers, body) with
+    # One issue from Linear's GraphQL API, found by its identifier. `http` answers post(url, headers:, body:) with
     # something that has code, body and success?, and `env` holds the key.
     class Linear
       ENDPOINT = "https://api.linear.app/graphql"
@@ -16,16 +16,18 @@ module Giraffe
       end
 
       def fetch
-        reply = @http.post(ENDPOINT, headers, body)
+        reply = http.post(ENDPOINT, headers: headers, body: body)
         raise Error, "Linear ticket fetch failed (HTTP #{reply.code})" unless reply.success?
         ticket_from(issue_in(JSON.parse(reply.body)))
       end
 
       private
 
+      attr_reader :identifier, :http, :env
+
       def headers = {"Authorization" => key, "Content-Type" => "application/json"}
-      def key = @env.fetch("LINEAR_API_KEY") { raise Error, "LINEAR_API_KEY is required" }
-      def body = JSON.generate("query" => QUERY, "variables" => {"id" => @identifier})
+      def key = env.fetch("LINEAR_API_KEY") { raise Error, "LINEAR_API_KEY is required" }
+      def body = JSON.generate("query" => QUERY, "variables" => {"id" => identifier})
 
       def issue_in(document)
         raise Error, "Linear refused the ticket query" if document["errors"]
@@ -60,17 +62,19 @@ module Giraffe
         milestones = drain(project["projectMilestones"]) { |c| project_page("m" => c)["projectMilestones"] }
         issues = drain(project["issues"]) { |c| project_page("i" => c)["issues"] }
         issues.each { |issue| complete_relations(issue) }
-        project_from(project, milestones, issues)
+        project_from(project: project, milestones: milestones, issues: issues)
       end
 
       private
 
-      def headers = {"Authorization" => key, "Content-Type" => "application/json"}
-      def key = @env.fetch("LINEAR_API_KEY") { raise Error, "LINEAR_API_KEY is required" }
-      def project_page(cursors) = project_in(post(QUERY, {"id" => @project_id}.merge(cursors)))
+      attr_reader :project_id, :http, :env
 
-      def post(query, variables)
-        reply = @http.post(Linear::ENDPOINT, headers, JSON.generate("query" => query, "variables" => variables))
+      def headers = {"Authorization" => key, "Content-Type" => "application/json"}
+      def key = env.fetch("LINEAR_API_KEY") { raise Error, "LINEAR_API_KEY is required" }
+      def project_page(cursors) = project_in(post(query: QUERY, variables: {"id" => project_id}.merge(cursors)))
+
+      def post(query:, variables:)
+        reply = http.post(Linear::ENDPOINT, headers: headers, body: JSON.generate("query" => query, "variables" => variables))
         raise Error, "Linear project fetch failed (HTTP #{reply.code})" unless reply.success?
         JSON.parse(reply.body)
       end
@@ -84,11 +88,11 @@ module Giraffe
 
       def drain(connection, &next_page)
         all, pages = nodes(connection).dup, 1
-        all.concat(nodes(connection = advance_page(connection, pages += 1, &next_page))) while more?(connection)
+        all.concat(nodes(connection = advance_page(connection, pages: pages += 1, &next_page))) while more?(connection)
         all
       end
 
-      def advance_page(connection, pages)
+      def advance_page(connection, pages:)
         raise Error, "Linear project has more than #{PAGE_CAP} pages in one list" if pages > PAGE_CAP
         yield(cursor(connection))
       end
@@ -98,23 +102,23 @@ module Giraffe
 
       def complete_relations(issue)
         RELATION_FIELDS.each_key do |name|
-          issue[name] = {"nodes" => drain(issue[name]) { |c| relation_page(issue["identifier"], name, c) }}
+          issue[name] = {"nodes" => drain(issue[name]) { |c| relation_page(identifier: issue["identifier"], name: name, after: c) }}
         end
       end
 
-      def relation_page(identifier, name, after)
+      def relation_page(identifier:, name:, after:)
         query = "query($id: String!, $a: String) { issue(id: $id) { #{name}(first: 50, after: $a) { nodes { #{RELATION_FIELDS[name]} } #{PAGE} } } }"
-        post(query, {"id" => identifier, "a" => after}).dig("data", "issue", name) || raise(Error, "Linear relation page missing")
+        post(query: query, variables: {"id" => identifier, "a" => after}).dig("data", "issue", name) || raise(Error, "Linear relation page missing")
       end
 
-      def project_from(project, milestones, issues)
-        {"project" => project.slice("id", "name", "url"), "milestones" => milestone_rows(milestones, issues),
+      def project_from(project:, milestones:, issues:)
+        {"project" => project.slice("id", "name", "url"), "milestones" => milestone_rows(milestones: milestones, issues: issues),
          "unassigned_issue_ids" => issues.reject { |i| i.dig("projectMilestone", "id") }.map { |i| i["identifier"] },
          "issues" => issues.map { |i| issue_row(i) }, "blockers" => blockers(issues)}
       end
 
-      def milestone_rows(milestones, issues)
-        milestones.map { |m| {"id" => m["id"], "name" => m["name"], "issue_ids" => members(issues, m["id"])} }
+      def milestone_rows(milestones:, issues:)
+        milestones.map { |m| {"id" => m["id"], "name" => m["name"], "issue_ids" => members(issues: issues, milestone_id: m["id"])} }
       end
 
       def issue_row(issue)
@@ -122,7 +126,7 @@ module Giraffe
          "url" => issue["url"], "milestone_id" => issue.dig("projectMilestone", "id")}
       end
 
-      def members(issues, milestone_id) = issues.select { |i| i.dig("projectMilestone", "id") == milestone_id }.map { |i| i["identifier"] }
+      def members(issues:, milestone_id:) = issues.select { |i| i.dig("projectMilestone", "id") == milestone_id }.map { |i| i["identifier"] }
       def blockers(issues) = issues.flat_map { |issue| issue_blockers(issue) }.uniq
 
       def issue_blockers(issue)

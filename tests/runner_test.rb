@@ -112,8 +112,8 @@ class RunnerTest < Minitest::Test
 
   def test_the_command_line_depends_on_the_config_and_the_task_alone
     reader = Giraffe::Runners::Task.new(step: "review", prompt: "p", schema: schema, cwd: "/work", writable: false, budget_usd: 1.5)
-    assert_equal READER_ARGV, Giraffe::Runners::ClaudeArgv.new(config, reader).to_a
-    assert_equal WRITER_ARGV, Giraffe::Runners::ClaudeArgv.new(config, reader.with(writable: true)).to_a
+    assert_equal READER_ARGV, Giraffe::Runners::ClaudeArgv.new(config: config, task: reader).to_a
+    assert_equal WRITER_ARGV, Giraffe::Runners::ClaudeArgv.new(config: config, task: reader.with(writable: true)).to_a
   end
 
   def test_a_task_that_does_not_say_it_may_write_may_not
@@ -151,7 +151,7 @@ class RunnerTest < Minitest::Test
     settings = config.merge("max_turns" => 7)
     turns = lambda do |limit|
       task = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: schema, cwd: "/work", budget_usd: 1, max_turns: limit)
-      argv = Giraffe::Runners::ClaudeArgv.new(settings, task).to_a
+      argv = Giraffe::Runners::ClaudeArgv.new(config: settings, task: task).to_a
       argv[argv.index("--max-turns") + 1]
     end
     assert_equal "20", turns.call(20)

@@ -25,29 +25,32 @@ module Giraffe
       # A call runs no slash command and leaves no session behind.
       STATELESS = ["--disable-slash-commands", "--no-session-persistence"].freeze
 
-      def initialize(config, task)
+      def initialize(config:, task:)
         @config, @task = config, task
       end
 
       def to_a
-        [@config["claude_bin"], "-p", "--output-format", "json", "--json-schema", JSON.generate(enveloped), *ISOLATION,
+        [config["claude_bin"], "-p", "--output-format", "json", "--json-schema", JSON.generate(enveloped), *ISOLATION,
          "--tools", tools.join(","), "--allowedTools", *allowed, *denied, *STATELESS,
-         "--max-turns", max_turns.to_s, "--max-budget-usd", @task.budget_usd.to_s, "--model", model, *effort]
+         "--max-turns", max_turns.to_s, "--max-budget-usd", task.budget_usd.to_s, "--model", model, *effort]
       end
 
       private
 
-      def enveloped = {"type" => "object", "properties" => {ENVELOPE => @task.schema}, "required" => [ENVELOPE], "additionalProperties" => false}
-      def tools = (@task.writable ? READING + WRITING : READING) + opened
-      def allowed = (@task.writable ? [*READING, "Edit(/**)"] : READING) + profile.bash_rules + (profile.subagents? ? ["Agent"] : [])
+      attr_reader :config, :task
+
+      def enveloped = {"type" => "object", "properties" => {ENVELOPE => task.schema}, "required" => [ENVELOPE], "additionalProperties" => false}
+      def tools = (task.writable ? READING + WRITING : READING) + opened
+      def allowed = (task.writable ? [*READING, "Edit(/**)"] : READING) + profile.bash_rules + (profile.subagents? ? ["Agent"] : [])
       # A deny outranks any allow, so what the profile opens leaves the deny list. Every other entry stays.
       def denied = DENIED - opened - (profile.subagents? ? ["Task"] : [])
       def opened = [*("Bash" if profile.shell?), *("Agent" if profile.subagents?)]
       def effort = profile.effort ? ["--effort", profile.effort] : []
-      def profile = @task.profile
+      def profile = task.profile
       # The task's turn limit wins over the pinned config, which is never changed; no call exceeds the cap.
-      def max_turns = [Integer(@task.max_turns || @config["max_turns"]), MAX_TURNS].min
-      def model = @task.model || (@config["models"] || {}).fetch(@task.step, @config["model"])
+      def max_turns = [Integer(task.max_turns || config["max_turns"]), MAX_TURNS].min
+      def model = task.model || configured_models.fetch(task.step, config["model"])
+      def configured_models = config["models"].is_a?(Hash) ? config["models"] : {}
     end
   end
 end
