@@ -9,6 +9,8 @@ require_relative "graph_view"
 require_relative "observer"
 require_relative "control"
 require_relative "project/cli"
+require_relative "cli_status"
+require_relative "proof_preview"
 
 module Giraffe
   class Cli
@@ -108,8 +110,9 @@ module Giraffe
     end
 
     def existing
-      help(1) unless (MUTATIONS + %w[graph events status]).include?(@command)
+      help(1) unless (MUTATIONS + %w[graph events status preview_proof]).include?(@command)
       @run = Run.load(@args.shift || raise(Error, "run path is required"))
+      return ProofPreview.call(@run) if @command == "preview_proof"
       result = @controller.change(@run, @command, @args) if MUTATIONS.include?(@command)
       result || display(GraphView.new(@run))
     end
@@ -117,9 +120,7 @@ module Giraffe
     def display(view)
       return view.events(after: @options.fetch(:after, 0)) if @command == "events"
       return view.snapshot if @command == "graph"
-      graph = view.snapshot
-      {"path" => @run.path, "status" => graph["status"], "questions" => @run.state["questions"], "error" => @run.state["error"],
-       "cancel_requested" => @run.cancel_requested?, "graph" => graph, "sync" => graph["storage"]}
+      CliStatus.for(@run, view.snapshot, @command)
     end
 
     def restore

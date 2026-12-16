@@ -16,6 +16,7 @@ module Giraffe
         saved = context.attempted_artifact("bot_feedback")
         manifest = saved || record(settle(context.wake_id("bot")))
         reply_to_feedback(manifest)
+        resolve_settled_threads(manifest)
         conclude(manifest)
       end
 
@@ -55,6 +56,27 @@ module Giraffe
 
       def replyable?(item) = item.dig("author", "classification") == "automated" && item["remote_state"] == "active"
 
+      # One resolution per settled automated thread, however often the step is run.
+      # A thread with any open finding stays unresolved.
+      def resolve_settled_threads(manifest)
+        manifest["feedback"].filter_map { |item| item["thread_id"] if replyable?(item) }.uniq.each do |thread_id|
+          resolve_item(manifest["feedback"].find { |item| item["thread_id"] == thread_id }) unless open_thread?(manifest, thread_id)
+        end
+      end
+
+      def open_thread?(manifest, thread_id)
+        manifest["feedback"].any? do |item|
+          next false unless item["thread_id"] == thread_id && replyable?(item)
+          decision = ledger_decision(manifest, item)
+          decision.nil? || decision == "finding"
+        end
+      end
+
+      def ledger_decision(manifest, item)
+        entry = manifest["ledger"].find { |row| row["feedback_id"] == item["feedback_id"] && row["revision"] == item["revision"] }
+        entry && entry["decision"]
+      end
+
       def reply(item, entry)
         key = effect_key("reply", item["feedback_id"], item["revision"])
         once(key, {"effect" => "reply", "feedback_id" => item["feedback_id"], "revision" => item["revision"]}) do
@@ -65,6 +87,11 @@ module Giraffe
       def reply_body(entry)
         return "Addressed in #{entry['candidate_sha'] || candidate}." if entry["decision"] == "fixed"
         "#{entry['decision'] == 'declined' ? 'Declined' : 'Not actionable'}: #{entry['reason']}"
+      end
+
+      def resolve_item(item)
+        return unless item && context.feedback.respond_to?(:resolve_review_thread)
+        context.feedback.resolve_review_thread(repo: repo, pr_number: pr_number, thread_id: item["thread_id"])
       end
 
       def conclude(manifest)

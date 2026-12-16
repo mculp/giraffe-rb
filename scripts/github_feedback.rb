@@ -180,6 +180,24 @@ module PrGraph
       error!("malformed GitHub reply response: #{e.message}")
     end
 
+    # Resolves one automated review thread after its feedback was answered. Resolving an
+    # already resolved thread is a no-op on GitHub and keeps runs crash-safe.
+    def resolve_review_thread(repo:, pr_number:, thread_id:)
+      repository_name!(repo)
+      positive_integer!(pr_number, "PR number")
+      identity!(thread_id, "review thread identity")
+      resolved = review_thread_mutation(thread_id)
+      resolved == true ? {"thread_id" => thread_id, "is_resolved" => true} : error!("resolve review thread returned no thread")
+    end
+
+    def review_thread_mutation(thread_id)
+      query = "mutation($thread:ID!) { resolveReviewThread(input:{threadId:$thread}) { thread { isResolved } } }"
+      out = JSON.parse(@runner.capture("gh", "api", "graphql", "-f", "query=#{query}", "-F", "thread=#{thread_id}"))
+      out.dig("data", "resolveReviewThread", "thread", "isResolved")
+    rescue KeyError, JSON::ParserError => e
+      error!("malformed GitHub resolve thread response: #{e.message}")
+    end
+
     private
 
     # What a reply needs before anything is read or sent. Answers the pull request number.

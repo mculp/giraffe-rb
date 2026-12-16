@@ -19,7 +19,7 @@ echo "ok 1: the packed bin/giraffe runs"
 # Every expected role prompt and schema, every contract, and `require "giraffe/rb"` by the name Bundler uses for giraffe-rb.
 ruby -I "$packed/lib" -e '
   require "giraffe/rb"
-  expected = %w[audit bot_feedback build investigate plan pr_body reproduce review spec_audit triage]
+  expected = %w[audit bot_feedback build custom investigate plan pr_body reproduce review spec_audit triage]
   schemas = Dir[File.join(Giraffe::Model::ROOT, "schemas", "*.json")].map { |path| File.basename(path, ".json") }.sort
   prompts = Dir[File.join(Giraffe::Model::ROOT, "prompts", "*.md")].map { |path| File.basename(path, ".md") }.sort
   abort "expected schema roles #{expected.inspect}, got #{schemas.inspect}" unless schemas == expected

@@ -2,6 +2,8 @@
 
 require_relative "validation"
 require_relative "graph"
+require_relative "merge_rules"
+require_relative "project_presets"
 
 module Giraffe
   module Workflows
@@ -48,16 +50,17 @@ module Giraffe
 
       def builtins
         forms = {"default" => @root}
-        if @root["finish"] == "DONE"
-          forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
-        end
-        forms
+        return forms unless @root["finish"] == "DONE"
+        forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
+        forms.merge(ProjectPresets.forms(BASE))
       end
+
+      BUILTINS = ([DRAFT_PRESET, Contract::ADOPT_PR_ID] + Contract::PROJECT_PRESETS.keys).freeze
 
       def snapshot(form)
         @validation.template!(form)
         effective = form["id"] == "default" ? form : extend_parent(form)
-        @validation.template!(effective) unless form["id"] == Contract::ADOPT_PR_ID
+        @validation.template!(effective) unless BUILTINS.include?(form["id"])
         pin(effective, Graph.new(effective))
       end
 
@@ -79,22 +82,37 @@ module Giraffe
       def combine(form, parent)
         stages = Contract.stages(form["finish"])
         locked = parent["nodes"].select { |node| stages.include?(node["before"]) }
-        settings = parent["settings"].slice(*stages).merge(form["settings"]) { |_, prev, options| tighten(prev, options) }
-        form.merge("nodes" => locked + form["nodes"], "settings" => settings)
+        settings = parent["settings"].slice(*stages).merge(form["settings"]) { |node, prev, options| tighten(node, prev, options) }
+        ProjectPresets.inherit(form, parent, form.merge("nodes" => locked + form["nodes"], "settings" => settings))
       end
 
-      def tighten(previous, options)
-        previous.merge(options) do |key, old, new_value|
-          next [old, new_value].join("\n") if key == "prompt"
-          raise Invalid, "A parent pins the model or a lower budget." if key == "model" ? old != new_value : old < new_value
-          new_value
-        end
+      # Narrower scopes may only add to an inherited option, never weaken it.
+      # Each declaration's merge rule decides what "add" means.
+      def tighten(node, previous, options)
+        base = implied_defaults(node, previous, options)
+        base.merge(options) { |key, old, new_value| combine_option(node, key, old, new_value) }
       end
+
+      def implied_defaults(node, previous, options)
+        return previous unless node == "DESC-SYNC" && previous["attach_proof"] == true &&
+          !previous.key?("evidence_sources") && options.key?("evidence_sources")
+        previous.merge("evidence_sources" => Contract.declaration("DESC-SYNC", "evidence_sources").limits[:choices])
+      end
+
+      def combine_option(node, key, old, new_value)
+        rule = Contract.declaration(node, key)&.merge
+        raise Invalid, "#{node} #{key} cannot be customized." unless rule
+        value, why = MergeRules.combine(rule, old, new_value)
+        why ? refuse(node, key, why) : value
+      end
+
+      def refuse(node, key, why) = raise(Invalid, "#{node} #{key} cannot be weakened: the override #{why}.")
 
       def pin(form, graph)
-        plan = form.merge("schema_version" => 1, "contract" => Contract::SIGNATURE,
-                          "execution" => @execution, "lineage" => lineage(form),
-                          "steps" => graph.steps, "dependencies" => graph.dependencies)
+        plan = form.merge("schema_version" => 1, "contract" => Contract::SIGNATURE, "execution" => @execution,
+                          "lineage" => lineage(form), "declarations" => Contract.declarations_digest(form["settings"] || {}),
+                          "settings_digest" => Contract.digest(form["settings"]), "steps" => graph.steps,
+                          "dependencies" => graph.dependencies)
         plan.merge("digest" => Contract.digest(plan))
       end
 

@@ -23,14 +23,14 @@ module Giraffe
 
       def self.children(parent) = parent.state.fetch("children", {})
 
-      def launch(node:, ticket:, kind: nil, expected_revision: nil)
-        @parent.lock(expected_revision: expected_revision) { perform_launch(node.to_s, ticket, kind) }
+      def launch(node:, ticket:, **options)
+        @parent.lock(expected_revision: options[:expected_revision]) { perform_launch(node.to_s, ticket, options) }
       end
 
-      def perform_launch(node, ticket, kind)
+      def perform_launch(node, ticket, options)
         @parent.check_cancelled!
         record = intent(node)
-        handed = hand_off(node, record, ticket, resolve_kind(kind))
+        handed = hand_off(node, record, ticket, options)
         record.slice("child_run_id", "request_id").merge("node" => node, "launched" => handed)
       end
       private :perform_launch
@@ -75,9 +75,9 @@ module Giraffe
         record
       end
 
-      def hand_off(node, record, ticket, kind)
+      def hand_off(node, record, ticket, options)
         return false unless launches.fetch(node, "intent") == "intent"
-        child = child_run(record["child_run_id"], ticket, kind)
+        child = child_run(record["child_run_id"], ticket, resolve_kind(options[:kind]), options[:config_overrides])
         return mark_started(node, false) unless child.state["status"] == "queued"
         spawn_child(node, child)
       end
@@ -101,12 +101,19 @@ module Giraffe
         @parent.update(**fields)
       end
 
-      def child_run(id, ticket, kind)
+      def child_run(id, ticket, kind, config_overrides)
         path = File.join(@parent.config["runs_dir"], id, "run.jsonl")
         return Run.load(path) if File.file?(path)
-        dir = File.dirname(path)
+        remove_empty_dir(File.dirname(path))
+        Run.start(child_config(config_overrides), ticket, id: id, deferred: true, kind: kind, parent_run_id: @parent.id)
+      end
+
+      def remove_empty_dir(dir)
         Dir.rmdir(dir) if File.directory?(dir) && Dir.empty?(dir)
-        Run.start(@parent.config, ticket, id: id, deferred: true, kind: kind, parent_run_id: @parent.id)
+      end
+
+      def child_config(overrides)
+        overrides ? Config.new(@parent.config.data.merge(overrides), resolved: true) : @parent.config
       end
 
       def launcher
