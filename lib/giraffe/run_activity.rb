@@ -37,21 +37,21 @@ module Giraffe
       payloads = questions(before, after) + answers(before, after) + refusals(before, after)
       payloads.concat(status_change(before, after))
       pending = payloads.each_with_index.map { |row, index| row.merge("activity_id" => "#{after.fetch('revision')}:#{index}") }
-      runtime = after.fetch("runtime").except(OUTBOX)
+      runtime = after.fetch("runtime", {}).except(OUTBOX)
       after.merge("runtime" => pending.empty? ? runtime : runtime.merge(OUTBOX => pending))
     end
 
     def questions(before, after)
-      old_ids = before.fetch("questions").map { |question| question["id"] }
-      after.fetch("questions").filter_map do |question|
+      old_ids = before.fetch("questions", []).map { |question| question["id"] }
+      after.fetch("questions", []).filter_map do |question|
         interaction("question", question["id"], question) unless old_ids.include?(question["id"])
       end
     end
 
     def answers(before, after)
-      old = before.fetch("answers")
-      questions = before.fetch("questions").to_h { |question| [question["id"], question] }
-      after.fetch("answers").filter_map do |id, answer|
+      old = before.fetch("answers", {})
+      questions = before.fetch("questions", []).to_h { |question| [question["id"], question] }
+      after.fetch("answers", {}).filter_map do |id, answer|
         interaction("answer", id, questions.fetch(id, {})) unless old[id] == answer
       end
     end

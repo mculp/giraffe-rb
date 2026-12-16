@@ -61,6 +61,8 @@ module Giraffe
       @ledger.retire_outcomes(attempt)
     end
 
+    def finish_attempt(node) = @ledger.finish_attempt(node)
+
     private
 
     def prompt(request, refusal)

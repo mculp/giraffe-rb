@@ -32,6 +32,12 @@ module Giraffe
       @run.checkpoint("calls", current) unless current.size == entries.size
     end
 
+    def finish_attempt(node)
+      runtime = @run.state.fetch("runtime")
+      kept = entries.select { |_key, entry| entry.key?("charge") }
+      @run.update(runtime: runtime.merge("last_step" => node, "calls" => kept))
+    end
+
     # Returns the reservation, an entry of its own so that asking again keeps any earlier unknown charge.
     def reserve(key, role, limit, attempt: nil)
       "#{key}:#{SecureRandom.uuid}".tap do |reservation|

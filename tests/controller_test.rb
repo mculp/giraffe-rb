@@ -142,7 +142,7 @@ class ControllerTest < Minitest::Test
     assert_equal "paused", late.state["status"]
     error = assert_raises(Giraffe::Error) { Giraffe::Harness.new(late).run(expected_revision: expected) }
     assert_match(/stale revision/, error.message)
-    assert_equal ["run_start"], late.events.map { |event| event["e"] }
+    assert_equal %w[run_start pause], late.events.map { |event| event["e"] }
   end
 
   def test_the_writer_must_deliver_its_acknowledgement_before_starting

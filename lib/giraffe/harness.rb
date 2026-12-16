@@ -105,7 +105,7 @@ module Giraffe
     def perform_attempt(attempt)
       return unless attempt
       perform(attempt.fetch("node"), attempt.fetch("attempt_id"))
-      checkpoint("last_step", attempt.fetch("node"))
+      @model.finish_attempt(attempt.fetch("node"))
       @run.sync
     end
 

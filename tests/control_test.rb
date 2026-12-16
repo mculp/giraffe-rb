@@ -168,7 +168,8 @@ class ControlTest < Minitest::Test
     rejected(/stale revision/, **stale)
     partial = control(action: "observe", id: id)["run"]
     assert_equal [second], partial["questions"]
-    assert_equal run["cursor"], partial["cursor"]
+    assert_equal run["cursor"] + 1, partial["cursor"]
+    assert_equal ["answer"], partial["events"].last(1).map { |event| event["e"] }
     refute_includes JSON.generate(partial), "Private reply"
     control(**change(partial, "answer"), question_id: second["id"], answer: "On the home page")
     ready = control(action: "observe", id: id)["run"]
