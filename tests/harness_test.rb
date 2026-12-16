@@ -1680,6 +1680,7 @@ class HarnessTest < Minitest::Test
   # The model is told which specs changed and may only read; what the audit records is the evidence a draft keeps.
   def test_the_spec_audit_is_asked_about_the_changed_specs_and_records_the_mutation_it_proved
     data = bug_script
+    data["spec_audit"][0]["specs"][0]["classes"] = ["passes_without_change"]
     run = start_bug
     execute(run, data)
     asked = calls_to("spec_audit")
@@ -1695,7 +1696,7 @@ class HarnessTest < Minitest::Test
     assert_equal %w[candidate_sha checks ac_audit screens spec_audit mutation_proofs regression failures reason], proof.keys
     assert_recorded_spec_audit(proof, run, [{"ref" => "test/greeting_test.rb:1", "behavior" => "Requested greeting keeps the name", "classes" => [],
                                              "mutation" => {"change" => MUTATION, "result" => "fail"}}])
-    assert_equal %w[command label exit_code excerpt ref], proof["mutation_proofs"].first.keys
+    assert_equal %w[command label exit_code excerpt result ref], proof["mutation_proofs"].first.keys
     assert_equal [[RbConfig.ruby, "test/greeting_test.rb"], 1, "test/greeting_test.rb:1"], proof["mutation_proofs"].first.values_at("command", "exit_code", "ref")
   end
 
@@ -2223,28 +2224,33 @@ class HarnessTest < Minitest::Test
     end
   end
 
-  def test_red_that_build_has_no_edit_for_asks_a_person_and_the_audit_hears_the_answer
+  def unmet_audit(data)
+    unverifiable_audit(data).tap { |audit| audit["clauses"][0]["verdict"] = "unmet" }
+  end
+
+  def test_unverifiable_audit_asks_a_person_and_resumes_verify_directly
     data = script
     data["audit"] = [unverifiable_audit(data), data["audit"][0]]
-    data["review"] *= 2
-    data["build"] << {"output" => {"questions" => [], "summary" => "Nothing to change"}}
     runner = Giraffe::Runners::Scripted.new(data)
     run = start
     execute(run, runner)
     assert_equal "waiting_for_answers", run.state["status"]
     question = run.state["questions"].first
     assert_includes question["text"], "Cannot tell from here"
-    assert_includes question["text"], run.coordinator.snapshot["artifacts"].find { |row| row["family"] == "verification" }["candidate_sha"]
+    assert_includes question["text"], @git.head(build_worktree(run))
     assert_equal 1, runner.calls.count { |call| call[:step] == "audit" }
     run.answer(question["id"], "The browser suite passed on this candidate")
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
     assert_includes runner.calls.select { |call| call[:step] == "audit" }.last[:prompt], "browser suite passed"
+    assert_equal 1, calls_to("build").size
+    assert_equal 1, calls_to("review").size
+    assert_equal 1, run.coordinator.snapshot["attempts"].values.count { |row| row["node"] == "VERIFY" }
   end
 
   def test_red_build_asked_about_itself_is_not_asked_again_once_answered
     data = script
-    data["audit"] = [unverifiable_audit(data), data["audit"][0]]
+    data["audit"] = [unmet_audit(data), data["audit"][0]]
     data["review"] *= 2
     data["build"] += [{"output" => {"questions" => ["Can someone run the browser suite?"]}}, {"output" => {"questions" => [], "summary" => "Nothing to change"}}]
     runner = Giraffe::Runners::Scripted.new(data)
@@ -2261,7 +2267,7 @@ class HarnessTest < Minitest::Test
     data = script
     data["build"] += (1..count).map { |n| edit("Attempt #{n}", "puts 'fixed v#{n}'\n") }
     data["review"] *= (count + 1)
-    data["audit"] = audit_rows || ([unverifiable_audit(data)] * (count + 1))
+    data["audit"] = audit_rows || ([unmet_audit(data)] * (count + 1))
     data
   end
 
@@ -2270,7 +2276,7 @@ class HarnessTest < Minitest::Test
     runner = Giraffe::Runners::Scripted.new(data)
     run = start
     error = assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(run, runner) }
-    assert_match(/recurring failure.*verification:ac_audit:.*remain unverifiable/, error.message)
+    assert_match(/recurring failure.*verification:ac_audit:.*found unmet criteria/, error.message)
     assert_equal "paused", run.state["status"]
     snapshot = run.coordinator.snapshot
     assert snapshot.dig("failure_queue", "stopped")
@@ -2285,12 +2291,12 @@ class HarnessTest < Minitest::Test
     data = copy(bug_script)
     bad = copy(data["spec_audit"][0]).tap { |row| row["specs"][0]["classes"] = ["restates_literal"] }
     other_class = copy(data["spec_audit"][0]).tap { |row| row["specs"][0]["classes"] = ["mocks_subject"] }
-    unmet_other_clause = copy(data["audit"][0]).tap { |row| row["clauses"][1] = {"clause_id" => clauses[1], "verdict" => "unverifiable", "reason" => "Cannot check input"} }
+    unmet_other_clause = copy(data["audit"][0]).tap { |row| row["clauses"][1] = {"clause_id" => clauses[1], "verdict" => "unmet", "reason" => "Input is absent"} }
     data["build"] += (1..4).map do |n|
       {"output" => {"questions" => [], "summary" => "Fix #{n}"}, "writes" => {"test/greeting_test.rb" => %(# try #{n}\n) + data["build"][0]["writes"]["test/greeting_test.rb"]}}
     end
     data["review"] *= 5
-    data["audit"] = [data["audit"][0], data["audit"][0], unverifiable_audit(data), unmet_other_clause, data["audit"][0]]
+    data["audit"] = [data["audit"][0], data["audit"][0], unmet_audit(data), unmet_other_clause, data["audit"][0]]
     data["spec_audit"] = [bad, other_class] + ([data["spec_audit"][0]] * 3)
     run = start_bug
     execute(run, data)
@@ -2322,7 +2328,7 @@ class HarnessTest < Minitest::Test
 
   def test_human_answer_resets_recurrence_count
     data = script
-    data["audit"] = ([unverifiable_audit(data)] * 4) + [data["audit"][0]]
+    data["audit"] = ([unmet_audit(data)] * 4) + [data["audit"][0]]
     data["review"] *= 5
     data["build"] += Array.new(4) { {"output" => {"questions" => [], "summary" => "Nothing to change"}} }
     runner = Giraffe::Runners::Scripted.new(data)
@@ -2334,7 +2340,13 @@ class HarnessTest < Minitest::Test
     end
     execute(run, runner)
     assert_equal "draft_pr", run.state["status"]
-    refute run.coordinator.snapshot.dig("failure_queue", "stopped")
+    snapshot = run.coordinator.snapshot
+    refute snapshot.dig("failure_queue", "stopped")
+    coverage = snapshot.fetch("outcome_coverage")
+    builds = coverage.fetch("history").select { |row| row["node"] == "BUILD" }
+    statuses = builds.map { |row| row.fetch("clauses").map { |clause| clause.fetch("status") }.uniq }
+    assert_equal [["advanced"]] + [["unchanged"]] * 4, statuses
+    assert_includes coverage.dig("clauses", clauses.first, "supports").map { |row| row.fetch("node") }, "BUILD"
 
     batch_data = distinct_edits_script(6)
     batch_data["build"][3] = {"output" => {"questions" => ["Need direction on clause 1"]}}
@@ -2358,7 +2370,7 @@ class HarnessTest < Minitest::Test
     run = Giraffe::Run.start(cfg, ticket)
     data = distinct_edits_script(8)
     green_audit = copy(script["audit"][0])
-    data["audit"] = ([unverifiable_audit(data)] * 4) + [green_audit]
+    data["audit"] = ([unmet_audit(data)] * 4) + [green_audit]
     runner = Giraffe::Runners::Scripted.new(data)
     assert_raises(PrGraph::Coordinator::CoordinatorError) { execute(run, runner) }
 

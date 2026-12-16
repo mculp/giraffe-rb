@@ -38,14 +38,15 @@ check.call(audit([]), [])
 check.call(audit([spec, spec("ref" => "spec/models/vendor_spec.rb:30")]))
 TESTS << "accepts clean specs that a mutation turns red, and an empty audit when no spec changed"
 
-PrGraph::SpecAuditContract::CLASSES.each do |name|
+(PrGraph::SpecAuditContract::CLASSES - ["passes_without_change"]).each do |name|
   rejected("spec/models/vendor_spec.rb:12 (#{name})") { check.call(audit([spec("classes" => [name])])) }
 end
+check.call(audit([spec("classes" => ["passes_without_change"])]))
 rejected("(passes_without_change)") { check.call(audit([spec("mutation" => {"change" => "flip the guard", "result" => "pass"})])) }
 rejected("(restates_literal, passes_without_change)") do
   check.call(audit([spec("classes" => ["restates_literal"], "mutation" => {"change" => "edit the list", "result" => "pass"})]))
 end
-TESTS << "each of the five classes, and a spec that survives its mutation, blocks VERIFY"
+TESTS << "weak specs and executed mutations that survive block VERIFY, regardless of a legacy model prediction"
 
 rejected("must record a spec_audit") { check.call({"failures" => 0}) }
 rejected("must audit the current candidate") { check.call(audit([spec], "candidate_sha" => "d" * 40)) }

@@ -27,12 +27,22 @@ module Giraffe
         def required_outcomes = @scope.required(@clause_ids)
 
         def rejection(content, candidate)
-          AcAuditRejection.new(contract, @clause_ids).call(content, candidate, scope: @rulings)
+          reason = AcAuditRejection.new(contract, @clause_ids).call(content, candidate, scope: @rulings)
+          park_for_evidence(content, candidate) if reason == AcAuditRejection::UNVERIFIABLE
+          reason
         end
 
         private
 
         def contract = @context.ac_audit_contract
+
+        def park_for_evidence(content, candidate)
+          id = "verify-evidence-#{@context.attempt}-#{candidate}"
+          return if @context.run.state.fetch("answers").key?(id)
+          rows = content.dig("ac_audit", "clauses").select { |row| row["verdict"] == "unverifiable" }
+          reasons = rows.map { |row| "#{row['clause_id']}: #{row['reason']}" }
+          @context.ask_a_person(id, "Please provide evidence for #{candidate}. #{reasons.join(' ')}")
+        end
 
         def inputs(content)
           triage = @scope.inputs(@context.artifact("triage_brief"))

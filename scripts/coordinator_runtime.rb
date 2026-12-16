@@ -210,7 +210,7 @@ module PrGraph
           attempt_id,
           outputs,
           state,
-          polarity: "advanced"
+          polarity: completion_polarity(node, lease["fingerprint"], final_fingerprint)
         )
         outcome_disposition = if persisted_result
                                 persisted_result["outcome_disposition"]
@@ -1366,6 +1366,14 @@ module PrGraph
         prior: state.fetch("outcome_coverage"),
         polarity: polarity
       )
+    end
+
+    def completion_polarity(node, initial, final)
+      if node == writer_node && initial&.fetch("clean") && final&.fetch("clean") &&
+         initial["content_sha256"] == final["content_sha256"]
+        return "unchanged"
+      end
+      "advanced"
     end
 
     def build_outcome_disposition(node, requested, state)

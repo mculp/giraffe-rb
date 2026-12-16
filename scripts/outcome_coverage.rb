@@ -23,7 +23,7 @@ module PrGraph
     end
 
     def build_impact!(node:, attempt_id:, outputs:, clauses:, prior:, polarity:)
-      error!("outcome impact polarity must be advanced or contradicted") unless %w[advanced contradicted].include?(polarity)
+      error!("invalid outcome impact polarity") unless %w[advanced contradicted].include?(polarity) || (node == "BUILD" && polarity == "unchanged")
       known = clauses.to_h { |outcome_id| [outcome_id, true] }
       evidence = Hash.new { |hash, key| hash[key] = [] }
       outputs.each do |artifact|
@@ -86,7 +86,7 @@ module PrGraph
 
         impact.fetch("clauses").each do |item|
           target = case item.fetch("status")
-                   when "advanced" then supports
+                   when "advanced", "unchanged" then supports
                    when "contradicted" then contradictions
                    end
           next unless target
@@ -188,7 +188,7 @@ module PrGraph
         error!("#{label} evidence must be an array") unless evidence.is_a?(Array)
         if %w[advanced contradicted].include?(status)
           error!("#{label} requires actual evidence") if evidence.empty?
-        elsif evidence.any?
+        elsif evidence.any? && !(impact["node"] == "BUILD" && status == "unchanged")
           error!("#{label} #{status} must not imply evidence")
         end
         evidence.each do |reference|

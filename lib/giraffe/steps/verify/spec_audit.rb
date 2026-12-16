@@ -41,7 +41,8 @@ module Giraffe
 
         # What the audit records of a spec: a mutation it still passes under is one it did not catch.
         def audited(spec, proof)
-          spec.slice("ref", "behavior", "classes").merge("mutation" => {"change" => spec.fetch("patch"), "result" => proof.fetch("result")})
+          spec.slice("ref", "behavior").merge("classes" => spec.fetch("classes") - ["passes_without_change"],
+                                            "mutation" => {"change" => spec.fetch("patch"), "result" => proof.fetch("result")})
         end
 
         def prove(specs)

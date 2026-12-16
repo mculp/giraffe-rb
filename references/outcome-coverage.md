@@ -22,7 +22,9 @@ the node result as one of:
 - `uncovered`: no current evidence existed and this node did not add any.
 
 Advanced and contradicted entries include the actual artifact UUID and its evidence perspective.
-Unchanged and uncovered entries contain no evidence. An undeclared clause, evidence from another
+Uncovered entries contain no evidence. An unchanged BUILD may carry forward evidence using the
+replacement artifacts from its own attempt when the candidate tree is identical. Other unchanged
+entries contain no evidence. An undeclared clause, evidence from another
 attempt, mismatched perspective, missing clause impact, or evidence inferred from an empty field is
 invalid.
 

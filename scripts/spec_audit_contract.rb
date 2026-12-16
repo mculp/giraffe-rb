@@ -96,12 +96,16 @@ module PrGraph
     def validate!(verification, candidate_sha:, base_sha:, spec_paths:)
       audit = validate_shape!(verification, candidate_sha: candidate_sha, base_sha: base_sha, spec_paths: spec_paths)
       flagged = audit["specs"].filter_map do |spec|
-        classes = spec["classes"]
-        classes += [UNPROVED_MUTATIONS[spec.dig("mutation", "result")]].compact
+        classes = self.class.findings(spec)
         "#{spec['ref']} (#{classes.uniq.join(', ')})" if classes.any?
       end
       error!("spec_audit flagged spec(s) that do not pin behavior: #{flagged.join('; ')}") if flagged.any?
       audit
+    end
+
+    # Older artifacts and accepted model outputs can still carry the legacy model-authored class.
+    def self.findings(spec)
+      (spec["classes"].to_a - ["passes_without_change"]) + [UNPROVED_MUTATIONS[spec.dig("mutation", "result")]].compact
     end
 
     # Everything except the pass rule, so a red VERIFY's audit can be saved and a malformed one is refused

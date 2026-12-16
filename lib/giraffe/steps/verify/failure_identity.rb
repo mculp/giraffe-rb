@@ -68,9 +68,7 @@ module Giraffe
         end
 
         def spec_entry(spec)
-          unproved = PrGraph::SpecAuditContract::UNPROVED_MUTATIONS[spec.dig("mutation", "result")]
-          classes = spec["classes"].to_a + [unproved].compact
-          unique = classes.uniq.sort
+          unique = PrGraph::SpecAuditContract.findings(spec).uniq.sort
           [spec["ref"], unique] if unique.any?
         end
 

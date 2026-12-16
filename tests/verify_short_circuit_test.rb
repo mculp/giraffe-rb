@@ -170,13 +170,29 @@ class VerifyShortCircuitTest < Minitest::Test
     assert_nothing_beyond_the_checks_ran(checks, run)
   end
 
-  def test_an_unverifiable_clause_sends_verify_red_the_same_way
+  def test_an_unverifiable_clause_parks_verify_without_starting_a_repair
     run, checks = red_run(audit("unverifiable", reason: "Nothing here can observe it"))
-    proof = verification_of(run)
-    assert_equal "Acceptance criteria remain unverifiable", proof["reason"]
-    refute proof.key?("spec_audit")
-    refute proof.key?("mutation_proofs")
-    assert_nothing_beyond_the_checks_ran(checks, run)
+    assert_equal "waiting_for_answers", run.state["status"]
+    assert_equal "verify", run.state.dig("questions", 0, "role")
+    assert_includes run.state.dig("questions", 0, "text"), "Nothing here can observe it"
+    assert_equal 1, calls_to("build").length
+    assert_empty calls_to("spec_audit")
+    refute checks.runs.flatten(1).include?([RbConfig.ruby, SPEC])
+    assert_empty @github.calls
+  end
+
+  def test_an_answer_that_still_leaves_verify_unverifiable_routes_a_repair
+    data = script
+    red = audit("unverifiable", reason: "No command evidence")
+    data["audit"] = [red, red]
+    run = start
+    checks = counting_checks(run)
+    execute(run, data, checks)
+    run.answer(run.state.dig("questions", 0, "id"), "No one has run it yet")
+    execute(run, @runner, checks)
+    assert_equal "Acceptance criteria remain unverifiable", verification_of(run)["reason"]
+    assert_equal 2, calls_to("build").length
+    assert_equal "build", run.state.dig("questions", 0, "role")
   end
 
   def test_a_failed_check_still_goes_red_before_any_audit
