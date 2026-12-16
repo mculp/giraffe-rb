@@ -20,7 +20,7 @@ button.crumb:hover { color: var(--ink); background: var(--hover) }
   .child-row > .icon { position: absolute; right: 4px; top: 9px }
 }
 .attention-badge { display: inline-flex; white-space: normal; margin: 0 4px 6px; border-radius: 10px }
-.child.parked .child-name { color: var(--gold) }
+.child.parked .child-name, .child.parked .badge { color: var(--red) }
 .child-detail { margin: 0 4px 8px; padding: 6px 8px; border-left: 2px solid var(--line) }
 .attention-item { display: grid; gap: 4px; justify-items: start; margin: 6px 0 }
 .child-detail .reason, .attention-item .reason, .arrival .reason { margin: 2px 0 }

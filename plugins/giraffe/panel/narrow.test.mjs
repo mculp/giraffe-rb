@@ -9,7 +9,7 @@ import { samples } from './sample.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-test('270px sidebar CSS keeps >=24px tap targets, visible Evidence count badge, and legible source label', () => {
+test('270px sidebar CSS keeps >=24px tap targets, visible Artifacts count badge, and legible source label', () => {
   const css = readFileSync(join(here, 'panel.css'), 'utf8')
   assert.match(css, /\.ticket\s*\{[^}]*min-height:\s*24px[^}]*min-width:\s*24px/)
   assert.match(css, /@media\s*\(max-width:\s*285px\)[\s\S]*header button\s*\{[^}]*min-width:\s*24px[^}]*min-height:\s*24px/)

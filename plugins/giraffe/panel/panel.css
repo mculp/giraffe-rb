@@ -47,6 +47,9 @@ h1 { margin: 6px 0 8px; font-size: clamp(16px, 5vw, 20px); line-height: 1.28; fo
 .meta .icon:nth-of-type(2) { margin-left: 7px }
 .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 12px; font-size: 11px; font-weight: 550; padding: 3px 9px; background: color-mix(in srgb, currentColor 10%, transparent); white-space: nowrap; line-height: 1.4 }
 .badge:before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50% }
+.badge.stopped { color: var(--red); white-space: normal }
+.badge.stopped:before { display: none }
+.badge.stopped .icon { width: 12px; height: 12px; stroke-width: 2.4 }
 .muted, .blocked, .retired, .superseded, .previous, .cancelled { color: var(--dim) }
 .active, .running, .runnable, .queued, .draft_pr { color: var(--blue) }
 .waiting_for_answers, .paused, .simulated, .unconfirmed, .unavailable { color: var(--gold) }
@@ -65,6 +68,18 @@ nav button[aria-pressed=true]:after { content: ""; position: absolute; bottom: -
 .pr-address { display: block; user-select: all }
 .publication .muted { margin-top: 2px; font-size: 11px }
 .notice.failed { border-color: color-mix(in srgb, var(--red) 35%, var(--bg)); background: color-mix(in srgb, var(--red) 6%, var(--bg)) }
+.pause-guide { min-width: 0; overflow-wrap: anywhere }
+.pause-guide.stopped-guide { border-color: color-mix(in srgb, var(--red) 38%, var(--bg)); background: color-mix(in srgb, var(--red) 6%, var(--bg)) }
+.guide-title { display: block; font-size: 12.5px; margin-bottom: 2px }
+.stopped-guide .guide-title { color: var(--red) }
+.guide-step { margin-top: 7px }
+.guide-step-head { display: block; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--dim); margin-bottom: 2px }
+.pause-guide .reason { margin: 2px 0; color: var(--ink); font-size: 11.5px }
+.guide-reason { margin: 3px 0 }
+.guide-reason .muted { display: block; font-size: 11px }
+.guide-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px }
+.guide-link { white-space: normal; max-width: 100%; font-size: 11px }
+.guide-link .icon { width: 12px; height: 12px }
 .notice.inspection { border-color: color-mix(in srgb, var(--blue) 28%, var(--bg)); background: color-mix(in srgb, var(--blue) 6%, var(--bg)) }
 .notice.inspection strong, .notice.sync-error strong { display: block; margin-bottom: 2px }
 .notice.sync-error strong { color: var(--red) }
@@ -95,12 +110,16 @@ nav button[aria-pressed=true]:after { content: ""; position: absolute; bottom: -
 .dot .icon { width: 13px; height: 13px; stroke-width: 3 }
 .dot.completed { color: var(--bg); background: var(--green); border-color: var(--green) }
 .dot.waiting_for_answers, .dot.paused { color: var(--bg); background: var(--gold); border-color: var(--gold) }
+.dot.stopped { color: var(--bg); background: var(--red); border-color: var(--red) }
 .dot.active, .dot.runnable { color: var(--blue) }
 .dot.failed, .dot.changes_requested { color: var(--red) }
 .dot.blocked, .dot.retired { border: 3px solid var(--bg); outline: 1px solid var(--dim); outline-offset: -4px }
 .dot.active:after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: currentColor }
 .step-name { font-weight: 500; margin-right: auto }
 .stage-status { font-size: 11.5px }
+.stage-status.stopped { color: var(--red); display: inline-flex; align-items: center; gap: 3px; font-weight: 600 }
+.stage-status.stopped .icon { width: 12px; height: 12px; stroke-width: 2.4 }
+.step-wrap.stopped > .step .step-name { color: var(--red) }
 .workflow h3.group { display: flex; gap: 7px; margin: 12px var(--pad) 4px 36px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--dim) }
 .workflow h3.group.failed { color: var(--red) }
 .reason, .results { margin: 0 var(--pad) 4px 36px; font-size: 11.5px; color: var(--dim); overflow-wrap: anywhere; word-break: break-word; min-width: 0 }
@@ -157,6 +176,7 @@ h3 { font-size: 12px; color: var(--dim); margin-top: 16px; font-weight: 550 }
 .blocking-findings li { border-left: 2px solid var(--red); padding-left: 6px }
 footer .usage-roles { margin: 2px 0 8px; color: var(--dim) }
 .evidence-stop { margin-top: 12px; border-left: 2px solid currentColor; padding-left: 8px }
+.evidence-stop.stopped { color: var(--red) }
 .sandi-check { margin: 6px 0; font-size: 11.5px; overflow-wrap: anywhere }
 .facts { padding: 7px 0; font-size: 12px }
 .field { display: grid; grid-template-columns: minmax(69px, 27%) minmax(0, 1fr); gap: 5px; padding: 3px 0 }

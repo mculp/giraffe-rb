@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as worker from './worker.mjs'
-import { buildReview, evidenceState, groups, history, loops, mergeRun } from './panel/model.mjs'
+import { buildReview, debugInfo, evidenceState, groups, history, loops, mergeRun, stopInfo } from './panel/model.mjs'
 import { entry, layout, sampleLibrary, saveSample } from './panel/studio-model.mjs'
 import { samples } from './panel/sample.mjs'
 import { controllerOptions } from './bridge.mjs'
@@ -188,6 +188,31 @@ test('a failed post-publication step or blocking added tool node is shown as a l
   assert.deepEqual(found.map(l => l.id), ['CI-WATCH', 'w-sandi'])
   assert.equal(found[0].evidence, 'lint job failed')
   assert.equal(found[1].name, 'Sandi')
+})
+
+test('only a fix-round limit pause is a stop', () => {
+  const paused = { status: 'paused', error: 'Verify stopped before it recorded verification', nodes: [] }
+  assert.equal(stopInfo(paused).stopped, false)
+  assert.equal(stopInfo(paused).title, 'Paused')
+  assert.equal(stopInfo({ ...paused, error: 'BUILD reached its fix-round limit; the writer remains open for inspection' }).stopped, true)
+  assert.equal(stopInfo({ ...paused, error: null, nodes: [{ id: 'BUILD', build_recovery: { reason: 'fix_round_limit' } }] }).stopped, true)
+  assert.equal(stopInfo({ status: 'waiting_for_answers', nodes: [] }), null)
+})
+
+test('a stopped run gathers failing checks, output excerpts and its review artifact', () => {
+  const info = debugInfo({
+    status: 'paused', error: 'BUILD reached its fix-round limit; the writer remains open for inspection', candidate_sha: 'abc123',
+    nodes: [
+      { id: 'BUILD', status: 'paused', run_state: 'running', dependencies: [], attempts: [], blocked_reasons: [],
+        artifacts: [{ artifact_id: 'rev-1', family: 'self_review', status: 'current', candidate_sha: 'abc123' }] },
+      { id: 'VERIFY', status: 'failed', run_state: 'failed', dependencies: [], attempts: [], artifacts: [], blocked_reasons: ['Sandi failed'],
+        report: { tool: 'Sandi', required_checks: [{ label: 'Sandi', exit_code: 1 }],
+          evidence: { regressed: ['lib/a.rb'], excerpt: 'FAILED lib/a.rb:2' } } }
+    ]
+  })
+  assert.equal(info.primaryReview.artifact_id, 'rev-1')
+  assert.deepEqual(info.reasons.map(row => row.label + ': ' + row.text),
+    ['Failing checks: Sandi', 'Regressed files: lib/a.rb', 'Output excerpt: FAILED lib/a.rb:2', 'Verify failed: Sandi failed'])
 })
 
 test('retries and skips are listed with their reasons and never without one', () => {

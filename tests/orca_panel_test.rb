@@ -118,7 +118,7 @@ check = <<~'HTML'
       await closeReader()
       assert(!$('dialog') && $('.detail .facts') && !document.body.textContent.includes(summary), 'return to the same step')
       fits()
-      click('[data-value="Evidence"]')
+      click('[data-value="Artifacts"]')
       assert(document.querySelectorAll('.proof-row').length === 9, 'all evidence')
       assert($('.proof-history').hidden && $('.proofs .proof-context').textContent.includes('Attempt 1'), 'show the attempt and collapse earlier evidence')
       click('.archive-toggle')
@@ -134,7 +134,7 @@ check = <<~'HTML'
       mismatch = false
       click('dialog [data-action="retry"]')
       await tick()
-      assert($('.reader-page') && reads[2].artifact_id === run.nodes[0].artifacts[0].artifact_id, 'retry from Evidence')
+      assert($('.reader-page') && reads[2].artifact_id === run.nodes[0].artifacts[0].artifact_id, 'retry from Artifacts')
       await closeReader()
       postpone = true
       click('.view-artifact')
@@ -159,15 +159,30 @@ check = <<~'HTML'
       await tick()
       click('[data-value="Workflow"]')
       assert(!$('.question') && $('.summary .paused'), 'same cursor, newer metadata')
-      assert($('.summary .notice.paused') && !$('.summary .notice.failed'), 'a pause uses the paused tone')
-      click('[data-value="Evidence"]')
-      assert($('.evidence-stop').textContent.includes('Verify stopped before it recorded verification'), 'explain paused Verify on Evidence')
+      const pauseGuide = $('.summary .pause-guide')
+      assert(pauseGuide && !pauseGuide.classList.contains('stopped-guide') && !$('.summary .badge.stopped') && !$('.summary .notice.failed'),
+        'an ordinary pause stays gold and is not a stop')
+      assert(['What happened', 'Verify stopped before it recorded verification', 'Why', 'How to fix and resume', 'nothing is cleared']
+        .every(text => pauseGuide.textContent.includes(text)), 'a pause says what happened, why, and how to fix and resume')
+      const tabs = [...document.querySelectorAll('nav button')].map(button => button.dataset.value)
+      assert(tabs.includes('Artifacts') && !tabs.includes('Evidence'), 'the run tab is named Artifacts')
+      click('.pause-guide [data-action="tab"][data-value="Artifacts"]')
+      assert($('nav [data-value="Artifacts"]').getAttribute('aria-pressed') === 'true' && $('nav [data-value="Artifacts"] .count') &&
+        !$('.summary .pause-guide') && $('.proofs .proof-row'), 'the guide opens Artifacts, which keeps its count and records')
+      assert($('.evidence-stop').textContent.includes('Verify stopped before it recorded verification'), 'explain paused Verify on Artifacts')
       phase = 'build-limit'
       click('#refresh')
       await tick()
       click('[data-value="Workflow"]')
       assert($('.round-recovery').textContent.includes(worktree) &&
         $('.round-recovery').textContent.includes('Resume grants one additional reviewed fix round.'), 'show fix-limit recovery')
+      const red = getComputedStyle($('.summary .badge.stopped')).color
+      const buildRow = $('[data-id="BUILD"]')
+      assert($('.summary .badge.stopped .icon') && !$('.summary .badge.paused') && red === getComputedStyle(buildRow.querySelector('.dot.stopped')).backgroundColor &&
+        buildRow.querySelector('.stage-status.stopped .icon') && buildRow.querySelector('.stage-status.stopped').textContent.includes('Stopped'),
+        'a fix-round stop is red with an icon on the header and the BUILD row')
+      assert($('.pause-guide.stopped-guide').textContent.includes('Stopped at fix-round limit') &&
+        $('.pause-guide.stopped-guide').textContent.includes('cancel this run and start a fresh run'), 'a stop explains how to fix and resume')
       fits()
       phase = 'cancelled'
       click('#refresh')
@@ -556,7 +571,7 @@ check = <<~'HTML'
       assert($('footer .storage-meta').textContent.includes('Temper · +your-team/giraffe-runs'), 'show storage backend and destination in footer')
       assert($('footer').textContent.includes('Access denied'), 'show sync error label in footer')
       fits()
-      click('[data-value="Evidence"]')
+      click('[data-value="Artifacts"]')
       assert($('.proof .badge.verified'), 'show verified integrity badge')
       assert($('.proof.mismatch .badge.mismatch') && $('.proof.mismatch .facts').textContent.includes('Actual SHA-256'), 'auto-expand mismatch with actual sha256')
       assert(!$('.proof.mismatch .view-artifact'), 'hide View artifact on mismatching blob')

@@ -14,7 +14,7 @@ mirroring, fresh Claude calls, executable verification, and resumable questions.
 and cloud/program automation remain separate follow-up stages. A draft PR does not mean DONE.
 
 - [Run it](docs/running.md): configuration, commands, storage, and current limits
-- [Giraffe in Orca](docs/orca.md) lets you review and launch a Linear issue, decide approvals, resume or cancel, and inspect evidence.
+- [Giraffe in Orca](docs/orca.md) lets you review and launch a Linear issue, decide approvals, resume or cancel, and inspect run artifacts.
 - [Workflow Studio](docs/workflows.md) lets you insert checks, independent reviews, questions and human approvals into a reusable workflow. Each run keeps the graph reviewed at launch.
 - [Live graph API](docs/graph-api.md) describes snapshots, events and local commands.
 
