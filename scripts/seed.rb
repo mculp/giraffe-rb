@@ -41,7 +41,7 @@ begin
       parser.on("--label LABEL") { |value| options[:label] = value }
     end.parse!(ARGV)
     usage! if ARGV.any? || %i[run_id scenario label].any? { |key| options[key].nil? }
-    puts contract.stable_key(options[:run_id], options[:scenario], options[:label])
+    puts contract.stable_key(options[:run_id], scenario_id: options[:scenario], label: options[:label])
     exit 0
   end
 

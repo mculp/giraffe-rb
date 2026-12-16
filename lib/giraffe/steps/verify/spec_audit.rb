@@ -24,7 +24,7 @@ module Giraffe
 
         private
 
-        def paths = @paths ||= PrGraph::SpecAuditContract.changed_spec_paths(@context.worktree, @context.base_sha, @candidate)
+        def paths = @paths ||= PrGraph::SpecAuditContract.changed_spec_paths(@context.worktree, base_sha: @context.base_sha, candidate: @candidate)
 
         def inputs
           {"test_plan" => @context.artifact("test_plan"), "diff" => @context.git.diff(@context.worktree, base: @context.base_sha), "changed_specs" => paths}

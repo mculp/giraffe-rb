@@ -18,7 +18,7 @@ begin
   usage! unless %w[paths check].include?(command)
   worktree, base, candidate, audit_path = ARGV
   usage! unless worktree && base && candidate && ARGV.size == (command == "check" ? 4 : 3)
-  paths = PrGraph::SpecAuditContract.changed_spec_paths(worktree, base, candidate)
+  paths = PrGraph::SpecAuditContract.changed_spec_paths(worktree, base_sha: base, candidate: candidate)
   if command == "paths"
     puts JSON.generate(paths)
   else

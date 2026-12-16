@@ -30,7 +30,7 @@ begin
                  implementation = ARGV.shift || usage!
                  tests = ARGV.shift || usage!
                  usage! if ARGV.any?
-                 validator.validate_plan!(read_json(triage), read_json(implementation), read_json(tests))
+                 validator.validate_plan!(read_json(triage), implementation_plan: read_json(implementation), test_plan: read_json(tests))
                else
                  usage!
                end

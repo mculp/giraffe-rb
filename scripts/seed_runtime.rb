@@ -230,7 +230,7 @@ module PrGraph
         {
           "id" => scenario.fetch("id"),
           "description" => scenario.fetch("description"),
-          "idempotency_key" => contract.stable_key(plan.fetch("run_id"), scenario.fetch("id"), "scenario"),
+          "idempotency_key" => contract.stable_key(plan.fetch("run_id"), scenario_id: scenario.fetch("id"), label: "scenario"),
           "status" => scenario["ruby"] ? "pending" : "skipped",
           "mutations" => []
         }

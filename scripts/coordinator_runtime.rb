@@ -823,7 +823,7 @@ module PrGraph
 
     def safe_outcome_coverage(state, verify_blobs)
       ctx = state["outcome_context"]
-      @outcome_coverage.project!(clauses: ctx["clauses"], attempts: state["attempts"], manifests: state["manifests"], artifacts: state["artifacts"], planned_uncovered: ctx["planned_uncovered"], waived: ctx.fetch("waived", {}))
+      @outcome_coverage.project!(state, clauses: ctx["clauses"], planned_uncovered: ctx["planned_uncovered"], waived: ctx.fetch("waived", {}))
     rescue ContractError
       verify_blobs ? raise : {"outcome_coverage_version" => @outcome_coverage.version, "clauses" => {}, "conflicts" => [], "uncovered" => [], "waived" => [], "history" => []}
     end
@@ -1116,7 +1116,7 @@ module PrGraph
         base = spec_audit_base(state)
         @spec_audit_contract.validate_shape!(
           doc, candidate_sha: candidate, base_sha: base,
-               spec_paths: worktree && base && SpecAuditContract.changed_spec_paths(worktree, base, candidate)
+               spec_paths: worktree && base && SpecAuditContract.changed_spec_paths(worktree, base_sha: base, candidate: candidate)
         )
       end
       return unless doc.key?("regression")
@@ -1129,7 +1129,7 @@ module PrGraph
       return unless report["status"] == "reproduced" && worktree
 
       changed = git_capture(worktree, "diff", "--name-only", report.fetch("base_sha"), candidate).split("\n")
-      @repro_contract.validate_regression!(report, doc, candidate_sha: candidate, changed_paths: changed, strict: false)
+      @repro_contract.validate_regression_shape!(report, verification: doc, candidate_sha: candidate, changed_paths: changed)
     end
 
     LIVE_WAKE_STATES = %w[registered armed].freeze
@@ -1242,12 +1242,12 @@ module PrGraph
     def validate_plan(implementation, test_plan, state)
       triage = current_artifacts(state, "triage_brief").first
       error!("PLAN requires exactly one current triage_brief") unless triage
-      @outcome_contract.validate_plan!(read_structured_artifact!(triage), implementation, test_plan)
+      @outcome_contract.validate_plan!(read_structured_artifact!(triage), implementation_plan: implementation, test_plan: test_plan)
       return if !policy.fetch("nodes").key?("REPRODUCE") || skipped_for_run?("REPRODUCE", state)
 
       repro = current_artifacts(state, "repro_report")
       error!("PLAN requires exactly one current repro_report") unless repro.one?
-      @repro_contract.validate_plan!(read_structured_artifact!(repro.first), implementation, test_plan)
+      @repro_contract.validate_plan!(read_structured_artifact!(repro.first), implementation_plan: implementation, test_plan: test_plan)
     end
 
     def validate_verification(verification, state, worktree)
@@ -1272,7 +1272,7 @@ module PrGraph
       report, duplicate = current_artifacts(state, "investigation_report")
       return [] unless report
       error!("scope requires exactly one current investigation report") if duplicate
-      AuditScope.rulings_from(read_structured_artifact!(report), report.fetch("attempt_id"))
+      AuditScope.rulings_from(read_structured_artifact!(report), attempt_id: report.fetch("attempt_id"))
     end
 
     def validate_spec_audit!(verification, state, worktree)
@@ -1283,7 +1283,7 @@ module PrGraph
       @spec_audit_contract.validate!(
         verification,
         candidate_sha: candidate, base_sha: base,
-        spec_paths: SpecAuditContract.changed_spec_paths(worktree, base, candidate)
+        spec_paths: SpecAuditContract.changed_spec_paths(worktree, base_sha: base, candidate: candidate)
       )
     end
 
@@ -1309,7 +1309,7 @@ module PrGraph
       changed = git_capture(worktree, "diff", "--name-only", report.fetch("base_sha"), candidate).split("\n")
       @repro_contract.validate_regression!(
         report,
-        verification,
+        verification: verification,
         candidate_sha: candidate,
         changed_paths: changed
       )
@@ -1349,8 +1349,8 @@ module PrGraph
 
       plan = @outcome_contract.validate_plan!(
         triage_content,
-        read_structured_artifact!(implementation.first),
-        read_structured_artifact!(test_plan.first)
+        implementation_plan: read_structured_artifact!(implementation.first),
+        test_plan: read_structured_artifact!(test_plan.first)
       )
       context["planned_uncovered"] = plan.fetch("uncovered_outcome_ids")
       context
@@ -1358,14 +1358,8 @@ module PrGraph
 
     def build_outcome_impact(node, attempt_id, outputs, state, polarity:)
       context = state.fetch("outcome_context")
-      @outcome_coverage.build_impact!(
-        node: node,
-        attempt_id: attempt_id,
-        outputs: outputs,
-        clauses: context.fetch("clauses"),
-        prior: state.fetch("outcome_coverage"),
-        polarity: polarity
-      )
+      attempt = OutcomeCoverage::ImpactAttempt.new(node: node, attempt_id: attempt_id, outputs: outputs, polarity: polarity)
+      @outcome_coverage.build_impact!(attempt, clauses: context.fetch("clauses"), prior: state.fetch("outcome_coverage"))
     end
 
     def completion_polarity(node, initial, final)
@@ -1804,7 +1798,7 @@ module PrGraph
           "number" => published["pr"],
           "id" => live.dig("pull_request", "id"),
           "repository_id" => live.dig("repository", "id"),
-          "identity_matches" => PrCiContract.identity_errors(expected, live).empty?,
+          "identity_matches" => PrCiContract.identity_errors(expected, live: live).empty?,
           "is_draft" => live.dig("pull_request", "is_draft"),
           "head_sha" => live.dig("pull_request", "head_sha"),
           "lifecycle" => live.dig("pull_request", "state")
@@ -1838,7 +1832,7 @@ module PrGraph
       published = state.fetch("published")
       error!("DONE requires a published PR") unless published
       expected, live = reconcile_pr_identity!(state)
-      errors = PrCiContract.identity_errors(expected, live)
+      errors = PrCiContract.identity_errors(expected, live: live)
       error!("live PR identity changed: #{errors.join(', ')}") if errors.any?
       pr_state = live.fetch("pull_request")
       error!("DONE requires the PR to remain open") unless pr_state["state"] == "open"

@@ -47,7 +47,7 @@ def plan(evidence_kind: "reproduction", planned_node: "VERIFY")
   test_plan = {"coverage" => CLAUSES.map do |id|
     {"outcome_id" => id, "status" => "planned", "planned_node" => planned_node, "strategy" => "Re-run the repro."}
   end}
-  [implementation, test_plan]
+  {implementation_plan: implementation, test_plan: test_plan}
 end
 
 contract = PrGraph::ReproContract.new
@@ -66,10 +66,10 @@ rejected("status must be one of") { validate.call(reproduced("status" => "maybe"
 rejected("repro evidence 1 command") { validate.call(reproduced("evidence" => [{"command" => " ", "excerpt" => "x"}])) }
 TESTS << "rejects a report with a foreign base, unknown clause, or missing evidence"
 
-contract.validate_plan!(reproduced, *plan)
-contract.validate_plan!({"status" => "not_applicable"}, *plan(evidence_kind: "codebase", planned_node: "BUILD"))
-rejected("must cite the repro_report") { contract.validate_plan!(reproduced, *plan(evidence_kind: "codebase")) }
-rejected("must be planned for VERIFY") { contract.validate_plan!(reproduced, *plan(planned_node: "BUILD")) }
+contract.validate_plan!(reproduced, **plan)
+contract.validate_plan!({"status" => "not_applicable"}, **plan(evidence_kind: "codebase", planned_node: "BUILD"))
+rejected("must cite the repro_report") { contract.validate_plan!(reproduced, **plan(evidence_kind: "codebase")) }
+rejected("must be planned for VERIFY") { contract.validate_plan!(reproduced, **plan(planned_node: "BUILD")) }
 TESTS << "PLAN must cite the repro and plan its clauses for VERIFY when the bug reproduced"
 
 CANDIDATE = "c" * 40
@@ -81,7 +81,7 @@ def regression(spec: "spec/regression_spec.rb", base: {}, candidate: {})
   }}
 end
 prove = ->(verification, changed: ["spec/regression_spec.rb"], report: reproduced) do
-  contract.validate_regression!(report, verification, candidate_sha: CANDIDATE, changed_paths: changed)
+  contract.validate_regression!(report, verification: verification, candidate_sha: CANDIDATE, changed_paths: changed)
 end
 prove.call(regression)
 prove.call({}, report: {"status" => "not_applicable"})
@@ -91,7 +91,7 @@ rejected("regression spec must fail on the base") { prove.call(regression(base: 
 rejected("regression spec must fail on the base (skipped execution is untested)") { prove.call(regression(base: {"result" => "untested"})) }
 rejected("regression spec must pass on the candidate") { prove.call(regression(candidate: {"result" => "fail"})) }
 rejected("regression spec must pass on the candidate (skipped execution is untested)") { prove.call(regression(candidate: {"result" => "untested"})) }
-contract.validate_regression!(reproduced, regression(candidate: {"result" => "untested"}), candidate_sha: CANDIDATE, changed_paths: ["spec/regression_spec.rb"], strict: false)
+contract.validate_regression_shape!(reproduced, verification: regression(candidate: {"result" => "untested"}), candidate_sha: CANDIDATE, changed_paths: ["spec/regression_spec.rb"])
 rejected("regression base run must be on #{SHA}") { prove.call(regression(base: {"sha" => CANDIDATE})) }
 rejected("regression candidate run must be on #{CANDIDATE}") { prove.call(regression(candidate: {"sha" => SHA})) }
 TESTS << "a reproduced bug needs a committed spec that fails on the base and passes on the candidate"
@@ -194,7 +194,7 @@ class Fixture
   end
 
   def plan_outputs(**options)
-    implementation, test_plan = plan(**options)
+    implementation, test_plan = plan(**options).values_at(:implementation_plan, :test_plan)
     {"implementation_plan" => implementation, "test_plan" => test_plan}
   end
 

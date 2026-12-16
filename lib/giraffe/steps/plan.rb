@@ -55,7 +55,7 @@ module Giraffe
 
       def complete!(output)
         missing = %w[implementation_plan test_plan].reject { |key| output[key] }
-        raise PrGraph::ContentError, "The plan is incomplete: missing #{missing.join(', ')}." unless missing.empty?
+        raise PrGraph::InvalidContent, "The plan is incomplete: missing #{missing.join(', ')}." unless missing.empty?
       end
 
       def unmet!(error)
@@ -78,7 +78,7 @@ module Giraffe
         @context.checkpoint("plan_required_sections", {"rule" => "required_sections", "results" => results, "complete" => unmet.empty?})
         @context.record_requirements(@requirements + results.map { |row| section_requirement(row) })
         return if unmet.empty?
-        raise PrGraph::ContentError, "The plan is incomplete: it lacks the required section#{'s' if unmet.size > 1} #{unmet.join(', ')}."
+        raise PrGraph::InvalidContent, "The plan is incomplete: it lacks the required section#{'s' if unmet.size > 1} #{unmet.join(', ')}."
       end
 
       def section_requirement(row)

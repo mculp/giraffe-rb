@@ -34,12 +34,8 @@ end
 def add_attempt(contract, attempts, manifests, artifacts, clauses, prior, node, attempt_id, output, polarity, state)
   attempts[attempt_id] = {"node" => node, "state" => "closed"}
   impact = contract.build_impact!(
-    node: node,
-    attempt_id: attempt_id,
-    outputs: [output],
-    clauses: clauses,
-    prior: prior,
-    polarity: polarity
+    PrGraph::OutcomeCoverage::ImpactAttempt.new(node: node, attempt_id: attempt_id, outputs: [output], polarity: polarity),
+    clauses: clauses, prior: prior
   )
   manifests[attempt_id] = {
     "result" => {
@@ -54,10 +50,8 @@ end
 
 def projection(contract, clauses, attempts, manifests, artifacts, planned_uncovered = [], waived = {})
   contract.project!(
+    {"attempts" => attempts, "manifests" => manifests, "artifacts" => artifacts},
     clauses: clauses,
-    attempts: attempts,
-    manifests: manifests,
-    artifacts: artifacts,
     planned_uncovered: planned_uncovered,
     waived: waived
   )
@@ -167,12 +161,8 @@ unknown = artifact(
 )
 rejected("names undeclared outcome clause outcome:not-registered") do
   contract.build_impact!(
-    node: "CI-WATCH",
-    attempt_id: unknown_attempt,
-    outputs: [unknown],
-    clauses: clauses,
-    prior: current,
-    polarity: "advanced"
+    PrGraph::OutcomeCoverage::ImpactAttempt.new(node: "CI-WATCH", attempt_id: unknown_attempt, outputs: [unknown], polarity: "advanced"),
+    clauses: clauses, prior: current
   )
 end
 tests += 1
@@ -188,12 +178,8 @@ plan = artifact(
 )
 rejected("PLAN must not introduce concrete outcome evidence") do
   contract.build_impact!(
-    node: "PLAN",
-    attempt_id: plan_attempt,
-    outputs: [plan],
-    clauses: clauses,
-    prior: current,
-    polarity: "advanced"
+    PrGraph::OutcomeCoverage::ImpactAttempt.new(node: "PLAN", attempt_id: plan_attempt, outputs: [plan], polarity: "advanced"),
+    clauses: clauses, prior: current
   )
 end
 tests += 1
@@ -264,7 +250,7 @@ assert(waived_disposition.fetch("waiver") == waiver, "terminal disposition did n
 assert(waived_disposition.fetch("evidence").map { |item| item.fetch("artifact_id") } == [waive_build.fetch("artifact_id")], "terminal disposition dropped previous witness")
 done_attempt = "88888888-8888-4888-8888-888888888888"
 attempts[done_attempt] = {"node" => "DONE", "state" => "closed"}
-done_impact = contract.build_impact!(node: "DONE", attempt_id: done_attempt, outputs: [], clauses: clauses, prior: waived_projection, polarity: "advanced")
+done_impact = contract.build_impact!(PrGraph::OutcomeCoverage::ImpactAttempt.new(node: "DONE", attempt_id: done_attempt, outputs: [], polarity: "advanced"), clauses: clauses, prior: waived_projection)
 manifests[done_attempt] = {"result" => {"node" => "DONE", "state" => "completed", "outcome_impact" => done_impact, "outcome_disposition" => waived_final}}
 replayed = projection(contract, clauses, attempts, manifests, artifacts, [], {"outcome:ship" => waiver})
 assert(replayed.dig("clauses", "outcome:ship", "state") == "waived", "replayed DONE projection did not keep waived state")

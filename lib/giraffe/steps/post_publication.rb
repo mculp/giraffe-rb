@@ -71,7 +71,7 @@ module Giraffe
 
       def mismatches(live)
         pr = live.fetch("pull_request")
-        errors = PrGraph::PrCiContract.identity_errors(published, live)
+        errors = PrGraph::PrCiContract.identity_errors(published, live: live)
         [("the pull request is #{pr['state']}, not open" unless pr["state"] == "open"),
          ("the pull request identity changed (#{errors.join(', ')})" if errors.any?),
          ("the pull request head #{pr['head_sha']} is not the candidate #{candidate}" unless pr["head_sha"] == candidate)].compact

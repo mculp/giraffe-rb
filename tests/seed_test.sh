@@ -67,7 +67,7 @@ def result(plan, status: "succeeded", action: "created", changed: true, created:
     "scenarios" => [{
       "id" => scenario.fetch("id"),
       "description" => scenario.fetch("description"),
-      "idempotency_key" => contract.stable_key(plan.fetch("run_id"), scenario.fetch("id"), "scenario"),
+      "idempotency_key" => contract.stable_key(plan.fetch("run_id"), scenario_id: scenario.fetch("id"), label: "scenario"),
       "status" => status == "failed" ? "failed" : "succeeded",
       "mutations" => [mutation]
     }],
@@ -82,9 +82,9 @@ def result(plan, status: "succeeded", action: "created", changed: true, created:
 end
 
 contract = PrGraph::SeedContract.new
-first = contract.stable_key(RUN_ID, "browser-1", "invoice")
-assert(first == contract.stable_key(RUN_ID, "browser-1", "invoice"), "stable key changed")
-assert(first != contract.stable_key(RUN_ID, "browser-2", "invoice"), "scenario identity did not affect stable key")
+first = contract.stable_key(RUN_ID, scenario_id: "browser-1", label: "invoice")
+assert(first == contract.stable_key(RUN_ID, scenario_id: "browser-1", label: "invoice"), "stable key changed")
+assert(first != contract.stable_key(RUN_ID, scenario_id: "browser-2", label: "invoice"), "scenario identity did not affect stable key")
 assert(first.start_with?("prg-"), "stable key lacks its namespace")
 puts "ok 1 - derives stable idempotency keys from run, scenario, and label"
 

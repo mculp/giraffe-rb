@@ -27,7 +27,7 @@ module Giraffe
         def unchanged?(live, saved, candidate)
           pr = live.fetch("pull_request")
           pr["head_sha"] == candidate && pr["is_draft"] == true && pr["state"] == "open" &&
-            PrGraph::PrCiContract.identity_errors(saved, live).empty?
+            PrGraph::PrCiContract.identity_errors(saved, live: live).empty?
         end
       end
     end
