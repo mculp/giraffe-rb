@@ -52,10 +52,17 @@ module Giraffe
 
       # What claude printed: its answer and what it cost, or why it is not an answer.
       def read(step:, result:)
-        doc = JSON.parse(result["stdout"])
+        doc = result_event(JSON.parse(result["stdout"]))
         usage = reported_usage(doc)
         return {"output" => doc["structured_output"][ENVELOPE], "usage" => usage} if succeeded?(result: result, doc: doc)
         raise failure(step: step, result: result, doc: doc).tap { |error| error.usage = usage }
+      end
+
+      # With verbose on, which ~/.claude.json can set past --setting-sources, claude prints every event as one array.
+      def result_event(parsed)
+        return parsed unless parsed.is_a?(Array)
+        # No result event reports no cost, so the call's reservation stays, as it does for malformed JSON.
+        parsed.reverse.find { |event| event.is_a?(Hash) && event["type"] == "result" } || raise(InvalidOutput, "Claude returned no result")
       end
 
       def succeeded?(result:, doc:)

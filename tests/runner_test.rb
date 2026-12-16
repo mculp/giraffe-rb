@@ -200,6 +200,12 @@ class ClaudeOutputTest < Minitest::Test
     assert_in_delta 0.12, error.usage["cost_usd"]
   end
 
+  def test_verbose_output_is_read_from_its_result_event
+    events = [{"type" => "system", "subtype" => "init"}, {"type" => "assistant"}, success]
+    assert_equal call(success), call(events)
+    assert_nil assert_raises(Giraffe::InvalidOutput) { call(events.first(2)) }.usage
+  end
+
   def test_structured_output_returns_with_its_usage_for_the_caller_to_judge
     result = call(success.merge("structured_output" => {"output" => {"answer" => 42}}))
     assert_equal({"answer" => 42}, result["output"])
