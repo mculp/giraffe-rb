@@ -39,7 +39,8 @@ retains superseded attempts.
 
 **Deliver through CI and review** is the default. The runner advances automatically
 after Publish and marks the run delivered when Done passes. Use the built-in
-**Draft PR** preset to end as soon as the draft opens. A repository that pins an
+**Draft PR** preset to end as soon as the draft opens; it is not offered when the
+repository workflow removes or skips Publish. A repository that pins an
 earlier ending limits which endings its derived workflows can use.
 
 A failed verification follows the existing repair path back to Build. Local
@@ -151,12 +152,14 @@ prerequisites each edit adds, removes or changes before you save.
   parallel branches and join them again. A self-connection, an unknown or removed
   stage, a duplicate and any connection that forms an undeclared cycle are rejected.
 - **Removed stages.** `removed` drops any stage except the one the workflow
-  ends at. Its prerequisites pass to its dependents. A stage with nodes placed
+  ends at. Its prerequisites pass to its dependents. A removal past the ending
+  has no effect until the ending moves past it. A stage with nodes placed
   before it must have them moved first. To remove the ending, choose another ending.
 - **Skips.** `skips` is a list of `{node, reason}`. The stage stays in the graph
   and is stepped over, and the reason (one line, up to 200 characters) is
-  required. Each stage may be skipped once, except the ending. The reason appears
-  in the run history.
+  required. Each stage may be skipped once, except the ending. Like a removal, a
+  skip needs the nodes placed before the stage moved first, so an approval is never
+  stepped over. The reason appears in the run history.
 - **Dropped requirements.** A stage reads what earlier stages produce, and some
   of it must pass (for example, `DONE` requires a passing verification, CI result
   and bot feedback). Once every stage that produces an input is removed or

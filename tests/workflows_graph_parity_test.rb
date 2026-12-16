@@ -28,6 +28,8 @@ module WorkflowsGraphParityCases
     "ending skipped" => {"skips" => [{"node" => "DONE", "reason" => "Not needed"}]},
     "skip without a reason" => {"skips" => [{"node" => "DESC-SYNC", "reason" => " "}]},
     "skip of a stage that is not present" => {"removed" => ["REPRODUCE"], "skips" => [{"node" => "REPRODUCE", "reason" => "Gone"}]},
+    "skip of a stage with a node placed before it" => {"skips" => [{"node" => "DESC-SYNC", "reason" => "Not needed"}],
+                                                       "nodes" => [{"id" => "w-sign", "name" => "Sign off", "kind" => "approval", "after" => [], "before" => "DESC-SYNC", "prompt" => "Approve?"}]},
     "skip declared twice" => {"skips" => [{"node" => "DESC-SYNC", "reason" => "a"}, {"node" => "DESC-SYNC", "reason" => "b"}]},
     "edge to an unknown stage" => {"edges" => [{"from" => "TRIAGE", "to" => "NOWHERE"}]},
     "edge from a stage to itself" => {"edges" => [{"from" => "PLAN", "to" => "PLAN"}]},

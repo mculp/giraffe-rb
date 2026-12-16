@@ -370,6 +370,13 @@ class WorkflowsPolicyTest < Minitest::Test
     assert_raises(Invalid) { policy["finish"] = "PLAN"; library.validate(form) }
   end
 
+  def test_a_repository_that_drops_publish_offers_no_draft_pr_preset
+    [{"removed" => ["PUBLISH"]}, {"skips" => [{"node" => "PUBLISH", "reason" => "Local only"}]}].each do |policy|
+      library = Giraffe::Workflows::Library.new(Giraffe::Config.new(config.data.merge("workflow" => policy), resolved: true))
+      assert_equal %w[default], library.choices.map { |entry| entry["id"] }
+    end
+  end
+
   private
 
   def assert_bound_config_refusals(library, saved:, current:)
