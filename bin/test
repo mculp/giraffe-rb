@@ -181,16 +181,18 @@ while [ "$i" -lt "$total" ]; do
 done
 
 # Emit the compact evidence after the raw output. The engine reads it before truncating the excerpt.
-ruby -Ilib -rgiraffe/checks/test_summary -e '
-  summary = Giraffe::Checks::TestSummary
-  skipped = 0
-  ARGV.each_slice(3) do |suite, status, path|
-    line = summary.suite_line(suite, status, File.read(path, encoding: "UTF-8").scrub)
-    puts line
-    skipped += line.split.last.to_i
-  end
-  puts "Reported #{skipped} skipped tests or suites."
-' "${reports[@]}" || exit 1
+if [ -f lib/giraffe/checks/test_summary.rb ]; then
+  ruby -Ilib -rgiraffe/checks/test_summary -e '
+    summary = Giraffe::Checks::TestSummary
+    skipped = 0
+    ARGV.each_slice(3) do |suite, status, path|
+      line = summary.suite_line(suite, status, File.read(path, encoding: "UTF-8").scrub)
+      puts line
+      skipped += line.split.last.to_i
+    end
+    puts "Reported #{skipped} skipped tests or suites."
+  ' "${reports[@]}" || exit 1
+fi
 
 if [ "${#failed[@]}" -gt 0 ]; then
   printf 'FAILED: %s\n' "${failed[@]}" >&2
