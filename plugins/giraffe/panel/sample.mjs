@@ -63,7 +63,7 @@ function example(number, title, status) {
     events, revision: 76, cursor: events.length, next_cursor: events.length, after: 0,
     budget_usd: 25, charged_usd: draft ? 10.28 : 7.84, reserved_usd: 0, candidate_sha: draft || waiting ? candidate : null,
     created_at: events[0].ts, storage: { mode: 'local' },
-    error: !draft && !waiting ? 'The review reached its fix limit. Inspect the worktree before resuming.' : null,
+    error: !draft && !waiting ? 'BUILD reached its fix-round limit; the writer remains open for inspection' : null,
     questions: waiting ? [{ role: 'verify', id: 'preview-question', attempt_id: run_id + '-6',
       text: 'On the smallest supported screen, can you still see the total when the cart has a long item name?' }] : []
   }
@@ -114,7 +114,7 @@ const sampleProjectRuns = (() => {
   }
   const parkedItem = {
     kind: 'parked', count: 1,
-    reason: 'The review reached its fix limit. Inspect the worktree before resuming.',
+    reason: 'BUILD reached its fix-round limit; the writer remains open for inspection',
     run_id: 'preview-39', ticket: 'DEMO-39',
     target: { run_ids: ['preview-proj', 'preview-ms-2', 'preview-39'], node_id: null }
   }

@@ -1,4 +1,4 @@
-import { buildReview, buildRoundText, ciProgressText, cliCommandFor, describe, draftFor, evidenceState, groups, history, loops, names, sandiStatus, stateOf, states, timeline, requirementsView, title, toolReport, usageText } from './model.mjs'
+import { buildReview, buildRoundText, ciProgressText, cliCommandFor, debugInfo, describe, draftFor, evidenceState, groups, history, loops, names, sandiStatus, stateOf, states, stopInfo, timeline, requirementsView, title, toolReport, usageText } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 import { canEdit, connection, editView } from './gate.mjs'
 import { breadcrumb, childrenView } from './project-view.mjs'
@@ -186,13 +186,67 @@ function syncNotice(storage) {
   return box
 }
 
+function guideLink(contents, action, value) {
+  return button('compact guide-link', action, value, contents, icon('next'))
+}
+
+// What happened, why, and how to fix and resume a paused or stopped run.
+function pauseGuide(run, preview) {
+  const info = debugInfo(run)
+  if (!info) return null
+  const box = el('section', 'notice pause-guide' + (info.stopped ? ' stopped-guide' : ''))
+  box.setAttribute('aria-label', info.stopped ? 'Stopped run instructions' : 'Paused run instructions')
+  box.append(el('strong', 'guide-title', info.title))
+  const block = (heading, ...children) => el('div', 'guide-step', el('strong', 'guide-step-head', heading), ...children)
+  box.append(block('What happened', el('p', 'reason', info.error ||
+    (run.questions?.length ? 'The run paused with an open question. It can continue after you answer and resume.' :
+      'The run paused at its last checkpoint and can continue when resumed.'))))
+  const why = info.reasons.map(reason => reason.label === 'Output excerpt' ?
+    el('div', 'guide-reason', el('span', 'muted', reason.label), el('pre', 'tool-excerpt', reason.text)) :
+    el('p', 'reason', el('span', 'muted', reason.label + ': '), reason.text))
+  const review = info.primaryReview
+  if (review) {
+    const status = names[evidenceState(review, run.candidate_sha)] || title(review.status || 'current')
+    why.push(el('p', 'reason', el('span', 'muted', 'Review artifact: '),
+      title(review.family) + (review.candidate_sha ? ' @ ' + short(review.candidate_sha) : '') + ' · ' + status))
+  }
+  if (!why.length) {
+    why.push(el('p', 'reason', info.stopped ?
+      'No failing check output was recorded in this snapshot. Open Activity for recent steps and Artifacts for recorded outputs.' :
+      'No failing check was recorded. Open Activity for recent steps.'))
+  }
+  box.append(block('Why', ...why))
+  const links = el('div', 'guide-links')
+  if (review) links.append(guideLink('Open ' + title(review.family) + ' artifact', 'locate-artifact', review.artifact_id))
+  if (info.artifactCount) links.append(guideLink((review ? 'All artifacts (' : 'Open Artifacts (') + info.artifactCount + ')', 'tab', 'Artifacts'))
+  links.append(guideLink('Open Activity', 'tab', 'Activity'))
+  box.append(links)
+  const fix = info.fixLimit ? [
+    'Inspect the worktree and the failure details, fix the blocking review findings or failing checks, then choose Resume to run one more reviewed fix round.',
+    "If max_fix_rounds itself must be raised, this run's configuration is frozen: cancel this run and start a fresh run with the updated configuration."
+  ] : run.questions?.length ? [
+    'Answer the open question above, then choose Resume to continue from the last checkpoint.',
+    'If the run cannot continue, cancel it and start a fresh run with different settings.'
+  ] : [
+    'Inspect the worktree and the reason above, fix the code or configuration, then choose Resume to continue from the last checkpoint.',
+    'If the configuration is frozen for this run, cancel it and start a fresh run with the updated configuration.'
+  ]
+  if (!run.actions?.includes('resume') && !preview) fix.push('Resume is not offered for this snapshot. Restore write access or start a fresh run.')
+  fix.push("Resuming keeps this run's journal, worktree and artifacts; nothing is cleared.")
+  box.append(block('How to fix and resume', ...fix.map(text => el('p', 'reason', text)),
+    preview ? el('p', 'muted', 'Sample only: Resume is available on local runs.') : null))
+  return box
+}
+
 function summary({ run, preview, error, draft, tab }) {
   const disabled = preview || error
   let status = run.terminal && !['delivered', 'verified', 'planned', 'unconfirmed'].includes(run.status) ? 'done' : run.status
   if (status === 'draft_pr' && !draft) status = preview ? 'simulated' : 'unconfirmed'
+  const stop = stopInfo(run)
   const header = el('section', 'summary',
     el('div', 'between', button('ticket', 'browse', '', run.ticket.id, icon('down')),
-      el('span', 'row-badges', run.inspection?.read_only ? el('span', 'badge restored-badge', 'Restored · Read-only') : null, badge(status))),
+      el('span', 'row-badges', run.inspection?.read_only ? el('span', 'badge restored-badge', 'Restored · Read-only') : null,
+        stop?.stopped ? el('span', 'badge stopped', icon('alert'), 'Stopped') : badge(status))),
     el('h1', '', run.ticket.title))
   const meta = el('div', 'meta', icon('time'), when(run.created_at), storagePill(run.storage))
   if (run.candidate_sha) {
@@ -218,9 +272,10 @@ function summary({ run, preview, error, draft, tab }) {
   if (readOnly) header.append(readOnly)
   const syncAlert = syncNotice(run.storage)
   if (syncAlert) header.append(syncAlert)
-  if (run.error && !(tab === 'Evidence' && status === 'paused')) {
-    header.append(el('div', 'notice ' + errorTone(status), run.error))
-  }
+  if (stop) {
+    // Artifacts states the stop above its records, so the full guide stays on Workflow and Activity.
+    if (tab !== 'Artifacts') header.append(pauseGuide(run, preview))
+  } else if (run.error) header.append(el('div', 'notice ' + errorTone(status), run.error))
   if (run.cancel_requested && status !== 'cancelled') header.append(el('div', 'notice', 'Cancellation requested'))
   const controls = el('div', 'run-actions')
   for (const [action, text] of [['project_tick', 'Advance schedule'], ['promote', 'Continue to Done'], ['resume', 'Resume'], ['sync', 'Sync'], ['cancel', 'Cancel run']]) {
@@ -447,18 +502,20 @@ function step(node, state) {
   }
   const open = state.node === node.id
   const { state: place, reason } = stateOf(node, state.run)
-  const mark = {completed: 'check', failed: 'close', changes_requested: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
-  const dot = el('span', 'dot ' + node.status + (place === 'completed' ? '' : ' ' + place), mark ? icon(mark) : null)
-  const label = ['skipped', 'out_of_scope'].includes(place) ? states[place] : (names[node.status] || title(node.status))
+  const stopped = node.status === 'paused' && Boolean(stopInfo(state.run)?.stopped)
+  const mark = stopped ? 'alert' :
+    {completed: 'check', failed: 'close', changes_requested: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
+  const dot = el('span', 'dot ' + node.status + (place === 'completed' ? '' : ' ' + place) + (stopped ? ' stopped' : ''), mark ? icon(mark) : null)
+  const label = stopped ? 'Stopped' : ['skipped', 'out_of_scope'].includes(place) ? states[place] : (names[node.status] || title(node.status))
   const heading = disclosure(button('step', 'step', node.id, dot, el('span', 'step-name', node.name || title(node.id)),
     node.attempts.length > 1 ? el('span', 'count', '×' + node.attempts.length) : null,
-    el('span', 'stage-status ' + place + ' ' + node.status, label),
+    el('span', 'stage-status ' + place + ' ' + node.status + (stopped ? ' stopped' : ''), stopped ? icon('alert') : null, label),
     icon(open ? 'down' : 'arrow')), open)
   const explain = ['skipped', 'out_of_scope', 'pending', 'failed'].includes(place) || node.status === 'paused'
   const note = explain && reason ? el('p', 'reason', reason) : null
   const round = buildRoundText(node.build_round)
   const ci = ciProgressText(node.ci_progress)
-  const row = el('div', 'step-wrap ' + place + (open ? ' selected' : ''), heading, note,
+  const row = el('div', 'step-wrap ' + place + (open ? ' selected' : '') + (stopped ? ' stopped' : ''), heading, note,
     round ? el('p', 'reason build-round', round) : null,
     ci ? el('p', 'reason ci-progress', ci) : null,
     buildRecovery(node, state.run), results(node, state.run),
@@ -603,8 +660,9 @@ function evidence(state) {
   const archive = el('div', 'proof-history')
   if (run.error && run.status === 'paused') {
     const parked = run.nodes.find(node => node.status === 'paused')
-    const heading = parked ? (parked.name || title(parked.id)) + ' paused' : 'Run paused'
-    root.append(el('div', 'evidence-stop paused', el('strong', '', heading), el('p', '', run.error)))
+    const stopped = stopInfo(run).stopped
+    const heading = (parked ? parked.name || title(parked.id) : 'Run') + (stopped ? ' stopped' : ' paused')
+    root.append(el('div', 'evidence-stop ' + (stopped ? 'stopped' : 'paused'), el('strong', '', heading), el('p', '', run.error)))
   }
   let archived = 0
   for (const node of run.nodes) {
@@ -620,11 +678,11 @@ function evidence(state) {
   }
   if (archived) {
     const history = disclosure(button('archive-toggle', 'evidence-history', '', icon(state.evidenceHistory ? 'down' : 'arrow'),
-      'Earlier evidence', el('span', 'count', archived)), state.evidenceHistory || false)
+      'Earlier artifacts', el('span', 'count', archived)), state.evidenceHistory || false)
     archive.hidden = !state.evidenceHistory
     root.append(history, archive)
   }
-  if (!root.children.length) root.append(el('p', 'hint', 'No evidence recorded yet.'))
+  if (!root.children.length) root.append(el('p', 'hint', 'No artifacts recorded yet.'))
   return root
 }
 
@@ -740,13 +798,13 @@ export function inspect(state) {
   const display = { ...state, draft: !state.preview && draftFor(run) }
   const count = run.nodes.reduce((n, row) => n + row.artifacts.length, 0)
   const nav = el('nav', '')
-  for (const name of ['Workflow', 'Evidence', 'Activity']) {
-    const btn = button('', 'tab', name, name, name === 'Evidence' ? el('span', 'count', count) : null)
+  for (const name of ['Workflow', 'Artifacts', 'Activity']) {
+    const btn = button('', 'tab', name, name, name === 'Artifacts' ? el('span', 'count', count) : null)
     btn.setAttribute('aria-pressed', String(tab === name))
     nav.append(btn)
   }
   const body = tab === 'Workflow' ? (isParent(run) ? el('div', 'workflow', childrenView(run, state)) : workflow(display)) :
-    tab === 'Evidence' ? evidence(state) : activity(display)
+    tab === 'Artifacts' ? evidence(state) : activity(display)
   const arrived = state.arrival ? el('div', 'notice arrival', el('strong', '', 'Opened from the project'), el('p', 'reason', state.arrival)) : null
   const root = el('article', '', breadcrumb(state.trail || []), summary(display), arrived, nav, body, footer(run))
   const meter = root.querySelector('meter')

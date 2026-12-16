@@ -343,3 +343,50 @@ export function loops(run) {
       }
     })
 }
+
+// Core records every pause as status "paused". A pause caused by the BUILD fix-round limit is a stop: the
+// error names the limit, or a node carries the fix-round build_recovery. Any other pause stays an ordinary
+// pause, with its recorded error, if any, as the reason.
+export function stopInfo(run) {
+  if (run?.status !== 'paused') return null
+  const error = typeof run.error === 'string' ? run.error.trim() : ''
+  const stopped = /fix[- ]round limit/i.test(error) || (run.nodes || []).some(node => node?.build_recovery?.reason === 'fix_round_limit')
+  return { paused: true, stopped, fixLimit: stopped, title: stopped ? 'Stopped at fix-round limit' : 'Paused', error }
+}
+
+// What an operator needs to debug a paused or stopped run: the recorded reason, any failing checks or
+// output excerpts already in the snapshot, and the review artifacts that can hold more detail.
+export function debugInfo(run) {
+  const stop = stopInfo(run)
+  if (!stop) return null
+  const nodes = (run.nodes || []).filter(node => node && !isRetired(node))
+  const reasons = []
+  const seen = new Set()
+  const add = (label, text) => {
+    const value = typeof text === 'string' ? text.trim() : ''
+    if (!value || seen.has(label + '\0' + value)) return
+    seen.add(label + '\0' + value)
+    reasons.push({ label, text: value })
+  }
+  for (const node of nodes) {
+    const name = node.name || title(node.id)
+    const failed = node.status === 'failed' || node.status === 'changes_requested' || stateOf(node, run).state === 'failed'
+    const report = toolReport(node)
+    const failing = report ? report.required.filter(row => !row.ok) : []
+    if (report && (failed || failing.length || report.warnings.length || report.fallback)) {
+      if (failing.length) add('Failing checks', failing.map(row => row.label).join(', '))
+      if (report.fallback) add('Fallback', report.fallback.label + ' · ' + report.fallback.action)
+      for (const warning of report.warnings) add('Warning', warning)
+      if (report.evidence && (failed || failing.length)) {
+        if (report.evidence.regressed.length) add('Regressed files', report.evidence.regressed.join(', '))
+        add('Output excerpt', report.evidence.excerpt)
+      }
+    }
+    if (failed) {
+      for (const reason of node.blocked_reasons || []) if (typeof reason === 'string' && reason.trim() !== stop.error) add(name + ' failed', reason)
+    }
+  }
+  const artifacts = nodes.flatMap(node => node.artifacts || [])
+  const reviews = artifacts.filter(item => item.family === 'self_review')
+  return { ...stop, reasons, artifactCount: artifacts.length, primaryReview: reviews.at(-1) || null }
+}

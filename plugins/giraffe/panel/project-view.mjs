@@ -90,12 +90,12 @@ export function childrenView(run, state) {
     const parked = row.run_state === 'parked'
     const head = button('child-row' + (open ? ' selected' : ''), 'child-select', row.node,
       el('span', 'child-name', row.title && row.title !== row.node ? row.node + ' · ' + row.title : row.node),
-      el('span', 'badge ' + row.run_state, label(row.run_state)),
+      parked ? el('span', 'badge stopped', icon('alert'), 'Stopped') : el('span', 'badge ' + row.run_state, label(row.run_state)),
       row.progress ? el('span', 'muted', row.progress.completed + ' of ' + row.progress.total) : null,
       icon(open ? 'down' : 'arrow'))
     head.setAttribute('aria-expanded', String(open))
     const texts = attentionText(items.map(x => x.item))
-    const wrap = el('div', 'child' + (parked ? ' parked' : ''), head,
+    const wrap = el('div', 'child' + (parked ? ' parked stopped' : ''), head,
       ...texts.map(text => el('span', 'badge attention-badge waiting_for_answers', text)),
       open ? revealed(run, row, state) : null)
     wrap.dataset.node = row.node

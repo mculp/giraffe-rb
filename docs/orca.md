@@ -32,12 +32,12 @@ the status update without pushing again.
 
 ## Read an artifact
 
-Open a step in **Workflow** or find it in **Evidence**. Expand the record
+Open a step in **Workflow** or find it in **Artifacts**. Expand the record
 and select **View artifact**. Check the attempt, commit and status before
 using a result. You can read invalidated and superseded evidence from
 earlier attempts. **Back** or **Esc** returns to the selected record.
 
-**Read** groups the evidence and shows unmet acceptance criteria first.
+**Read** groups the artifact fields and shows unmet acceptance criteria first.
 **JSON** shows the same filtered fields in their recorded order. A Giraffe
 ID identifies one entry in the run’s artifact journal. A Temper mirror has
 its own IDs. This reader always uses the local journal, including for a
@@ -174,6 +174,10 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
 
 ![Sample workflow waiting for a human check](orca-preview.png)
 
+![Run stopped at the fix-round limit, with its red stopped state and guide](orca-stopped.png)
+
+![Artifacts tab on a paused run](orca-artifacts.png)
+
 - **Answer** saves one response. Leave out credentials. Answer every open
   question, then select **Resume** and confirm to continue. Saving an answer
   alone cannot spend model budget. The form holds your draft while open.
@@ -207,10 +211,10 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
   never shown or stored. See [storage](running.md#choosing-local-or-temper-storage).
 - **Restored runs** from Temper open read-only without the original machine's
   repository or worktree, show an inspection banner, and expose no mutating
-  buttons (`Resume`, `Cancel`, `Sync`). Evidence re-checks each artifact's
-  SHA-256 digest and byte size per artifact without wiping out the tab, flagging
-  tampered (`Mismatch`), missing (`Missing`), or uncopied binary (`Not stored
-  here`) artifacts and never showing them as valid.
+  buttons (`Resume`, `Cancel`, `Sync`). **Artifacts** re-checks each
+  artifact's SHA-256 digest and byte size per artifact without wiping out the
+  tab, flagging tampered (`Mismatch`), missing (`Missing`), or uncopied binary
+  (`Not stored here`) artifacts and never showing them as valid.
 - Giraffe computes the available actions and checks the run revision on every
   change. If a form is stale, copy any text you need, refresh and review the
   latest state. Runs with incompatible settings remain available for inspection.
@@ -220,7 +224,15 @@ for inheritance, portable templates, trusted checks and the local Giraffe preset
   show remaining steps under **Out of this run's scope**, with reasons.
   Failed and skipped steps have their own sections. Build review appears
   with Build evidence. A PR head mismatch pauses the run before outside effects.
-- **Evidence** shows hashes, origins and the candidate each record covers.
+- **Paused and stopped runs**: a paused run shows a guide below the header that
+  says what happened and why, lists failing checks, output excerpts and the
+  latest review artifact, and links to **Artifacts** and **Activity**. It
+  explains how to fix the code or configuration and **Resume**, or cancel and
+  start a fresh run when the frozen configuration must change. Resuming keeps
+  the journal, worktree and artifacts. An ordinary pause stays gold. A run
+  stopped at the BUILD fix-round limit shows a red **Stopped** badge and a red
+  stopped BUILD step, each with an alert icon, never color alone.
+- **Artifacts** shows hashes, origins and the candidate each record covers.
   Earlier results are marked stale. Select [View artifact](#read-an-artifact)
   to read a filtered preview. Live refresh pauses during the read and resumes
   when you go back.

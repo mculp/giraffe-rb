@@ -532,6 +532,7 @@ $('content').onclick = event => {
     const step = state.trail[Number(value)]
     return step ? go(step.run_id, step.label, { trail: state.trail.slice(0, Number(value) + 1) }) : undefined
   }
+  if (action === 'locate-artifact') { state.tab = 'Artifacts'; state.proof = value; state.node = null; window.scrollTo(0, 0); return draw() }
   if (action === 'tab') { state.tab = value; state.proof = null; window.scrollTo(0, 0) }
   if (action === 'step' || action === 'child-select') { state.node = state.node === value ? null : value; state.proof = null; remember() }
   if (action === 'proof') state.proof = state.proof === value ? null : value
