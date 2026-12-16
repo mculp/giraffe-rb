@@ -3,6 +3,7 @@
 require "json"
 require_relative "command"
 require_relative "checks/excerpt"
+require_relative "checks/sandi_status"
 require_relative "checks/tool_outputs"
 require_relative "sandbox/seatbelt"
 
@@ -20,7 +21,7 @@ module Giraffe
       env = ENV.slice(*Command::PROJECT_ENV).merge("CI" => "1")
       commands.map do |argv|
         status, output = capture(confined(argv, cwd, network), cwd, env)
-        {"command" => argv, "exit_code" => status, "excerpt" => Excerpt.new(output, exit_code: status).to_s}
+        check_result(argv, status, output)
       end
     end
 
@@ -36,6 +37,12 @@ module Giraffe
     end
 
     private
+
+    def check_result(argv, status, output)
+      row = {"command" => argv, "exit_code" => status, "excerpt" => Excerpt.new(output, exit_code: status).to_s}
+      sandi = SandiStatus.command?(argv) && SandiStatus.read(output.scrub, status)
+      sandi ? row.merge("sandi" => sandi) : row
+    end
 
     # With sandbox_checks off, a declared network: false or writes: false is not enforced by the OS. Say so on the
     # evidence instead of implying it was confined.

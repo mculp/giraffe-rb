@@ -4,6 +4,7 @@ require "json"
 require_relative "contract"
 require_relative "tool_selection"
 require_relative "tool_store"
+require_relative "../checks/sandi_status"
 
 module Giraffe
   module Workflows
@@ -58,9 +59,15 @@ module Giraffe
 
       def conclude(outputs, selection)
         remember(store_outputs(outputs))
+        record_sandi(outputs) if @node["tool"].casecmp?("sandi")
         selection = finish_selection(selection, outputs) if selection
         block_on_report(outputs)
         ToolSelection.summary(selection)
+      end
+
+      def record_sandi(outputs)
+        report = SandiStatus.tool_report(outputs)
+        SandiStatus.record(@run, @record["attempt_id"], [report]) if report
       end
 
       def store_outputs(outputs)

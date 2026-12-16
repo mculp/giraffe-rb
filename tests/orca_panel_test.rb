@@ -18,8 +18,23 @@ check = <<~'HTML'
     const [example] = samples
     const edge = { e: 'edge', seq: example.cursor + 1, ts: example.events.at(-1).ts, from: 'CI-WATCH', to: 'BUILD',
       reason: 'CI failed on the candidate', finding_id: 'ci-watch:example' }
+    const verifyFailure = 'Acceptance audit found a missing outcome'
+    const buildLimit = 'BUILD reached its fix-round limit; the writer remains open for inspection'
+    const worktree = '/private/local/' + 'long-directory-name-'.repeat(12) + '/worktree'
+    const historicalBuild = { ...example.nodes.find(n => n.id === 'BUILD').artifacts[0],
+      artifact_id: 'earlier-build', attempt_id: 'earlier-attempt', candidate_sha: 'a'.repeat(40), status: 'superseded' }
     const run = { ...example, cursor: edge.seq, events: [...example.events, edge],
-      nodes: example.nodes.map(n => n.id === 'CI-WATCH' ? { ...n, status: 'failed', run_state: 'failed', reason: edge.reason } : n) }
+      nodes: example.nodes.map(n => {
+        if (n.id === 'CI-WATCH') return { ...n, status: 'failed', run_state: 'failed', reason: edge.reason }
+        if (n.id === 'VERIFY') return { ...n, attempts: [
+          { attempt_id: 'earlier-verify', iteration: 1, state: 'closed', result: 'failed', reason: verifyFailure },
+          { ...n.attempts[0], iteration: 2 }] }
+        if (n.id === 'BUILD') return { ...n, build_round: { review: 3, review_limit: 3, fixes: 2 },
+          attempts: [...n.attempts, { attempt_id: 'earlier-attempt', iteration: 2, state: 'closed',
+            sandi: [{ raw_offenses: 3, baseline_limit: 6, rule4_files: 2, exit_code: 0 }] }],
+          artifacts: [...n.artifacts, historicalBuild] }
+        return n
+      }) }
     const calls = []
     let offline = false
     let delayed
@@ -57,6 +72,14 @@ check = <<~'HTML'
       const reply = { runs: rows, skipped: 0 }
       if (input.id) reply.run = { ...run, run_id: input.id, status: phase, ticket: { id: input.id, title: '<img src=x onerror=alert(1)>' },
         revision: phase === 'paused' ? 77 : 76, questions: phase === 'paused' ? [] : run.questions }
+      if (input.id && phase === 'paused') {
+        reply.run.error = 'Verify stopped before it recorded verification'
+        reply.run.nodes = run.nodes.map(n => n.id === 'VERIFY' ? { ...n, status: 'paused' } : n)
+      }
+      if (input.id && phase === 'build-limit') {
+        Object.assign(reply.run, { status: 'paused', error: buildLimit, questions: [], nodes: run.nodes.map(n => n.id === 'BUILD' ?
+          { ...n, status: 'paused', run_state: 'running', reason: buildLimit, build_recovery: { reason: 'fix_round_limit', worktree } } : n) })
+      }
       return reply
     } } }
     window.checkPanel = async () => {
@@ -67,8 +90,13 @@ check = <<~'HTML'
         'no separate post-publication segment or manual start copy')
       assert(document.querySelectorAll('.graph').length === 1 && $('[data-id="DONE"] .out_of_scope'), 'show the whole graph and explain its scope')
       assert($('.group.failed').nextElementSibling.dataset.id === 'CI-WATCH', 'group failed gates under Failed')
+      click('[data-value="VERIFY"]')
+      assert($('.detail .attempt-reason').textContent === verifyFailure, 'show the historical Verify failure')
       click('[data-value="BUILD"]')
       assert($('.detail').textContent.includes('Attempt 1'), 'attempt details')
+      assert($('.build-round').textContent === 'Review 3/3 · 2 fixes', 'show Build review progress')
+      assert($('.sandi-check').textContent.includes('3 raw offenses · baseline 6 · target 0') &&
+        $('.sandi-check').textContent.includes('Ratchet passed'), 'show raw Sandi counts alongside the ratchet verdict')
       assert($('.build-review').textContent.includes('Review in Build'), 'show the Build review separately')
       assert(getComputedStyle($('.detail')).color === getComputedStyle(document.body).color, 'expanded details use the normal text color')
       click('.proof-row')
@@ -91,7 +119,13 @@ check = <<~'HTML'
       assert(!$('dialog') && $('.detail .facts') && !document.body.textContent.includes(summary), 'return to the same step')
       fits()
       click('[data-value="Evidence"]')
-      assert(document.querySelectorAll('.proof-row').length === 8, 'all evidence')
+      assert(document.querySelectorAll('.proof-row').length === 9, 'all evidence')
+      assert($('.proof-history').hidden && $('.proofs .proof-context').textContent.includes('Attempt 1'), 'show the attempt and collapse earlier evidence')
+      click('.archive-toggle')
+      assert(!$('.proof-history').hidden && $('.proof-history .proof-context').textContent.includes('Attempt 2 · aaaaaaaa'),
+        'show earlier attempt and commit below current evidence')
+      fits()
+      click('.archive-toggle')
       click('.proof-row')
       mismatch = true
       click('.view-artifact')
@@ -125,6 +159,16 @@ check = <<~'HTML'
       await tick()
       click('[data-value="Workflow"]')
       assert(!$('.question') && $('.summary .paused'), 'same cursor, newer metadata')
+      assert($('.summary .notice.paused') && !$('.summary .notice.failed'), 'a pause uses the paused tone')
+      click('[data-value="Evidence"]')
+      assert($('.evidence-stop').textContent.includes('Verify stopped before it recorded verification'), 'explain paused Verify on Evidence')
+      phase = 'build-limit'
+      click('#refresh')
+      await tick()
+      click('[data-value="Workflow"]')
+      assert($('.round-recovery').textContent.includes(worktree) &&
+        $('.round-recovery').textContent.includes('Resume grants one additional reviewed fix round.'), 'show fix-limit recovery')
+      fits()
       phase = 'cancelled'
       click('#refresh')
       await tick()

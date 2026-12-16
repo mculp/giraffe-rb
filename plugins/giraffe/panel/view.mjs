@@ -1,4 +1,4 @@
-import { buildReview, describe, draftFor, evidenceState, groups, history, loops, names, stateOf, states, timeline, requirementsView, title, toolReport } from './model.mjs'
+import { buildReview, buildRoundText, describe, draftFor, evidenceState, groups, history, loops, names, sandiStatus, stateOf, states, timeline, requirementsView, title, toolReport } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 import { canEdit, connection, editView } from './gate.mjs'
 import { breadcrumb, childrenView } from './project-view.mjs'
@@ -167,7 +167,7 @@ function syncNotice(storage) {
   return box
 }
 
-function summary({ run, preview, error, draft }) {
+function summary({ run, preview, error, draft, tab }) {
   const disabled = preview || error
   let status = run.terminal && !['delivered', 'verified', 'planned', 'unconfirmed'].includes(run.status) ? 'done' : run.status
   if (status === 'draft_pr' && !draft) status = preview ? 'simulated' : 'unconfirmed'
@@ -197,7 +197,9 @@ function summary({ run, preview, error, draft }) {
   if (readOnly) header.append(readOnly)
   const syncAlert = syncNotice(run.storage)
   if (syncAlert) header.append(syncAlert)
-  if (run.error) header.append(el('div', status === 'cancelled' ? 'notice' : 'notice failed', run.error))
+  if (run.error && !(tab === 'Evidence' && status === 'paused')) {
+    header.append(el('div', 'notice ' + errorTone(status), run.error))
+  }
   if (run.cancel_requested && status !== 'cancelled') header.append(el('div', 'notice', 'Cancellation requested'))
   const controls = el('div', 'run-actions')
   for (const [action, text] of [['project_tick', 'Advance schedule'], ['promote', 'Continue to Done'], ['resume', 'Resume'], ['sync', 'Sync'], ['cancel', 'Cancel run']]) {
@@ -230,17 +232,41 @@ function facts(artifact, state) {
   return el('div', 'facts', ...fields)
 }
 
-function proof(artifact, run, state) {
+const errorTone = status => ['paused', 'waiting_for_answers', 'cancelled'].includes(status) ? status : 'failed'
+
+function proof(artifact, node, state) {
   const expanded = state.proof === artifact.artifact_id
   // A mismatching or missing artifact is never shown as valid, whatever its recorded status.
   const integrity = artifact.integrity?.state
   const bad = integrity === 'mismatch' || integrity === 'missing'
-  const recorded = evidenceState(artifact, run.candidate_sha)
+  const recorded = evidenceState(artifact, state.run.candidate_sha)
   const status = bad || integrity === 'unavailable' ? integrity :
     (integrity === 'verified' && recorded === 'current' ? 'verified' : recorded)
+  const attempt = node.attempts.find(row => row.attempt_id === artifact.attempt_id)?.iteration
+  const context = el('span', 'proof-context', Number.isInteger(attempt) ? 'Attempt ' + attempt : null,
+    Number.isInteger(attempt) && artifact.candidate_sha ? ' · ' : null,
+    artifact.candidate_sha ? el('code', '', short(artifact.candidate_sha)) : null)
   return el('div', 'proof' + (bad ? ' ' + integrity : ''), disclosure(button('proof-row', 'proof', artifact.artifact_id,
-    icon('file'), el('span', '', title(artifact.family)), badge(status), icon(expanded ? 'down' : 'arrow')), expanded || bad),
+    icon('file'), el('span', 'proof-title', title(artifact.family), context.childNodes.length ? context : null),
+    badge(status), icon(expanded ? 'down' : 'arrow')), expanded || bad),
     expanded || bad ? facts(artifact, state) : null)
+}
+
+function sandiChecks(attempt) {
+  return (attempt?.sandi || []).map(check => {
+    const status = sandiStatus(check)
+    return el('div', 'sandi-check', el('strong', '', status.headline),
+      status.detail ? el('div', '', status.detail) : null,
+      el('div', check.exit_code === 0 ? 'muted' : 'failed', status.verdict))
+  })
+}
+
+function buildRecovery(node, run) {
+  const recovery = node.build_recovery
+  if (!recovery || recovery.reason !== 'fix_round_limit') return null
+  return el('div', 'round-recovery paused',
+    recovery.worktree ? label('Worktree', el('code', '', recovery.worktree)) : null,
+    run.inspection?.read_only ? null : el('p', '', 'Resume grants one additional reviewed fix round.'))
 }
 
 function detail(node, state) {
@@ -263,6 +289,8 @@ function detail(node, state) {
     const verdict = names[attempt.result] || names[attempt.state] || title(attempt.result || attempt.state)
     box.append(el('div', 'between attempt', 'Attempt ' + attempt.iteration + ' · ' + prior + verdict, el('code', 'muted', seq)),
       el('code', 'identifier', attempt.attempt_id))
+    if (attempt.reason) box.append(el('p', 'attempt-reason failed', attempt.reason))
+    box.append(...sandiChecks(attempt))
     if (attempt.actor) box.append(label('By', attempt.actor))
     if (attempt.note) box.append(label('Note', attempt.note))
     if (prior && attempt.candidate_sha) box.append(label('Candidate', short(attempt.candidate_sha)))
@@ -282,7 +310,7 @@ function detail(node, state) {
         list(why.rows.map(row => [row.met ? 'Met · ' : 'Unmet · ', row.name, row.reason ? ' — ' + row.reason : '']), ''))
     }
   }
-  for (const item of node.artifacts) box.append(proof(item, state.run, state))
+  for (const item of node.artifacts) box.append(proof(item, node, state))
   const report = toolReport(node)
   if (report) box.append(reportView(report))
   return box
@@ -348,8 +376,11 @@ function step(node, state) {
     node.attempts.length > 1 ? el('span', 'count', '×' + node.attempts.length) : null,
     el('span', 'stage-status ' + place + ' ' + node.status, label),
     icon(open ? 'down' : 'arrow')), open)
-  const note = ['skipped', 'out_of_scope', 'pending'].includes(place) && reason ? el('p', 'reason', reason) : null
-  const row = el('div', 'step-wrap ' + place + (open ? ' selected' : ''), heading, note, results(node, state.run),
+  const explain = ['skipped', 'out_of_scope', 'pending', 'failed'].includes(place) || node.status === 'paused'
+  const note = explain && reason ? el('p', 'reason', reason) : null
+  const round = buildRoundText(node.build_round)
+  const row = el('div', 'step-wrap ' + place + (open ? ' selected' : ''), heading, note,
+    round ? el('p', 'reason build-round', round) : null, buildRecovery(node, state.run), results(node, state.run),
     open ? detail(node, state) : null)
   row.dataset.id = node.id
   return row
@@ -442,9 +473,30 @@ function workflow(state) {
 
 function evidence(state) {
   const root = el('section', 'proofs')
-  for (const node of state.run.nodes) {
-    if (!node.artifacts.length) continue
-    root.append(el('h3', '', node.name || title(node.id)), ...node.artifacts.map(item => proof(item, state.run, state)))
+  const { run } = state
+  const archive = el('div', 'proof-history')
+  if (run.error && run.status === 'paused') {
+    const parked = run.nodes.find(node => node.status === 'paused')
+    const heading = parked ? (parked.name || title(parked.id)) + ' paused' : 'Run paused'
+    root.append(el('div', 'evidence-stop paused', el('strong', '', heading), el('p', '', run.error)))
+  }
+  let archived = 0
+  for (const node of run.nodes) {
+    const current = [], earlier = []
+    for (const item of node.artifacts) {
+      const group = evidenceState(item, run.candidate_sha) === 'current' ? current : earlier
+      group.push(proof(item, node, state))
+    }
+    const checks = sandiChecks(node.attempts.at(-1))
+    if (current.length || checks.length) root.append(el('h3', '', node.name || title(node.id)), ...checks, ...current)
+    if (earlier.length) archive.append(el('h3', '', node.name || title(node.id)), ...earlier)
+    archived += earlier.length
+  }
+  if (archived) {
+    const history = disclosure(button('archive-toggle', 'evidence-history', '', icon(state.evidenceHistory ? 'down' : 'arrow'),
+      'Earlier evidence', el('span', 'count', archived)), state.evidenceHistory || false)
+    archive.hidden = !state.evidenceHistory
+    root.append(history, archive)
   }
   if (!root.children.length) root.append(el('p', 'hint', 'No evidence recorded yet.'))
   return root
@@ -482,7 +534,9 @@ function activity({ run, draft }) {
     const time = stamp(entry.ts, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
     const row = el('div', 'event', el('code', 'muted', '#' + entry.seq), describe(entry, draft && run.publication), el('code', 'muted', time))
     if (entry.e === 'edge' && entry.to === 'BUILD' && (entry.reason || entry.finding_id)) {
-      row.append(el('div', 'edge-detail failed', entry.reason ? el('span', '', entry.reason) : null,
+      const attempt = run.nodes.find(node => node.id === entry.from)?.attempts.find(row => row.attempt_id === entry.from_attempt_id)
+      row.append(el('div', 'edge-detail failed', attempt ? el('span', 'muted', 'Attempt ' + attempt.iteration) : null,
+        entry.reason ? el('span', '', entry.reason) : null,
         entry.finding_id ? el('code', '', entry.finding_id) : null))
     }
     row.title = when(entry.ts)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { toolReport } from '../plugins/giraffe/panel/model.mjs'
+import { buildRoundText, sandiStatus, toolReport } from '../plugins/giraffe/panel/model.mjs'
 
 test('tool report formats per-file counts and argv required checks', () => {
   const report = toolReport({
@@ -22,4 +22,20 @@ test('tool report keeps labeled and string commands and marks a nonzero required
   assert.equal(report.required[0].ok, true)
   assert.equal(report.required[1].command, 'make')
   assert.equal(report.required[1].ok, false)
+})
+
+test('Sandi shows the raw counts even when the ratchet passes', () => {
+  assert.deepEqual(sandiStatus({ exit_code: 0, raw_offenses: 3, baseline_limit: 6, rule4_files: 2 }), {
+    headline: 'Sandi · 3 raw offenses · baseline 6 · target 0',
+    detail: 'Rule 4 · 2 files over limit · target 0',
+    verdict: 'Ratchet passed'
+  })
+  assert.equal(sandiStatus({ exit_code: 2 }).headline, 'Sandi · Raw counts unavailable')
+  assert.equal(sandiStatus({ exit_code: 0, raw_offenses: 0, baseline_limit: 0 }).headline, 'Sandi · 0 raw offenses · baseline 0 · target 0')
+})
+
+test('Build progress shows the reviewed round budget and fixes recorded', () => {
+  assert.equal(buildRoundText({ review: 3, review_limit: 3, fixes: 2 }), 'Review 3/3 · 2 fixes')
+  assert.equal(buildRoundText({ review: 1, review_limit: 4 }), 'Review 1/4')
+  assert.equal(buildRoundText(), '')
 })

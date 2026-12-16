@@ -2,6 +2,7 @@
 
 require_relative "observer/catalog"
 require_relative "observer/artifact"
+require_relative "observer/diagnostics"
 require_relative "artifact_integrity"
 require_relative "storage_summary"
 require_relative "graph_view"
@@ -41,6 +42,7 @@ module Giraffe
       view, checks = verified_view
       graph = GraphView.new(@run, child_loader: method(:open_child)).snapshot(view)
       link_attempts(graph.fetch("nodes"), view.fetch("state"), checks)
+      Diagnostics.new(@run, view.fetch("state")).annotate(graph)
       selected(graph).merge(activity(view["state"].fetch("events"), after)).merge(details, "publication" => view["publication"])
     end
 
@@ -121,15 +123,7 @@ module Giraffe
     def public_event(row)
       fields = row.slice(*EVENT_FIELDS)
       return fields unless row["e"] == "edge" && row["to"] == "BUILD"
-      fields.merge(row.slice("finding_id"), "reason" => public_edge_reason(row))
-    end
-
-    def public_edge_reason(row)
-      reason = row.fetch("reason", "")
-      return reason[/\AThe proof command failed \(exit -?\d+\)/] || "The proof command failed" if row["from"] == "VALIDATE"
-      return "The review app failed a deployment or scenario check" if row["from"] == "REVIEW-APP"
-      preview = ArtifactPreview.new("verification", "reason" => PrGraph::ContentScan.redact(reason)).content
-      preview&.fetch("reason", nil) || "Gate failed"
+      fields.merge(row.slice("finding_id", "from_attempt_id"), "reason" => Diagnostics.edge_reason(row))
     end
   end
 end

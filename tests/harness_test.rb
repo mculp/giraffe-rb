@@ -2607,6 +2607,14 @@ class HarnessTest < Minitest::Test
     verification = snapshot["artifacts"].select { |a| a["family"] == "verification" }
     assert_equal %w[current invalidated], verification.map { |a| a["status"] }.sort
     assert_empty snapshot.dig("failure_queue", "pending")
+    observed = read_run(run.config["runs_dir"], run.id)
+    verify = observed.fetch("nodes").find { |node| node["id"] == "VERIFY" }
+    failed, passed = verify.fetch("attempts")
+    edge = observed.fetch("events").find { |event| event["e"] == "edge" && event["from"] == "VERIFY" }
+    assert_match(/ac_audit found unmet criteria/, failed.fetch("reason"))
+    assert_equal failed.values_at("attempt_id", "reason"), edge.values_at("from_attempt_id", "reason")
+    refute passed.key?("reason")
+    assert_equal [failed["attempt_id"], passed["attempt_id"]].sort, verify["artifacts"].map { |row| row["attempt_id"] }.sort
   end
 
   def test_protected_instruction_file_is_not_committed
@@ -4158,6 +4166,7 @@ class HarnessTest < Minitest::Test
     error = assert_raises(Giraffe::Error) { execute(run, runner) }
     assert_equal [limit, "paused"], [error.message, run.state["status"]]
     attempt = build_attempt(run)
+    assert_build_progress(run, review: 3, fixes: 2)
     commits = -> { Giraffe::Run.load(run.path).state.dig("runtime", "build_commits") }
     before = commits.call
     assert_includes before.keys, "build:#{attempt}:fix-0"
@@ -4175,6 +4184,16 @@ class HarnessTest < Minitest::Test
                  "the unchanged head reuses its final review and only the new fix commit is reviewed"
     assert_equal "review", runner.calls.last[:step], "the new fix commit was reviewed"
     assert_equal after["build:#{attempt}:fix-2"], @git.head(build_worktree(resumed))
+    assert_build_progress(resumed, review: 4, fixes: 3)
+  end
+
+  def assert_build_progress(run, review:, fixes:)
+    observed = read_run(run.config["runs_dir"], run.id)
+    build = observed.fetch("nodes").find { |node| node["id"] == "BUILD" }
+    assert_equal "paused", build["status"]
+    assert_equal run.state["error"], build["reason"]
+    assert_equal({"review" => review, "review_limit" => review, "fixes" => fixes}, build["build_round"])
+    assert_equal({"reason" => "fix_round_limit", "worktree" => build_worktree(run)}, build["build_recovery"])
   end
 
   def test_partial_offset_crash_after_fix_0_resumes_within_remaining_fix_rounds

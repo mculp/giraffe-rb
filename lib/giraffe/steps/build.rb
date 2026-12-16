@@ -34,12 +34,18 @@ module Giraffe
         return unless unit
         before = git.head(worktree)
         Batch.new(context, unit, assignment).call
-        exhausted_fix(plan, before) if review_fixes_done(plan) >= context.run.config["max_fix_rounds"]
+        checkpoint_resumed_fix(plan, before)
+      end
+
+      def checkpoint_resumed_fix(plan, before)
+        fixes = review_fixes_done(plan)
+        RoundProgress.new(context).fixed(fixes)
+        exhausted_fix(plan, before) if fixes >= context.run.config["max_fix_rounds"]
       end
 
       # When the resumed fix exhausted max_fix_rounds, stop immediately if HEAD did not change; otherwise review once.
       def exhausted_fix(plan, before)
-        raise Error, "BUILD reached its fix-round limit; the writer remains open for inspection" if git.head(worktree) == before
+        raise Error, RoundProgress::LIMIT_REASON if git.head(worktree) == before
         index = next_review_offset
         context.run.checkpoint("pending_final_review", {"attempt" => context.attempt, "head" => git.head(worktree), "index" => index})
         run_final_review(plan, index)
@@ -55,14 +61,25 @@ module Giraffe
         reviewed = examine_candidate(plan, index)
         context.run.checkpoint("pending_final_review", nil)
         return reviewed if reviewed.passes?
-        raise Error, "BUILD reached its fix-round limit; the writer remains open for inspection"
+        raise Error, RoundProgress::LIMIT_REASON
       end
 
       def examine_candidate(plan, index)
-        head, checks = git.head(worktree), context.read_only_checks
-        inputs = {"plan" => plan, "diff" => git.diff(worktree, context.base_sha), "checks" => checks}
-        result = context.ask("review", inputs, unit: "review-#{index}")
+        head = git.head(worktree)
+        checkpoint_final_review(plan, index, head)
+        checks = context.read_only_checks
+        result = ask_final_review(plan, index, checks)
         Reviewed.new(head, checks, completed_reviews(result))
+      end
+
+      def checkpoint_final_review(plan, index, head)
+        fixes = review_fixes_done(plan)
+        RoundProgress.new(context).reviewing(index, head, fixes, fixes + 1)
+      end
+
+      def ask_final_review(plan, index, checks)
+        inputs = {"plan" => plan, "diff" => git.diff(worktree, context.base_sha), "checks" => checks}
+        context.ask("review", inputs, unit: "review-#{index}")
       end
 
       def completed_reviews(latest)

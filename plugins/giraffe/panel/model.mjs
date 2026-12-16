@@ -15,7 +15,27 @@ export function title(value) {
 
 export function evidenceState(artifact, candidate) {
   if (artifact.status !== 'current') return artifact.status
-  return artifact.candidate_sha && artifact.candidate_sha !== candidate ? 'previous' : 'current'
+  return artifact.stale || (candidate && artifact.candidate_sha && artifact.candidate_sha !== candidate) ? 'previous' : 'current'
+}
+
+export function buildRoundText({ review, review_limit, fixes } = {}) {
+  if (!Number.isInteger(review)) return ''
+  const progress = 'Review ' + review + (Number.isInteger(review_limit) ? '/' + review_limit : '')
+  return progress + (Number.isInteger(fixes) ? ` · ${fixes} ${fixes === 1 ? 'fix' : 'fixes'}` : '')
+}
+
+export function sandiStatus(report) {
+  const raw = report.raw_offenses
+  const baseline = report.baseline_limit
+  const rule4 = report.rule4_files
+  const headline = Number.isInteger(raw) ?
+    `Sandi · ${raw} raw ${raw === 1 ? 'offense' : 'offenses'} · ${Number.isInteger(baseline) ? 'baseline ' + baseline : 'baseline unavailable'} · target 0` :
+    'Sandi · Raw counts unavailable'
+  return {
+    headline,
+    detail: Number.isInteger(rule4) ? `Rule 4 · ${rule4} ${rule4 === 1 ? 'file' : 'files'} over limit · target 0` : '',
+    verdict: report.exit_code === 0 ? 'Ratchet passed' : report.exit_code === 1 ? 'Ratchet failed' : 'Check exit ' + report.exit_code
+  }
 }
 
 // Only link the recorded draft for this candidate. Never open a URL from

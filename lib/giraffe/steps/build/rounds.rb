@@ -2,6 +2,7 @@
 
 require_relative "batch"
 require_relative "reviewed"
+require_relative "round_progress"
 
 module Giraffe
   module Steps
@@ -52,7 +53,7 @@ module Giraffe
 
         def final_review
           return @reviewed if review(rounds).passes?
-          raise Error, "BUILD reached its fix-round limit; the writer remains open for inspection"
+          raise Error, RoundProgress::LIMIT_REASON
         end
 
         # A fix that changed nothing, or a resume past recorded fixes, leaves nothing new to check or review.
@@ -63,6 +64,7 @@ module Giraffe
         end
 
         def examine(head, round)
+          progress.reviewing(offset + round, head, recorded_fixes + round, recorded_fixes + rounds + 1)
           checks = context.read_only_checks
           inputs = {"plan" => @plan, "diff" => git.diff(worktree, context.base_sha), "checks" => checks}
           result = context.ask("review", inputs, unit: "review-#{offset + round}")
@@ -82,10 +84,12 @@ module Giraffe
         end
 
         def past = @reviewed ? @reviewed.reviews : []
+        def progress = RoundProgress.new(context)
 
         def fix(round)
           inputs = {"findings" => @reviewed.blocking, "failed_checks" => @reviewed.failed_checks}
           Batch.new(context, "fix-#{offset + round}", inputs).call
+          progress.fixed(recorded_fixes + round + 1)
         end
       end
     end

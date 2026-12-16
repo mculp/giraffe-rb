@@ -5,6 +5,7 @@ require_relative "errors"
 require_relative "model"
 require_relative "attempt_provenance"
 require_relative "requirements"
+require_relative "checks/sandi_status"
 
 module Giraffe
   # What a step is handed: the attempt it is doing, the harness's services, and the helpers that read and write the
@@ -33,7 +34,11 @@ module Giraffe
     def worktree = File.join(@run.directory, "worktree")
     def base_sha = runtime.fetch("base_sha") { git.resolve_commit(@run.config["repo"], @run.config["base"]) }
     def clause_ids = state.dig("outcome_context", "clauses")
-    def read_only_checks(commands = @run.config["checks"]) = git.read_only(worktree) { checks.run(worktree, commands) }
+    def read_only_checks(commands = @run.config["checks"])
+      results = git.read_only(worktree) { checks.run(worktree, commands) }
+      SandiStatus.record(@run, @attempt, results.filter_map { |row| row["sandi"] })
+      results
+    end
 
     def artifact_record(family)
       records = state.fetch("artifacts").select { |row| row["family"] == family && row["status"] == "current" }

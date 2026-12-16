@@ -1,0 +1,60 @@
+# frozen_string_literal: true
+
+require_relative "../steps/build/round_progress"
+
+module Giraffe
+  class Observer
+    # Diagnostics come from the same recorded attempts as the graph, even when the event page starts later.
+    class Diagnostics
+      def initialize(run, state)
+        @run = run
+        @edges = state.fetch("edges").select { |row| row["to"] == "BUILD" }
+        @by_attempt = @edges.to_h { |row| [row["from_attempt_id"], row] }
+      end
+
+      def annotate(graph)
+        graph["nodes"].each { |node| annotate_node(node, graph["error"]) }
+        reasons = @edges.to_h { |edge| [edge["seq"], self.class.edge_reason(edge)] }
+        graph["retries"].each { |row| row["reason"] = reasons.fetch(row["seq"], row["reason"]) }
+      end
+
+      def self.edge_reason(row)
+        reason = row.fetch("reason", "")
+        return reason[/\AThe proof command failed \(exit -?\d+\)/] || "The proof command failed" if row["from"] == "VALIDATE"
+        return "The review app failed a deployment or scenario check" if row["from"] == "REVIEW-APP"
+        preview = ArtifactPreview.new("verification", "reason" => PrGraph::ContentScan.redact(reason)).content
+        preview&.fetch("reason", nil) || "Gate failed"
+      end
+
+      private
+
+      def annotate_node(node, error)
+        node["attempts"].each { |attempt| annotate_attempt(attempt) }
+        latest = node["attempts"].last
+        node["reason"] = error if node["status"] == "paused" && error
+        node["reason"] = latest["reason"] if node["status"] == "failed" && latest&.key?("reason")
+        annotate_build(node, latest, error) if node["id"] == "BUILD" && latest
+      end
+
+      def annotate_attempt(attempt)
+        id = attempt["attempt_id"]
+        edge = @by_attempt[id]
+        attempt["reason"] = self.class.edge_reason(edge) if edge
+        sandi = @run.state.dig("runtime", "sandi_checks", id)
+        attempt["sandi"] = sandi if sandi
+      end
+
+      def annotate_build(node, attempt, error)
+        progress = Steps::Build::RoundProgress.read(@run, attempt["attempt_id"])
+        node["build_round"] = progress if progress
+        return unless node["status"] == "paused" && error == Steps::Build::RoundProgress::LIMIT_REASON
+        node["build_recovery"] = {"reason" => "fix_round_limit", "worktree" => local_worktree}.compact
+      end
+
+      def local_worktree
+        File.join(@run.directory, "worktree") unless Run.inspected?(@run.path)
+      end
+    end
+    private_constant :Diagnostics
+  end
+end
