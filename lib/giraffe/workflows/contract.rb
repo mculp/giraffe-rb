@@ -70,8 +70,7 @@ module Giraffe
       CONDITIONAL_STAGES = GRAPH.fetch("conditional_gates", {}).values.flatten.map { |gate| gate.fetch("node") }.uniq.freeze
 
       def self.project_mode(workflow)
-        return PROJECT_PRESETS[workflow] unless workflow.is_a?(Hash)
-        workflow["project_mode"] || PROJECT_PRESETS[workflow["id"]]
+        workflow.is_a?(Hash) ? workflow["project_mode"] : PROJECT_PRESETS[workflow]
       end
 
       def self.compatible?(plan)
