@@ -13,6 +13,7 @@ require_relative "../lib/giraffe/graph_view"
 require_relative "../lib/giraffe/observer"
 require_relative "../lib/giraffe/resume_recovery"
 require_relative "../lib/giraffe/controller"
+require_relative "../lib/giraffe/completion"
 require_relative "fixtures/screens/fit_check"
 
 # A Temper retry that reaches the real `sleep` fails the test instead of waiting [1, 5, 25] seconds: a test that retries
@@ -3209,6 +3210,13 @@ class HarnessTest < Minitest::Test
     assert_empty @github.edits, "a rerun does not edit the unchanged description"
     assert_equal 1, @github.calls.length
     assert_empty feedback.replies, "clean feedback is never answered"
+    completion = Giraffe::Completion.new(Giraffe::Run.load(run.path))
+    assert_equal "https://github.com/example/app/pull/12", completion.summary["pr_url"]
+    assert_equal run.path, completion.summary["journal"]
+    assert_equal 12, completion.summary["pr_number"]
+    assert_operator completion.summary["model_calls"], :>, 0
+    assert_match(/\ARun complete: https:\/\/github\.com\/example\/app\/pull\/12\z/, completion.lines.first)
+    assert_match(/\AJournal: .*run\.jsonl\z/, completion.lines.last)
   end
 
   def test_a_red_ci_result_goes_back_to_build_with_the_failing_check_as_evidence
