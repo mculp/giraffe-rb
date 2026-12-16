@@ -16,7 +16,7 @@ module Giraffe
     MAX_BYTES = 512 * 1024
     MAX_PROJECT_BYTES = 1_000_000
 
-    def self.read(path, input)
+    def self.read(path, input:)
       raise Refusal, "configuration" unless path
       parsed = parse_body(input.read(MAX_PROJECT_BYTES + 1))
       new(Config.load(path)).call(parsed)
@@ -41,42 +41,44 @@ module Giraffe
       return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
       return inspect_run(input) if %w[observe artifact restore].include?(input["action"])
       return project_action(input) if %w[review start project_tick].include?(input["action"])
-      RunCommands.new(@config).change(input)
+      RunCommands.new(config).change(input)
     end
 
     private
 
+    attr_reader :config
+
     def project_action(input)
       return project_tick(input) if input["action"] == "project_tick"
-      input.key?("project") ? ProjectReview.new(@config, input).call : Review.new(@config, input).call
+      input.key?("project") ? ProjectReview.new(config, input: input).call : Review.new(config, input: input).call
     end
 
     def project_tick(input)
       raise Refusal, "invalid" unless input.keys.sort == %w[action id] && PrGraph::EventLog::UUID.match?(input["id"].to_s)
-      run = RunCommands.new(@config).open_project(input["id"])
+      run = RunCommands.new(config).open_project(input["id"])
       Project::Driver.new(run).tick
     end
 
     def inspect_run(input)
-      return Restore.new(@config).call(input) if input["action"] == "restore"
+      return Restore.new(config).call(input) if input["action"] == "restore"
       return observe(input) if input["action"] == "observe"
       raise Refusal, "invalid" unless input.keys.sort == %w[action artifact_id id]
-      Observer::Artifact.new(@config["runs_dir"]).read(input["id"], artifact_id: input["artifact_id"])
+      Observer::Artifact.new(config["runs_dir"]).read(input["id"], artifact_id: input["artifact_id"])
     end
 
     def workflows(input)
-      library = Workflows::Library.new(@config)
+      library = Workflows::Library.new(config)
       return library.index if input["action"] == "workflows"
       return library.validate(input["template"]) if input["action"] == "validate_workflow"
       library.save(input["template"], expected: input["revision"])
     end
 
     def observe(input)
-      observer = Observer.new(@config["runs_dir"])
+      observer = Observer.new(config["runs_dir"])
       result = observer.read(input["id"], after: input["after"]) do |run, snapshot|
-        snapshot["actions"] = RunCommands.new(@config).available(run, snapshot)
+        snapshot["actions"] = RunCommands.new(config).available(run, snapshot: snapshot)
       end
-      result.merge("project" => Review.project(@config).merge("workflows" => Workflows::Library.new(@config).choices))
+      result.merge("project" => Review.project(config).merge("workflows" => Workflows::Library.new(config).choices))
     end
   end
 end

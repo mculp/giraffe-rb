@@ -58,7 +58,7 @@ module Giraffe
     end
 
     def dispatch
-      return Control.read(options[:config], $stdin) if command == "control"
+      return Control.read(options[:config], input: $stdin) if command == "control"
       return Project::Cli.new(command: command, args: args, options: options).call if Project::Cli::COMMANDS.include?(command)
       return CliInspection.new(request).call if INSPECTIONS.include?(command)
       return start if command == "start"
@@ -69,7 +69,7 @@ module Giraffe
       config = Config.load(options[:config], overrides: options[:dry_run] ? {"dry_run" => true} : {})
       config = config.pinned(Workflows::Library.new(config).resolve(options[:workflow]))
       ticket = Tickets.load(identifier: args.shift, file: options[:ticket_file])
-      return controller.start(config, ticket) unless config["dry_run"]
+      return controller.start(config, ticket: ticket) unless config["dry_run"]
       config.data.slice("repo", "base", "checks", "screen_checks").merge("status" => "dry_run", "ticket" => ticket["id"], "steps" => config["workflow_snapshot"]["steps"])
     end
 
@@ -78,7 +78,7 @@ module Giraffe
       @run = CliRunTarget.load(args.shift, config_path: options[:config])
       return ProofPreview.call(run) if command == "preview_proof"
       return answer if command == "answer"
-      (controller.change(run, command, args) if MUTATIONS.include?(command)) || display
+      (controller.change(run, command: command, args: args) if MUTATIONS.include?(command)) || display
     end
 
     def answer

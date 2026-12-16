@@ -1,15 +1,13 @@
 # frozen_string_literal: true
 
 require_relative "../tickets"
-require_relative "../git"
+require_relative "review_target"
 
 module Giraffe
   class Control
-    # Review and start independently resolve the target. Pin the approved
-    # commit in the run's config so a later fetch cannot move WORKTREE.
     class Review
       Source = Data.define(:fetch)
-      GITHUB_ORIGIN = %r{\A(?:https?://(?:[^/@]+@)?github\.com/|(?:ssh://)?git@github\.com[:/]|ssh://git@ssh\.github\.com:443/)([^/\s]+/[^/\s]+)\z}i
+      GITHUB_ORIGIN = ReviewTarget::GITHUB_ORIGIN
       FIELDS = %w[github_repo base pr_base runner model run_budget_usd store dry_run].freeze
 
       def self.project(config)
@@ -17,35 +15,33 @@ module Giraffe
                                          "backend" => backend(config), "destination" => destination(config))
       end
 
-      # Local storage keeps everything on this machine and never claims Temper.
       def self.backend(config)
         return "local" if config["store"] == "local"
         config.data.fetch("backend", Backends::DEFAULT)
       end
 
-      # A Temper context reference or a SQLite file name; never a host path or credential.
+      # A Temper context reference or a SQLite file name keeps the host path private.
       def self.destination(config)
         return "This machine" if config["store"] == "local"
-        return File.basename(config["database"] || "giraffe.sqlite3") if backend(config) == "sqlite"
+        return File.basename(config.data.fetch("database", nil) || "giraffe.sqlite3") if backend(config) == "sqlite"
         config["context"]
       end
 
-      def initialize(config, input)
-        @config, @input, @git = config, input, Git.new
-        @ticket = ticket(input["ticket"])
+      def initialize(config, input:, target: ReviewTarget.new(config))
+        @config, @input, @target = config, input, target
+        @ticket = checked_ticket(input["ticket"])
       end
 
       def call
-        @workflow = Workflows::Library.new(@config).resolve(@input["workflow_id"])
-        @sha = resolve
-        verify_origin if @config["runner"] == "claude"
-        verify_checkout
-        @input["action"] == "review" ? summary : start
+        resolved = target.resolve(input["workflow_id"])
+        input["action"] == "review" ? summary(resolved) : start(resolved)
       end
 
       private
 
-      def ticket(raw)
+      attr_reader :config, :input, :target, :ticket
+
+      def checked_ticket(raw)
         raise Refusal, "ticket" unless raw.is_a?(Hash) && raw["id"].to_s.match?(/\A[A-Z][A-Z0-9_]*-[1-9][0-9]*\z/)
         data = validate_ticket(raw)
         raise Refusal, "sensitive" if PrGraph::ContentScan.violation(data, JSON.generate(data))
@@ -59,42 +55,16 @@ module Giraffe
         raise Refusal, "ticket"
       end
 
-      def resolve
-        @git.resolve_commit(@config["repo"], ref: @config["base"])
-      rescue Error
-        raise Refusal, "base"
-      end
-
-      def verify_origin
-        url = @git.call(@config["repo"], "remote", "get-url", "--push", "--all", "origin")
-        name = url[GITHUB_ORIGIN, 1]
-        raise Refusal, "origin" unless name&.delete_suffix(".git")&.casecmp?(@config["github_repo"])
-      rescue Error
-        raise Refusal, "origin"
-      end
-
-      def verify_checkout
-        @git.clean!(@config["repo"])
-      rescue Error
-        raise Refusal, "dirty"
-      end
-
-      def fingerprint(id)
-        Digest::SHA256.hexdigest(JSON.generate([id, @config.data, @ticket, @sha, @workflow["digest"]]))
-      end
-
-      def summary
+      def summary(resolved)
         id = SecureRandom.uuid
-        {"project" => self.class.project(@config), "ticket" => @ticket.slice("id", "title"), "workflow" => @workflow,
-         "base_sha" => @sha, "fingerprint" => fingerprint(id), "request_id" => id}
+        {"project" => self.class.project(config), "ticket" => ticket.slice("id", "title"), "workflow" => resolved.workflow,
+         "base_sha" => resolved.sha, "fingerprint" => resolved.fingerprint(id, subject: ticket), "request_id" => id}
       end
 
-      def start
-        raise Refusal, "dry_run" if @config["dry_run"]
-        raise Refusal, "invalid" unless PrGraph::EventLog::UUID.match?(@input["request_id"].to_s)
-        raise Refusal, "changed" unless @input["fingerprint"] == fingerprint(@input["request_id"])
-        pinned = Config.new(@config.data.merge("base" => @sha), resolved: true)
-        Controller.new(background: true, request_id: @input["request_id"]).start(pinned.pinned(@workflow), @ticket).except("path")
+      def start(resolved)
+        resolved.validate_launch!(input) { ticket }
+        controller = Controller.new(background: true, request_id: input["request_id"])
+        controller.start(resolved.pinned_config, ticket: ticket).except("path")
       end
     end
   end

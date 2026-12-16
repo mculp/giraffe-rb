@@ -25,7 +25,7 @@ module Giraffe
 
     def call(run, controller:, args:)
       payload = prepare(args)
-      controller.change(run, "answer", payload)
+      controller.change(run, command: "answer", args: payload)
       options[:summary] ? summary(run, payload: payload) : yield
     end
 

@@ -5,28 +5,29 @@ require "io/wait"
 require_relative "../harness"
 
 module Giraffe
-  # The CLI waits for ownership of the writer lock, never for a model call.
-  # Use a clean Ruby process so no caller's sockets, threads or locks are inherited.
+  # The CLI waits for the writer lock. A clean process leaves the caller's sockets, threads, and locks behind.
   class Background
-    def self.launch(run, revision, initial:)
-      # The pause after a failed handoff invalidates a late writer's claim too.
-      handoff(run, revision || run.state.fetch("revision"))
+    def self.launch_initial(run, revision:)
+      launch(run, revision: revision)
     rescue StandardError => error
-      pause_unclaimed(run, error) if initial
+      pause_unclaimed(run, error: error)
       raise
     end
 
-    def self.handoff(run, revision)
+    def self.launch(run, revision:)
+      handoff(run, revision: revision || run.state.fetch("revision"))
+    end
+
+    def self.handoff(run, revision:)
       IO.pipe do |reader, writer|
-        spawn_writer(run.path, revision, writer)
+        spawn_writer(run.path, revision: revision, writer: writer)
         writer.close
         acknowledge(reader)
       end
     end
 
-    # A failure before the writer takes ownership must remain discoverable.
-    # Never overwrite a concurrent writer, cancellation, or newer revision.
-    def self.pause_unclaimed(run, error)
+    # A failed handoff should be discoverable without overwriting a concurrent writer or cancellation.
+    def self.pause_unclaimed(run, error:)
       run.lock(expected_revision: run.state["revision"]) do
         run.update(status: "paused", error: PrGraph::ContentScan.redact(error.message))
       end
@@ -34,7 +35,7 @@ module Giraffe
       nil
     end
 
-    def self.spawn_writer(path, revision, writer)
+    def self.spawn_writer(path, revision:, writer:)
       args = [RbConfig.ruby, __FILE__, path, revision.to_s]
       Process.detach(Process.spawn(*args, 3 => writer, in: File::NULL, out: File::NULL, err: File::NULL, close_others: true))
     end
@@ -45,31 +46,37 @@ module Giraffe
       raise Error, message || "background process exited before taking the writer lock" unless message == "ready"
     end
 
+    def self.run(args)
+      path, revision = args
+      new(IO.for_fd(3, "w")).execute(path, expected_revision: revision.empty? ? nil : Integer(revision))
+    end
+    private_class_method :handoff, :pause_unclaimed, :spawn_writer, :acknowledge
+
     def initialize(channel)
       @channel = channel
-      @channel.sync = true
+      channel.sync = true
     end
 
-    def execute(path, expected)
+    def execute(path, expected_revision:)
       Process.setsid
-      Harness.new(Run.load(path)).run(expected_revision: expected) { notify("ready") }
+      Harness.new(Run.load(path)).run(expected_revision: expected_revision) { notify("ready") }
     rescue StandardError => error
-      notify(PrGraph::ContentScan.redact(error.message)) unless @channel.closed?
+      notify(PrGraph::ContentScan.redact(error.message)) unless channel.closed?
       raise
     end
 
     private
 
+    attr_reader :channel
+
     def notify(message)
-      @channel.puts(message)
+      channel.puts(message)
     rescue Errno::EPIPE
       raise Error, "background launcher disconnected before handoff" if message == "ready"
     ensure
-      @channel.close
+      channel.close
     end
   end
 end
 
-if $PROGRAM_NAME == __FILE__
-  Giraffe::Background.new(IO.for_fd(3, "w")).execute(ARGV[0], ARGV[1].empty? ? nil : Integer(ARGV[1]))
-end
+Giraffe::Background.run(ARGV) if $PROGRAM_NAME == __FILE__

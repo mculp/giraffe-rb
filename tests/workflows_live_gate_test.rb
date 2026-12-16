@@ -116,7 +116,7 @@ class WorkflowsLiveGateTest < Minitest::Test
   def journal_path(run) = run.path.delete_suffix(".jsonl") + ".state.jsonl"
   def journal(run) = File.binread(journal_path(run))
   def controller(id = nil, **opts) = Giraffe::Controller.new({actor: "operator", request_id: id}.merge(opts))
-  def edit(run, command, args, id = nil, **opts) = controller(id, **opts).change(run, command, args)
+  def edit(run, command, args, id = nil, **opts) = controller(id, **opts).change(run, command: command, args: args)
   def worktree(run) = File.join(run.directory, "worktree")
   def attempts(run, *nodes) = run.coordinator.snapshot["attempts"].select { |_, a| nodes.include?(a["node"]) }
   def publish_attempts(run) = attempts(run, "PUBLISH")
@@ -356,7 +356,7 @@ class WorkflowsLiveGateTest < Minitest::Test
       if request.step == "audit" && !inserted
         inserted = true
         Giraffe::Controller.new(actor: "alex", request_id: "mid-run-gate", expected_revision: 1)
-                           .change(Giraffe::Run.load(run_path), "confirm_edit", %w[approval PUBLISH])
+                           .change(Giraffe::Run.load(run_path), command: "confirm_edit", args: %w[approval PUBLISH])
       end
       response
     end

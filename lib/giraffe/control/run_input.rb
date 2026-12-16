@@ -10,7 +10,7 @@ module Giraffe
       RECOVERY = %w[keep_edits discard_edits extra_turns].freeze
       ACTOR = /\A[\w .@-]{1,64}\z/
 
-      def self.check!(input, commands)
+      def self.check!(input, commands:)
         raise Refusal, "invalid" unless commands.include?(input["action"])
         raise Refusal, "invalid" unless %w[id request_id].all? { |key| PrGraph::EventLog::UUID.match?(input[key].to_s) }
         raise Refusal, "invalid" unless input["revision"].is_a?(Integer) && input["revision"].positive?
@@ -65,7 +65,7 @@ module Giraffe
         raise Refusal, "invalid" unless input["actor"].nil? || (input["actor"].is_a?(String) && input["actor"].match?(ACTOR))
         return unless EDITS.include?(input["action"])
         %w[node_type before text].each { |key| text!(input[key]) }
-        raise Refusal, "invalid" if input["text"] && (input["node_type"] || input["before"])
+        raise Refusal, "invalid" if input["text"] && %w[node_type before].any? { |key| input[key] }
         expected_revision!(input["expected_revision"])
       end
 
@@ -94,6 +94,10 @@ module Giraffe
         return if value.nil?
         raise Refusal, "invalid" unless value.is_a?(Integer) && value.positive? && value <= ResumeRecovery::MAX_TURNS
       end
+
+      private_class_method :check_payload!, :check_decision!, :check_answer!, :batch_answers!, :batch_entry!,
+                           :answer!, :note!, :check_edit!, :expected_revision!, :text!, :check_resume!,
+                           :check_recovery_flags!, :extra_turns!
     end
   end
 end

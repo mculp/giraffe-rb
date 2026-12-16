@@ -384,9 +384,9 @@ class HarnessTest < Minitest::Test
     changed = File.join(tree, "not-approved")
     File.write(changed, "unreviewed")
     approval = Giraffe::Controller.new(expected_revision: revision)
-    assert_raises(Giraffe::Error) { approval.change(run, "approve", [question["id"]]) }
+    assert_raises(Giraffe::Error) { approval.change(run, command: "approve", args: [question["id"]]) }
     File.unlink(changed)
-    approval.change(run, "approve", [question["id"]])
+    approval.change(run, command: "approve", args: [question["id"]])
     assert_equal "paused", run.state["status"]
     assert_empty @github.calls
     run = Giraffe::Run.load(run.path)
@@ -478,15 +478,15 @@ class HarnessTest < Minitest::Test
     controller = Giraffe::Controller.new({})
     execute(run, runner)
     first = run.state["questions"].fetch(0)["id"]
-    controller.change(run, "approve", [first])
+    controller.change(run, command: "approve", args: [first])
     execute(run, runner)
     assert_equal "waiting_for_answers", run.state["status"]
     assert_equal 1, runner.calls.count { |call| call[:step] == "build" }
     second = run.state["questions"].fetch(0)["id"]
     refute_equal first, second
-    assert_raises(Giraffe::Error) { controller.change(run, "approve", [first]) }
+    assert_raises(Giraffe::Error) { controller.change(run, command: "approve", args: [first]) }
     assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("BUILD", worktree: File.join(run.directory, "worktree")) }
-    controller.change(run, "approve", [second])
+    controller.change(run, command: "approve", args: [second])
     execute(run, runner)
     assert_equal "verified", run.state["status"]
     assert_equal 2, runner.calls.count { |call| call[:step] == "build" }
@@ -501,18 +501,18 @@ class HarnessTest < Minitest::Test
     run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
     execute(run, runner)
     question = run.state["questions"].fetch(0)
-    Giraffe::Controller.new({}).change(run, "approve", [question["id"]])
+    Giraffe::Controller.new({}).change(run, command: "approve", args: [question["id"]])
     execute(run, runner)
     assert_equal "waiting_for_answers", run.state["status"]
     next_question = run.state["questions"].fetch(0)
     refute_equal question["candidate_sha"], next_question["candidate_sha"]
     refute_equal question["id"], next_question["id"]
-    assert_raises(Giraffe::Error) { Giraffe::Controller.new({}).change(run, "approve", [question["id"]]) }
+    assert_raises(Giraffe::Error) { Giraffe::Controller.new({}).change(run, command: "approve", args: [question["id"]]) }
     assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("VERIFY", worktree: File.join(run.directory, "worktree")) }
     row = Giraffe::GraphView.new(run).snapshot["nodes"].find { |node| node["id"] == "w-approval" }
     assert_equal %w[superseded waiting_for_answers], row["attempts"].map { |a| a["state"] }
     refute row.key?("approved_at")
-    Giraffe::Controller.new({}).change(run, "approve", [next_question["id"]])
+    Giraffe::Controller.new({}).change(run, command: "approve", args: [next_question["id"]])
     execute(run, runner)
     assert_equal "verified", run.state["status"]
     assert_empty @github.calls
@@ -2393,7 +2393,7 @@ class HarnessTest < Minitest::Test
 
     stop_id = cli("status", run.path).dig("questions", 0, "id")
     commands = Giraffe::Control::RunCommands.new(cfg)
-    assert_equal %w[sync cancel answer], commands.available(run.reload!, Giraffe::GraphView.new(run).snapshot)
+    assert_equal %w[sync cancel answer], commands.available(run.reload!, snapshot: Giraffe::GraphView.new(run).snapshot)
 
     failures_file = Giraffe::LocalStore.sibling(run.path, ".failures.jsonl")
     before_failures = File.binread(failures_file)
@@ -2404,7 +2404,7 @@ class HarnessTest < Minitest::Test
     run.reload!
     assert_nil run.state["error"]
     assert_empty run.state["questions"]
-    assert_equal %w[sync cancel resume], commands.available(run, Giraffe::GraphView.new(run).snapshot)
+    assert_equal %w[sync cancel resume], commands.available(run, snapshot: Giraffe::GraphView.new(run).snapshot)
     queue = Giraffe::Run.load(run.path).coordinator.snapshot.fetch("failure_queue")
     refute queue["stopped"]
     assert_empty queue["active_stops"]
@@ -4683,7 +4683,7 @@ class HarnessTest < Minitest::Test
     harness, github = Giraffe::Harness, @github
     original = harness.method(:new)
     harness.define_singleton_method(:new) { |target, **kwargs| original.call(target, runner: runner, github: github, **kwargs) }
-    Giraffe::Controller.new(options).change(run, "resume", [])
+    Giraffe::Controller.new(options).change(run, command: "resume", args: [])
   ensure
     harness.singleton_class.send(:remove_method, :new)
   end
@@ -4743,7 +4743,7 @@ class HarnessTest < Minitest::Test
     revision = resumed.state["revision"]
     [[{keep_edits: true, discard_edits: true}, "resume"], [{extra_turns: 5}, "resume"], [{extra_turns: 0}, "resume"],
      [{extra_turns: 500}, "resume"], [{discard_edits: true}, "cancel"]].each do |options, command|
-      assert_raises(Giraffe::Error, options.inspect) { Giraffe::Controller.new(options).change(resumed, command, []) }
+      assert_raises(Giraffe::Error, options.inspect) { Giraffe::Controller.new(options).change(resumed, command: command, args: []) }
     end
     assert_equal revision, resumed.state["revision"]
     assert_nil resumed.state.dig("runtime", "build_recovery")

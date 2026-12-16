@@ -60,10 +60,10 @@ class ProjectDriverAndControlTest < Minitest::Test
   end
 
   def start_project(project_data = sample_project, config: @config)
-    review = Giraffe::Control::ProjectReview.new(config, {"action" => "review", "project" => project_data}, launcher: spawner).call
+    review = Giraffe::Control::ProjectReview.new(config, input: {"action" => "review", "project" => project_data}, launcher: spawner).call
     started = Giraffe::Control::ProjectReview.new(
       config,
-      {"action" => "start", "project" => project_data, "request_id" => review["request_id"], "fingerprint" => review["fingerprint"]},
+      input: {"action" => "start", "project" => project_data, "request_id" => review["request_id"], "fingerprint" => review["fingerprint"]},
       launcher: spawner
     ).call
     [review, started]
@@ -82,7 +82,7 @@ class ProjectDriverAndControlTest < Minitest::Test
     before_spawn = @spawned.dup
     retry_reply = Giraffe::Control::ProjectReview.new(
       @config,
-      {"action" => "start", "project" => sample_project, "request_id" => review["request_id"], "fingerprint" => review["fingerprint"]},
+      input: {"action" => "start", "project" => sample_project, "request_id" => review["request_id"], "fingerprint" => review["fingerprint"]},
       launcher: spawner
     ).call
     assert_equal project_id, retry_reply["run_id"]
@@ -131,7 +131,7 @@ class ProjectDriverAndControlTest < Minitest::Test
 
   def test_unschedulable_project_with_cycle_or_missing_link_is_refused_on_start
     bad = sample_project(blockers: [{"blocker" => "ISS-1", "blocked" => "ISS-2"}, {"blocker" => "ISS-2", "blocked" => "ISS-1"}, {"blocker" => "EXT-9", "blocked" => "ISS-3"}])
-    review = Giraffe::Control::ProjectReview.new(@config, {"action" => "review", "project" => bad}, launcher: spawner).call
+    review = Giraffe::Control::ProjectReview.new(@config, input: {"action" => "review", "project" => bad}, launcher: spawner).call
     refute review["project_graph"]["schedulable"]
     refute_empty review["project_graph"]["cycles"]
     refute_empty review["project_graph"]["missing_links"]
@@ -139,7 +139,7 @@ class ProjectDriverAndControlTest < Minitest::Test
     error = assert_raises(Giraffe::Control::Refusal) do
       Giraffe::Control::ProjectReview.new(
         @config,
-        {"action" => "start", "project" => bad, "request_id" => review["request_id"], "fingerprint" => review["fingerprint"]},
+        input: {"action" => "start", "project" => bad, "request_id" => review["request_id"], "fingerprint" => review["fingerprint"]},
         launcher: spawner
       ).call
     end
@@ -170,7 +170,7 @@ class ProjectDriverAndControlTest < Minitest::Test
     legacy_cfg = legacy_run.state["config"].except("max_active_milestones", "max_active_issues", "per_milestone_cap")
     legacy_run.update(config: legacy_cfg, status: "paused")
     snapshot = Giraffe::GraphView.new(legacy_run).snapshot
-    actions = Giraffe::Control::RunCommands.new(@config).available(legacy_run, snapshot)
+    actions = Giraffe::Control::RunCommands.new(@config).available(legacy_run, snapshot: snapshot)
     assert_includes actions, "resume"
     assert_includes actions, "cancel"
   end
@@ -295,7 +295,7 @@ class ProjectDriverAndControlTest < Minitest::Test
     json = JSON.generate({"action" => "review", "project" => large})
     assert_operator json.bytesize, :>, Giraffe::Control::MAX_BYTES
 
-    reply = Giraffe::Control.read(cfg_path, StringIO.new(json))
+    reply = Giraffe::Control.read(cfg_path, input: StringIO.new(json))
     assert reply["project_graph"]["schedulable"]
     assert_equal 20, reply["project_graph"]["issues"].size
     assert reply["project_graph"]["issues"].none? { |i| i.key?("description") }
@@ -303,7 +303,7 @@ class ProjectDriverAndControlTest < Minitest::Test
     # Starting a reviewed project near the persisted-size boundary succeeds and pins cleanly.
     started = Giraffe::Control::ProjectReview.new(
       @config,
-      {"action" => "start", "project" => large, "request_id" => reply["request_id"], "fingerprint" => reply["fingerprint"]},
+      input: {"action" => "start", "project" => large, "request_id" => reply["request_id"], "fingerprint" => reply["fingerprint"]},
       launcher: spawner
     ).call
     assert_equal "accepted", started["status"]
@@ -313,11 +313,11 @@ class ProjectDriverAndControlTest < Minitest::Test
     # A project exceeding MAX_GRAPH_BYTES still previews (showing milestones/blockers), and start refuses before creating any run.
     too_large = large.merge("issues" => (1..20).map { |n| {"id" => "BIG-#{n}", "title" => "Issue #{n}", "description" => "z" * 45_000, "milestone_id" => "MS-1"} })
     runs_before = Dir.children(@runs_dir).sort
-    too_large_review = Giraffe::Control.read(cfg_path, StringIO.new(JSON.generate({"action" => "review", "project" => too_large})))
+    too_large_review = Giraffe::Control.read(cfg_path, input: StringIO.new(JSON.generate({"action" => "review", "project" => too_large})))
     assert_equal true, too_large_review["project_graph"]["snapshot_too_large"]
     assert_equal 20, too_large_review["project_graph"]["issues"].size
     assert_raises(Giraffe::Control::Refusal) do
-      Giraffe::Control.read(cfg_path, StringIO.new(JSON.generate({
+      Giraffe::Control.read(cfg_path, input: StringIO.new(JSON.generate({
         "action" => "start", "project" => too_large,
         "request_id" => too_large_review["request_id"], "fingerprint" => too_large_review["fingerprint"]
       })))
@@ -325,7 +325,7 @@ class ProjectDriverAndControlTest < Minitest::Test
     assert_equal runs_before, Dir.children(@runs_dir).sort
 
     oversized_non_project = JSON.generate({"action" => "observe", "padding" => "y" * (Giraffe::Control::MAX_BYTES + 100)})
-    assert_raises(Giraffe::Control::Refusal) { Giraffe::Control.read(cfg_path, StringIO.new(oversized_non_project)) }
+    assert_raises(Giraffe::Control::Refusal) { Giraffe::Control.read(cfg_path, input: StringIO.new(oversized_non_project)) }
   end
 
   private

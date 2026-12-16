@@ -13,7 +13,7 @@ class RequestAdmitTest < Minitest::Test
 
   def teardown = FileUtils.remove_entry(@dir)
 
-  def request = Giraffe::Request.new(@dir, "retry-1", ["resume"])
+  def request = Giraffe::Request.new(@dir, id: "retry-1", payload: ["resume"])
 
   def test_a_retried_request_replays_without_rechecking_current_state
     checks = 0

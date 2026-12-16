@@ -136,7 +136,7 @@ class ControllerTest < Minitest::Test
       raise Giraffe::Error, "background startup timed out"
     end
     Giraffe::Background.stub(:handoff, timeout) do
-      assert_raises(Giraffe::Error) { controller.start(Giraffe::Config.load(@config), JSON.parse(File.read(@ticket))) }
+      assert_raises(Giraffe::Error) { controller.start(Giraffe::Config.load(@config), ticket: JSON.parse(File.read(@ticket))) }
     end
     late = Giraffe::Run.load(controller.run.path)
     assert_equal "paused", late.state["status"]
@@ -150,7 +150,7 @@ class ControllerTest < Minitest::Test
     IO.pipe do |reader, writer|
       reader.close
       Process.stub(:setsid, 1) do
-        assert_raises(Giraffe::Error) { Giraffe::Background.new(writer).execute(run.path, run.state["revision"]) }
+        assert_raises(Giraffe::Error) { Giraffe::Background.new(writer).execute(run.path, expected_revision: run.state["revision"]) }
       end
     end
     assert_equal ["run_start"], run.events.map { |event| event["e"] }
@@ -222,11 +222,11 @@ class ControllerTest < Minitest::Test
     config = Giraffe::Config.load(@config)
     ticket = JSON.parse(File.read(@ticket))
     Giraffe::Background.stub(:spawn_writer, ->(*) { raise Errno::EAGAIN }) do
-      assert_raises(Errno::EAGAIN) { controller.start(config, ticket) }
+      assert_raises(Errno::EAGAIN) { controller.start(config, ticket: ticket) }
     end
     path = controller.run.path
     assert_equal "paused", Giraffe::Run.load(path).state["status"]
-    error = assert_raises(Giraffe::Error) { controller.start(config, ticket) }
+    error = assert_raises(Giraffe::Error) { controller.start(config, ticket: ticket) }
     assert_includes error.message, controller.run.id
     assert_equal [path], Dir[File.join(@root, "*", "run.jsonl")]
     assert_equal "waiting_for_answers", cli("resume", path)["status"]

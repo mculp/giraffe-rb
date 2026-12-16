@@ -1,141 +1,132 @@
 # frozen_string_literal: true
 
-require_relative "controller/background"
+require_relative "controller/execution"
 require_relative "controller/request"
 require_relative "controller/editing"
-require_relative "resume_recovery"
 require_relative "workflows/approval"
-require_relative "workflows/promotion"
 
 module Giraffe
-  # Both foreground and background commands go through the same harness. A
-  # client may request work. It still cannot supply an arbitrary graph; the only
-  # change it can ask for is a validated insertion (Workflows::Edit). Every
-  # surface (panel, CLI, natural language) reaches the same validator, and a
-  # confirmed insertion is committed as a linked per-run revision.
+  # All clients use the same admission, receipt, and execution methods.
   class Controller
     READ_ONLY_EDITS = Editing::READS
     EDIT_COMMANDS = (Editing::COMMANDS + %w[request_changes]).freeze
+    Change = Data.define(:name, :arguments)
 
     attr_reader :run
 
     def initialize(options)
-      @actor, @background, @revision = options.values_at(:actor, :background, :expected_revision)
-      @request_id = options[:request_id] || (SecureRandom.uuid if @background)
-      @recovery = ResumeRecovery.options(options)
+      @background = options[:background]
+      request_id = options.fetch(:request_id, nil) || (SecureRandom.uuid if background)
+      @authority = Request::Authority.new(actor: options[:actor], id: request_id, revision: options[:expected_revision])
+      @recovery_options = ResumeRecovery.options(options)
     end
 
-    def start(config, ticket)
-      raise Error, "start has no previous revision" if @revision
-      request = Request.new(config["runs_dir"], @request_id, ["start", config.data, ticket, @background])
-      id = request.once(SecureRandom.uuid) { |run_id| create(config, ticket, run_id) }
-      @run = Run.load(File.join(config["runs_dir"], id, "run.jsonl")) unless @run&.id == id
+    def start(config, ticket:)
+      raise Error, "start has no previous revision" if authority.revision
+      request = Request.new(config["runs_dir"], id: authority.id, payload: ["start", config.data, ticket, background])
+      id = request.once(SecureRandom.uuid) { |run_id| create(config, ticket: ticket, run_id: run_id) }
+      @run = Run.load(File.join(config["runs_dir"], id, "run.jsonl")) unless run&.id == id
       result
     end
 
-    def change(run, command, args, &admit)
-      @run, @applied, @editing = run, false, nil
-      @run.check_writable!
-      return read_edit(command, args, &admit) if READ_ONLY_EDITS.include?(command)
-      Request.new(run.directory, @request_id, fingerprint(command, args)).once(run.id, admit: -> { admissible!(command) }) { apply(command, args, &admit) }
-      finish(command, args)
+    def change(run, command:, args:, &admit)
+      @run, @editing = run, nil
+      run.check_writable!
+      change = Change.new(name: command, arguments: args)
+      return read_edit(change, &admit) if READ_ONLY_EDITS.include?(command)
+      finish(change, outcome: write_change(change, &admit))
     end
 
     private
 
-    def read_edit(command, args)
-      ResumeRecovery.check!(command, raw: @recovery)
+    attr_reader :authority, :background, :recovery_options
+
+    def read_edit(change)
+      ResumeRecovery.check!(change.name, raw: recovery_options)
       yield if block_given?
-      editing.apply(command, args).merge("request_id" => @request_id).compact
+      editing.apply(change.name, args: change.arguments).merge("request_id" => authority.id).compact
     end
 
-    def finish(command, args)
-      @run.reload!
-      return edit_result(command, args) if EDIT_COMMANDS.include?(command)
-      result if @background
+    def write_change(change, &admit)
+      outcome = nil
+      request = Request.new(run.directory, id: authority.id, payload: fingerprint(change))
+      request.once(run.id, admit: -> { admissible!(change.name) }) { outcome = apply(change, &admit) }
+      outcome
     end
 
-    # Only the stateless check runs here; recovery options are part of what a retried request must repeat.
-    def fingerprint(command, args)
-      ResumeRecovery.check!(command, raw: @recovery)
-      [@run.id, command, args, @revision, @background, *[@recovery].reject(&:empty?)]
+    def finish(change, outcome:)
+      run.reload!
+      return edit_result(change, outcome: outcome) if EDIT_COMMANDS.include?(change.name)
+      result if background
     end
 
-    # State-dependent validation, run only for a new request (a replay returns the saved result instead).
+    # The recovery arguments are part of the request receipt, including when a request is retried.
+    def fingerprint(change)
+      ResumeRecovery.check!(change.name, raw: recovery_options)
+      [run.id, change.name, change.arguments, authority.revision, background, *[recovery_options].reject(&:empty?)]
+    end
+
     def admissible!(command)
-      ResumeRecovery.new(@run, options: @recovery).validate! if @recovery.any?
-      (@run.reload!.expect!(@revision); Workflows::Promotion.validate!(@run)) if command == "promote"
+      ResumeRecovery.new(run, options: recovery_options).validate! if recovery_options.any?
+      return unless command == "promote"
+      run.reload!.expect!(authority.revision)
+      Workflows::Promotion.validate!(run)
     end
 
-    def create(config, ticket, run_id)
-      @run = Run.start(config, ticket: ticket, id: run_id, deferred: @background)
-      execute(initial: true)
-      @run.id
+    def create(config, ticket:, run_id:)
+      @run = Run.start(config, ticket: ticket, id: run_id, deferred: background)
+      execution.start
+      run.id
     end
 
-    def apply(command, args)
+    def apply(change)
       yield if block_given?
-      return execute(promote: command == "promote") if %w[resume harness promote].include?(command)
-      return answer(args) if command == "answer"
-      return approve(args.first) if command == "approve"
-      EDIT_COMMANDS.include?(command) ? edit(command, args) : maintenance(command)
+      return delivery(change.name) if %w[resume harness promote].include?(change.name)
+      return answer(change.arguments) if change.name == "answer"
+      return decide(change.arguments.first, &:accept!) if change.name == "approve"
+      EDIT_COMMANDS.include?(change.name) ? editing.apply(change.name, args: change.arguments) : maintenance(change.name)
     end
 
-    def editing = @editing ||= Editing.new(@run, {actor: @actor, request_id: @request_id, expected_revision: @revision}, decide: method(:decide))
+    def delivery(command)
+      command == "promote" ? execution.promote : execution.resume
+    end
 
-    def edit(command, args) = (@applied = true; @outcome = editing.apply(command, args))
+    def editing = @editing ||= Editing.new(run, authority: authority, decide: method(:decide))
 
-    def edit_result(command, args)
-      @outcome = editing.replay(command, args) unless @applied
-      @outcome.merge("request_id" => @request_id).compact
+    def edit_result(change, outcome:)
+      outcome ||= editing.replay(change.name, args: change.arguments)
+      outcome.merge("request_id" => authority.id).compact
     end
 
     def maintenance(command)
-      return @run.cancel(expected_revision: @revision) if command == "cancel"
-      return @run.lock(expected_revision: @revision) { @run.sync } if command == "sync"
+      return run.cancel(expected_revision: authority.revision) if command == "cancel"
+      return run.lock(expected_revision: authority.revision) { run.sync } if command == "sync"
       raise Error, "unknown command"
     end
 
     def answer(args)
-      return @run.answer_batch(args, expected_revision: @revision) { @run.sync } if args.first.is_a?(Array)
-      @run.answer(args.first, text: args.drop(1).join(" "), expected_revision: @revision) { @run.sync }
+      return run.answer_batch(args, expected_revision: authority.revision) { run.sync } if args.first.is_a?(Array)
+      run.answer(args.first, text: args.drop(1).join(" "), expected_revision: authority.revision) { run.sync }
     end
 
-    def approve(id) = decide(id, &:accept!)
-
     def decide(id)
-      @run.lock(expected_revision: @revision) do
-        @run.check_cancelled!
-        yield Workflows::Approval.new(@run, id: id, actor: @actor, request_id: @request_id)
-        @run.sync
+      run.lock(expected_revision: authority.revision) do
+        run.check_cancelled!
+        yield Workflows::Approval.new(run, id: id, actor: authority.actor, request_id: authority.id)
+        run.sync
       end
     end
 
-    def execute(initial: false, promote: false)
-      prepare = promote ? -> { promote_workflow! } : recovery
-      return Harness.new(@run).run(expected_revision: @revision, &prepare) unless @background
-      Background.launch(@run, handed_revision(prepare), initial: initial)
-    end
-
-    def promote_workflow! = Workflows::Promotion.promote!(@run, actor: @actor || Workflows::Approval::DEFAULT_ACTOR, request_id: @request_id || SecureRandom.uuid)
-
-    # Recorded under the writer lock, before the harness runs. A background launch records first, then hands over the new revision.
-    def recovery
-      recovering = ResumeRecovery.new(@run, options: @recovery)
-      return unless recovering.pending?
-      -> { recovering.call }
-    end
-
-    def handed_revision(prepare)
-      return @revision unless prepare
-      @run.lock(expected_revision: @revision) { prepare.call }
-      @run.state.fetch("revision")
+    def execution
+      mode = background ? Execution::Detached : Execution::Foreground
+      writer = mode.new(run, revision: authority.revision)
+      Execution.new(run, authority: authority, writer: writer, recovery_options: recovery_options)
     end
 
     def result
-      handle = {"path" => @run.path, "run_id" => @run.id, "request_id" => @request_id}.compact
-      return handle.merge("status" => "accepted") if @background
-      handle.merge(@run.state.slice("status", "questions"), "sync" => @run.store.sync_status)
+      handle = {"path" => run.path, "run_id" => run.id, "request_id" => authority.id}.compact
+      return handle.merge("status" => "accepted") if background
+      handle.merge(run.state.slice("status", "questions"), "sync" => run.store.sync_status)
     end
   end
 end

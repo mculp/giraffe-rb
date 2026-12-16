@@ -68,7 +68,7 @@ class ControlBatchAnswerTest < Minitest::Test
       base.merge("answers" => [{"question_id" => "q1", "answer" => "lin_api_1234567890abcdef1234567890abcdef"}])
     ].each do |bad|
       assert_raises(Giraffe::Control::Refusal, bad.inspect) do
-        Giraffe::Control::RunInput.check!(bad, Giraffe::Control::RunCommands::COMMANDS)
+        Giraffe::Control::RunInput.check!(bad, commands: Giraffe::Control::RunCommands::COMMANDS)
       end
     end
   end

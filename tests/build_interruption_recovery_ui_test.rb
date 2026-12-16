@@ -48,8 +48,8 @@ class BuildInterruptionRecoveryUiTest < Minitest::Test
 
   def test_control_run_input_validates_resume_recovery_options
     base = {"action" => "resume", "id" => @run.id, "revision" => 1, "request_id" => SecureRandom.uuid}
-    Giraffe::Control::RunInput.check!(base.merge("keep_edits" => true), Giraffe::Control::RunCommands::COMMANDS)
-    Giraffe::Control::RunInput.check!(base.merge("discard_edits" => true, "extra_turns" => 25), Giraffe::Control::RunCommands::COMMANDS)
+    Giraffe::Control::RunInput.check!(base.merge("keep_edits" => true), commands: Giraffe::Control::RunCommands::COMMANDS)
+    Giraffe::Control::RunInput.check!(base.merge("discard_edits" => true, "extra_turns" => 25), commands: Giraffe::Control::RunCommands::COMMANDS)
 
     [
       base.merge("keep_edits" => true, "discard_edits" => true),
@@ -61,7 +61,7 @@ class BuildInterruptionRecoveryUiTest < Minitest::Test
       base.merge("action" => "sync", "extra_turns" => 5)
     ].each do |bad|
       assert_raises(Giraffe::Control::Refusal, bad.inspect) do
-        Giraffe::Control::RunInput.check!(bad, Giraffe::Control::RunCommands::COMMANDS)
+        Giraffe::Control::RunInput.check!(bad, commands: Giraffe::Control::RunCommands::COMMANDS)
       end
     end
   end
