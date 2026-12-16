@@ -9,9 +9,12 @@ class DescSyncProofTest < Minitest::Test
   OLD = "b" * 40
 
   class Context
-    attr_reader :artifacts
+    attr_reader :artifacts, :run
 
-    def initialize(artifacts) = @artifacts = artifacts
+    def initialize(artifacts, run: nil)
+      @artifacts = artifacts
+      @run = run
+    end
     def clause_ids = %w[c1 c2 c3]
 
     def artifact_record(_family) = {"candidate_sha" => HEAD}
@@ -19,19 +22,27 @@ class DescSyncProofTest < Minitest::Test
     def artifact(family) = artifacts.fetch(family) { raise Giraffe::Error, "expected one current #{family}" }
   end
 
-  def verification(head = HEAD)
+  def verification(head = HEAD, clauses: home_criteria)
     {"candidate_sha" => head, "screenshots" => [{"name" => "home", "sha256" => "c" * 64, "bytes" => 10}],
-     "ac_audit" => {"candidate_sha" => head, "missed" => [], "clauses" => [
-       {"clause_id" => "c1", "criterion" => "Shows home", "verdict" => "met", "evidence" => [{"ref" => "home", "note" => "x"}]},
-       {"clause_id" => "c2", "criterion" => "Runs\nfast", "verdict" => "met", "evidence" => [{"ref" => "bench", "note" => "x"}]},
-       {"clause_id" => "c3", "criterion" => "Is safe", "verdict" => "unmet", "reason" => "no"}
-     ]}}
+     "ac_audit" => {"candidate_sha" => head, "missed" => [], "clauses" => clauses}}
   end
 
-  def section(artifacts) = Giraffe::Steps::DescSync::ProofSection.new(Context.new(artifacts), HEAD)
+  def home_criteria
+    [{"clause_id" => "c1", "criterion" => "Shows home", "verdict" => "met", "evidence" => [{"ref" => "home", "note" => "x"}]},
+     {"clause_id" => "c2", "criterion" => "Runs\nfast", "verdict" => "met", "evidence" => [{"ref" => "bench", "note" => "x"}]},
+     {"clause_id" => "c3", "criterion" => "Is safe", "verdict" => "unmet", "reason" => "no"}]
+  end
+
+  def validation(head = HEAD)
+    {"candidate_sha" => head, "status" => "passed", "exit_code" => 0}
+  end
+
+  def section(artifacts, sources: nil, format: "bullets")
+    Giraffe::Steps::DescSync::ProofSection.new(Context.new(artifacts), candidate: HEAD, sources: sources, format: format)
+  end
 
   def test_maps_proof_to_clauses_and_marks_the_rest_missing
-    proof = section("verification" => verification, "validation" => {"candidate_sha" => HEAD, "status" => "passed", "exit_code" => 0})
+    proof = section({"verification" => verification, "validation" => validation})
     # c2 cites "bench", which matches no screenshot, so it has no proof either.
     assert_equal %w[c2 c3], proof.missing
     assert_match(/`c1` Shows home: screenshot home .*validation passed/, proof.text)
@@ -39,47 +50,46 @@ class DescSyncProofTest < Minitest::Test
   end
 
   def test_unmet_or_unproven_criteria_are_never_satisfied
-    proof = section("verification" => verification)
+    proof = section({"verification" => verification})
     assert_equal %w[c2 c3], proof.missing
     assert_match(/`c2` Runs fast: \*\*MISSING PROOF\*\*/, proof.text)
   end
 
   def test_the_step_previews_the_section_without_writing_anything
     run = Struct.new(:workflow).new({"settings" => {"DESC-SYNC" => {"attach_proof" => true, "proof_format" => "checklist"}}})
-    context = Context.new("verification" => verification)
-    context.define_singleton_method(:run) { run }
+    context = Context.new({"verification" => verification}, run: run)
     text = Giraffe::Steps::DescSync.new.preview(context)
     assert_match(/- \[x\] `c1` Shows home: screenshot home/, text)
     assert_match(/- \[ \] `c3` Is safe: \*\*MISSING PROOF\*\*/, text)
   end
 
   def test_evidence_sources_filter_restricts_earlier_step_inputs
-    proof = Giraffe::Steps::DescSync::ProofSection.new(
-      Context.new("verification" => verification, "validation" => {"candidate_sha" => HEAD, "status" => "passed", "exit_code" => 0}),
-      HEAD, sources: ["verification"], format: "bullets"
-    )
+    proof = section({"verification" => verification, "validation" => validation}, sources: ["verification"])
     assert_match(/`c1` Shows home: screenshot home/, proof.text)
     refute_includes proof.text, "validation passed"
   end
 
   def test_browser_only_sources_still_map_passing_demos_via_current_audit
-    audit = {"candidate_sha" => HEAD, "screenshots" => [{"name" => "home", "sha256" => "c" * 64, "bytes" => 10}],
-             "ac_audit" => {"candidate_sha" => HEAD, "missed" => [], "clauses" => [
-               {"clause_id" => "c1", "criterion" => "Checkout works", "verdict" => "met", "evidence" => [{"ref" => "checkout", "note" => "ok"}]}
-             ]}}
-    browser = {"candidate_sha" => HEAD, "scenarios" => [{"name" => "checkout", "status" => "passed"}]}
-    proof = Giraffe::Steps::DescSync::ProofSection.new(
-      Context.new("verification" => audit, "browser_review" => browser, "validation" => {"candidate_sha" => HEAD, "status" => "passed", "exit_code" => 0}),
-      HEAD, sources: ["browser_review"], format: "checklist"
-    )
+    proof = section(browser_artifacts, sources: ["browser_review"], format: "checklist")
     assert_includes proof.text, "- [x] `c1` Checkout works: demo checkout (passed)"
     refute_includes proof.text, "screenshot"
     refute_includes proof.text, "validation passed"
   end
 
   def test_evidence_for_another_head_is_stale
-    proof = section("verification" => verification(OLD), "validation" => {"candidate_sha" => OLD, "status" => "passed", "exit_code" => 0})
+    proof = section({"verification" => verification(OLD), "validation" => validation(OLD)})
     assert_equal %w[c1 c2 c3], proof.missing
     assert_includes proof.text, "Ignored as stale (not for this head): verification, validation."
+  end
+
+  private
+
+  def browser_artifacts
+    browser = {"candidate_sha" => HEAD, "scenarios" => [{"name" => "checkout", "status" => "passed"}]}
+    {"verification" => verification(clauses: [checkout_ruling]), "browser_review" => browser, "validation" => validation}
+  end
+
+  def checkout_ruling
+    {"clause_id" => "c1", "criterion" => "Checkout works", "verdict" => "met", "evidence" => [{"ref" => "checkout", "note" => "ok"}]}
   end
 end

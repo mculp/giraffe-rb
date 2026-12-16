@@ -13,7 +13,7 @@ module Giraffe
         prerequisite_met?
         content = context.attempted_artifact("validation") || record_proof
         return context.finish if content.fetch("status") == "passed"
-        fail_red("The proof command failed (exit #{content['exit_code']}): #{content['excerpt']}", [content["command"], content["exit_code"]])
+        fail_red("The proof command failed (exit #{content['exit_code']}): #{content['excerpt']}", cause: [content["command"], content["exit_code"]])
       end
 
       def record_proof
@@ -25,8 +25,14 @@ module Giraffe
       def prove
         command = conditions.proof_command(context)
         result = context.read_only_checks([command]).first
-        passed = result.fetch("exit_code").zero?
-        common_fields(passed ? "passed" : "failed").merge("command" => command, "exit_code" => result.fetch("exit_code"), "excerpt" => result.fetch("excerpt").to_s.slice(-2000, 2000) || result.fetch("excerpt").to_s)
+        exit_code = result.fetch("exit_code")
+        common_fields(exit_code.zero? ? "passed" : "failed").merge("command" => command, "exit_code" => exit_code,
+                                                                  "excerpt" => proof_excerpt(result))
+      end
+
+      def proof_excerpt(result)
+        excerpt = result.fetch("excerpt").to_s
+        excerpt[-2000..] || excerpt
       end
     end
   end

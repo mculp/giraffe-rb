@@ -16,6 +16,8 @@ module Giraffe
 
       private
 
+      attr_reader :sleeper, :started_at
+
       def wake_kind = "ci"
 
       def perform
@@ -33,30 +35,31 @@ module Giraffe
 
       def observe(wake)
         @started_at = Time.now.utc
-        MAX_POLLS.times { |index| (manifest = settled(wake, index + 1)) and return manifest }
+        MAX_POLLS.times { |index| (manifest = settled(wake, poll_number: index + 1)) and return manifest }
         raise Error, "CI was still pending after #{MAX_POLLS} checks; resume the run to keep waiting"
       end
 
       # The result once it is no longer pending; otherwise emits a heartbeat, waits, and answers nil.
-      def settled(wake, poll_number)
+      def settled(wake, poll_number:)
         manifest = poll(wake)
         return manifest unless manifest["overall"] == "pending"
-        heartbeat(manifest, poll_number)
-        @sleeper.call(INTERVAL)
+        heartbeat(manifest, poll_number: poll_number)
+        sleeper.call(INTERVAL)
         nil
       end
 
-      def heartbeat(manifest, poll_number)
-        progress = ci_progress(manifest, poll_number)
+      def heartbeat(manifest, poll_number:)
+        progress = ci_progress(manifest, poll_number: poll_number)
         context.checkpoint("ci_watch_progress", value: progress.merge("attempt_id" => context.attempt))
         context.run.coordinator.partial(context.node, attempt_id: context.attempt, note: heartbeat_note(progress))
       end
 
-      def ci_progress(manifest, poll_number)
+      def ci_progress(manifest, poll_number:)
         counts = check_counts(manifest)
-        elapsed = [(Time.now.utc - @started_at).round, 0].max
+        elapsed = [(Time.now.utc - started_at).round, 0].max
+        observed = manifest["observed_at"]
         counts.merge("polls" => poll_number, "max_polls" => MAX_POLLS, "elapsed_seconds" => elapsed,
-                     "observed_at" => manifest["observed_at"] || Time.now.utc.iso8601)
+                     "observed_at" => observed || Time.now.utc.iso8601)
       end
 
       def check_counts(manifest)
@@ -85,7 +88,7 @@ module Giraffe
         return context.finish if manifest.fetch("overall") == "passed"
         failing = failed_checks(manifest)
         checks = failing.map { |check| check.slice("logical_id", "state", "details_url") }
-        fail_red("CI failed: #{failing.map { |check| check['logical_id'] }.sort.join(', ')}", failing.map { |check| check.values_at("logical_id", "state") }.sort, evidence: checks)
+        fail_red("CI failed: #{failing.map { |check| check['logical_id'] }.sort.join(', ')}", cause: failing.map { |check| check.values_at("logical_id", "state") }.sort, evidence: checks)
       end
 
       def failed_checks(manifest)

@@ -12,13 +12,16 @@ module Giraffe
     class ReviewApp < PostPublication
       private
 
+      Seed = Data.define(:bytes, :sha256)
+      private_constant :Seed
+
       def wake_kind = "review_app"
 
       def perform
         prerequisite_met?
         content = record_review(context.wake_id("review_app"))
         return context.finish if content.fetch("status") == "passed"
-        fail_red("The review app is not usable: #{content['reason']}", [content["reason"]])
+        fail_red("The review app is not usable: #{content['reason']}", cause: [content["reason"]])
       end
 
       def record_review(wake)
@@ -36,7 +39,7 @@ module Giraffe
       def review
         seed = approved_seed
         deployment = deploy
-        review_deployment(deployment, seed)
+        review_deployment(deployment, seed: seed)
       end
 
       def approved_seed
@@ -49,25 +52,25 @@ module Giraffe
       def remember_approved_seed(seed)
         approve!(seed)
         store_approved_copy(seed)
-        context.run.checkpoint_entry("approved_review_app_seeds", key: candidate, value: seed[:sha256])
-        seed[:sha256]
+        context.run.checkpoint_entry("approved_review_app_seeds", key: candidate, value: seed.sha256)
+        seed.sha256
       end
 
       def store_approved_copy(seed)
-        path = approved_copy(seed[:sha256])
-        return if File.file?(path) && Digest::SHA256.file(path).hexdigest == seed[:sha256]
+        path = approved_copy(seed.sha256)
+        return if File.file?(path) && Digest::SHA256.file(path).hexdigest == seed.sha256
         File.unlink(path) if File.exist?(path)
-        File.binwrite(path, seed[:bytes], perm: 0o400)
+        File.binwrite(path, seed.bytes, perm: 0o400)
       end
 
-      def review_deployment(deployment, seed)
+      def review_deployment(deployment, seed:)
         scenarios = scenarios_from(deployment)
-        reason = failure_reason(deployment, scenarios)
-        seeded = seed_app(seed, deployment) if seed && !reason
-        review_result(deployment, scenarios, seeded, reason)
+        reason = failure_reason(deployment, scenarios: scenarios)
+        seeded = seed_app(seed, deployment: deployment) if seed && !reason
+        review_result(deployment, scenarios: scenarios, seed: seeded, reason: reason)
       end
 
-      def review_result(deployment, scenarios, seed, reason)
+      def review_result(deployment, scenarios:, seed:, reason:)
         common_fields(reason ? "failed" : "passed").merge("deployment" => deployment, "seed_manifest" => seed, "scenarios" => scenarios, "reason" => reason)
       end
 
@@ -78,28 +81,33 @@ module Giraffe
         scenarios
       end
 
-      def failure_reason(deployment, scenarios)
-        return deployment["reason"] || "deployment reported failure" if deployment["status"] == "failed"
+      def failure_reason(deployment, scenarios:)
+        return deployment_failure(deployment) if deployment["status"] == "failed"
         failed = scenarios.select { |row| row["status"] == "failed" }
         return if failed.empty?
         failed.map { |row| [row["name"], row["reason"]].compact.join(": ") }.join("; ")
       end
 
+      def deployment_failure(deployment)
+        reason = deployment["reason"]
+        reason || "deployment reported failure"
+      end
+
       def deploy
         key = effect_key("deploy", candidate)
-        once(key, {"effect" => "deploy"}) do
+        once(key, intent: {"effect" => "deploy"}) do
           context.review_app.deploy_review_app(worktree: worktree, candidate_sha: candidate, pr_number: pr_number, idempotency_key: key)
         end
       end
 
-      def seed_app(sha, deployment)
+      def seed_app(sha, deployment:)
         key = effect_key("seed", candidate, sha)
-        once(key, {"effect" => "seed", "script_sha256" => sha}) do
-          context.review_app.seed_review_app(**seed_arguments(sha, deployment), idempotency_key: key)
+        once(key, intent: {"effect" => "seed", "script_sha256" => sha}) do
+          context.review_app.seed_review_app(**seed_arguments(sha, deployment: deployment), idempotency_key: key)
         end
       end
 
-      def seed_arguments(sha, deployment)
+      def seed_arguments(sha, deployment:)
         {worktree: worktree, deployment: deployment, candidate_sha: candidate, pr_number: pr_number,
          script_sha256: sha, script_path: approved_copy(sha)}
       end
@@ -108,22 +116,22 @@ module Giraffe
         path = context.run.config["review_app_seed"]
         return unless path
         bytes = File.binread(SafePath.new(worktree).file(path))
-        {bytes: bytes, sha256: Digest::SHA256.hexdigest(bytes)}
+        Seed.new(bytes: bytes, sha256: Digest::SHA256.hexdigest(bytes))
       end
 
       # The exact approved bytes, kept in the run's directory. This copy, not the worktree's file, is what the seed runs.
       def approved_copy(sha) = File.join(context.run.directory, "seed-#{sha}")
 
-      def ask_approval(id, seed)
-        context.ask_a_person(id, text: "Approve running this seed script (SHA-256 #{seed[:sha256]}) on the review app for #{candidate}? Reply yes to approve.\n\n" \
-                                 "#{seed[:bytes].dup.force_encoding('UTF-8').scrub}")
+      def ask_approval(id, seed:)
+        context.ask_a_person(id, text: "Approve running this seed script (SHA-256 #{seed.sha256}) on the review app for #{candidate}? Reply yes to approve.\n\n" \
+                                 "#{seed.bytes.dup.force_encoding('UTF-8').scrub}")
       end
 
       # An answer to this question, for this candidate and these bytes, and no other, lets the seed run.
       def approve!(seed)
-        id = "seed-approve-#{candidate}-#{seed[:sha256]}"
-        answer = context.run.state.dig("answers", id, "answer") || ask_approval(id, seed)
-        raise Error, "the seed script (SHA-256 #{seed[:sha256]}) was not approved" unless answer.strip.casecmp?("yes")
+        id = "seed-approve-#{candidate}-#{seed.sha256}"
+        answer = context.run.state.dig("answers", id, "answer") || ask_approval(id, seed: seed)
+        raise Error, "the seed script (SHA-256 #{seed.sha256}) was not approved" unless answer.strip.casecmp?("yes")
       end
     end
   end

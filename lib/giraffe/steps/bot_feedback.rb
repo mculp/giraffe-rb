@@ -8,6 +8,9 @@ module Giraffe
     class BotFeedback < PostPublication
       private
 
+      Observation = Data.define(:wake_id, :baseline_at, :previous)
+      private_constant :Observation
+
       def wake_kind = "bot"
 
       def perform
@@ -25,18 +28,32 @@ module Giraffe
       end
 
       def settle(wake)
-        previous = context.previous_artifact("bot_feedback")
-        baseline = previous ? previous.fetch("baseline_at") : published.fetch("observed_at")
-        manifest = decide(repo: repo, pr_number: pr_number, candidate_sha: candidate, wake_id: wake, baseline_at: baseline, previous: previous)
+        manifest = decide(build_observation(wake))
         return manifest if %w[clean findings].include?(manifest["overall"])
         raise Error, "automated feedback is #{manifest['overall']}; a person must settle it before the run can go on"
       end
 
-      def decide(**arguments)
+      def build_observation(wake)
+        previous = context.previous_artifact("bot_feedback")
+        baseline = previous ? previous.fetch("baseline_at") : published.fetch("observed_at")
+        Observation.new(wake_id: wake, baseline_at: baseline, previous: previous)
+      end
+
+      def decide(observation)
+        arguments = reconcile_arguments(observation)
         manifest = context.feedback.reconcile(**arguments)
-        decisions = Judgment.new(context).decide(manifest, arguments[:previous])
+        decisions = build_judgment(manifest, previous: observation.previous).decide
         return manifest if decisions.empty?
         context.feedback.reconcile(**arguments.merge(previous: manifest, decisions: {"decisions" => decisions}))
+      end
+
+      def reconcile_arguments(observation)
+        {repo: repo, pr_number: pr_number, candidate_sha: candidate, wake_id: observation.wake_id,
+         baseline_at: observation.baseline_at, previous: observation.previous}
+      end
+
+      def build_judgment(manifest, previous:)
+        Judgment.new(context, manifest: manifest, previous: previous)
       end
 
       # One reply to each feedback identity, however often the step is run.
@@ -50,7 +67,7 @@ module Giraffe
 
       def reply(item)
         key = effect_key("reply", item["feedback_id"], item["revision"])
-        once(key, {"effect" => "reply", "feedback_id" => item["feedback_id"], "revision" => item["revision"]}) do
+        once(key, intent: {"effect" => "reply", "feedback_id" => item["feedback_id"], "revision" => item["revision"]}) do
           context.feedback.reply_to_feedback(repo: repo, pr_number: pr_number, item: item, body: "Addressed in #{candidate}.", idempotency_key: key)
         end
       end
@@ -60,7 +77,7 @@ module Giraffe
         return context.finish if manifest.fetch("overall") == "clean"
         open = Judgment.open_findings(manifest)
         ids = open.map { |item| item.fetch("feedback_id") }
-        fail_red("Automated feedback has findings: #{ids.join(', ')}", ids, evidence: open)
+        fail_red("Automated feedback has findings: #{ids.join(', ')}", cause: ids, evidence: open)
       end
     end
   end

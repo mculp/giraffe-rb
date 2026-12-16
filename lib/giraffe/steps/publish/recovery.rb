@@ -15,16 +15,18 @@ module Giraffe
         end
 
         # The number of the recorded pull request, once GitHub agrees that it is unchanged.
-        def confirm!(saved, candidate)
+        def confirm!(saved, candidate:)
           number = saved.fetch("pull_request").fetch("number")
-          live = @github.reconcile_pr(repo: @repo, pr_number: number)
-          raise Error, "published PR changed during recovery" unless unchanged?(live, saved, candidate)
+          live = github.reconcile_pr(repo: repo, pr_number: number)
+          raise Error, "published PR changed during recovery" unless unchanged?(live, saved: saved, candidate: candidate)
           number
         end
 
         private
 
-        def unchanged?(live, saved, candidate)
+        attr_reader :github, :repo
+
+        def unchanged?(live, saved:, candidate:)
           pr = live.fetch("pull_request")
           pr["head_sha"] == candidate && pr["is_draft"] == true && pr["state"] == "open" &&
             PrGraph::PrCiContract.identity_errors(saved, live: live).empty?

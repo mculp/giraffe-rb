@@ -27,11 +27,11 @@ module Giraffe
 
       def disposition(snapshot)
         excluded = snapshot.dig("outcome_context", "planned_uncovered").to_a
-        clauses = snapshot.dig("outcome_coverage", "clauses").to_h.map { |id, info| clause_disposition(id, info, excluded) }
+        clauses = snapshot.dig("outcome_coverage", "clauses").to_h.map { |id, info| clause_disposition(id, info: info, excluded: excluded) }
         {"clauses" => clauses}
       end
 
-      def clause_disposition(id, info, excluded)
+      def clause_disposition(id, info:, excluded:)
         return {"outcome_id" => id, "status" => "covered"} if info["state"] == "covered"
         return {"outcome_id" => id, "status" => "waived", "reason" => info.dig("waiver", "reason")} if info["state"] == "waived"
         return {"outcome_id" => id, "status" => "deliberately_excluded", "reason" => "Excluded in PLAN"} if excluded.include?(id)

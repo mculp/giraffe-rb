@@ -1,0 +1,46 @@
+# frozen_string_literal: true
+
+require "digest"
+require_relative "../../pull_request_summary"
+
+module Giraffe
+  module Steps
+    class DescSync
+      # Stores the generated summary outside the worktree so recovery can send the exact recorded bytes.
+      class DescriptionBody
+        def initialize(context)
+          @context = context
+        end
+
+        def fields(draft, outputs:, proof:)
+          saved = context.effect(draft.key)
+          body, title = saved ? saved_body(saved, file: draft.file) : written_body(draft, outputs: outputs, proof: proof)
+          evidence = saved ? saved.slice("proof_sha256", "missing_clause_ids") : proof_fields(proof)
+          {"diff_sha256" => draft.diff_sha256, "body_sha256" => Digest::SHA256.hexdigest(body), "title" => title}.merge(evidence)
+        end
+
+        private
+
+        attr_reader :context
+
+        def proof_fields(proof)
+          proof ? proof.fields : {}
+        end
+
+        def written_body(draft, outputs:, proof:)
+          written, summary = PullRequestSummary.generate(context, diff: draft.diff, proof: proof&.text, tool_outputs: outputs)
+          File.write(draft.file, summary, mode: "w", perm: 0o600)
+          [summary, written.fetch("title")]
+        end
+
+        def saved_body(record, file:)
+          body = File.read(file)
+          raise Error, "the saved description body no longer matches its recorded intent" unless Digest::SHA256.hexdigest(body) == record["body_sha256"]
+          [body, record["title"]]
+        end
+      end
+
+      private_constant :DescriptionBody
+    end
+  end
+end

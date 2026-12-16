@@ -18,10 +18,7 @@ module Giraffe
     # result and adopts it, so a rerun or a replay after an interruption cannot make the same effect twice.
     class PostPublication
       def call(context)
-        @context = context
-        @candidate = context.artifact_record("build_manifest").fetch("candidate_sha")
-        @published = context.artifact("publish_manifest")
-        @live = reconcile!
+        confirm(context)
         perform
       end
 
@@ -29,6 +26,7 @@ module Giraffe
       # has left is not completed. The saved effect records and artifacts are what the replay then completes from; no
       # effect is made here.
       def confirm(context)
+        @conditions = nil
         @context = context
         @candidate = context.artifact_record("build_manifest").fetch("candidate_sha")
         @published = context.artifact("publish_manifest")
@@ -48,16 +46,16 @@ module Giraffe
         live = context.github.reconcile_pr(repo: repo, pr_number: pr_number)
         problems = mismatches(live)
         return resolved(live) if problems.empty?
-        stop_on_mismatch(live, problems)
+        stop_on_mismatch(live, problems: problems)
       end
 
-      def stop_on_mismatch(live, problems)
-        context.run.checkpoint_entry("mismatches", key: context.node, value: mismatch_record(live, problems))
+      def stop_on_mismatch(live, problems:)
+        context.run.checkpoint_entry("mismatches", key: context.node, value: mismatch_record(live, problems: problems))
         context.wake_id(wake_kind) if wake_kind
         raise Error, "#{context.node} stopped before any outside action: #{problems.join('; ')}"
       end
 
-      def mismatch_record(live, problems)
+      def mismatch_record(live, problems:)
         {"candidate_sha" => candidate, "problems" => problems,
          "live_head_sha" => live.dig("pull_request", "head_sha"), "live_state" => live.dig("pull_request", "state")}
       end
@@ -80,15 +78,15 @@ module Giraffe
       # Saves the intent, makes the effect, saves its result. A step that comes back finds the result and uses it. One
       # that finds only the intent was interrupted in the effect, so it makes it again with the same key, which the
       # service answers with what it already made.
-      def once(key, intent)
+      def once(key, intent:)
         record = context.effect(key)
         return record.fetch("result") if record && record["status"] == "done"
         intent = {"candidate_sha" => candidate, "pull_request_id" => published.dig("pull_request", "id")}.merge(intent)
         context.record_effect(key, record: intent.merge("status" => "intended")) unless record
-        done(key, record || intent, yield)
+        record_effect_result(key, record: record || intent, result: yield)
       end
 
-      def done(key, record, result)
+      def record_effect_result(key, record:, result:)
         context.record_effect(key, record: record.merge("status" => "done", "result" => result))
         result
       end
@@ -108,7 +106,7 @@ module Giraffe
         {"schema_version" => 1, "candidate_sha" => candidate, "observed_at" => Time.now.utc.iso8601(6), "pr_number" => pr_number, "status" => status}
       end
 
-      def fail_red(reason, cause, evidence: cause)
+      def fail_red(reason, cause:, evidence: cause)
         digest = Digest::SHA256.hexdigest(JSON.generate(cause))[0, 16]
         context.checkpoint("post_publication_feedback", value: {"node" => context.node, "candidate_sha" => candidate, "reason" => reason, "evidence" => evidence})
         failure = PrGraph::Coordinator::Failure.new(reason: reason, failure_id: "#{context.node.downcase}:#{digest}", revision: "#{candidate}:#{context.attempt}")
