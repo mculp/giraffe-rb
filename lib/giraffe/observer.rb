@@ -5,6 +5,7 @@ require_relative "observer/artifact"
 require_relative "observer/diagnostics"
 require_relative "observer/interruption_summary"
 require_relative "observer/usage_summary"
+require_relative "observer/workflow_revisions"
 require_relative "observer/worktree_summary"
 require_relative "artifact_integrity"
 require_relative "storage_summary"
@@ -95,7 +96,7 @@ module Giraffe
       extra = graph.slice(*HIERARCHY_FIELDS).compact
       base = public.merge(extra, "storage" => StorageSummary.new(graph["storage"], @run.state["config"]).to_h, "steps" => @run.workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
                           "workflow" => @run.workflow&.slice(*Workflows::Projection::SUMMARY), "questions" => graph["questions"].map { |q| q.slice(*QUESTION_FIELDS) })
-      @run.workflow ? base.merge("workflow_revision_id" => @run.workflow_revision_id) : base
+      @run.workflow ? base.merge("workflow_revision_id" => @run.workflow_revision_id, "workflow_revisions" => WorkflowRevisions.of(@run)) : base
     end
 
     def details

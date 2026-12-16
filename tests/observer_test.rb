@@ -334,4 +334,23 @@ class ObserverTest < Minitest::Test
       Giraffe::Control::Restore.new(@config).call({"action" => "restore", "run_id" => run.id, "context" => "../escape"})
     end
   end
+
+  def test_projects_workflow_revision_chain_and_diffs_for_mid_run_edits
+    snap1 = Giraffe::Workflows::Library.new(@config).resolve("default")
+    run = Giraffe::Run.start(@config.pinned(snap1), {"id" => "DEMO-1", "title" => "A greeting", "description" => "Desc"})
+    Giraffe::Workflows::Revision.confirm!(run, actor: "alice", request_id: SecureRandom.uuid,
+                                               node_type: "approval", before: "PUBLISH", expected_revision: 1)
+
+    observed = read(run.id).fetch("run")
+    assert_equal 2, observed.fetch("workflow_revision_id")
+    revisions = observed.fetch("workflow_revisions")
+    assert_equal [1, 2], revisions.map { |r| r["id"] }
+    assert_equal "initial", revisions.first["kind"]
+    assert_equal "insertion", revisions.last["kind"]
+    assert_equal "alice", revisions.last["actor"]
+    assert_equal 1, revisions.last["parent_revision_id"]
+    assert_equal "PUBLISH", revisions.last.dig("insertion_point", "before")
+    assert_equal 1, revisions.last["added_nodes"].size
+    assert_equal "approval", revisions.last.dig("added_nodes", 0, "kind")
+  end
 end

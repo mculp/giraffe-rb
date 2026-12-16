@@ -203,7 +203,8 @@ function summary({ run, preview, error, draft, tab }) {
   header.append(meta)
   if (run.workflow) {
     // The run keeps the workflow it started with. Saving an edit later does not change it.
-    const workflow = el('div', 'meta wf-version', icon('flow'), run.workflow.name + ' · v' + run.workflow.version + ' · pinned' +
+    const rev = Number.isInteger(run.workflow_revision_id) ? ' · rev ' + run.workflow_revision_id : ''
+    const workflow = el('div', 'meta wf-version', icon('flow'), run.workflow.name + ' · v' + run.workflow.version + rev +
       (run.workflow.digest ? ' · ' + run.workflow.digest.slice(0, 8) : ''))
     if (run.workflow.digest) workflow.title = 'Pinned workflow ' + run.workflow.digest
     header.append(workflow)
@@ -650,10 +651,48 @@ function gateRow(entry) {
   return row
 }
 
+function revisionSummary(rev) {
+  if (rev.kind === 'promotion' && rev.promotion) {
+    const steps = (rev.added_steps || []).map(title).join(', ')
+    return `Finish ${title(rev.promotion.from)} → ${title(rev.promotion.to)}` + (steps ? ` · + ${steps}` : '')
+  }
+  if (rev.kind === 'insertion') {
+    const node = rev.added_nodes?.[0]
+    const before = rev.insertion_point?.before ? ' before ' + title(rev.insertion_point.before) : ''
+    if (node) return `+ ${node.name || title(node.id)} (${title(node.kind)})${before}`
+    return '+ Gate added' + before
+  }
+  const finish = rev.finish ? title(rev.finish) : 'Publish'
+  return `Pinned · finish ${finish}` + (rev.digest ? ' · ' + short(rev.digest) : '')
+}
+
+function revisionDrawer(run) {
+  const list = Array.isArray(run.workflow_revisions) ? run.workflow_revisions : []
+  if (!list.length) return null
+  const labelMap = { initial: 'Pinned', insertion: 'Gate added', promotion: 'Promoted' }
+  const items = [...list].reverse().map(rev => {
+    const meta = [rev.actor ? 'By ' + rev.actor : null, rev.parent_revision_id ? 'from rev ' + rev.parent_revision_id : null,
+      rev.recorded_at ? when(rev.recorded_at) : null].filter(Boolean).join(' · ')
+    return el('li', 'wf-rev-item',
+      el('div', 'between', el('strong', '', 'Rev ' + rev.id),
+        el('span', 'badge ' + (rev.kind === 'initial' ? 'muted' : 'active'), labelMap[rev.kind] || title(rev.kind))),
+      el('p', 'wf-rev-diff', revisionSummary(rev)),
+      meta ? el('p', 'muted', meta) : null)
+  })
+  const drawer = el('details', 'wf-revisions',
+    el('summary', '', icon('flow'), el('strong', '', 'Workflow revisions'),
+      el('span', 'count', 'rev ' + (run.workflow_revision_id || list.length)), icon('down')),
+    el('ol', 'wf-rev-list', ...items))
+  drawer.open = list.length > 1
+  return drawer
+}
+
 function activity({ run, draft }) {
   const root = el('section', 'activity')
+  const revisions = revisionDrawer(run)
+  if (revisions) root.append(revisions)
   const entries = timeline(run)
-  if (!entries.length) root.append(el('p', 'hint', 'No events recorded yet.'))
+  if (!entries.length && !revisions) root.append(el('p', 'hint', 'No events recorded yet.'))
   for (const entry of entries) {
     if (entry.gate) { root.append(gateRow(entry)); continue }
     const time = stamp(entry.ts, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
