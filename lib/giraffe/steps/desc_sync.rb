@@ -4,12 +4,15 @@ require "digest"
 require "fileutils"
 require_relative "post_publication"
 require_relative "../pull_request_summary"
+require_relative "desc_sync/evidence"
 
 module Giraffe
   module Steps
     # Brings the pull request's description in line with what was built. The body is edited only when the diff has
     # changed since the edit this run last made, and never twice for the same diff.
     class DescSync < PostPublication
+      include Evidence
+
       private
 
       def perform
@@ -22,9 +25,14 @@ module Giraffe
       def sync
         diff = context.git.diff(worktree, context.base_sha)
         diff_sha = Digest::SHA256.hexdigest(diff)
+        proof = evidence_section
+        unchanged_result(diff_sha, proof) || edit(diff, diff_sha, proof, unchanged_baseline(diff_sha))
+      end
+
+      def unchanged_result(diff_sha, proof)
         last = unchanged_baseline(diff_sha)
-        return common_fields("unchanged").merge(description(last, false)) if last
-        edit(diff, diff_sha)
+        return unless last && proof.empty?
+        common_fields("unchanged").merge(description(last, false))
       end
 
       def unchanged_baseline(diff_sha)
@@ -33,17 +41,38 @@ module Giraffe
         baseline if baseline&.dig("diff_sha256") == diff_sha
       end
 
-      def edit(diff, diff_sha)
-        key = effect_key("description", candidate, diff_sha)
+      def edit(diff, diff_sha, proof, baseline)
+        key = description_key(diff, proof)
         file = File.join(context.run.directory, "pr-body-#{candidate}-#{diff_sha}.md")
-        fields = body_fields(key, diff, diff_sha, file)
+        fields = body_fields(diff, file, proof, baseline)
         result = once(key, {"effect" => "description"}.merge(fields)) { send_edit(file, fields) }
         common_fields(result["edited"] ? "edited" : "unchanged").merge(result)
       end
 
-      def body_fields(key, diff, diff_sha, file)
-        body, title = context.effect(key) ? saved_body(context.effect(key), file) : written_body(diff, file)
-        {"diff_sha256" => diff_sha, "body_sha256" => Digest::SHA256.hexdigest(body), "title" => title}
+      def description_key(diff, proof)
+        effect_key("description", candidate, Digest::SHA256.hexdigest(diff), *proof_identity(proof))
+      end
+
+      def proof_identity(proof) = proof.empty? ? [] : [Digest::SHA256.hexdigest(proof)]
+
+      def body_fields(diff, file, proof, baseline)
+        body, title = body_source(description_key(diff, proof), diff, baseline, file)
+        body = apply_evidence(body, proof)
+        File.write(file, body, mode: "w", perm: 0o600)
+        {"diff_sha256" => Digest::SHA256.hexdigest(diff), "body_sha256" => Digest::SHA256.hexdigest(body), "title" => title}
+      end
+
+      def body_source(key, diff, baseline, file)
+        return saved_body(context.effect(key), file) if context.effect(key)
+        baseline_body(baseline) || written_body(diff)
+      end
+
+      def baseline_body(baseline)
+        return unless baseline
+        path = File.join(context.run.directory, "pr-body.md")
+        return unless File.file?(path)
+        body = File.read(path)
+        [body, baseline["title"]] if Digest::SHA256.hexdigest(body) == baseline["body_sha256"]
       end
 
       def send_edit(file, fields)
@@ -62,9 +91,8 @@ module Giraffe
       end
 
       # The body is generated once and saved before the intent is recorded, so a replay edits with the same bytes.
-      def written_body(diff, file)
+      def written_body(diff)
         written, summary = PullRequestSummary.generate(context, diff)
-        File.write(file, summary, mode: "w", perm: 0o600)
         [summary, written.fetch("title")]
       end
 

@@ -1,17 +1,20 @@
 # frozen_string_literal: true
 
+require "json"
 require "time"
 require_relative "call_ledger"
 require_relative "../../scripts/outcome_contract"
 
 module Giraffe
-  # What a delivered run reports at the CLI: its pull request, headline stats and run journal.
+  # What a delivered run reports at the CLI or observer: its pull request, headline stats and run journal.
   class Completion
     COMMANDS = %w[start resume harness].freeze
+    FILE = "completion.json"
 
     def self.finish(command, run, result)
       return result unless run && result.is_a?(Hash) && run.state["status"] == "delivered" && COMMANDS.include?(command)
       completion = new(run)
+      completion.record
       completion.lines.each { |line| warn line }
       result.merge("pr_url" => completion.summary["pr_url"], "stats" => completion.summary.except("journal")).compact
     end
@@ -19,23 +22,41 @@ module Giraffe
     def initialize(run) = @run = run
 
     def summary
-      snapshot = @run.coordinator.snapshot
-      pr = publish_manifest(snapshot)&.fetch("pull_request", {}) || {}
-      details(snapshot).merge("pr_url" => pr["url"], "pr_number" => pr["number"])
+      @summary ||= begin
+        snapshot = @run.coordinator.snapshot
+        pr = publish_manifest(snapshot)&.fetch("pull_request", {}) || {}
+        details(snapshot).merge("pr_url" => pr["url"], "pr_number" => pr["number"])
+      end
     end
 
     def lines
       stats = summary
-      ["Run complete: #{stats['pr_url'] || '(no pull request URL recorded)'}", stats_line(stats), "Journal: #{stats['journal']}"]
+      [complete_line(stats), stats_line(stats), "Journal: #{stats['journal']}"]
+    end
+
+    def record
+      File.write(File.join(@run.directory, FILE), JSON.generate(payload), mode: "w", perm: 0o600)
+      payload
+    rescue SystemCallError
+      nil
     end
 
     private
+
+    def payload
+      stats = summary
+      stats.merge("status" => @run.state["status"], "message" => complete_line(stats), "lines" => lines)
+    end
 
     def details(snapshot)
       {"ticket" => @run.state.dig("ticket", "id"), "candidate_sha" => snapshot.dig("published", "candidate_sha"),
        "model_calls" => charges, "cost_usd" => CallLedger.new(@run).spent.round(4),
        "duration_seconds" => duration_seconds(snapshot.fetch("events")),
        "red_edges" => snapshot.fetch("events").count { |event| event["e"] == "edge" }, "journal" => @run.path}
+    end
+
+    def complete_line(stats)
+      "Run complete: #{stats['pr_url'] || '(no pull request URL recorded)'}"
     end
 
     def stats_line(stats)

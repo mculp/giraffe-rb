@@ -123,11 +123,11 @@ plugin can make it run a step it skipped.
 | PUBLISH | Pushes, opens the draft PR, adds the Review Bot label when the repo has one, and adds `review-app` when PLAN surveyed `ui=yes` | Writes the PR body to the repo's template, or to Description and Notes sections when it has none (pr_body) |
 | PR-RISK | After PUBLISH, and again after a push that changed the diff: posts the risk comment and sets the one `pr-risk:<level>` label | Runs `/pr-risk` read-only on the draft PR and returns the level, verdict, sub-scores, and Verify first (risk); DONE's report carries Verify first |
 | CI-WATCH | `pr_ci.rb` waits on CI and reconciles | Digests a red build (ci_digest) |
-| BOT-FEEDBACK | `github_feedback.rb` collects threads and resolves fixed bot threads | Judges bot findings and human review comments (judgment) |
+| BOT-FEEDBACK | `github_feedback.rb` collects threads and replies once to every settled automated comment, fixed or not; DONE refuses any unresolved automated review thread | Judges bot findings and human review comments (judgment) |
 | VALIDATE | Runs the proof command TRIAGE or PLAN named and records a `scoring` outcome; skipped when none was named | Nothing |
-| DESC-SYNC | Edits the PR body after a push that changed the diff | Rewrites the affected sections (pr_body) |
+| DESC-SYNC | Edits the PR body after a push that changed the diff, and appends uploaded screenshot proof for UI changes | Rewrites the affected sections (pr_body) |
 | REVIEW-APP | Deploys, and runs the seed script once after a person approves its exact bytes | Prepares the seed, and runs one browser scenario per call with a verdict (seed, scenario) |
-| DONE | Checks every gate, validates the outcome coverage and passes it to `finish`, and writes the DONE report | Gives every outcome clause a terminal status from the test plan, the audits, and PLAN's gaps (outcome_coverage), drafts the Temper candidates (temper_candidates), and proposes the knowledge to save (knowledge) |
+| DONE | Checks every gate and live PR, CI and automated feedback including unresolved automated threads, validates outcome coverage and passes it to `finish`, and writes the DONE report | Gives every outcome clause a terminal status from the test plan, the audits, and PLAN's gaps (outcome_coverage), drafts the Temper candidates (temper_candidates), and proposes the knowledge to save (knowledge) |
 
 SELF-REVIEW stays retired. Review is BUILD's phase, as the policy has it: BUILD repeats write,
 review, and judge until the review closes clean or the fix-round limit stops it. The final fix is

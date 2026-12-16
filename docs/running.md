@@ -285,6 +285,8 @@ the latest `graph.revision` from status. An `accepted` response contains the
 run ID, path and request ID. Inspect the journal for the actual outcome, including
 a paused run, unanswered questions or a draft PR. No model call follows a dry run.
 An idle or crashed writer can be resumed explicitly. A second writer is refused.
+
+Background writer output is appended to `background.log` in the run directory. When a run reaches `delivered`, the writer records `completion.json` beside the journal with the PR URL, completion message, stats and JSONL path; `giraffe observe` exposes it as `completion` and foreground `start`, `resume` and `harness` print the same summary on stderr.
 The host must stay running. This is local process isolation, with no reboot
 supervisor or multi-host lease.
 

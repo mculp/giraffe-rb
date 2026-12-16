@@ -1873,19 +1873,14 @@ module PrGraph
       error!(message)
     end
 
-    # Live automated threads that are neither resolved, outdated, nor a declined finding.
+    # Live automated threads that are neither resolved nor outdated, whatever their decision.
     def open_automated_threads(publish, live)
-      decisions = live.fetch("ledger").to_h { |entry| [[entry.fetch("feedback_id"), entry.fetch("revision")], entry.fetch("decision")] }
-      declined = live.fetch("feedback").filter_map do |item|
-        item["remote_id"] if decisions[[item.fetch("feedback_id"), item.fetch("revision")]] == "declined"
-      end
       threads = @feedback_adapter.review_threads(
         repo: publish.dig("repository", "name_with_owner"),
         pr_number: publish.dig("pull_request", "number")
       )
       threads.select do |thread|
-        thread.dig("author", "classification") == "automated" && !thread["is_resolved"] &&
-          !thread["is_outdated"] && !declined.include?(thread["comment_id"])
+        thread.dig("author", "classification") == "automated" && !thread["is_resolved"] && !thread["is_outdated"]
       end
     end
 
