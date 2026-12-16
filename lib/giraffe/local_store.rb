@@ -3,6 +3,7 @@
 require "digest"
 require_relative "errors"
 require_relative "run_state"
+require_relative "state_journal"
 require_relative "store"
 require_relative "sync_failure"
 require_relative "mirror_scrub"
@@ -42,6 +43,7 @@ module Giraffe
     # froze at start. A mirrored store writes remotely only while it does.
     def initialize(path:, run_id:, backend: nil, guard: nil)
       @path, @run_id, @backend, @guard = path, run_id, backend, guard
+      @state_journal = StateJournal.new
     end
 
     def event_log = @event_log ||= PrGraph::StoredEventLog.new(self)
@@ -52,7 +54,11 @@ module Giraffe
                               event_log: event_log, artifact_log: artifact_log, failure_log: failure_log, **adapters)
     end
 
-    def read_states = self.class.read_states(path)
+    def read_states
+      File.open(sibling(".state.jsonl")) { |file| file.flock(File::LOCK_SH); @state_journal.read(file) }
+    rescue JSON::ParserError
+      raise Error, "local state journal is damaged; recover from the last mirrored checkpoint"
+    end
 
     def append_state(content) = append_state_after_read { content }
 
@@ -137,7 +143,7 @@ module Giraffe
 
     def append_locked(file)
       file.flock(File::LOCK_EX)
-      content = yield(file.each_line.map { |line| JSON.parse(line) })
+      content = yield(@state_journal.read(file))
       write_row(file, content) if content
       content
     end
@@ -156,6 +162,11 @@ module Giraffe
       json = JSON.generate(content)
       reason = PrGraph::ContentScan.violation(content, json)
       raise UnstorableContent, "state was not stored: #{reason}" if reason
+      flush_row(file, json)
+      @state_journal.record(file, content)
+    end
+
+    def flush_row(file, json)
       file.write(json + "\n")
       file.flush
       file.fsync
