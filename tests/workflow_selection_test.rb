@@ -8,19 +8,11 @@ require_relative "../lib/giraffe/workflows/selection"
 class WorkflowSelectionTest < Minitest::Test
   def setup
     @tree = Dir.mktmpdir("giraffe-selection-test-")
-    FileUtils.mkdir_p(File.join(@tree, "tests"))
-    File.write(File.join(@tree, "tests", "a_test.rb"), "")
+    FileUtils.mkdir_p(File.join(tree, "tests"))
+    File.write(File.join(tree, "tests", "a_test.rb"), "")
   end
 
-  def teardown = FileUtils.remove_entry(@tree)
-
-  def judge(source, sha: "abc")
-    Giraffe::Workflows::Selection.judge(source, name: "tests", current: {"candidate_sha" => sha, "subject" => "s"}, worktree: @tree)
-  end
-
-  def source(outputs, **extra)
-    {"status" => "completed", "candidate_sha" => "abc", "subject" => "s", "outputs" => {"tests" => outputs}}.merge(extra)
-  end
+  def teardown = FileUtils.remove_entry(tree)
 
   def test_usable_selection
     entries, code = judge(source([{"path" => "tests/a_test.rb", "reason" => "touches a"}]))
@@ -33,19 +25,15 @@ class WorkflowSelectionTest < Minitest::Test
   end
 
   def test_invalid_selections
-    ["x", [{"path" => "tests/missing_test.rb", "reason" => "r"}], [{"path" => "../etc/passwd", "reason" => "r"}],
-     [{"path" => "tests/a_test.rb"}], [{"path" => "-x", "reason" => "r"}]].each do |value|
-      assert_equal "selection_invalid", judge(source(value)).last, value.inspect
-    end
+    invalid_values.each { |value| assert_equal "selection_invalid", judge(source(value)).last, value.inspect }
   end
 
   def test_symlinked_directory_escaping_worktree_is_rejected
-    outside = Dir.mktmpdir("giraffe-selection-outside-")
-    File.write(File.join(outside, "escape_test.rb"), "")
-    File.symlink(outside, File.join(@tree, "linked"))
-    assert_equal "selection_invalid", judge(source([{"path" => "linked/escape_test.rb", "reason" => "escapes"}])).last
-  ensure
-    FileUtils.remove_entry(outside) if outside && Dir.exist?(outside)
+    Dir.mktmpdir("giraffe-selection-outside-") do |outside|
+      File.write(File.join(outside, "escape_test.rb"), "")
+      File.symlink(outside, File.join(tree, "linked"))
+      assert_equal "selection_invalid", judge(source([{"path" => "linked/escape_test.rb", "reason" => "escapes"}])).last
+    end
   end
 
   def test_unavailable_selection
@@ -56,5 +44,22 @@ class WorkflowSelectionTest < Minitest::Test
 
   def test_stale_selection
     assert_equal "selection_stale", judge(source([{"path" => "tests/a_test.rb", "reason" => "r"}]), sha: "def").last
+  end
+
+  private
+
+  attr_reader :tree
+
+  def judge(source, sha: "abc")
+    Giraffe::Workflows::Selection.judge(source, name: "tests", current: {"candidate_sha" => sha, "subject" => "s"}, worktree: tree)
+  end
+
+  def source(outputs, **extra)
+    {"status" => "completed", "candidate_sha" => "abc", "subject" => "s", "outputs" => {"tests" => outputs}}.merge(extra)
+  end
+
+  def invalid_values
+    ["x", [{"path" => "tests/missing_test.rb", "reason" => "r"}], [{"path" => "../etc/passwd", "reason" => "r"}],
+     [{"path" => "tests/a_test.rb"}], [{"path" => "-x", "reason" => "r"}]]
   end
 end

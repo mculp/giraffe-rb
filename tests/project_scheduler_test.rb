@@ -4,114 +4,108 @@ require "minitest/autorun"
 require_relative "../lib/giraffe/project/preview"
 require_relative "../lib/giraffe/project/scheduler"
 
-class ProjectSchedulerTest < Minitest::Test
+module ProjectSchedulerHelpers
   S = Giraffe::Project::Scheduler
 
-  def project(issues, blockers = [], milestones: nil)
-    milestones ||= [{"id" => "m1", "issue_ids" => issues}]
-    Giraffe::Project::Preview.build(
-      "milestones" => milestones,
-      "issues" => issues.map { |i| {"id" => i} },
-      "blockers" => blockers
-    )
+  private
+
+  def project(issues, blockers: [], milestones: nil)
+    list = milestones || [{"id" => "m1", "issue_ids" => issues}]
+    Giraffe::Project::Preview.build("milestones" => list, "issues" => issues.map { |id| {"id" => id} }, "blockers" => blockers)
   end
 
-  def run_rec(state, outcomes = [], id: "run") = {"run_id" => id, "state" => state, "outcomes" => outcomes}
-
+  def run_rec(state, outcomes: [], id: "run") = {"run_id" => id, "state" => state, "outcomes" => outcomes}
   def starts(result) = result["decisions"].select { |d| d["action"] == "start_issue" }.map { |d| d["issue"] }
+end
+
+# Dependency outcomes, non-running blockers, and refusal checks in Project::Scheduler.
+class ProjectSchedulerDependencyTest < Minitest::Test
+  include ProjectSchedulerHelpers
+
+  OUTCOMES = %w[verified draft_pr delivered merged approved].freeze
 
   def test_default_required_outcome_is_merged
-    preview = project(%w[A B], [{"blocker" => "A", "blocked" => "B"}])
-    done = {"issues" => {"A" => run_rec("complete", %w[verified draft_pr])}}
-    result = S.decide(preview: preview, records: done)
+    preview = project(%w[A B], blockers: [{"blocker" => "A", "blocked" => "B"}])
+    result = S.decide(preview: preview, records: {"issues" => {"A" => run_rec("complete", outcomes: %w[verified draft_pr])}})
     assert_empty starts(result)
     assert_match(/requires merged/, result["waiting_on"]["B"].first)
-    merged = {"issues" => {"A" => run_rec("complete", %w[merged])}}
-    assert_equal ["B"], starts(S.decide(preview: preview, records: merged))
+    assert_equal ["B"], starts(S.decide(preview: preview, records: {"issues" => {"A" => run_rec("complete", outcomes: %w[merged])}}))
   end
 
-  %w[verified draft_pr delivered merged approved].each do |outcome|
+  OUTCOMES.each do |outcome|
     define_method("test_edge_requiring_#{outcome}_waits_until_recorded") do
-      preview = project(%w[A B], [{"blocker" => "A", "blocked" => "B", "required" => outcome}])
-      others = (%w[verified draft_pr delivered merged approved] - [outcome])
-      without = {"issues" => {"A" => run_rec("complete", others)}}
-      assert_empty starts(S.decide(preview: preview, records: without))
-      with = {"issues" => {"A" => run_rec("complete", [outcome])}}
-      assert_equal ["B"], starts(S.decide(preview: preview, records: with))
+      preview = project(%w[A B], blockers: [{"blocker" => "A", "blocked" => "B", "required" => outcome}])
+      assert_empty starts(S.decide(preview: preview, records: {"issues" => {"A" => run_rec("complete", outcomes: OUTCOMES - [outcome])}}))
+      assert_equal ["B"], starts(S.decide(preview: preview, records: {"issues" => {"A" => run_rec("complete", outcomes: [outcome])}}))
     end
   end
 
   def test_published_draft_never_satisfies_delivered_or_merged
+    records = {"issues" => {"A" => run_rec("running", outcomes: %w[draft_pr])}}
     %w[delivered merged].each do |required|
-      preview = project(%w[A B], [{"blocker" => "A", "blocked" => "B", "required" => required}])
-      records = {"issues" => {"A" => run_rec("running", %w[draft_pr])}}
-      assert_empty starts(S.decide(preview: preview, records: records))
+      assert_empty starts(S.decide(preview: project(%w[A B], blockers: [{"blocker" => "A", "blocked" => "B", "required" => required}]), records: records))
     end
-    preview = project(%w[A B], [{"blocker" => "A", "blocked" => "B", "required" => "draft_pr"}])
-    records = {"issues" => {"A" => run_rec("running", %w[draft_pr])}}
-    assert_equal ["B"], starts(S.decide(preview: preview, records: records))
+    assert_equal ["B"], starts(S.decide(preview: project(%w[A B], blockers: [{"blocker" => "A", "blocked" => "B", "required" => "draft_pr"}]), records: records))
   end
 
   def test_parked_failed_and_lost_block_only_dependents
-    %w[parked failed lost].each do |state|
-      preview = project(%w[A B C], [{"blocker" => "A", "blocked" => "B"}])
-      records = {"issues" => {"A" => run_rec(state)}}
-      result = S.decide(preview: preview, records: records)
-      assert_equal ["C"], starts(result), state
-      assert_match(/A is #{state}/, result["waiting_on"]["B"].first)
-    end
+    %w[parked failed lost].each { |state| assert_non_running_blocker(state) }
   end
 
   def test_unstarted_blocker_is_not_complete
-    preview = project(%w[A B], [{"blocker" => "A", "blocked" => "B"}])
-    result = S.decide(preview: preview, limits: {"max_active_issues" => 1})
+    result = S.decide(preview: project(%w[A B], blockers: [{"blocker" => "A", "blocked" => "B"}]), limits: {"max_active_issues" => 1})
     assert_equal ["A"], starts(result)
     assert_match(/A is not started/, result["waiting_on"]["B"].first)
   end
 
   def test_refuses_when_preview_has_missing_links
-    preview = project(%w[A], [{"blocker" => "OUT", "blocked" => "A"}])
-    result = S.decide(preview: preview)
+    result = S.decide(preview: project(%w[A], blockers: [{"blocker" => "OUT", "blocked" => "A"}]))
     assert_empty result["decisions"]
     assert_match(/OUT is outside the project/, result["refused"])
   end
 
   def test_refuses_when_preview_has_cycles
-    preview = project(%w[A B], [{"blocker" => "A", "blocked" => "B"}, {"blocker" => "B", "blocked" => "A"}])
-    result = S.decide(preview: preview)
+    result = S.decide(preview: project(%w[A B], blockers: [{"blocker" => "A", "blocked" => "B"}, {"blocker" => "B", "blocked" => "A"}]))
     assert_empty result["decisions"]
     assert_match(/cycles/, result["refused"])
   end
 
   def test_refuses_unknown_required_outcome
-    preview = project(%w[A B], [{"blocker" => "A", "blocked" => "B", "required" => "shipped"}])
+    preview = project(%w[A B], blockers: [{"blocker" => "A", "blocked" => "B", "required" => "shipped"}])
     assert_match(/unknown required outcome: shipped/, S.decide(preview: preview)["refused"])
   end
+
+  private
+
+  def assert_non_running_blocker(state)
+    preview = project(%w[A B C], blockers: [{"blocker" => "A", "blocked" => "B"}])
+    result = S.decide(preview: preview, records: {"issues" => {"A" => run_rec(state)}})
+    assert_equal ["C"], starts(result), state
+    assert_match(/A is #{state}/, result["waiting_on"]["B"].first)
+  end
+end
+
+# Concurrency caps, milestone ordering, idempotency, and cross-milestone dependencies.
+class ProjectSchedulerCapacityTest < Minitest::Test
+  include ProjectSchedulerHelpers
 
   def test_global_issue_cap_defaults_to_two_and_counts_only_running
     preview = project(%w[A B C D])
     result = S.decide(preview: preview)
-    assert_equal %w[A B], starts(result)
-    assert_equal %w[max_active_issues], result["waiting_on"]["C"].map { |r| r[/max_active_issues/] }
-    # one running leaves one slot; parked and complete children do not count
-    records = {"milestones" => {"m1" => run_rec("running")},
-               "issues" => {"A" => run_rec("running"), "B" => run_rec("parked"), "C" => run_rec("complete")}}
+    assert_equal [%w[A B], %w[max_active_issues]], [starts(result), result["waiting_on"]["C"].map { |r| r[/max_active_issues/] }]
+    records = {"milestones" => {"m1" => run_rec("running")}, "issues" => {"A" => run_rec("running"), "B" => run_rec("parked"), "C" => run_rec("complete")}}
     assert_equal %w[D], starts(S.decide(preview: preview, records: records))
   end
 
   def test_running_issues_never_exceed_cap
-    preview = project(%w[A B C])
-    records = {"milestones" => {"m1" => run_rec("running")},
-               "issues" => {"A" => run_rec("running"), "B" => run_rec("running")}}
-    assert_empty starts(S.decide(preview: preview, records: records))
+    records = {"milestones" => {"m1" => run_rec("running")}, "issues" => {"A" => run_rec("running"), "B" => run_rec("running")}}
+    assert_empty starts(S.decide(preview: project(%w[A B C]), records: records))
   end
 
   def test_per_milestone_cap_bounded_by_global
     preview = project(%w[A B C D], milestones: [{"id" => "m1", "issue_ids" => %w[A B]}, {"id" => "m2", "issue_ids" => %w[C D]}])
-    result = S.decide(preview: preview, limits: {"max_active_issues" => 3, "max_active_issues_per_milestone" => 1})
-    assert_equal %w[A C], starts(result)
-    over = S.decide(preview: preview, limits: {"max_active_issues" => 1, "max_active_issues_per_milestone" => 5})
-    assert_equal %w[A], starts(over)
+    assert_equal %w[A C], starts(S.decide(preview: preview, limits: {"max_active_issues" => 3, "max_active_issues_per_milestone" => 1}))
+    assert_equal %w[A], starts(S.decide(preview: preview, limits: {"max_active_issues" => 1, "max_active_issues_per_milestone" => 5}))
   end
 
   def test_milestone_cap_limits_started_milestones
@@ -128,14 +122,13 @@ class ProjectSchedulerTest < Minitest::Test
   end
 
   def test_started_issues_are_never_started_again
-    preview = project(%w[A])
     records = {"milestones" => {"m1" => run_rec("running")}, "issues" => {"A" => run_rec("lost")}}
-    assert_empty S.decide(preview: preview, records: records)["decisions"]
+    assert_empty S.decide(preview: project(%w[A]), records: records)["decisions"]
   end
 
   def test_cross_milestone_dependency_waits_only_dependents
-    preview = project(%w[A B C D], [{"blocker" => "A", "blocked" => "C", "required" => "approved"}],
-                      milestones: [{"id" => "m1", "issue_ids" => %w[A B]}, {"id" => "m2", "issue_ids" => %w[C D]}])
+    preview = project(%w[A B C D], blockers: [{"blocker" => "A", "blocked" => "C", "required" => "approved"}],
+                                   milestones: [{"id" => "m1", "issue_ids" => %w[A B]}, {"id" => "m2", "issue_ids" => %w[C D]}])
     result = S.decide(preview: preview, limits: {"max_active_issues" => 5})
     assert_equal %w[A B D], starts(result)
     assert_match(/A is not started/, result["waiting_on"]["C"].first)
