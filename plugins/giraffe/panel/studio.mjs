@@ -142,6 +142,11 @@ export class Studio {
         to.push(this.draft)
         return this.change(from.pop(), null, false)
       }
+      case 'blank': {
+        this.selected = null
+        this.editing = { ...duplicate(entry(this.library, 'default').template, true), name: 'My workflow', nodes: [], settings: {} }
+        return this.show('meta')
+      }
       case 'duplicate':
       case 'extend':
       case 'meta': {
@@ -229,6 +234,7 @@ export class Studio {
     this.error = null
     if (this.mode === 'meta') {
       Object.assign(this.editing, Object.fromEntries(data))
+      if (this.editing.project_mode) this.editing.finish = 'DONE'
       const { scope, parent, finish } = this.editing
       const { template } = entry(this.library, parent)
       if (parent !== 'default' && scopes.indexOf(template.scope) >= scopes.indexOf(scope)) this.editing.parent = 'default'

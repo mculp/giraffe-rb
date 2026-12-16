@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reuseFrom, settingsFrom } from './studio-fields.mjs'
-import { combine, declared, entry, layout, locate, optionState, sampleLibrary, saveSample } from './studio-model.mjs'
+import { combine, declared, duplicate, entry, layout, locate, optionState, sampleLibrary, saveSample } from './studio-model.mjs'
 
 const child = (library, id, scope, parent, settings) =>
   ({ ...entry(library, 'default').template, id, name: id, scope, parent, version: 0, finish: 'DONE', settings, nodes: [] })
@@ -72,4 +72,27 @@ test('server messages are located to the offending option', () => {
   const { catalog } = sampleLibrary()
   assert.deepEqual(locate(catalog, 'PLAN required_sections cannot be weakened: the override removes x.'), { node: 'PLAN', key: 'required_sections' })
   assert.equal(locate(catalog, 'Enter a workflow name.'), null)
+})
+
+test('project preset copies and extensions keep project mode and delivery ending', () => {
+  const library = sampleLibrary()
+  for (const [id, mode] of [['giraffe-project-prototype', 'prototype'], ['giraffe-project-stack', 'stack']]) {
+    const template = entry(library, id).template
+    assert.equal(template.project_mode, mode)
+    const copy = layout(library, duplicate(template))
+    assert.equal(copy.project_mode, mode)
+    assert.deepEqual(copy.settings, template.settings)
+    const extended = layout(library, duplicate(template, true))
+    assert.equal(extended.project_mode, mode)
+    assert.throws(() => layout(library, { ...duplicate(template), finish: 'PUBLISH' }), /Project workflows must finish with delivery/)
+    assert.throws(() => layout(library, { ...duplicate(template, true), project_mode: mode === 'stack' ? 'prototype' : 'stack' }), /cannot change its project mode/)
+  }
+})
+
+test('layout rejects a cross-stage link to a gate before a conditional stage', () => {
+  const library = sampleLibrary()
+  const approval = { id: 'w-approval', kind: 'approval', name: 'Approve', before: 'VALIDATE', after: [], prompt: 'Approve?' }
+  const custom = { id: 'w-release', kind: 'custom', name: 'Release', before: 'DONE', after: ['w-approval'], prompt: 'Note.' }
+  const template = { ...entry(library, 'default').template, id: 'gated', name: 'Gated', scope: 'personal', version: 0, nodes: [approval, custom] }
+  assert.throws(() => layout(library, template), /conditional stage/)
 })

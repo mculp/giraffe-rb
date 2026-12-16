@@ -40,7 +40,8 @@ const paths = {
   close: 'm6 6 12 12M6 18 18 6',
   commit: 'M2 12h5m10 0h5M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0',
   time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
-  file: 'M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h5'
+  file: 'M6 3h8l5 5v13H6zM14 3v6h5M9 13h7m-7 4h5',
+  custom: 'M12 2l2.6 6.2L21 9l-5 4.2L17.5 20 12 16.5 6.5 20 8 13.2 3 9l6.4-.8Z'
 }
 
 function svg(tag, attrs) {

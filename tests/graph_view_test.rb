@@ -353,6 +353,17 @@ class GraphViewTest < Minitest::Test
     assert_equal({"mode" => "local", "synced" => false}, graph["storage"])
   end
 
+  def test_the_status_command_includes_statistics_after_cancellation
+    @run.update(status: "cancelled")
+    out, err, status = cli("status", @run.path)
+    assert_equal ["", 0], [err, status]
+    printed = JSON.parse(out)
+    assert_equal false, printed.dig("completion", "complete")
+    assert_equal "cancelled", printed.dig("completion", "status")
+    assert_equal @run.path, printed.dig("completion", "run_jsonl")
+    assert_equal 0, printed.dig("completion", "stats", "calls")
+  end
+
   def test_the_events_command_prints_events_after_a_cursor_and_the_first_error_as_one_json_line
     complete_triage
     view = Giraffe::GraphView.new(Giraffe::Run.load(@run.path))

@@ -51,7 +51,8 @@ function workflowRequest(action, input) {
   only(input, action === 'save_workflow' ? ['template', 'revision'] : ['template'])
   if (action === 'save_workflow' && !/^[0-9a-f]{64}$/.test(input.revision)) throw new Error('Missing library revision')
   const { template } = input
-  only(template, ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings'])
+  only(template, ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings', 'project_mode'])
+  if (template.project_mode !== undefined && !['prototype', 'stack'].includes(template.project_mode)) throw new Error('Invalid project mode')
   if (!Array.isArray(template.nodes) || template.nodes.length > 24 || Buffer.byteLength(JSON.stringify(template)) > 49152) throw new Error('Invalid template')
   for (const node of template.nodes) only(node, ['id', 'kind', 'name', 'before', 'after', 'prompt', 'check', 'model', 'budget'])
   only(template.settings, ['TRIAGE', 'INVESTIGATE', 'REPRODUCE', 'PLAN', 'BUILD', 'VERIFY', 'PUBLISH'])

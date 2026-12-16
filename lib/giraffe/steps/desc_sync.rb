@@ -6,6 +6,7 @@ require_relative "post_publication"
 require_relative "../requirements"
 require_relative "../workflows/step_tools"
 require_relative "../pull_request_summary"
+require_relative "../ui_proof"
 require_relative "desc_sync/proof_section"
 
 module Giraffe
@@ -110,7 +111,8 @@ module Giraffe
 
       # The body is generated once and saved before the intent is recorded, so a replay edits with the same bytes.
       def written_body(diff, file)
-        written, summary = PullRequestSummary.generate(context, diff, proof: (proof.text if attach_proof?), tool_outputs: @tool_outputs)
+        evidence = UiProof.with_evidence(context, repo, proof: (proof.text if attach_proof?))
+        written, summary = PullRequestSummary.generate(context, diff, proof: evidence, tool_outputs: @tool_outputs)
         File.write(file, summary, mode: "w", perm: 0o600)
         [summary, written.fetch("title")]
       end

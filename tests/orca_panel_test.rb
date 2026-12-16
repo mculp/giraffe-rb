@@ -190,6 +190,7 @@ check = <<~'HTML'
       click('#new')
       const presets = [...$('#workflow').options].map(option => option.textContent)
       assert(presets.some(label => label.includes('Deliver through CI and review')) && presets.includes('Draft PR'), 'both built-in presets are selectable')
+      assert(presets.some(label => label.includes('Project Prototype')) && presets.some(label => label.includes('Project Stack')), 'project presets are selectable')
       choose('#workflow', 'default')
       action('studio')
       for (const [id, label] of [['BOT-FEEDBACK', 'Reply to bots'], ['REVIEW-APP', 'Deploy & seed'],
@@ -212,7 +213,8 @@ check = <<~'HTML'
       action('insert', 'PUBLISH')
       const toolChoice = $('.wf-choice[data-value="tool"]')
       assert(toolChoice && !toolChoice.disabled && toolChoice.textContent.includes('tool'), 'catalog lists registered tools as an addable step')
-      assert(document.querySelectorAll('.wf-choice').length === 5, 'catalog lists registered tools')
+      assert($('.wf-choice[data-value="custom"]'), 'catalog lists custom steps')
+      assert(document.querySelectorAll('.wf-choice').length === 6, 'catalog lists every node kind')
       action('choose-kind', 'tool')
       const toolText = $('.wf-fields').textContent
       assert(toolText.includes('1.2.0') && toolText.includes('network none') && toolText.includes('timeout seconds 30'), 'tool version, capabilities and limits')
@@ -262,6 +264,27 @@ check = <<~'HTML'
       assert($('#preferred').checked && $('#workflow').selectedOptions[0].textContent.includes('Mobile release'), 'personal default')
       action('back')
       assert(calls.length === before, 'preview cannot change a live template')
+      click('#new')
+      click('#studio')
+      await tick()
+      action('library')
+      assert($('.wf-fields').textContent.includes('Project Prototype') && $('.wf-fields').textContent.includes('Project Stack') &&
+        $('.wf-fields').textContent.includes('New blank workflow'), 'library lists presets and blank creation')
+      action('blank')
+      assert($('h1').textContent.includes('New workflow'), 'blank workflow opens the settings editor')
+      $('#wf-name').value = 'Team graph'
+      click('[type=submit]')
+      action('insert', 'PLAN')
+      action('choose-kind', 'custom')
+      $('#wf-name').value = 'Read constraints'
+      $('#wf-prompt').value = 'Summarize constraints.'
+      click('[type=submit]')
+      assert($('.extension').textContent.includes('Read constraints'), 'custom node appears in the user graph')
+      fits()
+      action('studio-back')
+      action('discard')
+      assert(calls.length === before, 'blank preview workflow never writes')
+      click('[data-action="back"]')
 
       let project = { github_repo: 'example/app', base: 'origin/main', pr_base: 'main', model: 'sonnet', runner: 'claude',
         run_budget_usd: 25, store: 'local', backend: 'local', destination: 'This machine', checks: 2 }

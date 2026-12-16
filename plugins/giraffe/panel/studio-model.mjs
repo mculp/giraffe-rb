@@ -2,12 +2,14 @@
 // template or resolve the snapshot used to run it.
 export const endings = { PLAN: 'Plan only', VERIFY: 'Local verification', PUBLISH: 'Draft PR', DONE: 'Deliver through CI and review' }
 export const scopes = ['repository', 'project', 'personal']
+export const conditionalStages = ['VALIDATE', 'REVIEW-APP']
 export const kinds = {
   approval: ['Human approval', 'Require an explicit decision before continuing.', 'Approve this step before Giraffe continues.'],
   check: ['Repository check', 'Run a trusted check against the worktree. Pause on failure.'],
   review: ['Independent review', 'Ask a read-only reviewer to check the change. Blocking findings pause the run.', 'Review the change for correctness and regressions.'],
   question: ['Ask a question', 'Wait for input and pass the answer to later model calls.', 'What should Giraffe know before continuing?'],
-  tool: ['Registered tool', 'Run a tool registered in the repository configuration. Choose its declared inputs only.']
+  tool: ['Registered tool', 'Run a tool registered in the repository configuration. Choose its declared inputs only.'],
+  custom: ['Custom step', 'Ask a read-only model to follow your instructions and record the result.', 'Describe what this step should check or decide.']
 }
 
 // A tool node carries only a registered label and declared inputs: never a command, shell text, env or directory.
@@ -66,7 +68,8 @@ export function uuid() {
 
 export const copy = value => JSON.parse(JSON.stringify(value))
 export const entry = (library, id) => library.entries.find(item => item.template.id === id)
-export const isBuiltin = template => template.id === 'default' || (template.id === 'giraffe-draft-pr' && template.scope === 'repository')
+export const builtinIds = ['default', 'giraffe-draft-pr', 'giraffe-project-prototype', 'giraffe-project-stack']
+export const isBuiltin = template => builtinIds.includes(template.id) && template.scope === 'repository'
 export const stages = (catalog, finish) => catalog.stages.slice(0, catalog.stages.indexOf(finish) + 1)
 export const choices = library => library.entries.map(({ plan }) => ({
   id: plan.id, name: plan.name, version: plan.version, finish: plan.finish, scope: plan.scope, digest: plan.digest
@@ -75,9 +78,10 @@ export const choices = library => library.entries.map(({ plan }) => ({
 export function duplicate(template, extend = false) {
   const base = isBuiltin(template)
   const fork = base || extend
+  const keepPresetSettings = base && !extend && template.project_mode
   return { ...copy(template), id: uuid(), parent: extend ? template.id : template.parent, version: 0,
     name: base ? 'My workflow' : (template.name.slice(0, 54) + (extend ? ' · Custom' : ' · Copy')),
-    nodes: fork ? [] : copy(template.nodes), settings: fork ? {} : copy(template.settings),
+    nodes: fork ? [] : copy(template.nodes), settings: fork && !keepPresetSettings ? {} : copy(template.settings),
     scope: fork ? 'personal' : template.scope }
 }
 
@@ -160,10 +164,26 @@ export function locate(catalog, message) {
 export function layout(library, draft) {
   const { catalog } = library
   const parent = draft.id === 'default' ? null : entry(library, draft.parent)?.plan
+  const parentMode = parent?.project_mode
+  if (parentMode && draft.project_mode && parentMode !== draft.project_mode) throw new Error('A workflow cannot change its project mode.')
+  const projectMode = draft.project_mode || parentMode
+  if (projectMode && draft.finish !== 'DONE') throw new Error('Project workflows must finish with delivery.')
   const active = stages(catalog, draft.finish)
   const locked = (parent?.nodes || []).filter(node => active.includes(node.before))
   const nodes = [...locked, ...draft.nodes]
   for (const node of nodes) if (node.kind === 'tool') checkTool(catalog, node, nodes)
+  for (const node of nodes) {
+    for (const id of node.after) {
+      const source = nodes.find(other => other.id === id)
+      if (!source) throw new Error('A connection is missing or forms a cycle.')
+      if (catalog.stages.indexOf(source.before) > catalog.stages.indexOf(node.before)) {
+        throw new Error('Connect a node only to an earlier step or the same step.')
+      }
+      if (source.before !== node.before && conditionalStages.includes(source.before)) {
+        throw new Error('A step cannot wait for a step before a conditional stage from another stage.')
+      }
+    }
+  }
   const dependencies = {}
   const steps = []
   const settings = {}
@@ -178,7 +198,7 @@ export function layout(library, draft) {
     const group = nodes.filter(node => node.before === stage)
     const remaining = group.slice()
     while (remaining.length) {
-      const index = remaining.findIndex(node => node.after.every(id => group.some(row => row.id === id) && steps.includes(id)))
+      const index = remaining.findIndex(node => node.after.every(id => steps.includes(id)))
       if (index < 0) throw new Error('A connection is missing or forms a cycle.')
       const [node] = remaining.splice(index, 1)
       dependencies[node.id] = node.after.length ? node.after : inputs
@@ -190,7 +210,7 @@ export function layout(library, draft) {
   if (nodes.some(n => !steps.includes(n.id))) throw new Error('Move or remove later nodes before changing this stopping point.')
   if (nodes.length > catalog.max_nodes) throw new Error('This workflow has reached its node limit.')
   const lineage = parent ? [...parent.lineage, { id: parent.id, name: parent.name, version: parent.version, scope: parent.scope }] : []
-  return { ...draft, steps, nodes, dependencies, settings, lineage }
+  return { ...draft, ...(projectMode ? { project_mode: projectMode } : {}), steps, nodes, dependencies, settings, lineage }
 }
 
 // Sample workflows are confined to this panel. No worker or local storage.
@@ -214,7 +234,7 @@ export function sampleLibrary() {
       { node: 'DESC-SYNC', key: 'proof_format', label: 'Proof format', type: 'output_format', limits: { choices: ['bullets', 'checklist'] }, merge: 'pin', additive: false },
       { node: 'DESC-SYNC', key: 'tools', label: 'Registered tools', type: 'tool', limits: { tools: true, read_only: true, max: 4 }, merge: 'union', additive: true }
     ],
-    before: { approval: all, question: all, check: core.slice(3), review: ['VERIFY', 'PUBLISH'], tool: ['VERIFY', 'PUBLISH'] },
+    before: { approval: all, question: all, check: core.slice(3), review: ['VERIFY', 'PUBLISH'], tool: ['VERIFY', 'PUBLISH'], custom: all.slice(2) },
     tools: [
       { label: 'Test selector', version: '1.2.0', inputs: ['candidate'], outputs: ['tests'],
         capabilities: { network: false, writes: false }, limits: { timeout_seconds: 30, max_output_bytes: 65536 } },
@@ -232,9 +252,17 @@ export function sampleLibrary() {
   const first = { id: 'default', name: 'Giraffe', scope: 'repository', parent: 'default', version: 1,
     finish: 'DONE', settings: {}, nodes: [] }
   const draft = { ...first, id: 'giraffe-draft-pr', name: 'Draft PR', finish: 'PUBLISH' }
+  const prototype = { ...first, id: 'giraffe-project-prototype', name: 'Project Prototype', project_mode: 'prototype',
+    settings: {
+      TRIAGE: { prompt: 'This run implements every issue in the Linear project in one pull request.' },
+      PLAN: { prompt: 'Plan one coordinated change covering every project issue.' },
+      BUILD: { prompt: 'Implement every project issue in this one working tree and pull request.' }
+    } }
+  const stack = { ...first, id: 'giraffe-project-stack', name: 'Project Stack', project_mode: 'stack',
+    settings: { TRIAGE: { prompt: 'This issue is one pull request in a Linear project stack.' } } }
   const gated = { ...draft, id: 'example', name: 'Storefront release', scope: 'project', version: 3,
     nodes: [{ id: 'w-ux', name: 'Review on mobile', kind: 'approval', prompt: 'Is the cart total visible on mobile?', before: 'PUBLISH', after: [] }] }
-  for (const template of [first, draft, gated]) library.entries.push({ template, plan: layout(library, template) })
+  for (const template of [first, draft, prototype, stack, gated]) library.entries.push({ template, plan: layout(library, template) })
   return library
 }
 

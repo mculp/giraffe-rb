@@ -147,8 +147,12 @@ where supported.
 **Save workflow** validates the graph in Giraffe. **Use for new run** returns
 to the issue you were entering. **Use by default for this repository** remembers
 your choice in this panel, using local browser storage when available. Clear
-the checkbox to return to the repository default. See [Workflow Studio](workflows.md)
-for inheritance, portable templates, trusted checks and the local Giraffe preset.
+the checkbox to return to the repository default. **New blank workflow** starts
+from an empty graph; **Custom step** adds read-only model instructions that can
+link across stages. Project inputs can choose **Project Prototype** (all tickets
+in one PR) or **Project Stack** (one stacked PR per ticket). See
+[Workflow Studio](workflows.md) for inheritance, portable templates, trusted
+checks and the local Giraffe preset.
 
 ## Start a run
 

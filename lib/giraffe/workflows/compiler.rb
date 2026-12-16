@@ -3,6 +3,7 @@
 require_relative "validation"
 require_relative "graph"
 require_relative "merge_rules"
+require_relative "project_presets"
 
 module Giraffe
   module Workflows
@@ -40,10 +41,9 @@ module Giraffe
 
       def builtins
         forms = {"default" => @root}
-        if @root["finish"] == "DONE"
-          forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
-        end
-        forms
+        return forms unless @root["finish"] == "DONE"
+        forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
+        forms.merge(ProjectPresets.forms(BASE))
       end
 
       def snapshot(form)
@@ -73,7 +73,7 @@ module Giraffe
         stages = Contract.stages(form["finish"])
         locked = parent["nodes"].select { |node| stages.include?(node["before"]) }
         settings = parent["settings"].slice(*stages).merge(form["settings"]) { |node, prev, options| tighten(node, prev, options) }
-        form.merge("nodes" => locked + form["nodes"], "settings" => settings)
+        ProjectPresets.inherit(form, parent, form.merge("nodes" => locked + form["nodes"], "settings" => settings))
       end
 
       # Narrower scopes may only add to an inherited option, never weaken it.

@@ -5,6 +5,7 @@ require_relative "controller/request"
 require_relative "controller/editing"
 require_relative "resume_recovery"
 require_relative "workflows/approval"
+require_relative "run_summary"
 
 module Giraffe
   # Both foreground and background commands go through the same harness. A
@@ -132,7 +133,7 @@ module Giraffe
     def result
       handle = {"path" => @run.path, "run_id" => @run.id, "request_id" => @request_id}.compact
       return handle.merge("status" => "accepted") if @background
-      handle.merge(@run.state.slice("status", "questions"), "sync" => @run.store.sync_status)
+      handle.merge(@run.state.slice("status", "questions"), "sync" => @run.store.sync_status, "completion" => RunSummary.for(@run))
     end
   end
 end

@@ -12,19 +12,27 @@ module Giraffe
       OPTIONS = %w[prompt model budget].freeze
       COMMON = %w[id kind name before after].freeze
       FIELDS = {"approval" => ["prompt"], "question" => ["prompt"], "review" => OPTIONS, "check" => ["check"],
-                "tool" => %w[tool inputs]}.freeze
+                "tool" => %w[tool inputs], "custom" => ["prompt"]}.freeze
 
       def initialize(config) = @config = config
 
       def template!(form)
-        fields!(form, %w[id name scope parent version finish nodes settings])
+        fields!(form, %w[id name scope parent version finish nodes settings project_mode])
         identity!(form)
         validate_size!(form)
         raise Invalid, "Choose a valid stopping point." unless Contract::GOALS.key?(form["finish"])
         details!(form)
       end
 
+      def project_mode!(form)
+        mode = form["project_mode"]
+        return if mode.nil?
+        raise Invalid, "Choose a valid project mode." unless Contract::PROJECT_MODES.include?(mode)
+        raise Invalid, "Project workflows must finish with delivery." unless form["finish"] == "DONE"
+      end
+
       def details!(form)
+        project_mode!(form)
         nodes!(form["nodes"], Contract.stages(form.fetch("finish")))
         settings!(form["settings"], Contract.stages(form.fetch("finish")))
       end

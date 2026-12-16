@@ -42,6 +42,24 @@ after Publish and marks the run delivered when Done passes. Use the built-in
 **Draft PR** preset to end as soon as the draft opens. A repository that pins an
 earlier ending limits which endings its derived workflows can use.
 
+### Built-in project presets
+
+When the repository configuration permits delivery, Workflow Studio also offers
+two presets that take a Linear project as input:
+
+| Preset | What it runs |
+| --- | --- |
+| Project Prototype | One issue run implements every ticket in the project and opens a single PR for the whole project. |
+| Project Stack | One issue run per ticket, in blocker order, with one PR per Linear ticket. Each PR targets the previous ticket's delivered branch (the first targets `pr_base`), checking out that PR's pinned commit. |
+
+Both presets use the delivery ending, so each opened PR passes the same CI,
+automated feedback, description sync and Done gates, and UI screenshots are
+linked from its description. Project Prototype and Project Stack are built in
+and cannot be edited directly; duplicate or extend one to make a custom workflow.
+The validated `project_mode` is pinned with the workflow, preserved by copies and
+extensions, and project workflows must end with delivery. Project runs without a
+project mode keep the milestone/issue hierarchy.
+
 A failed verification follows the existing repair path back to Build. Local
 verification ends **only after a successful Verify**. Review inside Build is
 Build evidence. The retired standalone SELF-REVIEW node stays retired and
@@ -87,10 +105,15 @@ After an interruption, resume reads the PR back with no effects, then repeats
 only the saved command. A rerun or replay cannot duplicate a deployment, a
 reply or a PR description edit. Bot Feedback judges automated comments against
 the candidate and examines the repair diff before marking a previous finding
-fixed. It replies to fixed automated findings. Open automated inline threads
-still need to satisfy GitHub's thread gate before Done. Description Sync compares
-the candidate diff with the last published summary and changes only the text
+fixed. It answers every automated finding (fixed, declined or not actionable)
+and resolves a review thread only when no current comment in it remains an open
+finding. Open automated inline threads still need to satisfy GitHub's thread
+gate before Done. Description Sync compares the
+candidate diff with the last published summary and changes only the text
 between Giraffe's summary markers. Leave reviewer notes outside those markers.
+When verification captured UI screenshots, description sync uploads them to a
+dedicated evidence branch and embeds them in a **UI proof** section without
+changing the PR head.
 
 The repository's `review_app_command` must honour `GIRAFFE_IDEMPOTENCY_KEY`.
 For deployment, it prints a JSON object with the deployment details and optional
@@ -134,12 +157,22 @@ gate still leaves Build waiting for new evidence.
 | Independent review | Before Verify or Publish | Performs a read-only review of the candidate. Blocking findings pause the run. The inspector shows the count and up to three matching files from the diff. Review prose stays private. |
 | Registered tool | Before Verify or Publish | Runs a tool registered in the repository's trusted configuration. The panel chooses the label and fills declared inputs only. See [Registered tool nodes](#registered-tool-nodes). |
 
-Use **Wait for** to connect added nodes at the same insertion point. Nodes
-without a connection share the core step's prerequisites. Every branch must
-finish before the core step can start. The current harness executes eligible
-nodes one at a time, in a stable order. Cycles, missing links, unknown commands
-and illegal placements are rejected. Move a dependent node or clear its link
-before moving its prerequisite. Removing a node clears its local links.
+Use **Wait for** to connect added nodes at the same insertion point or to any
+earlier step, forming your own graph. Nodes without a connection share the core
+step's prerequisites. Every branch must finish before the core step can start.
+The current harness executes eligible nodes one at a time, in a stable order.
+Cycles, missing links, unknown commands and illegal placements are rejected.
+A cross-stage link cannot depend on a node before a conditional stage
+(`Validate` or `Review App`) because that stage can be skipped. Move a dependent
+node or clear its link before moving its prerequisite. Removing a node clears its
+local links.
+
+Choose **New blank workflow** in the library to create your own graph from an
+empty set of added nodes, or **Custom step** in the palette to add a read-only
+model instruction that records a summary and can ask a person a question. A
+custom step can be placed before Investigate or any later stage and linked across
+stages. As with every added node, it cannot edit code, publish or name an
+executable command.
 
 A custom check is additional to the normal Build and Verify checks. Keep those
 mandatory checks in `checks`. The panel can choose a configured label and

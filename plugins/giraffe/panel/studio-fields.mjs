@@ -65,17 +65,20 @@ export function metadata(studio) {
   const form = studio.editing
   const parent = entry(library, form.parent)
   const finish = stages(library.catalog, parent.plan.finish)
+  const goals = form.project_mode ? ['DONE'] : library.catalog.goals.filter(id => finish.includes(id))
   const possible = library.entries.filter(({ template: t }) => t.id !== form.id &&
     (t.id === 'default' || scopes.indexOf(t.scope) < scopes.indexOf(form.scope)))
+  const finishHint = form.project_mode ? 'Project workflows must finish with delivery: CI Watch, Bot Feedback, Validate, Review App, Description Sync and Done.' :
+    form.finish === 'DONE' ? 'Continues on the same graph after the draft PR: CI Watch, Bot Feedback, Validate, Review App, Description Sync and Done. Not delivered until Done passes.' :
+    form.finish === 'PUBLISH' ? 'Can push a branch and open a draft PR. Stopping at a draft is intentional. The run is not delivered.' :
+      form.finish === 'PLAN' ? 'Stop before Build. No code changes or publication.' : 'Build and verify locally. No push or draft PR.'
   const block = el('div', 'wf-fields',
     field('Workflow name', textField('name', form.name)),
     field('Scope', select('scope', form.scope, scopes), 'Saved locally for this repository.'),
     field('Builds on', select('parent', form.parent, possible.map(({ template: t }) => [t.id, t.name])),
       'Parent requirements carry over to this workflow.'),
-    field('Stop after', select('finish', form.finish, library.catalog.goals.filter(id => finish.includes(id)).map(id => [id, endings[id]])),
-      form.finish === 'DONE' ? 'Continues on the same graph after the draft PR: CI Watch, Bot Feedback, Validate, Review App, Description Sync and Done. Not delivered until Done passes.' :
-      form.finish === 'PUBLISH' ? 'Can push a branch and open a draft PR. Stopping at a draft is intentional. The run is not delivered.' :
-        form.finish === 'PLAN' ? 'Stop before Build. No code changes or publication.' : 'Build and verify locally. No push or draft PR.'))
+    field('Stop after', select('finish', form.finish, goals.map(id => [id, endings[id]])), finishHint))
+  if (form.project_mode) block.prepend(el('p', 'wf-note', 'Project scheduling · ' + (form.project_mode === 'stack' ? 'Project Stack' : 'Project Prototype')))
   if (base) block.prepend(el('p', 'wf-note', 'You are creating a copy. Giraffe’s built-in workflow stays available.'))
   return block
 }
@@ -290,7 +293,8 @@ export function nodeFields(studio) {
   const area = el('div', 'wf-fields', el('div', 'wf-description', symbol(node.kind), el('span', '', hint)),
     field('Node name', textField('name', node.name)),
     field('Insert before', select('before', node.before, targets)))
-  const siblings = plan.nodes.filter(n => n.before === node.before && n.id !== node.id)
+  const current = catalog.stages.indexOf(node.before)
+  const siblings = plan.nodes.filter(n => n.id !== node.id && catalog.stages.indexOf(n.before) <= current)
   if (siblings.length) {
     const links = el('fieldset', 'wf-links', el('legend', 'caption', 'Wait for'))
     for (const sibling of siblings) {
@@ -299,9 +303,10 @@ export function nodeFields(studio) {
       box.type = 'checkbox'
       box.value = sibling.id
       box.checked = node.after.includes(sibling.id)
-      links.append(el('label', '', box, sibling.name))
+      const suffix = sibling.before === node.before ? '' : ' · ' + title(sibling.before)
+      links.append(el('label', '', box, sibling.name + suffix))
     }
-    links.append(el('p', 'wf-help', 'Unchecked nodes can run independently at this step.'))
+    links.append(el('p', 'wf-help', 'Connect steps at this or an earlier point to build your own graph.'))
     area.append(links)
   }
   if (node.kind === 'tool') {
@@ -310,7 +315,8 @@ export function nodeFields(studio) {
     area.append(field('Trusted check', select('check', node.check, catalog.checks.map(label => [label, label])),
       'Choose from checks defined in the repository configuration.'))
   } else {
-    const name = { approval: 'What should the reviewer approve?', review: 'Review instructions', question: 'Question' }[node.kind]
+    const name = { approval: 'What should the reviewer approve?', review: 'Review instructions', question: 'Question',
+      custom: 'Custom step instructions' }[node.kind]
     area.append(field(name || label, textField('prompt', node.prompt, true)))
   }
   if (node.kind === 'review') area.append(modelFields(catalog, node))
