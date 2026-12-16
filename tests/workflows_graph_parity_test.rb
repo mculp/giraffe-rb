@@ -15,14 +15,17 @@ module WorkflowsGraphParityCases
     "several optional stages removed" => {"removed" => %w[INVESTIGATE REPRODUCE]},
     "extra edge between stages" => {"edges" => [{"from" => "TRIAGE", "to" => "PLAN"}]},
     "optional stage skipped with a reason" => {"skips" => [{"node" => "DESC-SYNC", "reason" => "Docs-only change"}]},
+    "Validate and Review app removed" => {"removed" => %w[VALIDATE REVIEW-APP]},
+    "evidence stage removed" => {"removed" => ["VERIFY"]},
+    "evidence stage skipped" => {"skips" => [{"node" => "VERIFY", "reason" => "Not needed"}]},
     "bounded loop from VERIFY" => {"loops" => [loop_for]},
     "bounded loop from PUBLISH" => {"loops" => [loop_for(trigger: "PUBLISH", retries: 5)]},
     "loops from several triggers" => {"loops" => [loop_for, loop_for(trigger: "CI-WATCH")]}
   }.freeze
 
   INVALID = {
-    "required stage removed" => {"removed" => ["BUILD"]}, "evidence stage removed" => {"removed" => ["VERIFY"]},
-    "required stage skipped" => {"skips" => [{"node" => "BUILD", "reason" => "Not needed"}]},
+    "ending removed" => {"removed" => ["DONE"]},
+    "ending skipped" => {"skips" => [{"node" => "DONE", "reason" => "Not needed"}]},
     "skip without a reason" => {"skips" => [{"node" => "DESC-SYNC", "reason" => " "}]},
     "skip of a stage that is not present" => {"removed" => ["REPRODUCE"], "skips" => [{"node" => "REPRODUCE", "reason" => "Gone"}]},
     "skip declared twice" => {"skips" => [{"node" => "DESC-SYNC", "reason" => "a"}, {"node" => "DESC-SYNC", "reason" => "b"}]},
@@ -90,7 +93,7 @@ class WorkflowsGraphParityTest < Minitest::Test
   end
 
   def test_refusals_name_the_stage_involved
-    assert_includes assert_raises(Invalid) { library.validate(form("removed" => ["BUILD"])) }.message, "BUILD"
+    assert_includes assert_raises(Invalid) { library.validate(form("removed" => ["DONE"])) }.message, "DONE"
     assert_includes assert_raises(Invalid) { library.validate(form("loops" => [WorkflowsGraphParityCases.loop_for(retries: 0)])) }.message, "VERIFY"
   end
 

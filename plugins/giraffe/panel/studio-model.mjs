@@ -184,19 +184,21 @@ const unique = list => [...new Set(list)]
 const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const lineOf = value => typeof value === 'string' && value.trim() !== '' && [...value].length <= 200 && !/[\u0000-\u001f\u007f-\u009f]/.test(value)
 export const optionalStages = catalog => catalog.optional_stages || []
-export const requiredStages = catalog => catalog.required_stages || []
-// Optional stages may be skipped with a reason. Only those that are also not required may be taken out of the graph.
-export const removable = (catalog, id) => optionalStages(catalog).includes(id) && !requiredStages(catalog).includes(id)
+// Any stage but the one the workflow ends at may be skipped with a reason or taken out of the graph.
+export const removable = (catalog, id, finish) => optionalStages(catalog).includes(id) && id !== finish
+// The inputs kept stages no longer require because every stage producing them is removed or skipped.
+export function droppedRequirements(catalog, plan) {
+  const gone = [...(plan.removed || []), ...(plan.skips || []).map(skip => skip.node)]
+  return (catalog.requirements || []).filter(req => plan.steps.includes(req.stage) && !gone.includes(req.stage) &&
+    req.producers.length && req.producers.every(id => gone.includes(id)))
+}
 // Conditional gates are scheduled with their target; the policy decides at run time whether they execute.
 const gatesOf = (catalog, finish) => (catalog.conditional_gates || {})[finish] || []
 
-function skippable(catalog, id) {
-  if (removable(catalog, id)) return
-  if (catalog.stages.includes(id)) {
-    const why = requiredStages(catalog).includes(id) ? 'is required for evidence, approval or change authority' : 'is not optional'
-    throw invalid(id + ' ' + why + ' and cannot be removed or skipped.', stageAt(id))
-  }
-  throw invalid('Only optional stages can be removed or skipped.')
+function skippable(catalog, id, finish) {
+  if (removable(catalog, id, finish)) return
+  if (id === finish) throw invalid(id + ' is where this workflow ends. Choose another ending before removing or skipping it.', stageAt(id))
+  throw invalid('Only workflow stages can be removed or skipped.')
 }
 
 function shape(catalog, form) {
@@ -209,7 +211,7 @@ function shape(catalog, form) {
   if (unique(edges.map(edge => edge.from + '\0' + edge.to)).length !== edges.length) throw invalid('Use unique connections.')
   if (unique(removed).length !== removed.length) throw invalid('Remove each skipped stage only once.')
   if (!removed.every(id => typeof id === 'string')) throw invalid('Skip only stages by name.')
-  removed.forEach(id => skippable(catalog, id))
+  removed.forEach(id => skippable(catalog, id, form.finish))
 }
 
 function ancestorsOf(dependencies, id) {
@@ -264,17 +266,6 @@ function generalize(catalog, nodes, base, finish, edges, removed) {
   return { steps: order, dependencies }
 }
 
-function requiredPaths(catalog, base, graph) {
-  for (const req of requiredStages(catalog)) {
-    if (!base.steps.includes(req)) continue
-    if (!graph.steps.includes(req)) throw invalid(req + ' is required and cannot be removed or skipped.', stageAt(req))
-    for (const stage of base.steps) {
-      if (!ancestorsOf(base.dependencies, stage).includes(req) || !graph.steps.includes(stage)) continue
-      if (!ancestorsOf(graph.dependencies, stage).includes(req)) throw invalid(stage + ' would run without ' + req + ', which is required.', stageAt(stage))
-    }
-  }
-}
-
 // The closed set of conditions the engine evaluates to end a repair loop, with the labels the Studio shows.
 export const LOOP_EXITS = {
   trigger_passes: 'The failing stage passes again',
@@ -312,11 +303,11 @@ function checkLoops(catalog, form, graph) {
 
 function checkSkips(catalog, form, graph) {
   const skips = form.skips || []
-  const limit = optionalStages(catalog).filter(id => removable(catalog, id)).length
+  const limit = optionalStages(catalog).length
   if (skips.length > limit) throw invalid('Use up to ' + limit + ' skips.')
   for (const { node, reason } of skips) {
     if (typeof node !== 'string') throw invalid('A skip needs a stage name.')
-    skippable(catalog, node)
+    skippable(catalog, node, form.finish)
     if (!graph.steps.includes(node)) throw invalid(node + ' is not in this workflow, so it cannot be skipped.', stageAt(node))
     if (!lineOf(reason)) throw invalid('Skipping ' + node + ' needs a reason of up to 200 characters on a single line.', stageAt(node))
   }
@@ -328,7 +319,6 @@ function checkSkips(catalog, form, graph) {
 export function shapeGraph(catalog, form, nodes, base) {
   shape(catalog, form)
   const graph = generalize(catalog, nodes, base, form.finish, form.edges || [], form.removed || [])
-  requiredPaths(catalog, base, graph)
   checkLoops(catalog, form, graph)
   checkSkips(catalog, form, graph)
   return graph
@@ -358,7 +348,6 @@ function originsOf(catalog, form, parent, graph) {
     nodes: Object.fromEntries(form.nodes.map(node => [node.id, tag(parent?.nodes.some(n => n.id === node.id))])),
     steps: Object.fromEntries(graph.steps.map(id => [id, tag(parent?.lineage?.length && parent.steps.includes(id))])),
     edges: Object.entries(graph.dependencies).flatMap(([to, deps]) => deps.map(from => ({ from, to, origin: tag(oldEdges.includes(from + '>' + to)) }))),
-    required: Object.fromEntries(requiredStages(catalog).map(id => [id, tag(parent)])),
     skips: Object.fromEntries((form.skips || []).map(skip => [skip.node, tag(parent?.skips?.some(p => p.node === skip.node))])),
     loops: Object.fromEntries((form.loops || []).map(loop => [loop.trigger, tag(parent?.loops?.some(p => p.trigger === loop.trigger))]))
   }
@@ -443,8 +432,13 @@ export function sampleLibrary() {
   const core = all.slice(0, 8)
   const catalog = {
     stages: all, goals: Object.keys(endings), checks: ['Test suite', 'Sandi'], max_nodes: 24, max_edges: 64, max_loops: 16,
-    optional_stages: ['INVESTIGATE', 'REPRODUCE', 'REVIEW-APP', 'DESC-SYNC'],
-    required_stages: ['VERIFY', 'CI-WATCH', 'BOT-FEEDBACK', 'BUILD', 'PUBLISH', 'VALIDATE', 'DONE'],
+    optional_stages: all,
+    requirements: [
+      { stage: 'DONE', family: 'verification', pass_required: true, producers: ['VERIFY'] },
+      { stage: 'DONE', family: 'ci_result', pass_required: true, producers: ['CI-WATCH'] },
+      { stage: 'DONE', family: 'bot_feedback', pass_required: true, producers: ['BOT-FEEDBACK'] },
+      { stage: 'PUBLISH', family: 'verification', pass_required: true, producers: ['VERIFY'] }
+    ],
     conditional_gates: { DONE: ['VALIDATE', 'REVIEW-APP'] },
     models: ['sonnet', 'opus', 'haiku'], model_stages: core.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
     declarations: [

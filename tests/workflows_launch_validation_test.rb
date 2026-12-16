@@ -29,9 +29,9 @@ class WorkflowsLaunchValidationTest < Minitest::Test
     Validation.new(config).plan!(legacy)
   end
 
-  def test_a_stored_plan_with_a_required_stage_removed_is_refused_even_if_its_digest_is_intact
-    assert_raises(Invalid) { library.validate(form(removed: ["BUILD"])) }
-    assert_raises(Invalid) { Validation.new(config).plan!(plan.merge("removed" => ["BUILD"])) }
+  def test_a_stored_plan_with_its_ending_removed_is_refused_even_if_its_digest_is_intact
+    assert_raises(Invalid) { library.validate(form(removed: ["DONE"])) }
+    assert_raises(Invalid) { Validation.new(config).plan!(plan.merge("removed" => ["DONE"])) }
   end
 
   def test_an_unbounded_loop_is_refused_by_both_paths

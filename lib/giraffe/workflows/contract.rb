@@ -72,8 +72,8 @@ module Giraffe
       end
 
       def self.digest(value) = Digest::SHA256.hexdigest(JSON.generate(canonical(value)))
-      # Stages an author may remove or skip. BUILD, WORKTREE and every required evidence, approval and publish stage stay.
-      OPTIONAL_STAGES = %w[INVESTIGATE REPRODUCE REVIEW-APP DESC-SYNC].freeze
+      # Stages an author may remove or skip: every stage except the one a workflow ends at (Graph and GraphRules check that).
+      OPTIONAL_STAGES = STAGES
       MAX_EDGES = 64
       MAX_LOOPS = 16
       # The closed set of conditions that end a repair loop. The engine, not free text, decides when one holds.
@@ -81,13 +81,15 @@ module Giraffe
       # The signature before explicit edges and removals existed. Older pinned runs remain replayable.
       EDGELESS_SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES]).freeze
       SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES, OPTIONAL_STAGES, "edges-v1"]).freeze
+      # Plans pinned under the four-optional-stage contract remove and skip only those four, so they run unchanged.
+      FOUR_OPTIONAL_SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES, %w[INVESTIGATE REPRODUCE REVIEW-APP DESC-SYNC], "edges-v1"]).freeze
       DRAFT_STAGES = STAGES.take(STAGES.index("PUBLISH") + 1).freeze
       PRE_TOOL_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE, STAGES]).freeze
       PRE_DELIVERY_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE.merge("approval" => DRAFT_STAGES, "question" => DRAFT_STAGES,
                                                                             "check" => DRAFT_STAGES.drop(3)), DRAFT_STAGES]).freeze
 
       def self.compatible?(plan)
-        plan["contract"] == SIGNATURE || plan["contract"] == EDGELESS_SIGNATURE || plan["contract"] == PRE_TOOL_SIGNATURE ||
+        [SIGNATURE, FOUR_OPTIONAL_SIGNATURE, EDGELESS_SIGNATURE, PRE_TOOL_SIGNATURE].include?(plan["contract"]) ||
           (plan["contract"] == PRE_DELIVERY_SIGNATURE && DRAFT_STAGES.include?(plan["finish"]))
       end
 

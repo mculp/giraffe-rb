@@ -17,8 +17,8 @@ module PrGraph
         error!("DONE candidate is missing") unless candidate
         validate_inputs!(state)
         runtime.pull_request.verify_live_pr!(state)
-        runtime.live_ci.verify_live_ci!(state, candidate: candidate)
-        runtime.live_feedback.verify_live_feedback!(state, candidate: candidate)
+        runtime.live_ci.verify_live_ci!(state, candidate: candidate) unless runtime.pinned_workflow.skipped_for_run?("CI-WATCH", state: state)
+        runtime.live_feedback.verify_live_feedback!(state, candidate: candidate) unless runtime.pinned_workflow.skipped_for_run?("BOT-FEEDBACK", state: state)
       end
 
       private

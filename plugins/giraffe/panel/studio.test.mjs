@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reuseFrom, settingsFrom } from './studio-fields.mjs'
-import { combine, declared, duplicate, entry, layout, locate, optionState, prerequisiteChanges, prune, sampleLibrary, saveSample } from './studio-model.mjs'
+import { combine, declared, droppedRequirements, duplicate, entry, layout, locate, optionState, prerequisiteChanges, prune, sampleLibrary, saveSample } from './studio-model.mjs'
 
 const child = (library, id, scope, parent, settings) =>
   ({ ...entry(library, 'default').template, id, name: id, scope, parent, version: 0, finish: 'DONE', settings, nodes: [] })
@@ -106,17 +106,19 @@ test('conditional gates reach the end of the workflow and their loops have a pat
   assert.ok(layout(library, done({ loops: [{ ...loop, trigger: 'VALIDATE' }] })))
 })
 
-test('required stages cannot be skipped or removed, optional ones can be skipped with a reason', () => {
+test('any stage but the ending can be removed or skipped, and the requirements it drops are listed', () => {
   const library = sampleLibrary()
-  for (const node of ['VERIFY', 'BUILD', 'PUBLISH']) {
-    assert.match(refused(library, flow(library, { skips: [{ node, reason: 'x' }] })).message, /is required for evidence, approval or change authority/)
-    assert.match(refused(library, flow(library, { removed: [node] })).message, /cannot be removed or skipped/)
+  const done = extra => flow(library, { finish: 'DONE', ...extra })
+  for (const node of ['VERIFY', 'BUILD', 'PUBLISH', 'VALIDATE']) {
+    assert.equal(refused(library, done({ skips: [{ node, reason: 'x' }] })), null, node)
+    assert.equal(refused(library, done({ removed: [node] })), null, node)
   }
-  assert.match(refused(library, flow(library, { skips: [{ node: 'PLAN', reason: 'x' }] })).message, /is not optional/)
-  assert.equal(refused(library, flow(library, { removed: ['INVESTIGATE'] })), null)
-  const plan = layout(library, { ...flow(library, { skips: [{ node: 'INVESTIGATE', reason: 'Known area' }] }) })
-  assert.deepEqual(plan.skips, [{ node: 'INVESTIGATE', reason: 'Known area' }])
-  assert.match(refused(library, flow(library, { skips: [{ node: 'INVESTIGATE', reason: '' }] })).message, /needs a reason/)
+  assert.match(refused(library, done({ skips: [{ node: 'DONE', reason: 'x' }] })).message, /DONE is where this workflow ends/)
+  assert.match(refused(library, done({ removed: ['DONE'] })).message, /DONE is where this workflow ends/)
+  const plan = layout(library, done({ removed: ['VERIFY'], skips: [{ node: 'CI-WATCH', reason: 'No CI' }] }))
+  assert.deepEqual(droppedRequirements(library.catalog, plan).map(req => req.stage + ' ' + req.family).sort(),
+    ['DONE ci_result', 'DONE verification', 'PUBLISH verification'])
+  assert.match(refused(library, done({ skips: [{ node: 'INVESTIGATE', reason: '' }] })).message, /needs a reason/)
 })
 
 test('a loop needs a target, an exit condition and a finite positive retry budget', () => {

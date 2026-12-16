@@ -18,5 +18,5 @@ const results = fixtures.map(fixture => {
     return { ok: false, message: error.message, location: error.location || null }
   }
 })
-const { optional_stages, required_stages, max_edges, max_loops } = catalog
-process.stdout.write(JSON.stringify({ catalog: { optional_stages, required_stages, max_edges, max_loops }, results }))
+const { optional_stages, requirements, max_edges, max_loops } = catalog
+process.stdout.write(JSON.stringify({ catalog: { optional_stages, requirements, max_edges, max_loops }, results }))

@@ -48,7 +48,7 @@ module Giraffe
       # The panel mirrors the graph rules for instant feedback; these are the limits it mirrors.
       def editor_catalog
         Contract.catalog(config).merge("optional_stages" => Contract::OPTIONAL_STAGES,
-                                       "required_stages" => GraphRules.required_stages,
+                                       "requirements" => GraphRules.requirements,
                                        "conditional_gates" => {"DONE" => Contract.gates("DONE")},
                                        "max_edges" => Contract::MAX_EDGES, "max_loops" => Contract::MAX_LOOPS)
       end

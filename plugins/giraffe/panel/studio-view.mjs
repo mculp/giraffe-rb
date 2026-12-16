@@ -1,7 +1,7 @@
 import { el, icon, button, connect } from './view.mjs'
 import { title } from './model.mjs'
-import { loopExitLabel, builtins, declared, kinds, endings, isBuiltin } from './studio-model.mjs'
-import { tool, symbol, nodeFields, metadata, coreFields, picker, flowFields, stageName } from './studio-fields.mjs'
+import { loopExitLabel, builtins, declared, droppedRequirements, kinds, endings, isBuiltin } from './studio-model.mjs'
+import { tool, symbol, nodeFields, metadata, coreFields, picker, flowFields, stageName, droppedText } from './studio-fields.mjs'
 
 function row(studio, id) {
   const { plan, draft } = studio
@@ -77,6 +77,14 @@ function removedStages(studio) {
   return box
 }
 
+// Requirements kept stages lose because every stage producing their input is removed or skipped.
+function droppedNotes(studio) {
+  const dropped = droppedRequirements(studio.library.catalog, studio.plan)
+  if (!dropped.length) return null
+  return el('section', 'wf-removed wf-dropped', el('strong', 'caption', 'Requirements dropped'),
+    el('ul', 'wf-effect-list', ...dropped.map(req => el('li', 'wf-effect', droppedText(req)))))
+}
+
 export function wire(studio) {
   if (studio.mode !== 'diagram' || !studio.plan) return
   const { plan } = studio
@@ -126,7 +134,7 @@ function diagram(studio) {
     area.insertBefore(error((where ? where + ': ' : '') + studio.invalid.message), map)
   }
   if (dirty || studio.invalid) area.append(effects(studio))
-  area.append(...[removedStages(studio)].filter(Boolean))
+  area.append(...[removedStages(studio), droppedNotes(studio)].filter(Boolean))
   if (studio.error) {
     buttons.prepend(error(studio.error))
     if (studio.conflict) buttons.append(button('back', 'recover', '', 'Reload and keep my changes as a copy'))
