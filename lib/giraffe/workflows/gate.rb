@@ -58,7 +58,7 @@ module Giraffe
       def perform
         kind = @node.fetch("kind")
         return wait_for_person if %w[approval question].include?(kind)
-        return send(kind) if %w[check review tool].include?(kind)
+        return send(kind) if %w[check review tool custom].include?(kind)
         raise Invalid, "Unknown workflow node."
       end
 
@@ -91,6 +91,12 @@ module Giraffe
         @record = blocked.record
         finish("failed", blocked.message)
         GateRepair.route?(@run, @context, @node, blocked) ? :repaired : raise(Error, "#{@node['name']} · #{blocked.message}")
+      end
+
+      def custom
+        result = @context.ask("custom", {"step" => @node["name"], "instruction" => @node["prompt"]}, unit: @node["id"])
+        note(result)
+        result["summary"].to_s.strip.empty? ? "Custom step completed" : result["summary"]
       end
 
       def review

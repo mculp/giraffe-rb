@@ -114,9 +114,24 @@ class WorkflowsTest < Minitest::Test
     assert_equal "Select a registered tool.", error.message
   end
 
+  def test_custom_nodes_and_cross_stage_connections_build_a_user_graph
+    intake = {"id" => "w-intake", "kind" => "custom", "name" => "Intake notes", "before" => "PLAN", "after" => [],
+              "prompt" => "Summarize constraints."}
+    release = {"id" => "w-release", "kind" => "custom", "name" => "Release note", "before" => "VERIFY", "after" => ["w-intake"],
+               "prompt" => "Note risks."}
+    plan = @lib.validate(form(finish: "PUBLISH", nodes: [release, intake]))
+    assert_equal ["w-intake"], plan.dig("dependencies", "PLAN")
+    assert_equal ["w-intake"], plan.dig("dependencies", "w-release")
+    assert_operator plan["steps"].index("w-intake"), :<, plan["steps"].index("PLAN")
+    assert_operator plan["steps"].index("w-release"), :<, plan["steps"].index("VERIFY")
+    invalid(nodes: [release.merge("after" => ["w-intake"]), intake.merge("before" => "PUBLISH")])
+    assert_raises(Invalid) { @lib.save(@lib.index["entries"].find { |e| e.dig("template", "id") == "giraffe-project-stack" }["template"], @lib.index["revision"]) }
+  end
+
   def test_plans_signed_before_the_tool_kind_stay_compatible
     contract = Giraffe::Workflows::Contract
     refute_equal contract::SIGNATURE, contract::PRE_TOOL_SIGNATURE
+    assert contract.compatible?({"contract" => contract::PRE_CUSTOM_SIGNATURE, "finish" => "DONE"})
     assert contract.compatible?({"contract" => contract::PRE_TOOL_SIGNATURE, "finish" => "DONE"})
     assert contract.compatible?({"contract" => contract::SIGNATURE, "finish" => "DONE"})
     refute contract.compatible?({"contract" => "bogus", "finish" => "DONE"})
@@ -124,7 +139,9 @@ class WorkflowsTest < Minitest::Test
 
   def test_default_and_graph_with_a_fork_and_join
     assert_equal Giraffe::Harness::ORDER, @lib.resolve["steps"]
-    assert_equal [["default", "DONE"], ["giraffe-draft-pr", "PUBLISH"]], @lib.choices.map { |choice| choice.values_at("id", "finish") }
+    assert_equal [["default", "DONE"], ["giraffe-draft-pr", "PUBLISH"],
+                  ["giraffe-project-prototype", "DONE"], ["giraffe-project-stack", "DONE"]], @lib.choices.map { |choice| choice.values_at("id", "finish") }
+    assert_equal ["Project Prototype", "Project Stack"], @lib.choices.last(2).map { |choice| choice["name"] }
     assert_equal "PUBLISH", @lib.resolve("giraffe-draft-pr")["steps"].last
     assert_equal "DONE", @lib.validate(form(finish: "DONE"))["steps"].last
     assert_equal ["Check 1", "Lint"], @lib.index.dig("catalog", "checks")
@@ -184,7 +201,7 @@ class WorkflowsTest < Minitest::Test
     invalid(nodes: [named("w-a", after: ["BUILD"])])
     invalid(nodes: [named("w-a", after: ["w-b"]), named("w-b", after: ["w-a"])])
     invalid(nodes: [named("w-a"), named("w-a")])
-    invalid(nodes: [named("w-a", after: ["w-b"]), named("w-b", before: "VERIFY")])
+    invalid(nodes: [named("w-a", before: "VERIFY", after: ["w-b"]), named("w-b", before: "PUBLISH")])
     invalid(nodes: [named("w-a", before: "PLAN", kind: "review")])
     invalid(nodes: [named("w-a", kind: "check", check: "executable").except("prompt")])
     invalid(nodes: [named("w-a", prompt: "ghp_" + "g" * 36)])
@@ -282,7 +299,7 @@ class WorkflowsTest < Minitest::Test
     other = Giraffe::Config.new(@config.data.merge("github_repo" => "example/other"), resolved: true)
     changed = Giraffe::Workflows::Library.new(other)
     assert_raises(Conflict) { changed.save(form, @lib.index["revision"]) }
-    assert_equal %w[default giraffe-draft-pr], changed.choices.map { |entry| entry["id"] }
+    assert_equal %w[default giraffe-draft-pr giraffe-project-prototype giraffe-project-stack], changed.choices.map { |entry| entry["id"] }
   end
 
   def test_a_library_cannot_write_outside_its_own_directory

@@ -10,10 +10,12 @@ module Giraffe
 
       def wake_kind = "bot"
 
+      ADDRESSED = %w[fixed declined not_actionable].freeze
+
       def perform
         saved = context.attempted_artifact("bot_feedback")
         manifest = saved || record(settle(context.wake_id("bot")))
-        reply_to_fixed(manifest)
+        answer_automated(manifest)
         conclude(manifest)
       end
 
@@ -39,20 +41,42 @@ module Giraffe
         context.feedback.reconcile(**arguments.merge(previous: manifest, decisions: {"decisions" => decisions}))
       end
 
-      # One reply to each feedback identity, however often the step is run.
-      def reply_to_fixed(manifest)
-        fixed = manifest["ledger"].select { |entry| entry["decision"] == "fixed" && entry["candidate_sha"] == candidate }
-        fixed.each do |entry|
-          item = manifest["feedback"].find { |row| row["feedback_id"] == entry["feedback_id"] && row["revision"] == entry["revision"] }
-          reply(item) if item && item.dig("author", "classification") == "automated" && item["remote_state"] == "active"
+      # One reply and, for review threads, a resolution for each automated finding this candidate addresses,
+      # however often the step is run. Fixed, declined and not_actionable decisions are all answered.
+      def answer_automated(manifest)
+        assessed(manifest).each { |entry| answer(manifest, entry) }
+      end
+
+      def assessed(manifest)
+        manifest["ledger"].select do |entry|
+          ADDRESSED.include?(entry["decision"]) && (entry["decision"] != "fixed" || entry["candidate_sha"] == candidate)
         end
       end
 
-      def reply(item)
+      def answer(manifest, entry)
+        item = manifest["feedback"].find { |row| row["feedback_id"] == entry["feedback_id"] && row["revision"] == entry["revision"] }
+        return unless item && item.dig("author", "classification") == "automated" && item["remote_state"] == "active"
+        reply(item, entry)
+        resolve(item) if item["thread_id"]
+      end
+
+      def reply(item, entry)
         key = effect_key("reply", item["feedback_id"], item["revision"])
         once(key, {"effect" => "reply", "feedback_id" => item["feedback_id"], "revision" => item["revision"]}) do
-          context.feedback.reply_to_feedback(repo: repo, pr_number: pr_number, item: item, body: "Addressed in #{candidate}.", idempotency_key: key)
+          context.feedback.reply_to_feedback(repo: repo, pr_number: pr_number, item: item,
+                                             body: reply_body(entry), idempotency_key: key)
         end
+      end
+
+      def reply_body(entry)
+        return "Addressed in #{candidate}." if entry["decision"] == "fixed"
+        label = entry["decision"] == "declined" ? "Declined" : "Not actionable"
+        "#{label}: #{entry['reason']}"
+      end
+
+      def resolve(item)
+        return unless context.feedback.respond_to?(:resolve_review_thread)
+        context.feedback.resolve_review_thread(repo: repo, pr_number: pr_number, thread_id: item["thread_id"])
       end
 
       def conclude(manifest)

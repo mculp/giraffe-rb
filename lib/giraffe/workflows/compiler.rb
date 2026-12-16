@@ -39,10 +39,27 @@ module Giraffe
 
       def builtins
         forms = {"default" => @root}
-        if @root["finish"] == "DONE"
-          forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
-        end
+        return forms unless @root["finish"] == "DONE"
+        forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
+        project_presets.each { |id, form| forms[id] = form }
         forms
+      end
+
+      def project_presets
+        {Contract::PROTOTYPE_PRESET => prototype_preset, Contract::STACK_PRESET => stack_preset}
+      end
+
+      def prototype_preset
+        BASE.merge("id" => Contract::PROTOTYPE_PRESET, "name" => "Project Prototype", "finish" => "DONE", "settings" => {
+          "TRIAGE" => {"prompt" => "This run implements every issue in the Linear project in one pull request."},
+          "PLAN" => {"prompt" => "Plan one coordinated change covering every project issue."},
+          "BUILD" => {"prompt" => "Implement every project issue in this one working tree and pull request."}
+        })
+      end
+
+      def stack_preset
+        BASE.merge("id" => Contract::STACK_PRESET, "name" => "Project Stack", "finish" => "DONE",
+                   "settings" => {"TRIAGE" => {"prompt" => "This issue is one pull request in a Linear project stack."}})
       end
 
       def snapshot(form)

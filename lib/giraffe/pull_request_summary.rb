@@ -8,9 +8,13 @@ module Giraffe
     START = "<!-- giraffe:summary:start -->"
     FINISH = "<!-- giraffe:summary:end -->"
 
-    def self.generate(context, diff)
+    def self.generate(context, diff, proof: "")
       inputs = {"diff" => diff, "verification" => context.artifact("verification"), "ui_proof_pending" => context.runtime["ui"]}
-      context.ask("pr_body", inputs) { |output| [output, wrap(output.fetch("body"))] }
+      context.ask("pr_body", inputs) { |output| [output, wrap(with_proof(output.fetch("body").strip, proof))] }
+    end
+
+    def self.with_proof(body, proof)
+      proof && !proof.empty? ? "#{body}\n\n#{proof}" : body
     end
 
     def self.wrap(text)

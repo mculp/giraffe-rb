@@ -54,7 +54,9 @@ module Giraffe
         raise Conflict unless form["version"] == (previous ? previous["version"] : 0)
       end
 
-      def builtin?(id, forms) = id == "default" || (id == Compiler::DRAFT_PRESET && !forms.key?(id))
+      def builtin?(id, forms)
+        id == "default" || ([Compiler::DRAFT_PRESET] + Contract::PROJECT_PRESETS.keys).include?(id) && !forms.key?(id)
+      end
 
       def updated(old, form, expected)
         raise Conflict unless expected == revision(old)

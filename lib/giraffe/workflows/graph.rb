@@ -11,8 +11,9 @@ module Giraffe
 
       def initialize(form)
         @nodes = form.fetch("nodes").to_h { |node| [node["id"], node] }
+        @stages = Contract.stages(form.fetch("finish"))
         @dependencies, @steps = {}, []
-        Contract.stages(form.fetch("finish")).each { |stage| wire(stage) }
+        @stages.each { |stage| wire(stage) }
       end
 
       private
@@ -20,9 +21,9 @@ module Giraffe
       def wire(stage)
         inputs = Contract::DEPENDENCIES.fetch(stage)
         group = @nodes.values.select { |node| node["before"] == stage }
-        ids = group.map { |node| node["id"] }
-        ordered(group, ids).each { |node| append(node["id"], node["after"].empty? ? inputs : node["after"]) }
-        append(stage, ids.empty? ? inputs : ids - group.flat_map { |node| node["after"] })
+        ordered(group).each { |node| append(node["id"], node["after"].empty? ? inputs : node["after"]) }
+        leaves = group.reject { |node| group.any? { |other| other["after"].include?(node["id"]) } }.map { |node| node["id"] }
+        append(stage, leaves.empty? ? inputs : leaves)
       end
 
       def append(id, inputs)
@@ -30,17 +31,29 @@ module Giraffe
         @dependencies[id] = inputs
       end
 
-      def ordered(group, ids)
-        links = group.flat_map { |node| node["after"] }
-        raise Invalid, "Connect nodes at the same insertion point." unless (links - ids).empty?
+      def ordered(group)
+        group.each { |node| check_links!(node) }
         sorted = []
-        sorted << next_node(group - sorted) until sorted.size == group.size
+        sorted << next_node(group - sorted, group) until sorted.size == group.size
         sorted
       end
 
-      def next_node(remaining)
+      def check_links!(node)
+        node["after"].each { |id| check_link!(node, id) }
+      end
+
+      def check_link!(node, id)
+        target = @nodes[id] || raise(Invalid, "Connect a node to an existing node.")
+        raise Invalid, "Connect a node only to an earlier step or the same step." if @stages.index(target["before"]) > @stages.index(node["before"])
+      end
+
+      def next_node(remaining, group)
         pending = remaining.map { |n| n["id"] }
-        remaining.find { |n| (n["after"] & pending).empty? } || raise(Invalid, "These connections form a cycle.")
+        remaining.find { |node| ready?(node, pending, group) } || raise(Invalid, "These connections form a cycle.")
+      end
+
+      def ready?(node, pending, group)
+        node["after"].all? { |id| !pending.include?(id) && (@steps.include?(id) || group.any? { |other| other["id"] == id }) }
       end
     end
   end

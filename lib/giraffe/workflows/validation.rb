@@ -11,7 +11,7 @@ module Giraffe
       OPTIONS = %w[prompt model budget].freeze
       COMMON = %w[id kind name before after].freeze
       FIELDS = {"approval" => ["prompt"], "question" => ["prompt"], "review" => OPTIONS, "check" => ["check"],
-                "tool" => %w[tool inputs]}.freeze
+                "tool" => %w[tool inputs], "custom" => ["prompt"]}.freeze
 
       def initialize(config) = @config = config
 

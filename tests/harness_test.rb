@@ -13,6 +13,7 @@ require_relative "../lib/giraffe/graph_view"
 require_relative "../lib/giraffe/observer"
 require_relative "../lib/giraffe/resume_recovery"
 require_relative "../lib/giraffe/controller"
+require_relative "../lib/giraffe/run_summary"
 require_relative "fixtures/screens/fit_check"
 
 # A Temper retry that reaches the real `sleep` fails the test instead of waiting [1, 5, 25] seconds: a test that retries
@@ -295,6 +296,7 @@ class HarnessTest < Minitest::Test
 
   def test_workflow_requires_an_explicit_decision_on_the_exact_verified_candidate
     require_relative "../lib/giraffe/controller"
+require_relative "../lib/giraffe/run_summary"
     nodes = [workflow_node("approval", "PUBLISH", prompt: "Review the greeting")]
     run = start(workflow: {"nodes" => nodes, "finish" => "PUBLISH"})
     execute(run)
@@ -323,6 +325,7 @@ class HarnessTest < Minitest::Test
 
   def test_approval_records_the_actor_and_exposes_the_gate_view
     require_relative "../lib/giraffe/controller"
+require_relative "../lib/giraffe/run_summary"
     run = start(workflow: {"finish" => "PUBLISH", "nodes" => [workflow_node("approval", "PUBLISH", prompt: "Review the greeting")]})
     execute(run)
     question = run.state["questions"].first
@@ -338,6 +341,7 @@ class HarnessTest < Minitest::Test
 
   def test_requesting_changes_blocks_publication_and_keeps_the_run_paused
     require_relative "../lib/giraffe/controller"
+require_relative "../lib/giraffe/run_summary"
     run = start(workflow: {"finish" => "PUBLISH", "nodes" => [workflow_node("approval", "PUBLISH", prompt: "Review the greeting")]})
     execute(run)
     question = run.state["questions"].first
@@ -381,6 +385,7 @@ class HarnessTest < Minitest::Test
 
   def test_workflow_repair_reopens_the_gate_before_the_next_build
     require_relative "../lib/giraffe/controller"
+require_relative "../lib/giraffe/run_summary"
     runner = repair_runner
     gate = workflow_node("approval", "BUILD", prompt: "Permit this build?")
     run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
@@ -405,6 +410,7 @@ class HarnessTest < Minitest::Test
 
   def test_workflow_repair_requires_a_new_decision_on_the_new_candidate
     require_relative "../lib/giraffe/controller"
+require_relative "../lib/giraffe/run_summary"
     runner = repair_runner
     gate = workflow_node("approval", "VERIFY", prompt: "May this candidate go to Verify?")
     run = start(workflow: {"finish" => "VERIFY", "nodes" => [gate]})
@@ -3001,6 +3007,63 @@ class HarnessTest < Minitest::Test
     assert_equal ["external_service", @git.head(tree)], published.values_at("perspective", "candidate_sha")
   end
 
+  def test_a_custom_graph_with_custom_nodes_and_a_cross_stage_link_runs_end_to_end
+    data = script.merge("custom" => [{"questions" => [], "summary" => "Noted constraint."},
+                                     {"questions" => [], "summary" => "Noted risk."}])
+    nodes = [{"id" => "w-intake", "kind" => "custom", "name" => "Intake notes", "before" => "PLAN", "after" => [],
+              "prompt" => "Summarize constraints."},
+             {"id" => "w-release", "kind" => "custom", "name" => "Release note", "before" => "VERIFY", "after" => ["w-intake"],
+              "prompt" => "Note risks."}]
+    run = start(workflow: {"finish" => "PUBLISH", "nodes" => nodes})
+    execute(run, data)
+    assert_equal "draft_pr", run.state["status"]
+    progress = run.state.dig("runtime", "workflow_progress")
+    assert_equal %w[completed completed], progress.values_at("w-intake", "w-release").map { |row| row["status"] }
+    calls = @runner.calls.select { |call| call[:step] == "custom" }
+    assert_equal ["Summarize constraints.", "Note risks."],
+                 calls.map { |call| JSON.parse(call[:prompt].lines.last).dig("inputs", "instruction") }
+  end
+
+  def test_ui_proof_uploads_screenshots_and_links_them_in_the_description
+    shot = File.join(@tmp, "home.png")
+    File.binwrite(shot, "PNG proof")
+    context = Struct.new(:run, :git).new(Struct.new(:id, :config).new(SecureRandom.uuid, {"repo" => @repo}), @git)
+    markdown = Giraffe::UiProof.render(context, {"candidate_sha" => "a" * 40,
+                                                  "screenshots" => [{"name" => "home.png", "path" => shot}]}, repo: "example/app")
+    assert_includes markdown, "## UI proof"
+    assert_includes markdown, "![home.png](https://raw.githubusercontent.com/example/app/giraffe-evidence-"
+    branch = markdown[%r{raw\.githubusercontent\.com/example/app/([^/]+)/screenshots}, 1]
+    assert_equal "PNG proof", @git.call(@origin, "show", "#{branch}:screenshots/home.png")
+  end
+
+  def test_run_summary_reports_complete_pr_url_stats_and_journal_path
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    run = start(workflow: {"finish" => "DONE"})
+    execute(run, post_publication_script, feedback: feedback)
+    summary = Giraffe::RunSummary.for(run)
+    assert summary["complete"]
+    assert_equal "Run complete. PR: https://github.com/example/app/pull/12", summary["message"]
+    assert_equal "https://github.com/example/app/pull/12", summary["pr_url"]
+    assert_equal run.path, summary["run_jsonl"]
+    assert_operator summary["stats"]["calls"], :>, 0
+    assert_equal 25, summary["stats"]["budget_usd"]
+  end
+
+  def test_review_thread_resolution_uses_github_mutation
+    runner = Class.new do
+      attr_reader :calls
+      def initialize = @calls = []
+      def capture(*args)
+        @calls << args
+        JSON.generate("data" => {"resolveReviewThread" => {"thread" => {"isResolved" => true}}})
+      end
+    end.new
+    feedback = PrGraph::GitHubFeedback.new(runner: runner)
+    assert_equal({"thread_id" => "PRRT_1", "is_resolved" => true},
+                 feedback.resolve_review_thread(repo: "example/app", pr_number: 12, thread_id: "PRRT_1"))
+    assert_includes runner.calls.first.join(" "), "resolveReviewThread"
+  end
+
   def test_the_pull_request_text_is_asked_for_knowing_that_ui_proof_is_pending
     data = script
     data["plan"][0]["ui"] = true
@@ -3512,11 +3575,14 @@ class HarnessTest < Minitest::Test
 
   def test_done_refreshes_feedback_when_a_bot_posts_after_the_first_read
     @github = PostGitHub.new
-    feedback = PrGraph::GitHubFeedback.new(runner: LateFeedbackTransport.new(@github))
+    transport = LateFeedbackTransport.new(@github)
+    feedback = PrGraph::GitHubFeedback.new(runner: transport)
     run = start(workflow: {"finish" => "DONE"})
     data = post_publication_script.merge("bot_feedback" => [{"questions" => [], "decision" => "not_actionable", "reason" => "A status notification"}])
     execute(run, data, feedback: feedback)
     assert_equal "delivered", run.state["status"]
+    assert_equal 1, transport.replies.length, "an automated comment judged not actionable is answered once"
+    assert_includes transport.replies.first.fetch("body"), "Not actionable: A status notification"
     assert_equal [["issue_comment:late-comment", "not_actionable"]], kept_artifact(run, "bot_feedback")["ledger"].map { |entry| entry.values_at("feedback_id", "decision") }
     assert_equal %w[completed completed], completed_states(run, "BOT-FEEDBACK")
     assert_equal ["completed"], completed_states(run, "DONE")

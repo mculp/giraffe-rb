@@ -6,6 +6,7 @@ require "fileutils"
 require "open3"
 require "tmpdir"
 require_relative "../lib/giraffe/git"
+require_relative "../lib/giraffe/git/evidence"
 
 # Pins what Giraffe::Git does through its public methods, in real temporary repositories, so the code behind them can
 # be reshaped without anyone noticing. Expected values come from plain git or from the filesystem, never from Git.
@@ -457,6 +458,21 @@ class GitTest < Minitest::Test
     assert_equal ["copy of source.txt", "edit.txt", "gone.txt", "line\nbreak.txt", "new name.txt", "old name.txt", "source.txt", "source.txt", "sub/dir/untracked.txt", "ünï.txt"], paths.sort
     assert_follows(paths, "new name.txt", "old name.txt")
     assert_follows(paths, "copy of source.txt", "source.txt")
+  end
+
+
+  def test_evidence_branch_pushes_files_without_touching_the_worktree_or_head
+    shot = File.join(@tmp, "home.png")
+    File.binwrite(shot, "\x89PNG proof".b)
+    before = head
+    before_status = @git.call(@repo, "status", "--porcelain=v1")
+    commit = Giraffe::Git::Evidence.new(@git, @repo, branch: "giraffe-evidence-test").publish(files: {"home.png" => shot}, message: "UI proof")
+    refute_equal before, commit
+    assert_equal before, head
+    assert_equal before_status, @git.call(@repo, "status", "--porcelain=v1")
+    origin = File.join(@tmp, "origin.git")
+    assert_equal "\x89PNG proof", sh(@tmp, "--git-dir=#{origin}", "show", "giraffe-evidence-test:screenshots/home.png")
+    assert_equal commit, sh(@tmp, "--git-dir=#{origin}", "rev-parse", "giraffe-evidence-test").strip
   end
 
   def test_changed_file_states_describe_each_changed_path_by_what_is_on_disk

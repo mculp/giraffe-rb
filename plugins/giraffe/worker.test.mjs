@@ -301,6 +301,11 @@ if (process.env.GIRAFFE_TEST_CONFIG) {
     const send = (action, data) => instance.request('runs.' + action, data)
     const index = await send('workflows', {})
     assert.equal(index.entries[0].template.id, 'default')
+    const ids = index.entries.map(entry => entry.plan.id)
+    assert.ok(ids.includes('giraffe-project-prototype') && ids.includes('giraffe-project-stack'), 'project presets are exposed')
+    const customNode = { id: 'w-notes', kind: 'custom', name: 'Read constraints', prompt: 'Summarize constraints.', after: [], before: 'PLAN' }
+    const customPlan = await send('validate_workflow', { template: { id: 'custom-graph', name: 'Custom graph', parent: 'default', scope: 'personal', version: 0, finish: 'PLAN', nodes: [customNode], settings: {} } })
+    assert.ok(customPlan.steps.includes('w-notes'))
     const node = { id: 'w-stop', kind: 'approval', name: 'Prêt', prompt: 'Vérifier la portée', after: [], before: 'TRIAGE' }
     const template = { id: 'preset', name: 'Guided', parent: 'default', scope: 'personal', version: 0, finish: 'PLAN', nodes: [node], settings: {} }
     assert.equal((await send('validate_workflow', { template })).steps[0], 'w-stop')

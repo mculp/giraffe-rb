@@ -72,7 +72,8 @@ function diagram(studio) {
 
 function libraryList(studio) {
   const root = el('div', 'wf-fields', el('h1', '', 'Workflows'))
-  root.append(el('p', 'wf-help', 'Choose a workflow to inspect, duplicate or use for a new run.'))
+  root.append(el('p', 'wf-help', 'Choose a workflow to inspect, duplicate or use for a new run.'),
+    button('primary', 'blank', '', icon('plus'), 'New blank workflow'))
   for (const { template: item, plan } of studio.library.entries) {
     const selected = item.id === studio.draft.id
     const label = [title(item.scope), 'v' + item.version, plan.steps.length + ' steps'].join(' · ')

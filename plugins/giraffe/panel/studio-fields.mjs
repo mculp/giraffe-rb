@@ -128,7 +128,8 @@ export function nodeFields(studio) {
   const area = el('div', 'wf-fields', el('div', 'wf-description', symbol(node.kind), el('span', '', hint)),
     field('Node name', textField('name', node.name)),
     field('Insert before', select('before', node.before, targets)))
-  const siblings = plan.nodes.filter(n => n.before === node.before && n.id !== node.id)
+  const current = catalog.stages.indexOf(node.before)
+  const siblings = plan.nodes.filter(n => n.id !== node.id && catalog.stages.indexOf(n.before) <= current)
   if (siblings.length) {
     const links = el('fieldset', 'wf-links', el('legend', 'caption', 'Wait for'))
     for (const sibling of siblings) {
@@ -137,9 +138,10 @@ export function nodeFields(studio) {
       box.type = 'checkbox'
       box.value = sibling.id
       box.checked = node.after.includes(sibling.id)
-      links.append(el('label', '', box, sibling.name))
+      const suffix = sibling.before === node.before ? '' : ' · ' + title(sibling.before)
+      links.append(el('label', '', box, sibling.name + suffix))
     }
-    links.append(el('p', 'wf-help', 'Unchecked nodes can run independently at this step.'))
+    links.append(el('p', 'wf-help', 'Connect steps at this or an earlier point to build your own graph.'))
     area.append(links)
   }
   if (node.kind === 'tool') {
@@ -148,7 +150,8 @@ export function nodeFields(studio) {
     area.append(field('Trusted check', select('check', node.check, catalog.checks.map(label => [label, label])),
       'Choose from checks defined in the repository configuration.'))
   } else {
-    const name = { approval: 'What should the reviewer approve?', review: 'Review instructions', question: 'Question' }[node.kind]
+    const name = { approval: 'What should the reviewer approve?', review: 'Review instructions', question: 'Question',
+      custom: 'Custom step instructions' }[node.kind]
     area.append(field(name || label, textField('prompt', node.prompt, true)))
   }
   if (node.kind === 'review') area.append(modelFields(catalog, node))

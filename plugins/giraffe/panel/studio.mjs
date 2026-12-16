@@ -141,6 +141,11 @@ export class Studio {
         to.push(this.draft)
         return this.change(from.pop(), null, false)
       }
+      case 'blank': {
+        this.selected = null
+        this.editing = { ...duplicate(entry(this.library, 'default').template, true), name: 'My workflow', nodes: [], settings: {} }
+        return this.show('meta')
+      }
       case 'duplicate':
       case 'extend':
       case 'meta': {

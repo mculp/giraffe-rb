@@ -4,6 +4,7 @@ require_relative "child_launcher"
 require_relative "outcomes"
 require_relative "pinned_snapshot"
 require_relative "preview"
+require_relative "presets"
 require_relative "scheduler"
 
 module Giraffe
@@ -19,6 +20,10 @@ module Giraffe
       def tick
         preview = Preview.build(read_pinned!["graph"])
         activate_project!
+        preset_mode ? Presets.new(@project, launcher: @launcher, outcomes: @outcomes).tick(preview) : scheduled_tick(preview)
+      end
+
+      def scheduled_tick(preview)
         plan = Scheduler.decide(preview: preview, records: @outcomes.collect(preview), limits: limits)
         launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview)
         {"run_id" => @project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
@@ -48,6 +53,7 @@ module Giraffe
       end
 
       def limits = @project.config.data.slice("max_active_milestones", "max_active_issues", "per_milestone_cap")
+      def preset_mode = Workflows::Contract.project_mode(@project.workflow&.dig("id"))
 
       def dispatch(decision, preview)
         return launch_milestone(decision["milestone"], preview) if decision["action"] == "start_milestone"

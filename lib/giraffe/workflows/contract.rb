@@ -23,8 +23,12 @@ module Giraffe
       POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
       DEPENDENCIES = GRAPH.fetch("dependencies").slice(*STAGES).freeze
       BEFORE = {"approval" => STAGES, "question" => STAGES, "check" => STAGES.drop(3), "tool" => %w[VERIFY PUBLISH],
-                "review" => %w[VERIFY PUBLISH]}.freeze
-      PRE_TOOL_BEFORE = BEFORE.except("tool").freeze
+                "review" => %w[VERIFY PUBLISH], "custom" => STAGES.drop(2)}.freeze
+      PROTOTYPE_PRESET = "giraffe-project-prototype"
+      STACK_PRESET = "giraffe-project-stack"
+      PROJECT_PRESETS = {PROTOTYPE_PRESET => "prototype", STACK_PRESET => "stack"}.freeze
+      PRE_CUSTOM_BEFORE = BEFORE.except("custom").freeze
+      PRE_TOOL_BEFORE = PRE_CUSTOM_BEFORE.except("tool").freeze
       NODE_ID = /\Aw-[a-z0-9-]{1,48}\z/
       TEMPLATE_ID = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
       MAX_NODES = 24
@@ -39,13 +43,16 @@ module Giraffe
 
       def self.digest(value) = Digest::SHA256.hexdigest(JSON.generate(canonical(value)))
       SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES]).freeze
+      PRE_CUSTOM_SIGNATURE = digest([GRAPH, POLICY, PRE_CUSTOM_BEFORE, STAGES]).freeze
       DRAFT_STAGES = STAGES.take(STAGES.index("PUBLISH") + 1).freeze
       PRE_TOOL_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE, STAGES]).freeze
       PRE_DELIVERY_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE.merge("approval" => DRAFT_STAGES, "question" => DRAFT_STAGES,
                                                                             "check" => DRAFT_STAGES.drop(3)), DRAFT_STAGES]).freeze
 
+      def self.project_mode(workflow_id) = PROJECT_PRESETS[workflow_id]
+
       def self.compatible?(plan)
-        plan["contract"] == SIGNATURE || plan["contract"] == PRE_TOOL_SIGNATURE ||
+        plan["contract"] == SIGNATURE || plan["contract"] == PRE_CUSTOM_SIGNATURE || plan["contract"] == PRE_TOOL_SIGNATURE ||
           (plan["contract"] == PRE_DELIVERY_SIGNATURE && DRAFT_STAGES.include?(plan["finish"]))
       end
 
