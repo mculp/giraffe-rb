@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { analyzePreview, arrival, attentionText, itemsUnder, jumpPath, leaveLevel, levelStore, trailFor } from './project-model.mjs'
 
 const memory = () => {
@@ -87,4 +90,18 @@ test('a pending jump overrides saved state for its target only', () => {
   assert.equal(landed.node, 'APPROVAL')
   assert.equal(landed.arrival, 'waiting')
   assert.equal(state.pending, null)
+})
+
+test('Workflow Studio skip/loop notes clear the 38px rail gutter and narrow child rows wrap metadata cleanly', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const panelCss = readFileSync(join(here, 'panel.css'), 'utf8')
+  const projectCss = readFileSync(join(here, 'project.css'), 'utf8')
+
+  const noteMatch = panelCss.match(/\.wf-wrap\s+\.wf-skipped,\s*\.wf-wrap\s+\.wf-loop-note\s*\{[^}]*margin:\s*4px\s+\d+px\s+0\s+(\d+)px/)
+  assert.ok(noteMatch, 'wf-skipped and wf-loop-note declare left margin past the SVG rail gutter')
+  assert.ok(Number(noteMatch[1]) >= 45, 'left margin clears the 38px .edges SVG gutter')
+
+  assert.match(projectCss, /@media\s*\(max-width:\s*320px\)\s*\{[\s\S]*\.child-row\s*\{[^}]*position:\s*relative[^}]*padding-right:\s*26px/)
+  assert.match(projectCss, /@media\s*\(max-width:\s*320px\)\s*\{[\s\S]*\.child-row\s*>\s*\.child-name\s*\{[^}]*flex:\s*1 0 100%/)
+  assert.match(projectCss, /@media\s*\(max-width:\s*320px\)\s*\{[\s\S]*\.child-row\s*>\s*\.icon\s*\{[^}]*position:\s*absolute[^}]*right:\s*4px/)
 })

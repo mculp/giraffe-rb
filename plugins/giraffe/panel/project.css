@@ -12,6 +12,13 @@ button.crumb:hover { color: var(--ink); background: var(--hover) }
 .child-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; padding: 8px 4px; border-radius: 6px }
 .child-row:hover, .child-row.selected { background: var(--hover) }
 .child-name { flex: 1 1 8ch; font-weight: 550 }
+.child-row > .icon { flex: none }
+@media (max-width: 320px) {
+  .child-row { position: relative; padding-right: 26px; align-items: flex-start }
+  .child-row > .child-name { flex: 1 0 100%; order: 0; line-height: 1.3 }
+  .child-row > .badge, .child-row > .muted { order: 1; align-self: center }
+  .child-row > .icon { position: absolute; right: 4px; top: 9px }
+}
 .attention-badge { display: inline-flex; white-space: normal; margin: 0 4px 6px; border-radius: 10px }
 .child.parked .child-name { color: var(--gold) }
 .child-detail { margin: 0 4px 8px; padding: 6px 8px; border-left: 2px solid var(--line) }

@@ -341,9 +341,9 @@ select.entry { min-width: 0; text-overflow: ellipsis; cursor: pointer }
 .wf-flow .icon { width: 13px; height: 13px }
 .wf-flow:not(:disabled):hover { border-color: var(--gold); color: var(--gold) }
 .wf-wrap.noted .wf-insert { top: 7px }
-.wf-wrap .wf-skipped, .wf-wrap .wf-loop-note { display: block; text-align: left; margin: 4px 0 0 12px; overflow-wrap: anywhere }
+.wf-wrap .wf-skipped, .wf-wrap .wf-loop-note { display: block; text-align: left; margin: 4px 10px 0 47px; overflow-wrap: anywhere }
 .wf-wrap.wf-invalid .wf-node { border-color: var(--red, #c0392b) }
-.wf-wrap .wf-located { margin: 4px 0 0 12px }
+.wf-wrap .wf-located { margin: 4px 10px 0 47px }
 .wf-locked { color: var(--dim) }
 .wf-effects, .wf-removed { display: grid; gap: 6px; padding: 9px 12px; border-left: 2px solid var(--gold); min-width: 0 }
 .wf-effect-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12px; overflow-wrap: anywhere }
@@ -421,6 +421,7 @@ select.entry { min-width: 0; text-overflow: ellipsis; cursor: pointer }
   header strong { font-size: 13px }
   header button { width: 23px }
   .wf-node { gap: 6px }
+  .wf-wrap .wf-skipped, .wf-wrap .wf-loop-note, .wf-wrap .wf-located { margin-left: 45px }
   .wf-heading > strong { font-size: 13px }
   .wf-add .icon { display: none }
 }
