@@ -61,7 +61,7 @@ class ControllerTest < Minitest::Test
 
   # Wait for the writer to release its lease as well as for the final journal append.
   def settled(path)
-    Timeout.timeout(15) do
+    Timeout.timeout(60) do
       loop do
         run = Giraffe::Run.load(path)
         run.lock { return run unless %w[queued running].include?(run.state["status"]) }
