@@ -1,4 +1,4 @@
-import { buildReview, buildRoundText, ciProgressText, describe, draftFor, evidenceState, groups, history, loops, names, sandiStatus, stateOf, states, timeline, requirementsView, title, toolReport, usageText } from './model.mjs'
+import { buildReview, buildRoundText, ciProgressText, cliCommandFor, describe, draftFor, evidenceState, groups, history, loops, names, sandiStatus, stateOf, states, timeline, requirementsView, title, toolReport, usageText } from './model.mjs'
 import { kinds } from './studio-model.mjs'
 import { canEdit, connection, editView } from './gate.mjs'
 import { breadcrumb, childrenView } from './project-view.mjs'
@@ -206,8 +206,35 @@ function summary({ run, preview, error, draft, tab }) {
     if (!run.actions?.includes(action) || disabled) continue
     controls.append(button('compact ' + action, action, '', text))
   }
+  const cli = !preview && cliCommandFor(run)
+  if (cli) {
+    const copy = button('compact copy-cli', 'copy-cli', cli, icon('copy'), 'Copy CLI')
+    copy.title = cli
+    controls.append(copy)
+  }
   if (controls.children.length) header.append(controls)
   return header
+}
+
+function worktreeDiff(summary) {
+  if (!summary || typeof summary !== 'object') return null
+  const commits = Number.isInteger(summary.commit_count)
+    ? `${summary.commit_count} ${summary.commit_count === 1 ? 'commit' : 'commits'}`
+    : null
+  const meta = [commits, summary.summary].filter(Boolean).join(' · ')
+  const head = el('summary', '', icon('branch'),
+    el('span', 'wt-head', el('code', '', summary.branch || 'HEAD'), meta ? el('span', 'muted', meta) : null),
+    summary.dirty ? el('span', 'badge paused', 'Dirty') : null,
+    icon('down'))
+  const files = Array.isArray(summary.files) ? summary.files : []
+  const body = files.length
+    ? el('ul', 'wt-files', ...files.map(file =>
+      el('li', '', el('code', '', file.path),
+        el('span', 'wt-stat', el('span', 'wt-ins', '+' + (file.insertions ?? 0)), ' ', el('span', 'wt-del', '-' + (file.deletions ?? 0))))))
+    : el('p', 'muted', 'No changed files recorded yet.')
+  const more = Number.isInteger(summary.files_total) && summary.files_total > files.length
+    ? el('p', 'muted', `Showing ${files.length} of ${summary.files_total} changed files.`) : null
+  return el('details', 'worktree-diff', head, body, more)
 }
 
 function facts(artifact, state) {
@@ -505,6 +532,8 @@ function workflow(state) {
   for (const q of questions) root.append(questionCard(q, state))
   const interruption = buildInterruption(state)
   if (interruption) root.append(interruption)
+  const diff = worktreeDiff(state.run.worktree_summary)
+  if (diff) root.append(diff)
   const run = state.run
   for (const loop of loops(run)) {
     root.append(el('section', 'notice loop', el('strong', '', loop.name + ' failed · back to Build'),

@@ -210,6 +210,22 @@ button:disabled { cursor: default; opacity: .5 }
 .compact { padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 550; background: var(--hover); border: 1px solid var(--line) }
 .compact:hover { color: var(--ink); border-color: var(--dim) }
 .compact.cancel { color: var(--dim); background: none; margin-left: auto; font-weight: 400 }
+.compact.copy-cli { color: var(--dim) }
+.compact.copy-cli .icon { width: 12px; height: 12px }
+.worktree-diff { margin: 10px var(--pad) 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; font-size: 11.5px; min-width: 0 }
+.worktree-diff summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; min-width: 0 }
+.worktree-diff summary > .icon:first-child { color: var(--gold); flex: none }
+.worktree-diff summary > .icon:last-child { margin-left: auto; flex: none; color: var(--dim); width: 12px }
+.worktree-diff[open] summary > .icon:last-child { transform: rotate(180deg) }
+.wt-head { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere }
+.wt-head code { font-size: 11px }
+.wt-head .muted { font-size: 10.5px }
+.wt-files { list-style: none; margin: 8px 0 2px; padding: 8px 0 0; border-top: 1px solid var(--line); display: grid; gap: 4px; min-width: 0 }
+.wt-files li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere }
+.wt-files code { min-width: 0; overflow-wrap: anywhere; font-size: 10.5px }
+.wt-stat { flex: none; font: 10.5px/1.3 "SF Mono", Menlo, monospace; white-space: nowrap }
+.wt-ins { color: var(--green) }
+.wt-del { color: var(--red) }
 .cancel:hover { color: var(--red); border-color: currentColor }
 .answer, .resume, .promote { background: color-mix(in srgb, var(--gold) 9%, transparent); color: var(--gold); border-color: color-mix(in srgb, var(--gold) 30%, transparent) }
 .answer { margin-top: 9px }

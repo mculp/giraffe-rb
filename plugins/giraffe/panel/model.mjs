@@ -50,6 +50,16 @@ export function ciProgressText(progress) {
     : `${poll} · ${counts}`
 }
 
+export function cliCommandFor(run) {
+  if (!run?.run_id) return ''
+  const target = `runs/${run.run_id}/run.jsonl`
+  if (!run.inspection?.read_only) {
+    if (run.actions?.includes('resume')) return `bin/giraffe resume ${target}`
+    if (run.actions?.includes('promote')) return `bin/giraffe promote ${target}`
+  }
+  return `bin/giraffe status ${target}`
+}
+
 export function sandiStatus(report) {
   const raw = report.raw_offenses
   const baseline = report.baseline_limit

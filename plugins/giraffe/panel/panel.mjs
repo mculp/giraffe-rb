@@ -509,6 +509,17 @@ $('content').onclick = event => {
   if (action === 'step' || action === 'child-select') { state.node = state.node === value ? null : value; state.proof = null; remember() }
   if (action === 'proof') state.proof = state.proof === value ? null : value
   if (action === 'evidence-history') state.evidenceHistory = !state.evidenceHistory
+  if (action === 'copy-cli') {
+    const reset = () => {
+      const timer = setTimeout(() => button.replaceChildren(icon('copy'), 'Copy CLI'), 1500)
+      timer?.unref?.()
+    }
+    navigator.clipboard?.writeText(value).then(
+      () => { button.replaceChildren(icon('check'), 'Copied'); reset() },
+      () => { button.replaceChildren(icon('close'), 'Copy failed'); reset() }
+    )
+    return
+  }
   if (action === 'toggle-question') {
     state.expandedQuestions ||= {}
     state.expandedQuestions[value] = !state.expandedQuestions[value]

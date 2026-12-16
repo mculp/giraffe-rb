@@ -5,6 +5,7 @@ require_relative "observer/artifact"
 require_relative "observer/diagnostics"
 require_relative "observer/interruption_summary"
 require_relative "observer/usage_summary"
+require_relative "observer/worktree_summary"
 require_relative "artifact_integrity"
 require_relative "storage_summary"
 require_relative "graph_view"
@@ -101,8 +102,8 @@ module Giraffe
       ledger = CallLedger.new(@run)
       reserved = ledger.entries.values.select { |call| call["state"] == "started" }.sum { |call| call["charge"] }
       {"budget_usd" => @run.state.dig("config", "run_budget_usd"), "charged_usd" => ledger.spent, "reserved_usd" => reserved,
-       "usage_by_role" => UsageSummary.new(@run).by_role.then { |r| r unless r.empty? }, "created_at" => @run.state["created_at"],
-       "ticket" => @run.state["ticket"].slice("id", "title"), "cancel_requested" => @run.cancel_requested?, "inspection" => inspection, "build_interruption" => InterruptionSummary.of(@run)}.compact
+       "usage_by_role" => UsageSummary.new(@run).by_role.then { |r| r unless r.empty? }, "created_at" => @run.state["created_at"], "ticket" => @run.state["ticket"].slice("id", "title"),
+       "cancel_requested" => @run.cancel_requested?, "inspection" => inspection, "build_interruption" => InterruptionSummary.of(@run), "worktree_summary" => WorktreeSummary.of(@run)}.compact
     end
 
     # A restored run is read-only. Whether its original repository and worktree exist here is reported as a state,

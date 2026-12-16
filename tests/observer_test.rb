@@ -274,4 +274,43 @@ class ObserverTest < Minitest::Test
     assert_equal({"attempt_id" => "att-ci-1", "polls" => 1, "max_polls" => 120, "passed" => 1, "pending" => 1, "failed" => 0},
                  checkpoints.first.last.slice("attempt_id", "polls", "max_polls", "passed", "pending", "failed"))
   end
+
+  def test_worktree_summary_exposes_branch_commits_and_diff_stat_without_host_paths
+    run = start
+    wt = File.join(run.directory, "worktree")
+    FileUtils.mkdir_p(wt)
+    system("git", "-C", wt, "init", "-q", exception: true)
+    system("git", "-C", wt, "config", "user.email", "test@example.com", exception: true)
+    system("git", "-C", wt, "config", "user.name", "Test", exception: true)
+    system("git", "-C", wt, "checkout", "-q", "-b", "giraffe/demo-1", exception: true)
+    File.write(File.join(wt, "app.rb"), "puts 'a'\n")
+    system("git", "-C", wt, "add", "app.rb", exception: true)
+    system("git", "-C", wt, "commit", "-q", "-m", "base", exception: true)
+    base = `git -C #{wt} rev-parse HEAD`.strip
+
+    wt_attempt = SecureRandom.uuid
+    run.store.event_log.emit(run.path, run_id: run.id, session: run.state["session"],
+                             payload: {"e" => "node", "node" => "WORKTREE", "phase" => "start", "attempt_id" => wt_attempt, "iteration" => 1})
+    run.store.artifact_log.store(Giraffe::LocalStore.sibling(run.path, ".artifacts.jsonl"),
+                                 execution_path: run.path, run_id: run.id, session: run.state["session"],
+                                 metadata: {"family" => "worktree_manifest", "node" => "WORKTREE", "attempt_id" => wt_attempt,
+                                            "producer" => "worktree", "perspective" => "automated_check", "input_sha" => base,
+                                            "candidate_sha" => nil, "wake_id" => nil, "covered_outcomes" => [], "content_type" => "application/json"},
+                                 content: JSON.generate("branch" => "giraffe/demo-1", "base_sha" => base))
+    run.store.event_log.emit(run.path, run_id: run.id, session: run.state["session"],
+                             payload: {"e" => "node", "node" => "WORKTREE", "phase" => "done", "attempt_id" => wt_attempt, "iteration" => 1})
+
+    File.write(File.join(wt, "app.rb"), "puts 'a'\nputs 'b'\nputs 'c'\n")
+    system("git", "-C", wt, "add", "app.rb", exception: true)
+    system("git", "-C", wt, "commit", "-q", "-m", "update", exception: true)
+
+    observed = read(run.id).fetch("run")
+    summary = observed.fetch("worktree_summary")
+    assert_equal "giraffe/demo-1", summary.fetch("branch")
+    assert_equal 1, summary.fetch("commit_count")
+    assert_equal false, summary.fetch("dirty")
+    assert_equal "1 file changed, +2 -0", summary.fetch("summary")
+    assert_equal [{"path" => "app.rb", "insertions" => 2, "deletions" => 0}], summary.fetch("files")
+    refute_includes JSON.generate(summary), @dir
+  end
 end
