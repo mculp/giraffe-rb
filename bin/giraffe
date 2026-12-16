@@ -1,6 +1,15 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+def ensure_supported_ruby!
+  major, minor = RUBY_VERSION.split(".").map(&:to_i)
+  return if major > 3 || (major == 3 && minor >= 4)
+
+  abort("giraffe requires Ruby >= 3.4 (running Ruby #{RUBY_VERSION}). Install or activate Ruby 3.4 (see .ruby-version).")
+end
+
+ensure_supported_ruby!
+
 require_relative "../lib/giraffe/cli"
 
 Giraffe::Cli.new(ARGV).call
