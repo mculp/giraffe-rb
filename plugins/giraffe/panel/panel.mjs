@@ -4,7 +4,7 @@ import { sampleLibrary, entry, choices } from './studio-model.mjs'
 import { browser, connect, el, icon, inspect } from './view.mjs'
 import { openArtifact } from './artifact.mjs'
 import { mergeRun } from './model.mjs'
-import { batchProgress, formView, intent, newRun, prefer, runAction } from './forms.mjs'
+import { batchProgress, formView, intent, newRun, prefer, restoreRun, runAction } from './forms.mjs'
 import { advance, openEdit } from './gate.mjs'
 import { analyzePreview, arrival, jumpPath, leaveLevel, levelStore, rootTrail, trailFor } from './project-model.mjs'
 
@@ -368,6 +368,24 @@ async function submit(form) {
       }
     }
   }
+  if (form.action === 'restore') {
+    form.busy = true
+    form.error = null
+    draw()
+    try {
+      const result = await host.request('runs.restore', intent(form), { timeoutMs: 65000 })
+      form.busy = false
+      if (result.error) { form.error = result.error; return draw() }
+      state.form = null
+      state.browse = false
+      state.requested = result.run_id
+      return refresh(result.run_id, true)
+    } catch {
+      form.busy = false
+      form.error = 'Could not restore this run from Temper.'
+      return draw()
+    }
+  }
   const payload = intent(form)
   form.error = null
   form.busy = true
@@ -422,6 +440,14 @@ $('content').oninput = event => {
     if (counter) counter.textContent = filled + ' of ' + total + ' answered'
     const next = event.target.form?.querySelector('[type="submit"]')
     if (next) next.disabled = filled === 0
+    return
+  }
+  if (event.target.id === 'restore-context' || event.target.id === 'restore-run-id' || event.target.id === 'restore-ticket') {
+    if (event.target.readOnly || event.target.disabled || !state.form) return
+    const key = event.target.id === 'restore-context' ? 'context' : event.target.id === 'restore-run-id' ? 'run_id' : 'ticket'
+    state.form[key] = event.target.value
+    const next = event.target.form?.querySelector('[type="submit"]')
+    if (next) next.disabled = !String(state.form.context || '').trim() || !String(state.form.run_id || '').trim()
     return
   }
   if (event.target.id === 'entry') {
@@ -482,6 +508,7 @@ $('content').onclick = event => {
   if (action === 'return') return local()
   if (action === 'artifact') return inspectArtifact(value)
   if (action === 'new') return show(newRun(state))
+  if (action === 'restore') return show(restoreRun(state))
   if (action === 'studio') return openStudio()
   if (action === 'answer-batch') return show(runAction(state, 'answer', 'all'))
   if (['answer', 'approve', 'resume', 'promote', 'cancel', 'sync', 'project_tick'].includes(action)) return show(runAction(state, action, value))

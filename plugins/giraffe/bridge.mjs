@@ -169,7 +169,9 @@ export function controllerOptions(action, signal) {
 export async function execute(paths, query, args, signal) {
   const { giraffePath: cli, rubyPath: ruby, configPath: config, runsDir: root } = paths
   const checking = reading(query.action)
-  const argv = config ? ['control', '--config', config] : [query.action, ...args, '--runs-dir', root]
+  const argv = config ? ['control', '--config', config] :
+    query.action === 'restore' ? ['restore', query.run_id, '--context', query.context, ...(query.ticket ? ['--ticket', query.ticket] : []), '--destination', join(root, 'restored', query.run_id)] :
+      [query.action, ...args, '--runs-dir', root]
   if (ruby) argv.unshift(cli)
   const credentials = ['SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN']
   const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...(checking || query.action === 'save_workflow' ? [] : credentials)])

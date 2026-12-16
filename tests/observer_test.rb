@@ -3,6 +3,7 @@
 require "minitest/autorun"
 require "tmpdir"
 require_relative "../lib/giraffe/observer"
+require_relative "../lib/giraffe/control"
 
 class ObserverTest < Minitest::Test
   def setup
@@ -312,5 +313,25 @@ class ObserverTest < Minitest::Test
     assert_equal "1 file changed, +2 -0", summary.fetch("summary")
     assert_equal [{"path" => "app.rb", "insertions" => 2, "deletions" => 0}], summary.fetch("files")
     refute_includes JSON.generate(summary), @dir
+  end
+
+  def test_catalog_discovers_managed_restored_runs_and_control_restore_is_idempotent
+    run = start
+    restored_root = File.join(@root, "restored")
+    FileUtils.mkdir_p(restored_root)
+    dest = File.join(restored_root, run.id)
+    FileUtils.mv(run.directory, dest)
+    File.write(File.join(dest, "run.inspected.json"), JSON.generate("read_only" => true))
+
+    observed = read(run.id)
+    row = observed.fetch("runs").find { |r| r["run_id"] == run.id }
+    assert_equal true, row["restored"]
+    assert_equal true, observed.dig("run", "inspection", "read_only")
+
+    reply = Giraffe::Control::Restore.new(@config).call({"action" => "restore", "run_id" => run.id, "context" => "+team/proj"})
+    assert_equal({"status" => "restored", "run_id" => run.id, "already_restored" => true}, reply)
+    assert_raises(Giraffe::Control::Refusal) do
+      Giraffe::Control::Restore.new(@config).call({"action" => "restore", "run_id" => run.id, "context" => "../escape"})
+    end
   end
 end

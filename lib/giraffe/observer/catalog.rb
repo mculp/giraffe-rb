@@ -18,7 +18,7 @@ module Giraffe
 
       def rows
         return [] unless File.directory?(@root)
-        @rows ||= Dir.children(@root).filter_map { |name| summary(File.join(@root, name)) }
+        @rows ||= candidates.filter_map { |dir| summary(dir) }
                      .sort_by { |row| [row["created_at"], row["run_id"]] }.reverse
       end
 
@@ -57,19 +57,27 @@ module Giraffe
         tail(file, size * 4)
       end
 
+      def candidates
+        top = Dir.children(@root).map { |name| File.join(@root, name) }
+        restored = File.join(@root, "restored")
+        return top unless File.directory?(restored) && !File.symlink?(restored)
+        top + Dir.children(restored).map { |name| File.join(restored, name) }
+      end
+
       def register(dir, state)
         id = state.fetch("run_id")
         raise Error unless id.is_a?(String) && id.match?(PrGraph::EventLog::UUID) && state["version"] == 1
-        row = metadata(state)
+        row = metadata(state, dir)
         @paths[id] = @paths.key?(id) ? nil : File.join(dir, "run.jsonl")
         row
       end
 
-      def metadata(state)
+      def metadata(state, dir)
         ticket = state.fetch("ticket").slice("id", "title")
         fields = [ticket["id"], ticket["title"], state["created_at"], state["status"]]
         raise Error unless fields.all?(String) && state["revision"].is_a?(Integer)
-        state.slice("run_id", "created_at", "status", "revision", "kind", "parent_run_id").compact.merge("ticket" => ticket)
+        restored = Run.inspected?(File.join(dir, "run.jsonl")) ? {"restored" => true} : {}
+        state.slice("run_id", "created_at", "status", "revision", "kind", "parent_run_id").compact.merge("ticket" => ticket, **restored)
       end
 
       def journals?(dir) = %w[run.state.jsonl run.jsonl].all? { |name| regular?(File.join(dir, name)) }

@@ -112,11 +112,13 @@ export function browser(state) {
   for (const row of state.rows) {
     const current = row.run_id === state.run?.run_id
     root.append(button('run-row' + (current ? ' selected' : ''), 'select', row.run_id,
-      el('div', 'between', el('code', 'ticket', row.ticket.id), badge(rowStatus(row, state))),
+      el('div', 'between', el('code', 'ticket', row.ticket.id),
+        el('span', 'row-badges', row.restored ? el('span', 'badge restored-badge', 'Restored') : null, badge(rowStatus(row, state)))),
       el('strong', '', row.ticket.title), el('span', 'muted', when(row.created_at) + ' · ' + short(row.run_id))))
   }
   root.append(el('p', 'no-match muted', 'No matching runs'))
   if (state.skipped) root.append(el('p', 'muted', 'Unreadable run records skipped · ' + state.skipped))
+  if (!state.preview && !state.setup) root.append(button('secondary restore-trigger', 'restore', '', 'Restore from Temper'))
   root.append(button('secondary', 'switch', '', state.preview ? 'View local runs' : 'Explore sample runs'))
   return root
 }
@@ -145,24 +147,41 @@ function publication(draft) {
   return box
 }
 
+export function storagePillText(storage = {}) {
+  if (!storage || (!storage.mode && !storage.backend && !storage.destination)) return ''
+  if (storage.mode === 'local' || storage.backend === 'local') return 'Local'
+  const backend = storage.backend ? (names[storage.backend] || title(storage.backend)) : 'Mirror'
+  return storage.destination ? `${backend} · ${storage.destination}` : backend
+}
+
+function storagePill(storage) {
+  const text = storagePillText(storage)
+  if (!text) return null
+  const kind = storage?.mode === 'local' || storage?.backend === 'local' ? 'local' : (storage?.backend || 'mirror')
+  return el('span', 'storage-pill ' + kind, text)
+}
+
 function inspectionNotice(inspection) {
   if (!inspection?.read_only) return null
-  const repo = inspection.repository === 'available' ? 'Repository available' : 'Repository unavailable'
-  const tree = inspection.worktree === 'available' ? 'Worktree available' : 'Worktree unavailable'
+  const repoOk = inspection.repository === 'available'
+  const treeOk = inspection.worktree === 'available'
   return el('div', 'notice inspection',
-    el('strong', '', 'Restored run · Read-only'),
-    el('div', 'muted', repo + ' · ' + tree + '. Actions are disabled here.'))
+    el('div', 'between', el('span', 'badge restored-badge', 'Restored · Read-only')),
+    el('div', 'avail-pills',
+      el('span', 'avail-pill ' + (repoOk ? 'ok' : 'missing'), repoOk ? 'Repo available' : 'Repo unavailable'),
+      el('span', 'avail-pill ' + (treeOk ? 'ok' : 'missing'), treeOk ? 'Worktree available' : 'Worktree unavailable')),
+    el('div', 'muted', 'Inspected evidence only. Write actions are disabled on this machine.'))
 }
 
 function syncNotice(storage) {
   if (!storage || storage.mode === 'local' || (!storage.failed && !storage.error_code)) return null
   const copy = {
-    missing_context: ['Sync failed · Missing context', 'The configured Temper context was not found. Check giraffe.json and retry Sync.'],
-    access_denied: ['Sync failed · Access denied', 'Access to this Temper context was denied. Check your login and permissions, then retry Sync.'],
-    incomplete_sync: ['Sync incomplete', 'Some records have not reached the mirror yet. Retry Sync to continue without duplicates.']
+    missing_context: ['failed', 'Sync failed · Missing context', 'The configured Temper context was not found. Verify context in giraffe.json, then retry Sync.'],
+    access_denied: ['failed', 'Sync failed · Access denied', 'Access to this Temper context was denied. Check your Temper login/token and context permissions, then retry Sync.'],
+    incomplete_sync: ['warning', 'Sync incomplete', 'Some records have not reached the mirror yet. Retry Sync to continue without duplicates.']
   }
-  const [heading, detail] = copy[storage.error_code] || copy.incomplete_sync
-  const box = el('div', 'notice failed sync-error', el('strong', '', heading), el('div', 'muted', detail))
+  const [tone, heading, detail] = copy[storage.error_code] || copy.incomplete_sync
+  const box = el('div', 'notice sync-error ' + tone, el('strong', '', heading), el('div', 'muted', detail))
   box.setAttribute('role', 'alert')
   return box
 }
@@ -172,9 +191,10 @@ function summary({ run, preview, error, draft, tab }) {
   let status = run.terminal && !['delivered', 'verified', 'planned', 'unconfirmed'].includes(run.status) ? 'done' : run.status
   if (status === 'draft_pr' && !draft) status = preview ? 'simulated' : 'unconfirmed'
   const header = el('section', 'summary',
-    el('div', 'between', button('ticket', 'browse', '', run.ticket.id, icon('down')), badge(status)),
+    el('div', 'between', button('ticket', 'browse', '', run.ticket.id, icon('down')),
+      el('span', 'row-badges', run.inspection?.read_only ? el('span', 'badge restored-badge', 'Restored · Read-only') : null, badge(status))),
     el('h1', '', run.ticket.title))
-  const meta = el('div', 'meta', icon('time'), when(run.created_at))
+  const meta = el('div', 'meta', icon('time'), when(run.created_at), storagePill(run.storage))
   if (run.candidate_sha) {
     const sha = el('code', '', short(run.candidate_sha))
     sha.title = run.candidate_sha
@@ -661,10 +681,9 @@ export function syncLabel(sync = {}) {
 }
 
 function storagePlace(storage = {}) {
-  if (!storage.backend && !storage.destination) return null
-  const backend = storage.backend ? (names[storage.backend] || title(storage.backend)) : null
-  const text = [backend, storage.destination].filter(Boolean).join(' · ')
-  return el('div', 'between storage-meta', el('span', '', 'Storage'), el('code', '', text))
+  const pill = storagePill(storage)
+  if (!pill) return null
+  return el('div', 'between storage-meta', el('span', '', 'Storage'), pill)
 }
 
 function footer(run) {

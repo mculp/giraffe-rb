@@ -129,9 +129,9 @@ module Giraffe
 
     def restore
       id = @args.shift || raise(Error, "run ID is required")
-      %i[ticket destination].each { |key| raise Error, "--#{key} is required" unless @options[key] }
+      raise Error, "--destination is required" unless @options[:destination]
       path, state = Run.restore(id, where: @options.slice(:context, :database), **@options.slice(:ticket, :destination))
-      {"path" => path, "status" => "restored", "revision" => state["revision"], "note" => "Restored read-only for inspection; it cannot be resumed here, and the original repository and worktree are not required."}
+      {"path" => path, "status" => "restored", "run_id" => id, "revision" => state["revision"], "note" => "Restored read-only for inspection; it cannot be resumed here, and the original repository and worktree are not required."}
     end
   end
 end

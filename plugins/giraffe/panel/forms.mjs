@@ -18,7 +18,8 @@ const actions = {
   sync: ['Sync this run?', 'Sync now', 'Syncing…'],
   resume: ['Resume this run?', 'Resume run', 'Resuming…'],
   promote: ['Continue to Done?', 'Continue to Done', 'Continuing…'],
-  project_tick: ['Advance project schedule?', 'Advance schedule', 'Scheduling…']
+  project_tick: ['Advance project schedule?', 'Advance schedule', 'Scheduling…'],
+  restore: ['Restore from Temper', 'Restore run', 'Restoring…']
 }
 
 const preferences = new Map()
@@ -49,6 +50,12 @@ export function newRun(state, text, selected) {
   const choicesHere = project?.workflows || []
   const workflow = choicesHere.find(w => w.id === (selected || preference.preferred)) || choicesHere[0]
   return { action: 'review', text: text ?? (state.preview ? 'DEMO-42' : ''), project, workflow, ...preference }
+}
+
+export function restoreRun(state) {
+  const dest = state.project?.destination || state.run?.storage?.destination || ''
+  const context = typeof dest === 'string' && dest.startsWith('+') ? dest : ''
+  return { action: 'restore', run_id: '', context, ticket: '' }
 }
 
 export function runAction(state, action, value) {
@@ -270,6 +277,28 @@ function batchInputs(form) {
   return box
 }
 
+function restoreInputs(form) {
+  const locked = !!(form.busy || form.pending)
+  const field = (id, label, value, placeholder) => {
+    const input = el('input', 'entry')
+    input.id = id
+    input.value = value || ''
+    input.placeholder = placeholder
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    input.disabled = !!form.busy
+    input.readOnly = locked
+    const caption = el('label', 'caption', label)
+    caption.htmlFor = id
+    return el('div', 'input-group', caption, input)
+  }
+  return el('section', 'change restore-form',
+    field('restore-context', 'Temper context', form.context, '+team/project'),
+    field('restore-run-id', 'Run ID', form.run_id, 'UUID of the mirrored run'),
+    field('restore-ticket', 'Ticket ID (optional)', form.ticket, 'Inferred from Temper if left blank'),
+    el('p', 'explain', 'Restores the last synced checkpoint into a managed read-only folder under your runs directory. Nothing is pushed or resumed.'))
+}
+
 function change(form, run) {
   const notes = {
     approve: 'Approval applies only to this commit and this gate. A changed candidate needs fresh verification and approval. You will still need to resume the run.',
@@ -312,7 +341,7 @@ export function formView(state) {
   if (state.run || state.browse || form.action !== 'review') root.append(back)
   root.append(el('h1', '', heading))
   const creating = form.action === 'review' || form.action === 'start'
-  root.append(creating ? launch(form, state) : change(form, state.run))
+  root.append(form.action === 'restore' ? restoreInputs(form) : creating ? launch(form, state) : change(form, state.run))
   if (form.error) {
     const alert = el('div', 'notice failed', form.error)
     alert.setAttribute('role', 'alert')
@@ -330,7 +359,8 @@ export function formView(state) {
   next.type = 'submit'
   const unschedulable = form.action === 'start' && form.plan?.project_graph && !analyzePreview(form.plan.project_graph).launchable
   const batchEmpty = form.action === 'answer' && form.batch && batchProgress(form).filled === 0
-  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) || !!unschedulable || batchEmpty ||
+  const restoreEmpty = form.action === 'restore' && (!String(form.context || '').trim() || !String(form.run_id || '').trim())
+  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) || !!unschedulable || batchEmpty || restoreEmpty ||
     (root.querySelector('#entry') && form.action !== 'request_changes' && !form.text.trim())
   root.append(next)
   if (form.action === 'approve' && !form.busy && !form.pending) root.append(button('secondary decline', 'decline', '', 'Request changes'))
@@ -348,6 +378,10 @@ export function intent(form) {
   const workflow = form.plan?.workflow || form.workflow
   if (form.action === 'review') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }) }
   if (form.action === 'start') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }), fingerprint: form.plan.fingerprint, request_id: form.plan.request_id }
+  if (form.action === 'restore') {
+    const ticket = String(form.ticket || '').trim().toUpperCase()
+    return { run_id: String(form.run_id || '').trim(), context: String(form.context || '').trim(), ...(ticket ? { ticket } : {}) }
+  }
   if (form.action === 'project_tick') return { id: form.id }
   const request = { id: form.id, revision: form.revision, request_id: uuid() }
   if (form.action === 'resume' && form.interruption && form.recovery) {

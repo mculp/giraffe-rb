@@ -294,6 +294,19 @@ select.entry { min-width: 0; text-overflow: ellipsis; cursor: pointer }
 .wf-overview li div { font-size: 11px; font-weight: 400; white-space: pre-wrap }
 .wf-version { margin-top: 5px }
 .notice.success { border-color: color-mix(in srgb, var(--green) 22%, var(--bg)); background: color-mix(in srgb, var(--green) 5%, var(--bg)) }
+.notice.warning { border-color: color-mix(in srgb, var(--gold) 35%, var(--bg)); background: color-mix(in srgb, var(--gold) 9%, var(--bg)) }
+.notice.warning strong { color: var(--gold) }
+.row-badges { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0 }
+.restored-badge { color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent) }
+.storage-pill { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 550; border: 1px solid var(--line); color: var(--dim); max-width: 100%; overflow-wrap: anywhere }
+.storage-pill.temper { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 30%, transparent); background: color-mix(in srgb, var(--blue) 8%, transparent) }
+.storage-pill.local { color: var(--dim); background: var(--hover) }
+.avail-pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px }
+.avail-pill { padding: 1px 6px; border-radius: 99px; font-size: 10px; border: 1px solid var(--line) }
+.avail-pill.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, transparent) }
+.avail-pill.missing { color: var(--dim) }
+.restore-trigger { margin-right: 8px }
+.restore-form .input-group { margin-bottom: 12px }
 .verified, .planned { color: var(--green) }
 
 /* Graph edits and the approval gate. Long text wraps inside the panel width. */

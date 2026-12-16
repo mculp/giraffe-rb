@@ -6,7 +6,7 @@ const identifier = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
 const authoring = ['workflows', 'validate_workflow', 'save_workflow']
 const inspections = ['observe', 'artifact']
 const edits = ['catalog_nodes', 'propose_edit', 'confirm_edit']
-const methods = [...inspections, 'review', 'start', 'project_tick', 'answer', 'approve', 'request_changes', 'resume', 'promote', 'cancel', 'sync', ...edits, ...authoring]
+const methods = [...inspections, 'restore', 'review', 'start', 'project_tick', 'answer', 'approve', 'request_changes', 'resume', 'promote', 'cancel', 'sync', ...edits, ...authoring]
 
 function short(value, limit) {
   if (typeof value !== 'string' || !value.trim() || Buffer.byteLength(value) > limit) throw new Error('Invalid edit')
@@ -112,6 +112,17 @@ function validate(action, input) {
   }
   if (authoring.includes(action)) {
     workflowRequest(action, input)
+    return {}
+  }
+  if (action === 'restore') {
+    only(input, ['run_id', 'context', 'ticket'])
+    validId(input.run_id)
+    if (typeof input.context !== 'string' || !/^[+@A-Za-z0-9._/-]{1,128}$/.test(input.context.trim()) || input.context.includes('..')) {
+      throw new Error('Invalid Temper context')
+    }
+    if (input.ticket !== undefined && input.ticket !== '' && (typeof input.ticket !== 'string' || !identifier.test(input.ticket.trim().toUpperCase()))) {
+      throw new Error('Invalid ticket')
+    }
     return {}
   }
   if (action === 'project_tick') {
@@ -235,6 +246,9 @@ function checked(result, query) {
     if (result?.schema_version !== 1 || !Array.isArray(result.runs) || result.run?.run_id !== query.id) return failure('version')
     return result
   }
+  if (query.action === 'restore') {
+    return result?.status === 'restored' && result.run_id === query.run_id ? { status: 'restored', run_id: result.run_id } : failure('unknown')
+  }
   if (query.action === 'project_tick') {
     if (result?.run_id !== query.id || !Array.isArray(result.decisions)) return failure('version')
     return result
@@ -263,7 +277,7 @@ async function handle(settings, action, input, signal, lookup, projectLookup) {
   const { giraffePath, configPath, runsDir, rubyPath } = paths
   if (!giraffePath || !(configPath || runsDir)) return action === 'observe' ? { setup: true } : failure('configuration')
   if (![giraffePath, configPath || runsDir, rubyPath || giraffePath].every(isAbsolute)) return failure('configuration')
-  if (!inspections.includes(action) && !configPath) return failure('configuration')
+  if (!inspections.includes(action) && action !== 'restore' && !configPath) return failure('configuration')
 
   const query = { action, ...input }
   if (reference) {

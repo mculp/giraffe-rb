@@ -37,7 +37,7 @@ module Giraffe
     # Installs a run's last fully synced checkpoint under `destination`, read from `home` (a Backends::Home).
     # Returns its path and state.
     # `where` is the restore's flags, {context:} or {database:}, which name the backend it reads from.
-    def self.restore(id, where:, ticket:, destination:)
+    def self.restore(id, where:, destination:, ticket: nil)
       raise Error, "invalid run ID" unless id.match?(PrGraph::EventLog::UUID)
       home = Backends::Home.from(**where)
       destination = File.expand_path(destination)
