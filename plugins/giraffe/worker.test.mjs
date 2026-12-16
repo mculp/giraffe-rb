@@ -347,6 +347,19 @@ test('resume accepts BUILD recovery options and rejects invalid or conflicting f
   await instance.deactivate()
 })
 
+test('answer accepts atomic batch answers and rejects malformed or duplicate batches', async () => {
+  const instance = await mountWorker(worker, { host: mockHost() })
+  const send = (action, data) => instance.request('runs.' + action, data)
+  const base = { id, revision: 2, request_id: randomUUID() }
+  assert.equal((await send('answer', { ...base, answers: [{ question_id: 'q1', answer: 'One' }, { question_id: 'q2', answer: 'Two' }] })).code, 'configuration')
+  await assert.rejects(send('answer', { ...base, answers: [] }))
+  await assert.rejects(send('answer', { ...base, answers: [{ question_id: 'q1', answer: 'One' }], question_id: 'q1' }))
+  await assert.rejects(send('answer', { ...base, answers: [{ question_id: 'q1', answer: 'One' }, { question_id: 'q1', answer: 'Dup' }] }))
+  await assert.rejects(send('answer', { ...base, answers: [{ question_id: 'q1', answer: '   ' }] }))
+  await assert.rejects(send('answer', { ...base, answers: [{ question_id: 'q1', answer: 'One', command: 'x' }] }))
+  await instance.deactivate()
+})
+
 if (process.env.GIRAFFE_TEST_CONFIG) {
   test('Studio and the harness agree on an inherited fork, join and earlier stopping point', async () => {
     const settings = { configPath: process.env.GIRAFFE_TEST_CONFIG, giraffePath: process.env.GIRAFFE_TEST_BIN, rubyPath: process.env.GIRAFFE_TEST_RUBY }

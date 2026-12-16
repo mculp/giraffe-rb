@@ -107,11 +107,11 @@ module Giraffe
       end
 
       def arguments(command, input)
+        return input["answers"].map { |r| [r.fetch("question_id"), r.fetch("answer")] } if command == "answer" && input["answers"]
         return input.values_at("question_id", "answer").compact if %w[approve answer].include?(command)
         return input.values_at("question_id", "note").compact if command == "request_changes"
         return [] unless EDITS.include?(command)
-        return ["text", input["text"]] if input["text"]
-        input.values_at("node_type", "before")
+        input["text"] ? ["text", input["text"]] : input.values_at("node_type", "before")
       end
 
       # Edits are validated by Workflows::Edit under the coordinator lock, so

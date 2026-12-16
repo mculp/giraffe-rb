@@ -137,7 +137,7 @@ function validate(action, input) {
     if (action === 'request_changes') fields.push('note')
   }
   if (edits.includes(action)) fields.push('node_type', 'before', 'text', 'expected_revision')
-  only(input, action === 'answer' ? [...fields, 'question_id', 'answer'] : fields)
+  only(input, action === 'answer' ? [...fields, 'question_id', 'answer', 'answers'] : fields)
   if (action === 'resume') {
     for (const key of ['keep_edits', 'discard_edits']) {
       if (input[key] !== undefined && typeof input[key] !== 'boolean') throw new Error('Invalid recovery option')
@@ -159,9 +159,26 @@ function validate(action, input) {
   validId(input.id)
   validId(input.request_id)
   if (!Number.isSafeInteger(input.revision) || input.revision <= 0) throw new Error('Invalid revision')
-  if (action === 'answer' && (typeof input.question_id !== 'string' || !input.question_id ||
-      typeof input.answer !== 'string' || !input.answer.trim() || Buffer.byteLength(input.answer) > 16384)) {
-    throw new Error('Invalid answer')
+  if (action === 'answer') {
+    if (input.answers !== undefined) {
+      if (input.question_id !== undefined || input.answer !== undefined) throw new Error('Invalid answer')
+      if (!Array.isArray(input.answers) || !input.answers.length || input.answers.length > 50) throw new Error('Invalid answer')
+      const seen = new Set()
+      let total = 0
+      for (const item of input.answers) {
+        only(item, ['question_id', 'answer'])
+        if (typeof item.question_id !== 'string' || !item.question_id.trim() || seen.has(item.question_id) ||
+            typeof item.answer !== 'string' || !item.answer.trim() || Buffer.byteLength(item.answer) > 16384) {
+          throw new Error('Invalid answer')
+        }
+        seen.add(item.question_id)
+        total += Buffer.byteLength(item.answer)
+      }
+      if (total > 262144) throw new Error('Invalid answer')
+    } else if (typeof input.question_id !== 'string' || !input.question_id ||
+        typeof input.answer !== 'string' || !input.answer.trim() || Buffer.byteLength(input.answer) > 16384) {
+      throw new Error('Invalid answer')
+    }
   }
   return {}
 }

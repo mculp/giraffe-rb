@@ -116,6 +116,14 @@ nav button[aria-pressed=true]:after { content: ""; position: absolute; bottom: -
 .recovery-choice input { margin: 2px 0 0; accent-color: var(--gold); flex: none }
 .recovery-turns { display: grid; gap: 4px; min-width: 0 }
 .recovery-turns .muted { font-size: 11px }
+.questions-batch { display: grid; gap: 6px; min-width: 0 }
+.questions-batch .between { flex-wrap: wrap; gap: 6px }
+.questions-batch .answer { margin-top: 0 }
+.batch-questions { display: grid; gap: 12px; margin: 10px 0; min-width: 0 }
+.batch-progress { font-size: 12px; font-weight: 550 }
+.batch-item { display: grid; gap: 5px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere }
+.batch-item .prompt { margin: 0 }
+textarea.batch-entry { min-height: 76px }
 .build-review { margin: 10px var(--pad) 4px; font-size: 12px }
 .stage-status.skipped { font-style: italic; color: var(--gold) }
 .stage-status.out_of_scope { color: var(--dim); text-decoration: underline dotted }

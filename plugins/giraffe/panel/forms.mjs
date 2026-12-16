@@ -54,12 +54,24 @@ export function newRun(state, text, selected) {
 export function runAction(state, action, value) {
   const { run } = state
   if (state.preview || !run?.actions?.includes(action === 'request_changes' ? 'approve' : action) || state.error) return
+  if (action === 'answer' && value === 'all') {
+    const questions = (run.questions || []).filter(q => q.kind !== 'approval')
+    if (!questions.length) return
+    const answers = Object.fromEntries(questions.map(q => [q.id, '']))
+    return { action, batch: true, questions, answers, text: '', id: run.run_id, revision: run.revision, ticket: run.ticket }
+  }
   const decision = ['answer', 'approve', 'request_changes'].includes(action)
   const question = decision ? run.questions.find(q => q.id === value) : null
   if (decision && !question) return
   const interruption = action === 'resume' ? run.build_interruption || null : null
   const recovery = interruption ? { edits: 'keep', extra_turns: '' } : null
   return { action, question, text: '', id: run.run_id, revision: run.revision, ticket: run.ticket, interruption, recovery }
+}
+
+export function batchProgress(form) {
+  const total = form?.questions?.length || 0
+  const filled = (form?.questions || []).filter(q => String(form.answers?.[q.id] ?? '').trim()).length
+  return { filled, total }
 }
 
 function input(form, answer) {
@@ -235,6 +247,29 @@ function recoveryControls(form) {
   return box
 }
 
+function batchInputs(form) {
+  const locked = !!(form.busy || form.pending || form.blocked)
+  const { filled, total } = batchProgress(form)
+  const box = el('div', 'batch-questions',
+    el('p', 'batch-progress muted', filled + ' of ' + total + ' answered'))
+  box.firstElementChild.id = 'batch-progress'
+  form.questions.forEach((q, index) => {
+    const field = el('textarea', 'entry batch-entry')
+    field.id = 'batch-entry-' + index
+    field.dataset.questionId = q.id
+    field.value = form.answers[q.id] || ''
+    field.maxLength = 16384
+    field.rows = 3
+    field.disabled = !!form.busy
+    field.readOnly = locked
+    field.placeholder = 'Write your answer…'
+    const caption = el('label', 'caption', (index + 1) + ' of ' + total + ' · ' + title(q.role))
+    caption.htmlFor = field.id
+    box.append(el('div', 'batch-item', caption, el('p', 'prompt', q.text), el('code', 'identifier', q.id), field))
+  })
+  return box
+}
+
 function change(form, run) {
   const notes = {
     approve: 'Approval applies only to this commit and this gate. A changed candidate needs fresh verification and approval. You will still need to resume the run.',
@@ -251,7 +286,8 @@ function change(form, run) {
   const box = el('section', 'change', el('div', 'issue-preview', el('div', 'key', form.ticket.id, ' · ', short(form.id)),
     el('strong', '', form.ticket.title)))
   if (form.question) box.append(el('p', 'prompt', form.question.text))
-  if (form.action === 'answer' || form.action === 'request_changes') box.append(input(form, true))
+  if (form.action === 'answer' && form.batch) box.append(batchInputs(form))
+  else if (form.action === 'answer' || form.action === 'request_changes') box.append(input(form, true))
   if (form.action === 'approve') box.append(gateEvidence(form.question, run))
   if (form.action === 'request_changes' && run.workflow) box.append(el('p', 'explain', run.workflow.name + ' · v' + run.workflow.version))
   if (form.action === 'resume' || form.action === 'promote') box.append(el('p', 'prompt', money(run.charged_usd) + ' of ' + money(run.budget_usd) + ' used or reserved'))
@@ -262,7 +298,9 @@ function change(form, run) {
 
 export function formView(state) {
   const form = state.form
-  const [heading, action, busy] = actions[form.action]
+  const [baseHeading, baseAction, busy] = actions[form.action]
+  const heading = form.batch ? 'Answer questions' : baseHeading
+  const action = form.batch ? 'Save answers' : baseAction
   const root = el('form', 'controls')
   const back = button('back', 'back', '', icon('back'), form.action === 'start' && !form.pending ? 'Edit issue' : 'Back')
   back.disabled = !!form.busy
@@ -286,7 +324,8 @@ export function formView(state) {
     form.busy ? busy : text, form.busy ? null : icon(form.action === 'review' ? 'next' : form.action === 'cancel' ? 'close' : 'check'))
   next.type = 'submit'
   const unschedulable = form.action === 'start' && form.plan?.project_graph && !analyzePreview(form.plan.project_graph).launchable
-  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) || !!unschedulable ||
+  const batchEmpty = form.action === 'answer' && form.batch && batchProgress(form).filled === 0
+  next.disabled = !!form.busy || !!(form.plan?.project.dry_run) || !!unschedulable || batchEmpty ||
     (root.querySelector('#entry') && form.action !== 'request_changes' && !form.text.trim())
   root.append(next)
   if (form.action === 'approve' && !form.busy && !form.pending) root.append(button('secondary decline', 'decline', '', 'Request changes'))
@@ -312,7 +351,15 @@ export function intent(form) {
     const extra = String(form.recovery.extra_turns ?? '').trim()
     if (extra) request.extra_turns = Number(extra)
   }
-  if (form.action === 'answer') Object.assign(request, { answer: form.text, question_id: form.question.id })
+  if (form.action === 'answer') {
+    if (form.batch) {
+      request.answers = form.questions
+        .map(q => ({ question_id: q.id, answer: String(form.answers?.[q.id] ?? '') }))
+        .filter(row => row.answer.trim())
+    } else {
+      Object.assign(request, { answer: form.text, question_id: form.question.id })
+    }
+  }
   if (form.action === 'approve') request.question_id = form.question.id
   if (form.action === 'request_changes') {
     request.question_id = form.question.id

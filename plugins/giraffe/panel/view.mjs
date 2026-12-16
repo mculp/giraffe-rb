@@ -441,6 +441,13 @@ function workflow(state) {
   if (state.edit) root.append(editView(state))
   // Cancelled runs retain unanswered questions in the journal for audit.
   const questions = state.run.cancel_requested || state.run.status === 'cancelled' ? [] : state.run.questions
+  const answerable = questions.filter(q => q.kind !== 'approval')
+  if (answerable.length > 1 && !state.preview && !state.error && state.run.actions?.includes('answer')) {
+    root.append(el('section', 'notice questions-batch',
+      el('div', 'between', el('strong', '', answerable.length + ' open questions'),
+        button('compact answer', 'answer-batch', 'all', 'Answer all (' + answerable.length + ')', icon('next'))),
+      el('p', 'muted', 'Answer all open questions in one batch or reply individually below.')))
+  }
   for (const q of questions) {
     const approval = q.kind === 'approval'
     const action = approval ? 'approve' : 'answer'

@@ -25,10 +25,29 @@ module Giraffe
 
       def self.check_decision!(input)
         return unless %w[answer approve request_changes].include?(input["action"])
+        return check_answer!(input) if input["action"] == "answer"
         raise Refusal, "invalid" unless input["question_id"].is_a?(String)
-        return if input["action"] == "approve"
-        return note!(input["note"]) if input["action"] == "request_changes"
+        note!(input["note"]) if input["action"] == "request_changes"
+      end
+
+      def self.check_answer!(input)
+        return batch_answers!(input) if input.key?("answers")
+        raise Refusal, "invalid" unless input["question_id"].is_a?(String)
         answer!(input["answer"])
+      end
+
+      def self.batch_answers!(input)
+        raise Refusal, "invalid" if input.key?("question_id") || input.key?("answer")
+        rows = input["answers"]
+        raise Refusal, "invalid" unless rows.is_a?(Array) && rows.size.between?(1, 50)
+        rows.each { |row| batch_entry!(row) }
+        raise Refusal, "invalid" unless rows.map { |row| row["question_id"] }.uniq.size == rows.size
+      end
+
+      def self.batch_entry!(row)
+        raise Refusal, "invalid" unless row.is_a?(Hash) && row.keys.sort == %w[answer question_id]
+        raise Refusal, "invalid" unless row["question_id"].is_a?(String) && !row["question_id"].strip.empty?
+        answer!(row["answer"])
       end
 
       def self.answer!(answer)

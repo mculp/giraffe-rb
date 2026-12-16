@@ -4,7 +4,7 @@ import { sampleLibrary, entry, choices } from './studio-model.mjs'
 import { browser, connect, el, icon, inspect } from './view.mjs'
 import { openArtifact } from './artifact.mjs'
 import { mergeRun } from './model.mjs'
-import { formView, intent, newRun, prefer, runAction } from './forms.mjs'
+import { batchProgress, formView, intent, newRun, prefer, runAction } from './forms.mjs'
 import { advance, openEdit } from './gate.mjs'
 import { analyzePreview, arrival, jumpPath, leaveLevel, levelStore, rootTrail, trailFor } from './project-model.mjs'
 
@@ -343,8 +343,16 @@ async function submit(form) {
   if (form.action === 'start' && form.plan?.project_graph && !analyzePreview(form.plan.project_graph).launchable) return
   const checking = form.action === 'review'
   if (checking && (!form.project || form.project.workflows?.length === 0)) return
-  if ((checking || form.action === 'answer') && !form.text.trim()) return
-  const limit = { answer: 16384, request_changes: 4096 }[form.action]
+  if ((checking || (form.action === 'answer' && !form.batch)) && !form.text.trim()) return
+  if (form.action === 'answer' && form.batch) {
+    const entries = form.questions.map(q => String(form.answers?.[q.id] ?? '')).filter(text => text.trim())
+    if (!entries.length) return
+    if (entries.some(text => new TextEncoder().encode(text).length > 16384)) {
+      form.error = 'Shorten each answer to 16 KB or less.'
+      return draw()
+    }
+  }
+  const limit = { answer: form.batch ? 0 : 16384, request_changes: 4096 }[form.action]
   if (limit && new TextEncoder().encode(form.text).length > limit) {
     form.error = 'Shorten the ' + (form.action === 'answer' ? 'answer' : 'note') + ' to ' + limit / 1024 + ' KB or less.'
     return draw()
@@ -406,6 +414,16 @@ $('content').oninput = event => {
     if (send) send.disabled = !state.edit.text.trim()
     return
   }
+  if (event.target.classList.contains('batch-entry') && state.form?.batch) {
+    if (event.target.readOnly || event.target.disabled) return
+    state.form.answers[event.target.dataset.questionId] = event.target.value
+    const { filled, total } = batchProgress(state.form)
+    const counter = $('batch-progress')
+    if (counter) counter.textContent = filled + ' of ' + total + ' answered'
+    const next = event.target.form?.querySelector('[type="submit"]')
+    if (next) next.disabled = filled === 0
+    return
+  }
   if (event.target.id === 'entry') {
     if (event.target.readOnly || event.target.disabled) return
     state.form.text = event.target.value
@@ -465,6 +483,7 @@ $('content').onclick = event => {
   if (action === 'artifact') return inspectArtifact(value)
   if (action === 'new') return show(newRun(state))
   if (action === 'studio') return openStudio()
+  if (action === 'answer-batch') return show(runAction(state, 'answer', 'all'))
   if (['answer', 'approve', 'resume', 'promote', 'cancel', 'sync', 'project_tick'].includes(action)) return show(runAction(state, action, value))
   if (action === 'browse') return browse()
   if (action === 'switch') return state.preview ? local() : preview()
