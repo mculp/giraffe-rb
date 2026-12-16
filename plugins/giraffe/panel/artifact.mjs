@@ -1,5 +1,5 @@
 import { button, el, icon, short } from './view.mjs'
-import { evidenceState, names, title } from './model.mjs'
+import { evidenceState, names, sandiStatus, title } from './model.mjs'
 
 const labels = {
   ac_audit: 'Acceptance criteria', unmet_rulings: 'Unmet criteria', clauses: 'Acceptance criteria', missed: 'Additional criteria',
@@ -20,8 +20,34 @@ function field(key, value) {
     el(code ? 'code' : 'p', 'reader-value', text(value)))
 }
 
-function row(item, index) {
+function checkRow(item, index) {
+  const headingText = item.label || (item.sandi ? 'Sandi ratchet' : 'Check ' + String(index + 1).padStart(2, '0'))
+  const heading = el('div', 'reader-item-title', headingText)
+  if (item.sandi) {
+    const status = sandiStatus(item.sandi)
+    heading.append(el('span', 'badge ' + (item.sandi.exit_code === 0 ? 'current' : 'failed'), status.verdict))
+    const detail = [el('p', 'reader-value', status.headline)]
+    if (status.detail) detail.push(el('p', 'reader-value muted', status.detail))
+    return el('li', 'reader-item', heading, ...detail)
+  }
+  const ok = item.exit_code === 0
+  const badgeText = ok ? 'Passed' : 'Failed (exit ' + text(item.exit_code) + ')'
+  heading.append(el('span', 'badge ' + (ok ? 'current' : 'failed'), badgeText))
+  return el('li', 'reader-item', heading, field('exit_code', item.exit_code))
+}
+
+function mutationRow(item, index, ctx) {
+  const ref = item.ref || ctx.specRefs?.[index] || ('Mutation ' + String(index + 1).padStart(2, '0'))
+  const caught = item.exit_code !== 0
+  const heading = el('div', 'reader-item-title', el('code', '', ref),
+    el('span', 'badge ' + (caught ? 'current' : 'failed'), caught ? 'Mutation caught (pass)' : 'Mutation survived (fail)'))
+  return el('li', 'reader-item', heading, field('exit_code', item.exit_code))
+}
+
+function row(item, index, key, ctx) {
   if (!item || typeof item !== 'object') return el('li', 'reader-item', text(item))
+  if (key === 'checks') return checkRow(item, index)
+  if (key === 'mutation_proofs') return mutationRow(item, index, ctx)
   const { clause_id, outcome_id, id, verdict, severity, ...rest } = item
   const name = clause_id || outcome_id || id
   const result = verdict || severity
@@ -30,32 +56,46 @@ function row(item, index) {
     const tone = result === 'met' ? 'current' : ['unmet', 'blocking'].includes(result) ? 'failed' : 'muted'
     heading.append(el('span', 'badge ' + tone, title(result)))
   }
-  return el('li', 'reader-item', heading, ...fields(rest))
+  const statement = clause_id && !rest.criterion && ctx.clauseStatements?.[clause_id]
+  const extra = statement ? [field('statement', statement)] : []
+  return el('li', 'reader-item', heading, ...extra, ...fields(rest, false, { ...ctx, path: '' }))
 }
 
-function section(key, value, open) {
+function totalFor(key, path, ctx) {
+  const map = ctx.truncated || {}
+  if (Number.isInteger(map[path])) return map[path]
+  if (ctx.auditKeys?.has(key) && Number.isInteger(map['ac_audit.' + key])) return map['ac_audit.' + key]
+  return null
+}
+
+function section(key, value, open, ctx) {
   const list = Array.isArray(value)
-  const count = list ? el('span', 'count', String(value.length)) : null
+  const path = ctx.path ? ctx.path + '.' + key : key
+  const full = list ? totalFor(key, path, ctx) : null
+  const countText = list ? (full && full > value.length ? value.length + ' of ' + full : String(value.length)) : null
+  const count = list ? el('span', 'count', countText) : null
   const summary = el('summary', '', icon('arrow'), labels[key] || title(key), count)
-  const contents = list ? el('ol', '', ...value.map(row)) : el('div', 'reader-object', ...fields(value))
+  const childCtx = { ...ctx, path }
+  const contents = list ? el('ol', '', ...value.map((item, i) => row(item, i, key, childCtx))) :
+    el('div', 'reader-object', ...fields(value, false, childCtx))
   const details = el('details', 'reader-section', summary, contents)
   details.open = open
   return details
 }
 
 // Only render the reader's filtered JSON as text. No HTML, Markdown, links or remote resources.
-function fields(object, top = false) {
+function fields(object, top = false, ctx = {}) {
   const simple = [], groups = []
   for (const [key, value] of Object.entries(object)) {
     if (value == null || (top && key === 'candidate_sha')) continue
     if (typeof value !== 'object') simple.push(field(key, value))
-    else if (Object.keys(value).length) groups.push(section(key, value, top && !groups.length))
+    else if (Object.keys(value).length) groups.push(section(key, value, top && !groups.length, ctx))
   }
   return [...simple, ...groups]
 }
 
-function verification(content) {
-  const { ac_audit, failures, reason, ...rest } = content
+function verification(record) {
+  const { ac_audit, failures, reason, ...rest } = record.content
   const items = []
   if (Number.isInteger(failures)) {
     const outcome = failures === 0 ? ['current', 'check', 'Verification passed'] : ['failed', 'close', 'Verification failed']
@@ -76,26 +116,50 @@ function verification(content) {
     audit.missed = missed.filter(ruling => !isUnmet(ruling))
   }
   const ordered = unmet.length ? { unmet_rulings: unmet, ...audit, ...rest } : { ...audit, ...rest }
-  return [...items, ...fields(ordered, true)]
+  const specRefs = Array.isArray(rest.spec_audit?.specs) ? rest.spec_audit.specs.map(s => s?.ref || null) : []
+  const ctx = {
+    path: '',
+    truncated: record.truncated || {},
+    clauseStatements: record.clause_statements || {},
+    specRefs,
+    auditKeys: new Set(Object.keys(audit))
+  }
+  return [...items, ...fields(ordered, true, ctx)]
 }
 
-function readable({ family, content }) {
-  const items = family === 'verification' ? verification(content) : fields(content, true)
+export function readable(record) {
+  const ctx = { path: '', truncated: record.truncated || {}, clauseStatements: record.clause_statements || {} }
+  const items = record.family === 'verification' ? verification(record) : fields(record.content, true, ctx)
   return el('div', 'reader-fields', ...(items.length ? items : [el('p', 'hint', 'No further details recorded.')]))
 }
 
-function display(root, record) {
+export function display(root, record) {
   const json = button('reader-format', 'json', '', 'JSON')
   const formatted = button('reader-format', 'read', '', 'Read')
   const mode = el('div', 'reader-modes', formatted, json)
+  const copy = button('reader-copy', 'copy-json', '', icon('copy'), 'Copy JSON')
   const size = record.content_bytes
   const unit = size < 1024 ? size + ' B' : (size / 1024).toFixed(1) + ' KB'
-  const bar = el('div', 'reader-tools between', mode, el('span', 'muted', unit + ' source'))
+  const bar = el('div', 'reader-tools between', mode, copy, el('span', 'muted', unit + ' source'))
   const page = el('div', 'reader-page')
   const show = raw => {
     formatted.setAttribute('aria-pressed', String(!raw))
     json.setAttribute('aria-pressed', String(raw))
     page.replaceChildren(raw ? el('pre', '', JSON.stringify(record.content, null, 2)) : readable(record))
+  }
+  copy.onclick = async () => {
+    const reset = () => {
+      const timer = setTimeout(() => copy.replaceChildren(icon('copy'), 'Copy JSON'), 1500)
+      timer?.unref?.()
+    }
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(record.content, null, 2))
+      copy.replaceChildren(icon('check'), 'Copied')
+      reset()
+    } catch {
+      copy.replaceChildren(icon('close'), 'Copy failed')
+      reset()
+    }
   }
   formatted.onclick = () => show(false)
   json.onclick = () => show(true)

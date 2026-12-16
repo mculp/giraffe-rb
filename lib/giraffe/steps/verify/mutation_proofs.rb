@@ -20,7 +20,7 @@ module Giraffe
 
         def prove(ref, patch)
           require_changed_spec_line!(ref)
-          @runner.prove(patch, @spec_command.for(ref))
+          @runner.prove(patch, @spec_command.for(ref)).merge("ref" => ref)
         rescue PatchRejected => error
           hint = error.message.include?("corrupt patch") ? "Check the hunk counts and trailing newline." : "Check the paths and context against the candidate."
           raise PatchRejected, "The mutation patch for #{ref} does not apply. #{hint}"

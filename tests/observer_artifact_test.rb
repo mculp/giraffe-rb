@@ -314,6 +314,28 @@ class ObserverArtifactTest < Minitest::Test
     refute result.fetch("limited")
   end
 
+  def test_verification_preview_includes_check_labels_sandi_truncation_and_triage_clauses
+    @journal.add("TRIAGE", "triage_brief", triage)
+    proofs = Array.new(30) { |i| {"ref" => "tests/example_test.rb:#{i + 1}", "exit_code" => 1, "excerpt" => PRIVATE} }
+    record = @journal.add("VERIFY", "verification", {
+      "candidate_sha" => SHA, "failures" => 0,
+      "checks" => [
+        {"label" => "bin/test", "exit_code" => 0, "excerpt" => PRIVATE},
+        {"label" => "Sandi ratchet", "exit_code" => 0, "sandi" => {"exit_code" => 0, "raw_offenses" => 326, "baseline_limit" => 326, "rule4_files" => 7}}
+      ],
+      "mutation_proofs" => proofs,
+      "ac_audit" => {"clauses" => [{"clause_id" => "show-record", "verdict" => "met"}]}
+    })
+    result = read(record)
+    assert_equal "bin/test", result.dig("content", "checks", 0, "label")
+    assert_equal 326, result.dig("content", "checks", 1, "sandi", "raw_offenses")
+    assert_equal 24, result.dig("content", "mutation_proofs").length
+    assert_equal "tests/example_test.rb:1", result.dig("content", "mutation_proofs", 0, "ref")
+    assert_equal({"mutation_proofs" => 30}, result.fetch("truncated"))
+    assert_equal({"show-record" => "The result is visible", "hide-inputs" => "Private inputs stay hidden"}, result.fetch("clause_statements"))
+    refute_includes JSON.generate(result), PRIVATE
+  end
+
   def triage
     {
       "summary" => "Show recorded evidence", "ui" => true, "bug" => false, "questions" => [],

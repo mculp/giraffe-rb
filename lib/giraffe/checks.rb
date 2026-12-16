@@ -39,9 +39,19 @@ module Giraffe
     private
 
     def check_result(argv, status, output)
-      row = {"command" => argv, "exit_code" => status, "excerpt" => Excerpt.new(output, exit_code: status).to_s}
+      row = {"command" => argv, "label" => check_label(argv), "exit_code" => status, "excerpt" => Excerpt.new(output, exit_code: status).to_s}
       sandi = SandiStatus.command?(argv) && SandiStatus.read(output.scrub, status)
       sandi ? row.merge("sandi" => sandi) : row
+    end
+
+    def check_label(argv)
+      return "Sandi ratchet" if SandiStatus.command?(argv)
+      Array(argv).first(3).filter_map { |part| safe_token(part.to_s) }.join(" ")
+    end
+
+    def safe_token(token)
+      clean = token.include?("/") || token.include?("\\") ? File.basename(token) : token
+      clean unless clean.empty?
     end
 
     # With sandbox_checks off, a declared network: false or writes: false is not enforced by the OS. Say so on the

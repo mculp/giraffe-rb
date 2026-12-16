@@ -4,7 +4,9 @@ module Giraffe
   class Observer
     # The fields of each artifact family the panel may display, by family. A leaf names the one scalar type it accepts.
     module ArtifactShapes
-      CHECK = {exit_code: :integer}.freeze
+      SANDI = {exit_code: :integer, raw_offenses: :integer, baseline_limit: :integer, rule4_files: :integer}.freeze
+      CHECK = {label: :text, exit_code: :integer, sandi: SANDI}.freeze
+      MUTATION_PROOF = {ref: :text, exit_code: :integer}.freeze
       EVIDENCE = {ref: :text, note: :text}.freeze
       RULING = {clause_id: :text, criterion: :text, source: :text, verdict: :text, reason: :text, question_id: :text, evidence: [EVIDENCE]}.freeze
       SCOPE = {clause_id: :text, action: :text, alternative_id: :text, reason: :text, question_id: :text,
@@ -34,7 +36,7 @@ module Giraffe
           screenshots: [{name: :text, sha256: :sha, bytes: :integer}],
           spec_audit: {candidate_sha: :sha, base_sha: :sha,
                        specs: [{ref: :text, behavior: :text, classes: [:text], mutation: {result: :text}}]},
-          mutation_proofs: [CHECK], regression: {spec: :text, base: REGRESSION_RESULT, candidate: REGRESSION_RESULT}
+          mutation_proofs: [MUTATION_PROOF], regression: {spec: :text, base: REGRESSION_RESULT, candidate: REGRESSION_RESULT}
         },
         "self_review" => {candidate_sha: :sha, reviews: [{summary: :text,
                                                          findings: [{id: :text, severity: :text, file: :text, reason: :text}]}]},

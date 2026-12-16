@@ -16,10 +16,12 @@ module Giraffe
       BASELINE_FAILURE = "An unmutated spec failed from a clean checkout"
       BASELINE_PATTERN = / fails from a clean checkout with no mutation applied \(exit -?\d+\):/
 
+      attr_reader :truncated
+
       def self.supports?(family) = SHAPES.key?(family)
 
       def initialize(family, source)
-        @shape, @source = SHAPES.fetch(family), source
+        @shape, @source, @truncated = SHAPES.fetch(family), source, {}
       end
 
       def content
@@ -31,27 +33,30 @@ module Giraffe
       private
 
       def preview_at(limits)
-        @text_bytes, @items = limits
+        @text_bytes, @items, @truncated = limits[0], limits[1], {}
         preview = object(@shape, @source)
         preview if JSON.pretty_generate(preview).bytesize <= MAX_PREVIEW_BYTES
       end
 
-      def object(shape, value)
+      def object(shape, value, prefix = nil)
         return unless value.is_a?(Hash)
-        shape.to_h { |key, field| [key.to_s, project(field, value[key.to_s])] }.compact
+        shape.to_h { |key, field| [key.to_s, project(field, value[key.to_s], join_path(prefix, key))] }.compact
       end
 
-      def project(shape, value)
-        return omit_empty(object(shape, value)) if shape.is_a?(Hash)
-        return list(shape.first, value) if shape.is_a?(Array)
+      def project(shape, value, path = nil)
+        return omit_empty(object(shape, value, path)) if shape.is_a?(Hash)
+        return list(shape.first, value, path) if shape.is_a?(Array)
         scalar(shape, value)
       end
 
-      def list(item, value)
+      def list(item, value, path)
         return unless value.is_a?(Array)
+        @truncated[path] = value.length if path && value.length > @items
         items = value.first(@items).map { |entry| project(item, entry) }.compact
         items unless items.empty? && !value.empty?
       end
+
+      def join_path(prefix, key) = prefix ? "#{prefix}.#{key}" : key.to_s
 
       def omit_empty(value)
         value if value && !value.empty?

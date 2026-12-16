@@ -10,7 +10,7 @@ import { analyzePreview, arrival, jumpPath, leaveLevel, levelStore, rootTrail, t
 
 const $ = id => document.getElementById(id)
 const host = window.orca?.plugin
-const state = { rows: [], preview: false, browse: false, tab: 'Workflow', trail: [], pending: null }
+const state = { rows: [], preview: false, browse: false, tab: 'Workflow', trail: [], pending: null, expandedQuestions: {} }
 let store
 try { store = levelStore(localStorage) } catch { store = levelStore({ getItem() { return null }, setItem() {} }) }
 let saveTimer
@@ -79,7 +79,7 @@ function reset() {
 
 function select(run) {
   Object.assign(state, { run, form: null, edit: null, requested: null, browse: false, node: null, proof: null, tab: 'Workflow', error: null,
-    trail: [], arrival: null, restoredFor: null, evidenceHistory: false })
+    trail: [], arrival: null, restoredFor: null, evidenceHistory: false, expandedQuestions: {} })
   window.scrollTo(0, 0)
 }
 
@@ -509,6 +509,10 @@ $('content').onclick = event => {
   if (action === 'step' || action === 'child-select') { state.node = state.node === value ? null : value; state.proof = null; remember() }
   if (action === 'proof') state.proof = state.proof === value ? null : value
   if (action === 'evidence-history') state.evidenceHistory = !state.evidenceHistory
+  if (action === 'toggle-question') {
+    state.expandedQuestions ||= {}
+    state.expandedQuestions[value] = !state.expandedQuestions[value]
+  }
   draw()
 }
 

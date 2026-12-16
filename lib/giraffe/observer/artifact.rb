@@ -3,6 +3,7 @@
 require "digest"
 require_relative "catalog"
 require_relative "artifact_preview"
+require_relative "triage_clauses"
 
 module Giraffe
   class Observer
@@ -18,13 +19,18 @@ module Giraffe
 
       def read(run_id, artifact_id) = safely { read_artifact(run_id, artifact_id) }
 
+      def preview_for(run, record)
+        _rec, bytes = read_evidence(run, record.fetch("artifact_id"))
+        ArtifactPreview.new(record.fetch("family"), parse(record, bytes)).content || {}
+      end
+
       private
 
       def read_artifact(run_id, artifact_id)
         raise Unavailable, "artifact_unavailable" unless uuid?(run_id) && uuid?(artifact_id)
         run = open_run(run_id)
         record, bytes = read_evidence(run, artifact_id)
-        response(record, bytes)
+        response(run, record, bytes)
       end
 
       def safely
@@ -92,12 +98,12 @@ module Giraffe
         raise Unavailable, "artifact_unavailable" unless record["content_sha256"] == Digest::SHA256.hexdigest(bytes)
       end
 
-      def response(record, bytes)
+      def response(run, record, bytes)
         preview = ArtifactPreview.new(record.fetch("family"), parse(record, bytes))
         content = preview.content || raise(Unavailable, "artifact_large")
         raise Unavailable, "artifact_private" if content.empty?
         record.slice("run_id", "artifact_id", "family", "content_sha256", "content_bytes")
-          .merge("schema_version" => 1, "content" => content, "limited" => preview.limited?(content))
+          .merge("schema_version" => 1, "content" => content, "limited" => preview.limited?(content), **ArtifactExtras.for(run, record, preview, self))
       end
 
       def parse(record, bytes)

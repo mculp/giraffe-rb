@@ -279,7 +279,7 @@ function detail(node, state) {
   }
   if (node.candidate_sha) box.append(label('Candidate', node.candidate_sha))
   if (node.approved_at) box.append(label('Approved', when(node.approved_at)))
-  if (['blocked', 'failed', 'changes_requested'].includes(node.status)) {
+  if (['blocked', 'changes_requested'].includes(node.status)) {
     for (const reason of node.blocked_reasons) box.append(el('p', 'reason', reason))
   }
   if (!node.attempts.length) box.append(el('p', 'muted', 'No attempts recorded'))
@@ -435,6 +435,27 @@ function buildInterruption(state) {
   return box
 }
 
+export function isLongQuestion(text) {
+  const value = String(text || '')
+  return value.length > 220 || value.split('\n').length > 4
+}
+
+function questionCard(q, state) {
+  const approval = q.kind === 'approval'
+  const action = approval ? 'approve' : 'answer'
+  const titleText = approval ? 'Approval required · ' + q.role : title(q.role) + ' needs an answer'
+  const tall = isLongQuestion(q.text)
+  const expanded = Boolean(state.expandedQuestions?.[q.id])
+  const body = el('p', 'question-text' + (tall && !expanded ? ' clamped' : ''), q.text)
+  const toggle = tall ? disclosure(button('question-toggle', 'toggle-question', q.id, expanded ? 'Show less' : 'Show more'), expanded) : null
+  return el('section', 'question', el('strong', '', titleText), body, toggle,
+    q.candidate_sha ? el('p', '', 'Candidate ', el('code', '', short(q.candidate_sha))) : null,
+    approval ? el('p', 'muted', 'Not approved. Publication stays blocked until you approve.') : null,
+    el('code', 'identifier', q.id),
+    !state.preview && !state.error && state.run.actions?.includes(action) ?
+      button('compact answer', action, q.id, approval ? 'Review approval' : 'Answer', icon('next')) : null)
+}
+
 function workflow(state) {
   const buckets = groups(state.run)
   const root = el('div', 'workflow')
@@ -448,17 +469,7 @@ function workflow(state) {
         button('compact answer', 'answer-batch', 'all', 'Answer all (' + answerable.length + ')', icon('next'))),
       el('p', 'muted', 'Answer all open questions in one batch or reply individually below.')))
   }
-  for (const q of questions) {
-    const approval = q.kind === 'approval'
-    const action = approval ? 'approve' : 'answer'
-    const titleText = approval ? 'Approval required · ' + q.role : title(q.role) + ' needs an answer'
-    root.append(el('section', 'question', el('strong', '', titleText), el('p', '', q.text),
-      q.candidate_sha ? el('p', '', 'Candidate ', el('code', '', short(q.candidate_sha))) : null,
-      approval ? el('p', 'muted', 'Not approved. Publication stays blocked until you approve.') : null,
-      el('code', 'identifier', q.id),
-      !state.preview && !state.error && state.run.actions?.includes(action) ?
-        button('compact answer', action, q.id, approval ? 'Review approval' : 'Answer', icon('next')) : null))
-  }
+  for (const q of questions) root.append(questionCard(q, state))
   const interruption = buildInterruption(state)
   if (interruption) root.append(interruption)
   const run = state.run

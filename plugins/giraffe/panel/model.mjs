@@ -232,12 +232,22 @@ const running = ['active', 'waiting_for_answers', 'paused', 'cancelled', 'change
 
 export const isRetired = node => node.retired === true || node.status === 'retired'
 
+function latestAttemptReason(node) {
+  return [...(node?.attempts || [])].reverse().find(a => typeof a?.reason === 'string' && a.reason.trim())?.reason || ''
+}
+
 // Where a node stands in this run. The worker supplies run_state and a reason.
 // An older snapshot without them falls back to the node's own status.
 export function stateOf(node, run) {
-  if (node.run_state) return { state: node.run_state, reason: node.reason || node.skip?.reason || '' }
+  if (node.run_state) {
+    const reason = node.run_state === 'failed'
+      ? (latestAttemptReason(node) || node.reason || '')
+      : (node.reason || node.skip?.reason || '')
+    return { state: node.run_state, reason }
+  }
   if (node.status === 'skipped') return { state: 'skipped', reason: node.skip?.reason || '' }
-  if (node.status === 'completed' || node.status === 'failed') return { state: node.status, reason: '' }
+  if (node.status === 'completed') return { state: 'completed', reason: '' }
+  if (node.status === 'failed') return { state: 'failed', reason: latestAttemptReason(node) || node.reason || '' }
   if (running.includes(node.status)) return { state: 'running', reason: '' }
   if (!run.steps.includes(node.id)) return { state: 'out_of_scope', reason: 'This run ends before ' + title(node.id) }
   return { state: 'pending', reason: node.blocked_reasons?.[0] || '' }
@@ -274,10 +284,17 @@ export function history(run) {
 const redSources = ['VERIFY', 'CI-WATCH', 'BOT-FEEDBACK', 'VALIDATE', 'REVIEW-APP']
 const redKinds = ['tool', 'check', 'review']
 
+const schedulerLock = /^reader cannot start while /i
+
 // Steps whose red result sent the run back to Build, with their failure evidence.
 export function loops(run) {
   return run.nodes.filter(node => (redSources.includes(node.id) || redKinds.includes(node.kind)) && stateOf(node, run).state === 'failed')
-    .map(node => ({ id: node.id, name: node.name || title(node.id),
-      evidence: node.blocked_reasons?.[0] || stateOf(node, run).reason || 'Failed',
-      sha: node.candidate_sha || node.artifacts?.find(a => a.candidate_sha)?.candidate_sha || null }))
+    .map(node => {
+      const blocked = (node.blocked_reasons || []).find(reason => typeof reason === 'string' && !schedulerLock.test(reason))
+      return {
+        id: node.id, name: node.name || title(node.id),
+        evidence: latestAttemptReason(node) || blocked || stateOf(node, run).reason || 'Failed',
+        sha: node.candidate_sha || node.artifacts?.find(a => a.candidate_sha)?.candidate_sha || null
+      }
+    })
 }

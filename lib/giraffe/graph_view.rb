@@ -129,7 +129,7 @@ module Giraffe
     def started_scope(row)
       return ["skipped", row.dig("skip", "reason")] if row["status"] == "skipped"
       return ["completed", "result recorded"] if row["status"] == "completed"
-      ["failed", row["blocked_reasons"].first || "attempt failed"] if row["status"] == "failed"
+      ["failed", row.dig("attempts", -1, "reason") || "attempt failed"] if row["status"] == "failed"
     end
 
     def unstarted(row)
