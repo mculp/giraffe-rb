@@ -35,7 +35,7 @@ module Giraffe
 
       def initialize(context:, run_id:, ticket:, **options)
         @context = context
-        @calls = TemperCalls.new(**options.except(:versioned))
+        @calls = TemperCalls.new(**call_options(options))
         @resource = TemperResource.new(TemperResource::Identity.new(context, run_id, ticket), calls: calls, pin: options.fetch(:versioned, false))
       end
 
@@ -66,6 +66,10 @@ module Giraffe
 
       attr_reader :context, :calls, :resource
 
+      def call_options(options)
+        base = options.except(:versioned)
+        base.merge(sleeper: base.fetch(:sleeper, nil).then { |given| given.nil? ? ->(delay) { sleep(delay) } : given })
+      end
     end
   end
 end

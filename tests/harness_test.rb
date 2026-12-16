@@ -809,13 +809,13 @@ class HarnessTest < Minitest::Test
   end
 
   def test_the_same_record_committed_twice_is_appended_twice_and_read_once
-    path = sqlite_path
-    id = SecureRandom.uuid
-    store = PrGraph::Store.new(backend: sqlite_mirror(path, id), run_id: id).open!
+    path, id = sqlite_path, SecureRandom.uuid
+    backend = sqlite_mirror(path, id)
+    store = PrGraph::Store.new(backend: backend, run_id: id).open!
     content = {"transition_id" => SecureRandom.uuid, "events" => [{"seq" => 1, "e" => "node"}]}
     2.times { store.commit(kind: PrGraph::Store::EVENT_LOG, content: content, precedence: 1, correlation: id) }
     assert_equal 2, sqlite_select(path, "SELECT count(*) FROM records WHERE run_id = ?", id).dig(0, 0)
-    assert_equal content["events"], store.send(:transitions, PrGraph::Store::EVENT_LOG)
+    assert_equal content["events"], PrGraph::HydrationRecords.new(PrGraph::StoreRecords.new(backend: backend, run_id: id), basename: "run").read.journals.fetch(".jsonl")
   end
 
   def test_a_mirrored_run_on_sqlite_writes_as_it_goes_syncs_and_never_changes_a_row_it_wrote
