@@ -61,11 +61,12 @@ class ProjectPresetsTest < Minitest::Test
     [config, launch_project(config, data)]
   end
 
-  def launch_project(config, data = sample_project)
-    review = Giraffe::Control::ProjectReview.new(config, {"action" => "review", "project" => data}, launcher: spawner).call
+  def launch_project(config, data = sample_project, workflow_id: nil)
+    request = {"project" => data}.merge("workflow_id" => workflow_id).compact
+    review = Giraffe::Control::ProjectReview.new(config, request.merge("action" => "review"), launcher: spawner).call
     started = Giraffe::Control::ProjectReview.new(
       config,
-      {"action" => "start", "project" => data, "request_id" => review["request_id"], "fingerprint" => review["fingerprint"]},
+      request.merge("action" => "start", "request_id" => review["request_id"], "fingerprint" => review["fingerprint"]),
       launcher: spawner
     ).call
     @sha = git("rev-parse", "HEAD").strip
@@ -197,6 +198,16 @@ class ProjectPresetsTest < Minitest::Test
   def test_project_parent_is_nil_for_a_standalone_run
     run = Struct.new(:state).new({})
     assert_nil Giraffe::Control::StackPrBase.project_parent({"runs_dir" => @runs_dir}, run)
+  end
+
+  def test_a_saved_workflow_sharing_a_preset_id_keeps_the_standard_scheduler
+    config = Giraffe::Config.new(@base)
+    legacy = {"id" => "giraffe-project-stack", "name" => "Legacy stack", "scope" => "personal", "parent" => "default",
+              "version" => 1, "finish" => "PUBLISH", "settings" => {}, "nodes" => []}
+    Giraffe::Workflows::Store.new(config).edit { |forms| forms.merge(legacy["id"] => legacy) }
+    assert_nil Giraffe::Workflows::Library.new(config).resolve("giraffe-project-stack")["project_mode"]
+    launch_project(config, sample_project, workflow_id: "giraffe-project-stack")
+    assert_equal %w[MS-1 ISS-1 ISS-3], @spawned.map(&:first)
   end
 
 end

@@ -176,7 +176,8 @@ class WorkflowsTest < Minitest::Test
       plan = @lib.validate(copy)
       assert_equal mode, plan["project_mode"]
       assert_equal mode, Giraffe::Workflows::Contract.project_mode(id)
-      assert_equal mode, Giraffe::Workflows::Contract.project_mode({"id" => id})
+      assert_nil Giraffe::Workflows::Contract.project_mode({"id" => id})
+      assert_equal mode, Giraffe::Workflows::Contract.project_mode(plan)
       child = form(id: "extend-#{mode}", scope: "personal", parent: id, finish: "DONE", nodes: [])
       assert_equal mode, @lib.validate(child)["project_mode"]
       assert_raises(Invalid) { @lib.validate(copy.merge("finish" => "PUBLISH")) }
