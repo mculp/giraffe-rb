@@ -237,5 +237,24 @@ assert_error("timed out") do
 end
 puts "ok 9 - bounds external commands with a hard timeout"
 
-puts "1..9"
+runner.failure = nil
+runner.check_pages = [{"check_runs" => [{
+  "id" => 401, "name" => "test (1)", "head_sha" => SHA_A, "status" => "completed",
+  "conclusion" => "success", "started_at" => "2026-09-08T12:01:00Z",
+  "completed_at" => "2026-09-08T12:05:00Z", "details_url" => "https://github.test/401",
+  "app" => {"node_id" => "actions"}
+}]}]
+runner.status_pages = [[{
+  "id" => 402, "context" => "Vercel", "sha" => SHA_A, "state" => "failure",
+  "created_at" => "2026-09-08T12:02:00Z", "updated_at" => "2026-09-08T12:03:00Z",
+  "target_url" => "https://vercel.test/invite", "creator" => {"node_id" => "vercel-app"}
+}]]
+ignoring = PrGraph::GitHubPrCi.new(runner: runner, clock: clock, ignored_checks: ["Vercel"])
+ignored = ignoring.reconcile_ci(repo: "acme/app", pr_number: 17, candidate_sha: SHA_A, wake_id: WAKE)
+assert(ignored["overall"] == "passed", "an ignored non-blocking status failed CI")
+assert(ignored["checks"].none? { |check| check["logical_id"] == "status:Vercel" }, "an ignored status stayed in CI evidence")
+assert(ignored["authoritative_run_ids"] == ["check-run:401"], "an ignored status stayed authoritative")
+puts "ok 10 - leaves an explicitly ignored check or status out of blocking CI evidence"
+
+puts "1..10"
 RUBY
