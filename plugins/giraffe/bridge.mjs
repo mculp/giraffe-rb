@@ -151,6 +151,7 @@ function refusal(error, fallback) {
   if (/^stale revision/.test(message)) return failure('stale')
   if (/^request interrupted/.test(message)) return failure('interrupted')
   if (/^request ID already used/.test(message)) return failure('conflict')
+  if (/^--(?:extra-turns|keep-edits|discard-edits)/.test(message)) return failure('invalid')
   if (/^(this run already|no open question|run cancelled|a published run)/.test(message)) return failure('unavailable')
   return failure(fallback)
 }

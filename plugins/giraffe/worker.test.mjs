@@ -332,6 +332,20 @@ test('workflow authoring accepts GIR-72 tool nodes, GIR-73 declared stage settin
   await instance.deactivate()
 })
 
+test('resume accepts BUILD recovery options and rejects invalid or conflicting flags', async () => {
+  const instance = await mountWorker(worker, { host: mockHost() })
+  const send = (action, data) => instance.request('runs.' + action, data)
+  const base = { id, revision: 2, request_id: randomUUID() }
+  assert.equal((await send('resume', { ...base, keep_edits: true })).code, 'configuration')
+  assert.equal((await send('resume', { ...base, discard_edits: true, extra_turns: 20 })).code, 'configuration')
+  await assert.rejects(send('resume', { ...base, keep_edits: true, discard_edits: true }))
+  await assert.rejects(send('resume', { ...base, keep_edits: 'yes' }))
+  await assert.rejects(send('resume', { ...base, extra_turns: 0 }))
+  await assert.rejects(send('resume', { ...base, extra_turns: 201 }))
+  await assert.rejects(send('cancel', { ...base, discard_edits: true }))
+  await instance.deactivate()
+})
+
 if (process.env.GIRAFFE_TEST_CONFIG) {
   test('Studio and the harness agree on an inherited fork, join and earlier stopping point', async () => {
     const settings = { configPath: process.env.GIRAFFE_TEST_CONFIG, giraffePath: process.env.GIRAFFE_TEST_BIN, rubyPath: process.env.GIRAFFE_TEST_RUBY }

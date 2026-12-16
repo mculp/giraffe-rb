@@ -57,7 +57,9 @@ export function runAction(state, action, value) {
   const decision = ['answer', 'approve', 'request_changes'].includes(action)
   const question = decision ? run.questions.find(q => q.id === value) : null
   if (decision && !question) return
-  return { action, question, text: '', id: run.run_id, revision: run.revision, ticket: run.ticket }
+  const interruption = action === 'resume' ? run.build_interruption || null : null
+  const recovery = interruption ? { edits: 'keep', extra_turns: '' } : null
+  return { action, question, text: '', id: run.run_id, revision: run.revision, ticket: run.ticket, interruption, recovery }
 }
 
 function input(form, answer) {
@@ -188,6 +190,51 @@ function gateEvidence(question, run) {
   return box
 }
 
+function recoveryControls(form) {
+  const info = form.interruption
+  if (!info) return null
+  const locked = !!(form.busy || form.pending || form.blocked)
+  const box = el('section', 'recovery-box')
+  const files = [...(info.modified || []), ...(info.untracked || [])]
+  if (files.length) {
+    box.append(el('p', 'caption', 'Uncommitted worktree edits (' + files.length + ')'),
+      el('ul', 'interruption-files', ...files.map(file => el('li', '', el('code', '', file)))))
+    const radio = (value, text) => {
+      const input = el('input', '')
+      input.type = 'radio'
+      input.name = 'recovery-edits'
+      input.value = value
+      input.checked = form.recovery.edits === value
+      input.disabled = locked
+      return el('label', 'recovery-choice', input, el('span', '', text))
+    }
+    box.append(el('div', 'recovery-options',
+      radio('keep', 'Keep edits (default)'),
+      radio('discard', 'Discard edits and reset worktree')))
+  }
+  if (info.has_max_turns) {
+    const cap = info.remaining_turns ?? 0
+    if (cap > 0) {
+      const turns = el('input', 'entry')
+      turns.id = 'extra-turns'
+      turns.type = 'number'
+      turns.min = '1'
+      turns.max = String(cap)
+      turns.step = '1'
+      turns.value = form.recovery.extra_turns
+      turns.placeholder = 'Optional (1–' + cap + ')'
+      turns.disabled = locked
+      const caption = el('label', 'caption', 'Add extra turns (optional)')
+      caption.htmlFor = turns.id
+      box.append(el('div', 'recovery-turns', caption, turns,
+        el('p', 'muted', 'Current budget: ' + info.current_turns + ' / ' + info.max_turns + ' turns (max +' + cap + ').')))
+    } else {
+      box.append(el('p', 'muted', 'Turn limit cap (' + info.max_turns + ') already reached.'))
+    }
+  }
+  return box
+}
+
 function change(form, run) {
   const notes = {
     approve: 'Approval applies only to this commit and this gate. A changed candidate needs fresh verification and approval. You will still need to resume the run.',
@@ -208,6 +255,7 @@ function change(form, run) {
   if (form.action === 'approve') box.append(gateEvidence(form.question, run))
   if (form.action === 'request_changes' && run.workflow) box.append(el('p', 'explain', run.workflow.name + ' · v' + run.workflow.version))
   if (form.action === 'resume' || form.action === 'promote') box.append(el('p', 'prompt', money(run.charged_usd) + ' of ' + money(run.budget_usd) + ' used or reserved'))
+  if (form.action === 'resume' && form.interruption) box.append(recoveryControls(form))
   box.append(el('p', 'explain', notes[form.action]))
   return box
 }
@@ -258,6 +306,12 @@ export function intent(form) {
   if (form.action === 'start') return { issue: form.text.trim(), ...(workflow && { workflow_id: workflow.id }), fingerprint: form.plan.fingerprint, request_id: form.plan.request_id }
   if (form.action === 'project_tick') return { id: form.id }
   const request = { id: form.id, revision: form.revision, request_id: uuid() }
+  if (form.action === 'resume' && form.interruption && form.recovery) {
+    const hasFiles = Boolean(form.interruption.modified?.length || form.interruption.untracked?.length)
+    if (hasFiles) request[form.recovery.edits === 'discard' ? 'discard_edits' : 'keep_edits'] = true
+    const extra = String(form.recovery.extra_turns ?? '').trim()
+    if (extra) request.extra_turns = Number(extra)
+  }
   if (form.action === 'answer') Object.assign(request, { answer: form.text, question_id: form.question.id })
   if (form.action === 'approve') request.question_id = form.question.id
   if (form.action === 'request_changes') {

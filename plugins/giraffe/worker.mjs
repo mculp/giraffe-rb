@@ -130,6 +130,7 @@ function validate(action, input) {
     return ticketReference(input.issue)
   }
   const fields = ['id', 'revision', 'request_id']
+  if (action === 'resume') fields.push('keep_edits', 'discard_edits', 'extra_turns')
   if (action === 'approve' || action === 'request_changes') {
     fields.push('question_id')
     if (typeof input?.question_id !== 'string' || !input.question_id.startsWith('workflow-')) throw new Error('Invalid approval')
@@ -137,6 +138,15 @@ function validate(action, input) {
   }
   if (edits.includes(action)) fields.push('node_type', 'before', 'text', 'expected_revision')
   only(input, action === 'answer' ? [...fields, 'question_id', 'answer'] : fields)
+  if (action === 'resume') {
+    for (const key of ['keep_edits', 'discard_edits']) {
+      if (input[key] !== undefined && typeof input[key] !== 'boolean') throw new Error('Invalid recovery option')
+    }
+    if (input.keep_edits && input.discard_edits) throw new Error('Invalid recovery option')
+    if (input.extra_turns !== undefined && (!Number.isSafeInteger(input.extra_turns) || input.extra_turns <= 0 || input.extra_turns > 200)) {
+      throw new Error('Invalid extra turns')
+    }
+  }
   if (action === 'request_changes' && input.note !== undefined) short(input.note, 4096)
   if (edits.includes(action)) {
     for (const key of ['node_type', 'before', 'text']) if (input[key] !== undefined) short(input[key], 512)

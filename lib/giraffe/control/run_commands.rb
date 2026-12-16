@@ -38,8 +38,14 @@ module Giraffe
 
       def controller_for(command, input)
         revision = EDITS.include?(command) ? input["expected_revision"] : input["revision"]
-        Controller.new(background: %w[resume promote].include?(command), request_id: input["request_id"],
-                       expected_revision: revision, actor: input["actor"])
+        opts = {background: %w[resume promote].include?(command), request_id: input["request_id"],
+                expected_revision: revision, actor: input["actor"]}
+        Controller.new(command == "resume" ? opts.merge(recovery_options(input)) : opts)
+      end
+
+      def recovery_options(input)
+        {keep_edits: input["keep_edits"] || nil, discard_edits: input["discard_edits"] || nil,
+         extra_turns: input["extra_turns"]}.compact
       end
 
       def interaction(questions)

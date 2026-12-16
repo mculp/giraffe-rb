@@ -349,6 +349,17 @@ async function submit(form) {
     form.error = 'Shorten the ' + (form.action === 'answer' ? 'answer' : 'note') + ' to ' + limit / 1024 + ' KB or less.'
     return draw()
   }
+  if (form.action === 'resume' && form.interruption && form.recovery) {
+    const raw = String(form.recovery.extra_turns ?? '').trim()
+    if (raw) {
+      const cap = form.interruption.remaining_turns ?? 0
+      const parsed = Number(raw)
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > cap) {
+        form.error = cap > 0 ? 'Enter a whole number of extra turns between 1 and ' + cap + '.' : 'Turn limit cap already reached.'
+        return draw()
+      }
+    }
+  }
   const payload = intent(form)
   form.error = null
   form.busy = true
@@ -402,12 +413,22 @@ $('content').oninput = event => {
     if (next) next.disabled = state.form.action !== 'request_changes' && !state.form.text.trim()
     return
   }
+  if (event.target.id === 'extra-turns' && state.form?.recovery) {
+    if (event.target.disabled) return
+    state.form.recovery.extra_turns = event.target.value
+    state.form.error = null
+    return
+  }
   if (!event.target.classList.contains('search')) return
   state.query = event.target.value
   filterRuns()
 }
 $('content').onchange = event => {
   if (studio || state.form?.busy) return
+  if (event.target.name === 'recovery-edits' && state.form?.recovery) {
+    state.form.recovery.edits = event.target.value === 'discard' ? 'discard' : 'keep'
+    return
+  }
   if (event.target.id === 'preferred') return prefer(state.form, event.target.checked, state.preview)
   if (event.target.id !== 'workflow') return
   state.form.workflow = state.form.project.workflows.find(w => w.id === event.target.value)

@@ -104,7 +104,18 @@ nav button[aria-pressed=true]:after { content: ""; position: absolute; bottom: -
 .sha, .result { overflow-wrap: anywhere; word-break: break-all }
 .result.stale { text-decoration: line-through; opacity: .75 }
 .stale-mark { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid var(--gold); border-radius: 4px; color: var(--gold); text-decoration: none; font-size: 10px }
-.notice.loop, .build-review { overflow-wrap: anywhere; min-width: 0 }
+.notice.loop, .build-review, .notice.interruption { overflow-wrap: anywhere; min-width: 0 }
+.notice.interruption .reason { margin: 4px 0 6px }
+.notice.interruption .compact { margin-top: 8px }
+.interruption-group { margin: 6px 0; font-size: 11.5px; min-width: 0 }
+.interruption-files { margin: 3px 0 0; padding-left: 16px; min-width: 0; overflow-wrap: anywhere; word-break: break-word }
+.interruption-files li { margin: 2px 0 }
+.recovery-box { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; display: grid; gap: 10px; min-width: 0 }
+.recovery-options { display: grid; gap: 6px; min-width: 0 }
+.recovery-choice { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; cursor: pointer; min-width: 0; overflow-wrap: anywhere }
+.recovery-choice input { margin: 2px 0 0; accent-color: var(--gold); flex: none }
+.recovery-turns { display: grid; gap: 4px; min-width: 0 }
+.recovery-turns .muted { font-size: 11px }
 .build-review { margin: 10px var(--pad) 4px; font-size: 12px }
 .stage-status.skipped { font-style: italic; color: var(--gold) }
 .stage-status.out_of_scope { color: var(--dim); text-decoration: underline dotted }

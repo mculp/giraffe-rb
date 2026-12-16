@@ -412,6 +412,29 @@ export function connect(root, run) {
   }
 }
 
+function fileGroup(heading, files) {
+  if (!files?.length) return null
+  return el('div', 'interruption-group', el('span', 'muted', heading + ' (' + files.length + ')'),
+    el('ul', 'interruption-files', ...files.map(file => el('li', '', el('code', '', file)))))
+}
+
+function buildInterruption(state) {
+  const info = state.run.build_interruption
+  if (!info || state.run.cancel_requested || state.run.status === 'cancelled') return null
+  const hasFiles = Boolean(info.modified?.length || info.untracked?.length)
+  const heading = hasFiles ? 'Build paused with uncommitted edits' : 'Build paused on turn limit'
+  const box = el('section', 'notice interruption', el('strong', '', heading))
+  if (info.has_max_turns && Number.isFinite(info.current_turns)) {
+    const cap = info.remaining_turns > 0 ? ' · up to +' + info.remaining_turns + ' extra' : ' · cap reached'
+    box.append(el('p', 'reason', 'Turn limit reached (' + info.current_turns + ' / ' + info.max_turns + ' turns' + cap + ').'))
+  }
+  box.append(fileGroup('Modified', info.modified), fileGroup('Untracked', info.untracked))
+  if (!state.preview && !state.error && state.run.actions?.includes('resume')) {
+    box.append(button('compact resume', 'resume', '', 'Recover & resume', icon('next')))
+  }
+  return box
+}
+
 function workflow(state) {
   const buckets = groups(state.run)
   const root = el('div', 'workflow')
@@ -429,6 +452,8 @@ function workflow(state) {
       !state.preview && !state.error && state.run.actions?.includes(action) ?
         button('compact answer', action, q.id, approval ? 'Review approval' : 'Answer', icon('next')) : null))
   }
+  const interruption = buildInterruption(state)
+  if (interruption) root.append(interruption)
   const run = state.run
   for (const loop of loops(run)) {
     root.append(el('section', 'notice loop', el('strong', '', loop.name + ' failed · back to Build'),

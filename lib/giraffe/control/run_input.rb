@@ -1,18 +1,26 @@
 # frozen_string_literal: true
 
+require_relative "../resume_recovery"
+
 module Giraffe
   class Control
     # The shape of a run command, checked before anything is looked up or locked.
     module RunInput
       EDITS = %w[catalog_nodes propose_edit confirm_edit].freeze
+      RECOVERY = %w[keep_edits discard_edits extra_turns].freeze
       ACTOR = /\A[\w .@-]{1,64}\z/
 
       def self.check!(input, commands)
         raise Refusal, "invalid" unless commands.include?(input["action"])
         raise Refusal, "invalid" unless %w[id request_id].all? { |key| PrGraph::EventLog::UUID.match?(input[key].to_s) }
         raise Refusal, "invalid" unless input["revision"].is_a?(Integer) && input["revision"].positive?
+        check_payload!(input)
+      end
+
+      def self.check_payload!(input)
         check_decision!(input)
         check_edit!(input)
+        check_resume!(input)
       end
 
       def self.check_decision!(input)
@@ -48,6 +56,24 @@ module Giraffe
 
       def self.text!(value)
         raise Refusal, "invalid" unless value.nil? || (value.is_a?(String) && value.bytesize <= 512)
+      end
+
+      def self.check_resume!(input)
+        present = RECOVERY.any? { |key| input.key?(key) }
+        return unless present
+        raise Refusal, "invalid" unless input["action"] == "resume"
+        check_recovery_flags!(input)
+        extra_turns!(input["extra_turns"])
+      end
+
+      def self.check_recovery_flags!(input)
+        %w[keep_edits discard_edits].each { |k| raise Refusal, "invalid" unless [nil, true, false].include?(input[k]) }
+        raise Refusal, "invalid" if input["keep_edits"] && input["discard_edits"]
+      end
+
+      def self.extra_turns!(value)
+        return if value.nil?
+        raise Refusal, "invalid" unless value.is_a?(Integer) && value.positive? && value <= ResumeRecovery::MAX_TURNS
       end
     end
   end
