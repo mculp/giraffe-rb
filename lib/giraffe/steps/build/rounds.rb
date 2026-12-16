@@ -11,14 +11,14 @@ module Giraffe
       # written in the last round is checked and reviewed too: only if that still blocks does running out of rounds
       # leave the writer open for inspection.
       class Rounds
-        def initialize(context, plan)
-          @context, @plan = context, plan
+        def initialize(context, plan:, batch: Batch)
+          @context, @plan, @batch = context, plan, batch
         end
 
         # The candidate that passed, with every review it took to get there.
         def call
           rounds.times do |round|
-            return @reviewed if review(round).passes?
+            return reviewed if review(round).passes?
             fix(round)
           end
           final_review
@@ -26,7 +26,7 @@ module Giraffe
 
         private
 
-        attr_reader :context
+        attr_reader :context, :plan, :batch, :reviewed
 
         def git = context.git
         def worktree = context.worktree
@@ -39,7 +39,7 @@ module Giraffe
 
         def plan_keys
           return [] if context.runtime["verification_feedback"]
-          @plan.fetch("steps", []).map { |step| "build:#{context.attempt}:#{step['id']}" }
+          plan.fetch("steps", []).map { |step| "build:#{context.attempt}:#{step['id']}" }
         end
 
         # Review fixes already recorded for this attempt, excluding any plan step whose id happened to look like fix-N.
@@ -52,7 +52,7 @@ module Giraffe
         def offset = prior_commits.filter_map { |key| key[fix_prefix, 1]&.to_i }.max&.+(1) || 0
 
         def final_review
-          return @reviewed if review(rounds).passes?
+          return reviewed if review(rounds).passes?
           raise Error, RoundProgress::LIMIT_REASON
         end
 
@@ -60,16 +60,16 @@ module Giraffe
         # unless the previous check run hit a transient timeout (exit 124).
         def review(round)
           head = git.head(worktree)
-          @reviewed = examine(head, round) unless cached_review?(head)
-          @reviewed
+          @reviewed = examine(head, round: round) unless cached_review?(head)
+          reviewed
         end
 
-        def cached_review?(head) = head == @reviewed&.candidate && !@reviewed.timed_out?
+        def cached_review?(head) = head == reviewed&.candidate && !reviewed.timed_out?
 
-        def examine(head, round)
-          progress.reviewing(offset + round, head, recorded_fixes + round, recorded_fixes + rounds + 1)
+        def examine(head, round:)
+          progress.reviewing(unit: offset + round, head: head, fixes: recorded_fixes + round, limit: recorded_fixes + rounds + 1)
           checks = context.read_only_checks
-          inputs = {"plan" => @plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
+          inputs = {"plan" => plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
           result = context.ask("review", inputs: inputs, unit: "review-#{offset + round}")
           Reviewed.new(head, checks, review_history(result))
         end
@@ -86,12 +86,12 @@ module Giraffe
           output if output && output.fetch("questions", []).empty?
         end
 
-        def past = @reviewed ? @reviewed.reviews : []
+        def past = reviewed ? reviewed.reviews : []
         def progress = RoundProgress.new(context)
 
         def fix(round)
-          inputs = {"findings" => @reviewed.blocking, "failed_checks" => @reviewed.failed_checks}
-          Batch.new(context, "fix-#{offset + round}", inputs).call
+          inputs = {"findings" => reviewed.blocking, "failed_checks" => reviewed.failed_checks}
+          batch.new(context, unit: "fix-#{offset + round}", assignment: inputs).call
           progress.fixed(recorded_fixes + round + 1)
         end
       end

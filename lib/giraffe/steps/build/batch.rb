@@ -13,7 +13,7 @@ module Giraffe
         SUBJECT_LIMIT = 72
         TAG_LIMIT = 24
 
-        def initialize(context, unit, assignment) = (@context, @unit, @assignment = context, unit, assignment)
+        def initialize(context, unit:, assignment:) = (@context, @unit, @assignment = context, unit, assignment)
 
         def call
           return if recorded?
@@ -23,11 +23,11 @@ module Giraffe
 
         private
 
-        attr_reader :context
+        attr_reader :context, :unit, :assignment
 
         def git = context.git
         def worktree = context.worktree
-        def key = "build:#{context.attempt}:#{@unit}"
+        def key = "build:#{context.attempt}:#{unit}"
         def trailer = "Giraffe-Unit: #{key}"
         def recorded? = context.runtime.fetch("build_commits", {}).key?(key)
         def record(sha) = context.run.checkpoint_entry("build_commits", key: key, value: sha)
@@ -56,13 +56,13 @@ module Giraffe
 
         def recovery = Recovery.new(context)
         def review_fix_assignment
-          @assignment if @unit.match?(/\Afix-\d+\z/) && @assignment.key?("findings") && @assignment.key?("failed_checks")
+          assignment if unit.match?(/\Afix-\d+\z/) && assignment.key?("findings") && assignment.key?("failed_checks")
         end
 
         def ask_the_writer(kept = nil)
-          inputs = @assignment.merge("test_plan" => context.artifact("test_plan"), "reproduction" => context.runtime["reproduction"])
+          inputs = assignment.merge("test_plan" => context.artifact("test_plan"), "reproduction" => context.runtime["reproduction"])
           inputs = inputs.merge("interrupted_edits" => recovery.kept_edits(kept)) if kept
-          context.ask("build", inputs: inputs, writable: true, unit: @unit)
+          context.ask("build", inputs: inputs, writable: true, unit: unit)
         end
 
         # Autocorrect belongs to BUILD; VERIFY runs it read-only and refuses any resulting mutation. What the writer
@@ -74,7 +74,7 @@ module Giraffe
         end
 
         def commit(output = nil)
-          ticket = context.run.state["ticket"] || {}
+          ticket = context.run.state.fetch("ticket", nil) || {}
           message = "#{subject(output)}\n\nTicket: #{ticket['id']} - #{ticket['title']}\n\n#{trailer}"
           git.commit(worktree, message: message) || git.head(worktree)
         end
@@ -84,19 +84,19 @@ module Giraffe
         def subject(output)
           text = summary_line(output.is_a?(Hash) ? output["summary"] : nil) || fallback
           existing = taken
-          candidate = shorten(text, SUBJECT_LIMIT)
-          existing.include?(candidate) ? unique_subject(text, existing) : candidate
+          candidate = shorten(text, limit: SUBJECT_LIMIT)
+          existing.include?(candidate) ? unique_subject(text, existing: existing) : candidate
         end
 
-        def unique_subject(text, existing)
-          candidate = suffixed(text, " (#{unit_tag})")
+        def unique_subject(text, existing:)
+          candidate = suffixed(text, suffix: " (#{unit_tag})")
           return candidate unless existing.include?(candidate)
-          (2..).lazy.map { |n| suffixed(text, " (#{unit_tag} ##{n})") }.find { |alt| !existing.include?(alt) }
+          (2..).lazy.map { |n| suffixed(text, suffix: " (#{unit_tag} ##{n})") }.find { |alt| !existing.include?(alt) }
         end
 
-        def unit_tag = @unit.to_s[0, TAG_LIMIT].sub(/[-_\s]+\z/, "").then { |part| part.empty? ? "unit" : part }
+        def unit_tag = unit.to_s[0, TAG_LIMIT].sub(/[-_\s]+\z/, "").then { |part| part.empty? ? "unit" : part }
 
-        def suffixed(text, suffix) = "#{shorten(text, [SUBJECT_LIMIT - suffix.length, 1].max)}#{suffix}"
+        def suffixed(text, suffix:) = "#{shorten(text, limit: [SUBJECT_LIMIT - suffix.length, 1].max)}#{suffix}"
 
         def taken = git.call(worktree, "log", "--format=%s", "#{context.base_sha}..HEAD").lines.map(&:strip)
 
@@ -119,14 +119,14 @@ module Giraffe
         end
 
         def fallback
-          intent = summary_line(@assignment.dig("assignment", "intent")) if @assignment["assignment"].is_a?(Hash)
+          intent = summary_line(assignment.dig("assignment", "intent")) if assignment["assignment"].is_a?(Hash)
           return intent if intent
-          return "Fix verification failures" if @unit == "verification-fix"
-          round = @unit[/\Afix-(\d+)\z/, 1]
+          return "Fix verification failures" if unit == "verification-fix"
+          round = unit[/\Afix-(\d+)\z/, 1]
           round ? "Fix review findings (round #{round.to_i + 1})" : "Fix review findings"
         end
 
-        def shorten(text, limit)
+        def shorten(text, limit:)
           return text if text.length <= limit
           cut = text[0, limit + 1]
           cut = cut.include?(" ") ? cut.sub(/\s+\S*\z/, "") : text[0, limit]

@@ -54,7 +54,7 @@ module Giraffe
       end
 
       def annotate_build(node, attempt, error)
-        progress = Steps::Build::RoundProgress.read(@run, attempt["attempt_id"])
+        progress = Steps::Build::RoundProgress.read(@run, attempt: attempt["attempt_id"])
         node["build_round"] = progress if progress
         attach_build_details(node, attempt["attempt_id"])
         return unless node["status"] == "paused" && error == Steps::Build::RoundProgress::LIMIT_REASON

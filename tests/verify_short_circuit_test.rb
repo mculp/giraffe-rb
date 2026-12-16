@@ -250,7 +250,7 @@ class VerifyShortCircuitTest < Minitest::Test
   end
 
   def stored(cache, candidate, results)
-    cache.store(candidate, results)
+    cache.store(candidate, results: results)
     cache
   end
 
@@ -268,7 +268,7 @@ class VerifyShortCircuitTest < Minitest::Test
 
   def test_changed_check_settings_run_the_checks_again
     first = FakeRun.new(SETTINGS)
-    Giraffe::Steps::Verify::ChecksCache.new(first).store("a" * 40, PASSED)
+    Giraffe::Steps::Verify::ChecksCache.new(first).store("a" * 40, results: PASSED)
     SETTINGS.keys.zip([[["other"]], [], true, 5]).each do |key, value|
       changed = FakeRun.new(SETTINGS.merge(key => value))
       changed.state["runtime"] = first.state["runtime"]
@@ -279,7 +279,7 @@ class VerifyShortCircuitTest < Minitest::Test
   def test_a_failing_run_is_not_kept
     run = FakeRun.new(SETTINGS)
     kept = Giraffe::Steps::Verify::ChecksCache.new(run)
-    kept.store("a" * 40, FAILED)
+    kept.store("a" * 40, results: FAILED)
     assert_nil kept.fetch("a" * 40)
     assert_empty run.state["runtime"]
   end

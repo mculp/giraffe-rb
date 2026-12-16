@@ -26,58 +26,58 @@ module Giraffe
       def build
         plan = context.artifact("implementation_plan")
         Batches.new(context).call(plan)
-        conclude(finish_interrupted_fix(plan) || pending_final_review(plan) || Rounds.new(context, plan).call, plan.fetch("steps"))
+        conclude(finish_interrupted_fix(plan) || pending_final_review(plan) || Rounds.new(context, plan: plan).call, units: plan.fetch("steps"))
       end
 
       def finish_interrupted_fix(plan)
         unit, assignment = Recovery.new(context).interrupted_fix
         return unless unit
         before = git.head(worktree)
-        Batch.new(context, unit, assignment).call
-        checkpoint_resumed_fix(plan, before)
+        Batch.new(context, unit: unit, assignment: assignment).call
+        checkpoint_resumed_fix(plan, before: before)
       end
 
-      def checkpoint_resumed_fix(plan, before)
+      def checkpoint_resumed_fix(plan, before:)
         fixes = review_fixes_done(plan)
         RoundProgress.new(context).fixed(fixes)
-        exhausted_fix(plan, before) if fixes >= context.run.config["max_fix_rounds"]
+        exhausted_fix(plan, before: before) if fixes >= context.run.config["max_fix_rounds"]
       end
 
       # When the resumed fix exhausted max_fix_rounds, stop immediately if HEAD did not change; otherwise review once.
-      def exhausted_fix(plan, before)
+      def exhausted_fix(plan, before:)
         raise Error, RoundProgress::LIMIT_REASON if git.head(worktree) == before
         index = next_review_offset
         context.run.checkpoint("pending_final_review", value: {"attempt" => context.attempt, "head" => git.head(worktree), "index" => index})
-        run_final_review(plan, index)
+        run_final_review(plan, index: index)
       end
 
       def pending_final_review(plan)
         pending = context.runtime["pending_final_review"]
         return unless pending && pending["attempt"] == context.attempt && pending["head"] == git.head(worktree)
-        run_final_review(plan, pending["index"])
+        run_final_review(plan, index: pending["index"])
       end
 
-      def run_final_review(plan, index)
-        reviewed = examine_candidate(plan, index)
+      def run_final_review(plan, index:)
+        reviewed = examine_candidate(plan, index: index)
         context.run.checkpoint("pending_final_review", value: nil)
         return reviewed if reviewed.passes?
         raise Error, RoundProgress::LIMIT_REASON
       end
 
-      def examine_candidate(plan, index)
+      def examine_candidate(plan, index:)
         head = git.head(worktree)
-        checkpoint_final_review(plan, index, head)
+        checkpoint_final_review(plan, index: index, head: head)
         checks = context.read_only_checks
-        result = ask_final_review(plan, index, checks)
+        result = ask_final_review(plan, index: index, checks: checks)
         Reviewed.new(head, checks, completed_reviews(result))
       end
 
-      def checkpoint_final_review(plan, index, head)
+      def checkpoint_final_review(plan, index:, head:)
         fixes = review_fixes_done(plan)
-        RoundProgress.new(context).reviewing(index, head, fixes, fixes + 1)
+        RoundProgress.new(context).reviewing(unit: index, head: head, fixes: fixes, limit: fixes + 1)
       end
 
-      def ask_final_review(plan, index, checks)
+      def ask_final_review(plan, index:, checks:)
         inputs = {"plan" => plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
         context.ask("review", inputs: inputs, unit: "review-#{index}")
       end
@@ -104,11 +104,11 @@ module Giraffe
         context.runtime.fetch("build_commits", {}).keys.filter_map { |key| key[prefix, 1]&.to_i }.max&.+(1) || 0
       end
 
-      def conclude(reviewed, units)
+      def conclude(reviewed, units:)
         raise Error, "BUILD produced no change from the base" if reviewed.candidate == context.base_sha
         # Save the completed review first so recovery can reuse its full history without another model call.
         context.put("self_review", content: reviewed.self_review, candidate: reviewed.candidate, perspective: "independent_review", covered: context.clause_ids)
-        put_manifest(reviewed.candidate, units, reviewed.checks)
+        put_manifest(reviewed.candidate, units: units, checks: reviewed.checks)
         context.finish
       end
 
@@ -122,10 +122,10 @@ module Giraffe
       def put_missing_manifest(candidate)
         checks = context.read_only_checks
         raise Error, "saved BUILD candidate no longer passes checks" unless checks.all? { |check| check["exit_code"].zero? }
-        put_manifest(candidate, context.artifact("implementation_plan").fetch("steps"), checks)
+        put_manifest(candidate, units: context.artifact("implementation_plan").fetch("steps"), checks: checks)
       end
 
-      def put_manifest(candidate, units, checks)
+      def put_manifest(candidate, units:, checks:)
         context.put("build_manifest", content: {"candidate_sha" => candidate, "base_sha" => context.base_sha,
                                        "steps" => units.map { |unit| unit["id"] }, "checks" => checks}, candidate: candidate, covered: context.clause_ids)
       end

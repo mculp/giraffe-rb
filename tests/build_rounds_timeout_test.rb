@@ -4,6 +4,11 @@ require "minitest/autorun"
 require_relative "../lib/giraffe/steps/build/rounds"
 
 class BuildRoundsTimeoutTest < Minitest::Test
+  class NoEditBatch
+    def initialize(_context, unit:, assignment:); end
+    def call = nil
+  end
+
   FakeGit = Struct.new(:sha) do
     def head(_wt) = sha
     def diff(_wt, _base) = "diff --git a/app.rb b/app.rb\n"
@@ -46,8 +51,7 @@ class BuildRoundsTimeoutTest < Minitest::Test
       [{"command" => ["bin/test"], "exit_code" => Giraffe::Checks::OVER_LIMIT, "excerpt" => "command timed out"}],
       [{"command" => ["bin/test"], "exit_code" => 0, "excerpt" => "ok"}]
     ])
-    rounds = Giraffe::Steps::Build::Rounds.new(context, {"steps" => []})
-    rounds.define_singleton_method(:fix) { |_round| nil } # Zero-edit fix leaves HEAD unchanged
+    rounds = Giraffe::Steps::Build::Rounds.new(context, plan: {"steps" => []}, batch: NoEditBatch)
 
     reviewed = rounds.call
     assert reviewed.passes?, "expected second pass on unchanged HEAD to re-run checks and pass after exit-124 timeout"
@@ -60,8 +64,7 @@ class BuildRoundsTimeoutTest < Minitest::Test
       [{"command" => ["bin/test"], "exit_code" => 1, "excerpt" => "1 failure"}],
       [{"command" => ["bin/test"], "exit_code" => 0, "excerpt" => "should not run"}]
     ])
-    rounds = Giraffe::Steps::Build::Rounds.new(context, {"steps" => []})
-    rounds.define_singleton_method(:fix) { |_round| nil } # Zero-edit fix leaves HEAD unchanged
+    rounds = Giraffe::Steps::Build::Rounds.new(context, plan: {"steps" => []}, batch: NoEditBatch)
 
     error = assert_raises(Giraffe::Error) { rounds.call }
     assert_equal Giraffe::Steps::Build::RoundProgress::LIMIT_REASON, error.message

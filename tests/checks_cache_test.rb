@@ -19,13 +19,13 @@ class ChecksCacheTest < Minitest::Test
   def test_passing_results_are_reused_for_the_same_candidate_and_settings
     run = run_with
     results = [{"exit_code" => 0}]
-    cache(run).store("abc", results)
+    cache(run).store("abc", results: results)
     assert_equal results, cache(run).fetch("abc")
   end
 
   def test_a_different_candidate_or_settings_miss
     run = run_with
-    cache(run).store("abc", [{"exit_code" => 0}])
+    cache(run).store("abc", results: [{"exit_code" => 0}])
     assert_nil cache(run).fetch("def")
     run.config["check_timeout"] = 9
     assert_nil cache(run).fetch("abc")
@@ -33,14 +33,14 @@ class ChecksCacheTest < Minitest::Test
 
   def test_failures_are_never_stored
     run = run_with
-    cache(run).store("abc", [{"exit_code" => 0}, {"exit_code" => 1}])
+    cache(run).store("abc", results: [{"exit_code" => 0}, {"exit_code" => 1}])
     assert_nil cache(run).fetch("abc")
     assert_empty run.state["runtime"]
   end
 
   def test_a_change_to_unsandboxed_checks_misses
     run = run_with
-    cache(run).store("abc", [{"exit_code" => 0}])
+    cache(run).store("abc", results: [{"exit_code" => 0}])
     run.config["unsandboxed_checks"] = [%w[a]]
     assert_nil cache(run).fetch("abc")
   end
@@ -49,8 +49,8 @@ class ChecksCacheTest < Minitest::Test
     run = run_with
     first = [{"exit_code" => 0, "excerpt" => "first"}]
     second = [{"exit_code" => 0, "excerpt" => "second"}]
-    cache(run).store("abc", first)
-    cache(run).store("def", second)
+    cache(run).store("abc", results: first)
+    cache(run).store("def", results: second)
     assert_equal ["def"], run.state["runtime"][Giraffe::Steps::Verify::ChecksCache::SECTION].keys
     assert_nil cache(run).fetch("abc")
     assert_equal second, cache(run).fetch("def")

@@ -19,9 +19,9 @@ module Giraffe
         def call(unit_key = nil)
           dirty = git.changed_paths(worktree)
           return git.clean!(worktree) if dirty.empty?
-          entry = validated_entry(unit_key, dirty)
+          entry = validated_entry(unit_key, dirty: dirty)
           return git.clean!(worktree) unless entry
-          discard?(entry) ? discard(entry) : entry
+          mode == "discard" ? discard(entry) : entry
         end
 
         # A pause with edits in the tree is noted in run state, so that a resume can tell it from an unexpected dirty tree.
@@ -29,7 +29,7 @@ module Giraffe
         def capture(key, assignment: nil)
           yield
         rescue Parked, MaxTurns => e
-          note_interruption(key, e, assignment)
+          note_interruption(key, error: e, assignment: assignment)
           raise
         end
 
@@ -63,26 +63,26 @@ module Giraffe
         def resume = context.runtime.dig("build_recovery", "resume")
 
         # A stop on max_turns is noted even with a clean tree, since a grant of turns keys off the stop itself.
-        def note_interruption(key, error, assignment)
+        def note_interruption(key, error:, assignment:)
           reason = error.is_a?(MaxTurns) ? "max_turns" : "questions"
           paths = git.changed_paths(worktree)
           return if paths.empty? && reason == "questions"
-          log.open!(key, head: git.head(worktree), reason: reason, edits: edits(paths, assignment))
+          log.open!(key, head: git.head(worktree), reason: reason, edits: edits(paths, assignment: assignment))
         end
 
-        def edits(paths, assignment = nil)
+        def edits(paths, assignment:)
           tracked = git.call(worktree, "diff", "--no-renames", "--name-only", "-z", "HEAD", "--").split("\0")
           result = {"modified" => paths & tracked, "untracked" => paths - tracked}
           assignment ? result.merge("assignment" => assignment) : result
         end
 
-        def validated_entry(unit_key, dirty)
-          entry = matching(unit_key, dirty)
-          ensure_expected!(entry, dirty) if entry
+        def validated_entry(unit_key, dirty:)
+          entry = matching(unit_key, dirty: dirty)
+          ensure_expected!(entry, dirty: dirty) if entry
           entry
         end
 
-        def matching(unit_key, dirty)
+        def matching(unit_key, dirty:)
           return if forbidden_paths(dirty).any?
           head = git.head(worktree)
           candidates(unit_key).find { |entry| entry["head"] == head }
@@ -97,17 +97,15 @@ module Giraffe
         def forbidden_paths(dirty) = ProtectedPaths.new(hooks_prefix: git.hooks_prefix(worktree)).among(dirty)
         def recorded_paths(entry) = Array(entry["modified"]) | Array(entry["untracked"])
 
-        def ensure_expected!(entry, dirty)
+        def ensure_expected!(entry, dirty:)
           extra = dirty - recorded_paths(entry)
           return if extra.empty?
           raise Error, "worktree is dirty; inspect or restore interrupted work before resuming: #{worktree} (unexpected paths: #{extra.sort.join(', ')})"
         end
 
-        def discard?(_entry) = mode == "discard"
-
         # Inside the worktree only: revert only recorded modified paths and remove only recorded untracked files.
         def discard(entry)
-          Discard.new(git, worktree).call(entry)
+          Discard.new(git, worktree: worktree).call(entry)
           git.clean!(worktree)
           log.resolve!(entry["unit_key"], action: "discarded", resume: resume)
           nil

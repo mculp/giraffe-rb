@@ -5,7 +5,7 @@ require_relative "ac_audit_rejection"
 
 module Giraffe
   module Steps
-    module Verify
+    class Verify
       # Projects the operator's decisions into the auditor's inputs and records
       # waivers from INVESTIGATE, independently of what the model returns.
       class AcceptanceAudit
@@ -16,43 +16,45 @@ module Giraffe
           @scope = PrGraph::AuditScope.new(@rulings)
         end
 
-        def call(content, candidate)
-          @context.ask("audit", inputs: inputs(content)) do |output|
-            content["ac_audit"] = audit_record(output, candidate)
-            contract.validate_shape!(content, clause_ids: @clause_ids, candidate_sha: candidate, scope: @rulings)
+        def call(content, candidate:)
+          context.ask("audit", inputs: inputs(content)) do |output|
+            content["ac_audit"] = audit_record(output, candidate: candidate)
+            contract.validate_shape!(content, clause_ids: clause_ids, candidate_sha: candidate, scope: rulings)
             yield output
           end
         end
 
-        def required_outcomes = @scope.required(@clause_ids)
+        def required_outcomes = scope.required(clause_ids)
 
-        def rejection(content, candidate)
-          reason = AcAuditRejection.new(contract, @clause_ids).call(content, candidate, scope: @rulings)
-          park_for_evidence(content, candidate) if reason == AcAuditRejection::UNVERIFIABLE
+        def rejection(content, candidate:)
+          reason = AcAuditRejection.new(contract, clause_ids: clause_ids).call(content, candidate: candidate, scope: rulings)
+          park_for_evidence(content, candidate: candidate) if reason == AcAuditRejection::UNVERIFIABLE
           reason
         end
 
         private
 
-        def contract = @context.ac_audit_contract
+        attr_reader :context, :clause_ids, :rulings, :scope
 
-        def park_for_evidence(content, candidate)
-          id = "verify-evidence-#{@context.attempt}-#{candidate}"
-          return if @context.run.state.fetch("answers").key?(id)
+        def contract = context.ac_audit_contract
+
+        def park_for_evidence(content, candidate:)
+          id = "verify-evidence-#{context.attempt}-#{candidate}"
+          return if context.run.state.fetch("answers").key?(id)
           rows = content.dig("ac_audit", "clauses").select { |row| row["verdict"] == "unverifiable" }
           reasons = rows.map { |row| "#{row['clause_id']}: #{row['reason']}" }
-          @context.ask_a_person(id, text: "Please provide evidence for #{candidate}. #{reasons.join(' ')}")
+          context.ask_a_person(id, text: "Please provide evidence for #{candidate}. #{reasons.join(' ')}")
         end
 
         def inputs(content)
-          triage = @scope.inputs(@context.artifact("triage_brief"))
-          diff = @context.git.diff(@context.worktree, base: @context.base_sha)
+          triage = scope.inputs(context.artifact("triage_brief"))
+          diff = context.git.diff(context.worktree, base: context.base_sha)
           triage.merge("diff" => diff, "checks" => content["checks"], "screenshots" => content["screenshots"].to_a)
         end
 
-        def audit_record(output, candidate)
+        def audit_record(output, candidate:)
           audit = output.slice("clauses", "missed").merge("candidate_sha" => candidate, "inputs" => ["triage_brief"])
-          @scope.record(audit)
+          scope.record(audit)
         end
       end
     end

@@ -5,42 +5,49 @@ require_relative "errors"
 require_relative "../../scripts/spec_audit_contract"
 
 module Giraffe
-  # Proves mutations of one candidate. Every run gets its own checkout, so nothing a run leaves behind reaches the
-  # next, and a spec counts as catching a mutation only when the same command passed without it.
+  # Each proof starts from a fresh checkout. A spec catches a mutation only if the same command passed without it.
   class MutationRunner
-    def initialize(git:, checks:, worktree:, candidate:, production: nil)
-      @git, @checks, @worktree, @candidate = git, checks, worktree, candidate
-      @production = production || ->(path) { PrGraph::SpecAuditContract.production_source?(path, root: @worktree) }
+    Target = Data.define(:worktree, :candidate)
+
+    def initialize(git:, checks:, target:, production: nil)
+      @git, @checks, @target = git, checks, target
+      @production = production || ->(path) { PrGraph::SpecAuditContract.production_source?(path, root: target.worktree) }
       @baselines = {}
     end
 
-    # The command's result with the patch applied. Raises InvalidOutput for a patch that is not a real mutation
-    # of production source, and BaselineFailed when the command fails without one.
-    def prove(patch, command)
+    def prove(patch, command:)
       refuse_new_files!(patch)
-      baseline = @baselines[command] ||= unmutated!(command)
-      @git.at_commit(@worktree, sha: @candidate) do |tree|
-        apply_mutation(tree, patch)
-        proof_result(baseline, run(tree, command))
-      end
+      baseline = baselines[command] ||= unmutated!(command)
+      proof_result(baseline, mutation: run_mutation(patch, command: command))
     end
 
     private
 
-    # Only the patch can say: a new file somewhere ignored would not show in the applied tree.
-    def refuse_new_files!(patch) = refuse!(@git.patch_paths(@worktree, patch: patch) - @git.tracked_paths(@worktree))
+    attr_reader :git, :checks, :target, :production, :baselines
 
-    # Compare file states so a patch cannot hide another edit behind a hook's existing change.
-    # Keep paths that disappeared from status too: the patch may have restored a hook's output to HEAD.
-    def apply_mutation(tree, patch)
-      before = @git.changed_file_states(tree)
-      @git.apply(tree, patch: patch)
-      after = @git.changed_file_states(tree)
-      changed = (before.keys | after.keys).select do |path|
-        before.fetch(path, :unchanged) != after.fetch(path, :unchanged)
+    # A new file ignored by Git would not appear in the applied tree's status.
+    def refuse_new_files!(patch)
+      refuse!(git.patch_paths(target.worktree, patch: patch) - git.tracked_paths(target.worktree))
+    end
+
+    def run_mutation(patch, command:)
+      git.at_commit(target.worktree, sha: target.candidate) do |tree|
+        apply_mutation(tree, patch: patch)
+        run(tree, command: command)
       end
+    end
+
+    # A patch can modify or undo a change left behind by a checkout hook.
+    def apply_mutation(tree, patch:)
+      before = git.changed_file_states(tree)
+      git.apply(tree, patch: patch)
+      changed = changed_paths(before, after: git.changed_file_states(tree))
       raise InvalidOutput, "mutation changed nothing" if changed.empty?
-      refuse!(changed.reject(&@production))
+      refuse!(changed.reject(&production))
+    end
+
+    def changed_paths(before, after:)
+      (before.keys | after.keys).select { |path| before.fetch(path, :unchanged) != after.fetch(path, :unchanged) }
     end
 
     def refuse!(outside)
@@ -48,13 +55,13 @@ module Giraffe
     end
 
     def unmutated!(command)
-      result = @git.at_commit(@worktree, sha: @candidate) { |tree| run(tree, command) }
+      result = git.at_commit(target.worktree, sha: target.candidate) { |tree| run(tree, command: command) }
       return result if result["exit_code"].zero?
       raise BaselineFailed, "#{command.join(' ')} fails from a clean checkout with no mutation applied " \
                             "(exit #{result['exit_code']}): #{Command.tail(result['excerpt'])}"
     end
 
-    def proof_result(baseline, mutation)
+    def proof_result(baseline, mutation:)
       return mutation.merge("result" => "skipped", "baseline_skipped" => true) if skipped?(baseline)
       return mutation.merge("result" => "fail") unless mutation["exit_code"].zero?
       mutation.merge("result" => skipped?(mutation) ? "skipped" : "pass")
@@ -62,6 +69,6 @@ module Giraffe
 
     def skipped?(check) = check["test_summary"].to_a.any? { |suite| suite["skips"].to_i.positive? }
 
-    def run(tree, command) = @checks.run(tree, commands: [command]).first
+    def run(tree, command:) = checks.run(tree, commands: [command]).first
   end
 end

@@ -1924,12 +1924,15 @@ class HarnessTest < Minitest::Test
       }
       define_method(:respond_to_missing?) { |*| true }
     end
+    git = recorder.new(calls)
+    git.define_singleton_method(:diff) { |*, **| "candidate diff" }
     context = Struct.new(:base_sha, :spec_audit_contract, :worktree, :git, :checks, :run)
-                    .new(SHA_B, PrGraph::SpecAuditContract.new, "/nowhere", recorder.new(calls), recorder.new(calls), recorder.new(calls))
-    audit = Giraffe::Steps::Verify::SpecAudit.new(context, SHA_A)
-    audit.instance_variable_set(:@paths, %w[spec/a_spec.rb spec/b_spec.rb])
-    section = {"candidate_sha" => SHA_A, "base_sha" => SHA_B, "specs" => []}
-    error = assert_raises(PrGraph::SpecAuditContract::SpecAuditError) { audit.send(:accept, section, [spec_proposal("spec/a_spec.rb:3")]) }
+                    .new(SHA_B, PrGraph::SpecAuditContract.new, "/nowhere", git, recorder.new(calls), recorder.new(calls))
+    proposal = spec_proposal("spec/a_spec.rb:3")
+    context.define_singleton_method(:artifact) { |_family| {} }
+    context.define_singleton_method(:ask) { |_role, inputs:, &accept| accept.call("specs" => [proposal]) }
+    audit = Giraffe::Steps::Verify::SpecAudit.new(context, candidate: SHA_A, changed_paths: ->(*, **) { %w[spec/a_spec.rb spec/b_spec.rb] })
+    error = assert_raises(PrGraph::SpecAuditContract::SpecAuditError) { audit.call }
     assert_match(/no entry for changed spec file\(s\): spec\/b_spec\.rb/, error.message)
     assert_empty calls, "no mutation proof may touch the checkout or run a command"
   end
@@ -2009,16 +2012,19 @@ class HarnessTest < Minitest::Test
     end
   end
 
-  def mutation_runner(checks, **options) = Giraffe::MutationRunner.new(git: @git, checks: checks, worktree: @repo, candidate: @git.head(@repo), **options)
+  def mutation_runner(checks, **options)
+    target = Giraffe::MutationRunner::Target.new(worktree: repo, candidate: git.head(repo))
+    Giraffe::MutationRunner.new(git: git, checks: checks, target: target, **options)
+  end
 
   def app_patch(line) = "diff --git a/app.rb b/app.rb\n--- a/app.rb\n+++ b/app.rb\n@@ -1 +1 @@\n-puts 'base'\n+#{line}\n"
 
   def test_mutation_runner_runs_a_command_unmutated_once_and_each_mutation_in_its_own_checkout
     checks = ScriptedChecks.new(0, 1, 1, 0, 1)
     runner = mutation_runner(checks)
-    assert_equal 1, runner.prove(app_patch("puts 'one'"), ["spec-a"])["exit_code"]
-    assert_equal 1, runner.prove(app_patch("puts 'two'"), ["spec-a"])["exit_code"]
-    assert_equal 1, runner.prove(app_patch("puts 'three'"), ["spec-b"])["exit_code"]
+    assert_equal 1, runner.prove(app_patch("puts 'one'"), command: ["spec-a"])["exit_code"]
+    assert_equal 1, runner.prove(app_patch("puts 'two'"), command: ["spec-a"])["exit_code"]
+    assert_equal 1, runner.prove(app_patch("puts 'three'"), command: ["spec-b"])["exit_code"]
     trees, sources, commands = checks.runs.transpose
     assert_equal [["spec-a"], ["spec-a"], ["spec-a"], ["spec-b"], ["spec-b"]], commands
     assert_equal ["puts 'base'\n", "puts 'one'\n", "puts 'two'\n", "puts 'base'\n", "puts 'three'\n"], sources
@@ -2027,7 +2033,7 @@ class HarnessTest < Minitest::Test
 
   def test_mutation_runner_blames_the_candidate_when_a_spec_fails_unmutated
     checks = ScriptedChecks.new(1)
-    error = assert_raises(Giraffe::BaselineFailed) { mutation_runner(checks).prove(app_patch("puts 'one'"), ["spec-a"]) }
+    error = assert_raises(Giraffe::BaselineFailed) { mutation_runner(checks).prove(app_patch("puts 'one'"), command: ["spec-a"]) }
     assert_match(/spec-a fails from a clean checkout.*ran/, error.message)
     assert_equal 1, checks.runs.length, "a failing baseline never runs the mutation"
   end
@@ -2038,7 +2044,7 @@ class HarnessTest < Minitest::Test
     [true, false].each do |skip_baseline|
       code = "skip = File.read('app.rb').include?('base') == #{skip_baseline}; " \
              'puts "1 runs, 0 assertions, 0 failures, 0 errors, #{skip ? 1 : 0} skips"'
-      proof = runner.prove(app_patch("puts 'one'"), [RbConfig.ruby, "-e", code])
+      proof = runner.prove(app_patch("puts 'one'"), command: [RbConfig.ruby, "-e", code])
       assert_equal "skipped", proof.fetch("result")
       assert_equal skip_baseline, proof.fetch("baseline_skipped", false)
     end
@@ -2047,14 +2053,14 @@ class HarnessTest < Minitest::Test
   def test_mutation_runner_asks_the_injected_policy_what_counts_as_production
     checks = ScriptedChecks.new(0)
     runner = mutation_runner(checks, production: ->(_path) { false })
-    error = assert_raises(Giraffe::InvalidOutput) { runner.prove(app_patch("puts 'one'"), ["spec-a"]) }
+    error = assert_raises(Giraffe::InvalidOutput) { runner.prove(app_patch("puts 'one'"), command: ["spec-a"]) }
     assert_match(/existing production source only: app\.rb/, error.message)
     assert_equal ["puts 'base'\n"], checks.runs.map { |_tree, source, _command| source }, "a refused patch never runs"
   end
 
   def test_mutation_runner_refuses_a_new_file_before_running_anything
     checks = ScriptedChecks.new
-    error = assert_raises(Giraffe::InvalidOutput) { mutation_runner(checks).prove(new_file_patch("lib/new.rb"), ["spec-a"]) }
+    error = assert_raises(Giraffe::InvalidOutput) { mutation_runner(checks).prove(new_file_patch("lib/new.rb"), command: ["spec-a"]) }
     assert_match(/existing production source only: lib\/new\.rb/, error.message)
     assert_empty checks.runs
   end
@@ -2080,8 +2086,8 @@ class HarnessTest < Minitest::Test
     runner = mutation_runner(checks)
     bin_patch = "diff --git a/bin/giraffe b/bin/giraffe\n--- a/bin/giraffe\n+++ b/bin/giraffe\n@@ -1,2 +1,2 @@\n #!/usr/bin/env ruby\n-puts 'base'\n+puts 'mutated'\n"
     exe_patch = "diff --git a/exe/helper b/exe/helper\n--- a/exe/helper\n+++ b/exe/helper\n@@ -1,2 +1,2 @@\n #!/bin/sh\n-echo base\n+echo mutated\n"
-    assert_equal 1, runner.prove(bin_patch, ["spec-a"])["exit_code"]
-    assert_equal 1, runner.prove(exe_patch, ["spec-a"])["exit_code"]
+    assert_equal 1, runner.prove(bin_patch, command: ["spec-a"])["exit_code"]
+    assert_equal 1, runner.prove(exe_patch, command: ["spec-a"])["exit_code"]
 
     refused_patches = [
       ["tests/x_test.rb", "diff --git a/tests/x_test.rb b/tests/x_test.rb\n--- a/tests/x_test.rb\n+++ b/tests/x_test.rb\n@@ -1 +1 @@\n-# test\n+# mutated test\n"],
@@ -2091,7 +2097,7 @@ class HarnessTest < Minitest::Test
       ["bin/scratch", "diff --git a/bin/scratch b/bin/scratch\n--- a/bin/scratch\n+++ b/bin/scratch\n@@ -1,2 +1,2 @@\n #!/usr/bin/env ruby\n-puts 'x'\n+puts 'y'\n"]
     ]
     refused_patches.each do |path, patch|
-      error = assert_raises(Giraffe::InvalidOutput) { runner.prove(patch, ["spec-a"]) }
+      error = assert_raises(Giraffe::InvalidOutput) { runner.prove(patch, command: ["spec-a"]) }
       assert_match(/existing production source only: #{Regexp.escape(path)}/, error.message)
     end
   end
@@ -2898,10 +2904,15 @@ class HarnessTest < Minitest::Test
   end
 
   def spent(run) = Giraffe::CallLedger.new(run).spent
+
+  attr_reader :git, :repo
+  private :git, :repo
+
   def install_hook(body, name: "post-checkout")
-    hook = File.join(@repo, ".git/hooks", name)
+    hook = File.join(repo, ".git/hooks", name)
     File.write(hook, "#!/bin/sh\n#{body}\n")
     File.chmod(0o755, hook)
+    git.call(repo, "config", "--local", "core.hooksPath", File.dirname(hook))
   end
   def commit_base(message)
     @git.commit(@repo, message: message)
@@ -3133,7 +3144,7 @@ class HarnessTest < Minitest::Test
         -FAIL = false # bootstrapped
         +#{replacement}
       PATCH
-      error = assert_raises(Giraffe::InvalidOutput) { mutation_runner(checks).prove(patch, command) }
+      error = assert_raises(Giraffe::InvalidOutput) { mutation_runner(checks).prove(patch, command: command) }
       assert_includes error.message, "test/helper.rb"
     end
   end
