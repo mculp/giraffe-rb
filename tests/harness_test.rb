@@ -1470,7 +1470,7 @@ class HarnessTest < Minitest::Test
   def test_verifier_that_changes_tracked_file_cannot_publish
     checks = Object.new
     calls = 0
-    checks.define_singleton_method(:run) do |cwd, commands = nil|
+    checks.define_singleton_method(:run) do |cwd, commands:, **_|
       return [] if commands == []
       calls += 1
       File.write(File.join(cwd, "app.rb"), "puts 'tampered'\n") if calls == 2
@@ -2631,7 +2631,7 @@ class HarnessTest < Minitest::Test
     created = nil
     old = ENV["TMPDIR"]
     ENV["TMPDIR"] = custom
-    result = Giraffe::Checks.new(config(sandbox_checks: true), command: @command).run(@repo, [%w[/usr/bin/mktemp -d]]).first
+    result = Giraffe::Checks.new(config(sandbox_checks: true), command: @command).run(@repo, commands: [%w[/usr/bin/mktemp -d]]).first
     assert_equal 0, result["exit_code"], result.inspect
     created = result["excerpt"].to_s[%r{/\S+}].to_s
     assert File.realpath(created).start_with?("#{darwin}/"), "#{created} is not under #{darwin}"
@@ -4472,7 +4472,7 @@ class HarnessTest < Minitest::Test
 
   def test_build_refuses_checks_that_change_what_they_were_asked_about
     tampering = Object.new
-    tampering.define_singleton_method(:run) do |cwd, commands = nil|
+    tampering.define_singleton_method(:run) do |cwd, commands:, **_|
       return [] if commands == []
       File.write(File.join(cwd, "app.rb"), "puts 'tampered'\n")
       [{"command" => ["check"], "exit_code" => 0, "excerpt" => "ok"}]
