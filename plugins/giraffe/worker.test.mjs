@@ -83,6 +83,7 @@ test('an evidence record for an earlier commit can never appear current', () => 
   assert.equal(evidenceState(record, 'def'), 'previous')
   assert.equal(evidenceState(record, null), 'previous')
   assert.equal(evidenceState(record, 'abc'), 'current')
+  assert.equal(evidenceState({ ...record, stale: true }, 'abc'), 'previous')
   assert.equal(evidenceState({ ...record, status: 'invalidated' }, 'abc'), 'invalidated')
   assert.equal(evidenceState({ ...record, status: 'superseded' }, 'def'), 'superseded')
   assert.equal(evidenceState({ status: 'current' }, 'def'), 'current')

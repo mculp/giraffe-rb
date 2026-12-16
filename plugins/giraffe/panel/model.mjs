@@ -15,7 +15,7 @@ export function title(value) {
 
 export function evidenceState(artifact, candidate) {
   if (artifact.status !== 'current') return artifact.status
-  return artifact.stale || (candidate && artifact.candidate_sha && artifact.candidate_sha !== candidate) ? 'previous' : 'current'
+  return artifact.stale || (artifact.candidate_sha && artifact.candidate_sha !== candidate) ? 'previous' : 'current'
 }
 
 export function buildRoundText({ review, review_limit, fixes } = {}) {
