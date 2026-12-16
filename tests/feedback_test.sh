@@ -380,23 +380,25 @@ class FakeFeedbackAdapter
   end
 end
 
+DoneFeedbackRuntime = Data.define(:feedback_contract, :feedback_adapter, :artifact_index)
+
 def done_check(live, threads)
   fake = FakeFeedbackAdapter.new
   fake.live = live
   fake.threads = threads
-  coordinator = PrGraph::Coordinator.allocate
-  coordinator.instance_variable_set(:@feedback_contract, PrGraph::FeedbackContract.new)
-  coordinator.instance_variable_set(:@feedback_adapter, fake)
+  artifact_index = Object.new
   publish = {"repository" => {"name_with_owner" => "acme/app"}, "pull_request" => {"number" => 17}}
   artifacts = {
     "publish_manifest" => {"family" => "publish_manifest"},
     "bot_feedback" => {"family" => "bot_feedback", "candidate_sha" => SHA_A, "input_sha" => SHA_A, "wake_id" => WAKE}
   }
-  coordinator.define_singleton_method(:current_artifacts) { |_state, family, **| [artifacts.fetch(family)] }
-  coordinator.define_singleton_method(:read_structured_artifact!) do |artifact|
+  artifact_index.define_singleton_method(:current_artifacts) { |_state, family:, **| [artifacts.fetch(family)] }
+  artifact_index.define_singleton_method(:read_structured_artifact!) do |artifact|
     artifact["family"] == "publish_manifest" ? publish : live
   end
-  coordinator.send(:verify_live_feedback!, {}, SHA_A)
+  runtime = DoneFeedbackRuntime.new(PrGraph::FeedbackContract.new, fake, artifact_index)
+  gate = PrGraph::Coordinator.const_get(:LiveFeedback, false).new(runtime)
+  gate.verify_live_feedback!({}, candidate: SHA_A)
 end
 
 runner.thread_pages = [runner.thread_page([

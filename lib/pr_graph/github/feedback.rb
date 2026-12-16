@@ -1,0 +1,49 @@
+# frozen_string_literal: true
+
+require_relative "../../../scripts/feedback_contract"
+require_relative "pr_ci"
+require_relative "feedback_values"
+require_relative "thread_parser"
+require_relative "feedback_observation"
+require_relative "feedback_ledger"
+require_relative "feedback_reply"
+
+module PrGraph
+  class GitHubFeedback
+    class AdapterError < ContractError; end
+
+    THREAD_QUERY = GitHub::ThreadQueries::THREAD_QUERY
+    OPEN_THREADS_QUERY = GitHub::ThreadQueries::OPEN_THREADS_QUERY
+
+    def initialize(runner: CommandRunner.new, clock: -> { Time.now.utc }, contract: FeedbackContract.new, author_policy_path: nil)
+      authors = GitHub::FeedbackAuthors.load(author_policy_path)
+      transport = GitHub::Transport.new(runner)
+      @threads = GitHub::ThreadParser.new(transport, authors: authors)
+      @observations = GitHub::FeedbackObservation.new(transport, threads: threads, authors: authors, contract: contract)
+      @reply, @clock = GitHub::FeedbackReply.new(transport), clock
+    end
+
+    def reconcile(**input)
+      request = GitHub::FeedbackObservation::Request.new(**{previous: nil, decisions: nil}.merge(input))
+      observations.reconcile(request) { clock.call.utc.iso8601(6) }
+    rescue KeyError, JSON::ParserError => error
+      raise AdapterError, "malformed GitHub feedback response: #{error.message}"
+    end
+
+    def review_threads(repo:, pr_number:)
+      threads.open(GitHub::FeedbackValues.pull(repo, number: pr_number))
+    rescue KeyError, JSON::ParserError => error
+      raise AdapterError, "malformed GitHub review thread response: #{error.message}"
+    end
+
+    def reply_to_feedback(repo:, pr_number:, item:, **message)
+      reply.send_to(GitHub::FeedbackValues.pull(repo, number: pr_number), item: item, message: message)
+    rescue KeyError, JSON::ParserError => error
+      raise AdapterError, "malformed GitHub reply response: #{error.message}"
+    end
+
+    private
+
+    attr_reader :threads, :observations, :reply, :clock
+  end
+end

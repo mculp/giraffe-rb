@@ -1842,7 +1842,7 @@ class HarnessTest < Minitest::Test
 
   # The same, as an artifact of the family is about to be put.
   def crash_as_artifact_is_put(run, family)
-    run.coordinator.define_singleton_method(:put_artifact) { |metadata, content, **options| metadata["family"] == family ? raise(Crash) : super(metadata, content, **options) }
+    run.coordinator.define_singleton_method(:put_artifact) { |metadata, **options| metadata["family"] == family ? raise(Crash) : super(metadata, **options) }
   end
 
   def test_a_reproduction_reported_before_a_crash_is_finished_without_running_its_probe_again
