@@ -1,6 +1,6 @@
 import { button, el, icon, money } from './view.mjs'
 import { title } from './model.mjs'
-import { LOOP_EXITS, builtins, declaration, declared, endings, entry, isBuiltin, kinds, optionalStages, optionState, removable, scopes, stages, toolOf } from './studio-model.mjs'
+import { LOOP_EXITS, builtins, declaration, declared, droppedRequirements, endings, entry, isBuiltin, kinds, optionState, removable, scopes, stages, toolOf } from './studio-model.mjs'
 
 export function tool(action, label, glyph, value = '') {
   const b = button('tool', action, value, icon(glyph))
@@ -321,6 +321,17 @@ export function nodeFields(studio) {
   return area
 }
 
+// "Done no longer requires a passing verification", for one of droppedRequirements.
+export const droppedText = req => title(req.stage) + ' no longer requires ' + (req.pass_required ? 'a passing ' : 'its ') + req.family.replace(/_/g, ' ')
+
+// What removing or skipping this stage would drop, on top of what the workflow already drops.
+function dropNote(catalog, plan, id) {
+  const before = droppedRequirements(catalog, plan).map(droppedText)
+  const after = droppedRequirements(catalog, { ...plan, removed: [...(plan.removed || []), id] }).map(droppedText)
+  const added = after.filter(text => !before.includes(text))
+  return added.length ? el('p', 'wf-note', 'Removing or skipping this stage drops a requirement: ' + added.join('; ') + '.') : null
+}
+
 export const stageName = (plan, id) => plan.nodes.find(node => node.id === id)?.name || title(id)
 
 function lockedNote(text) {
@@ -357,10 +368,9 @@ export function flowFields(studio) {
   area.append(links)
 
   if (core) {
-    const optional = optionalStages(catalog).includes(id)
     const skipped = (plan.skips || []).find(entry => entry.node === id)
     const inheritedSkip = origins.skips?.[id] === 'inherited'
-    if (optional) {
+    if (removable(catalog, id, plan.finish)) {
       const box = el('input', '')
       box.type = 'checkbox'
       box.name = 'skip'
@@ -375,12 +385,11 @@ export function flowFields(studio) {
         el('label', '', box, 'Skip this stage'), reason,
         el('p', 'wf-help', 'A skipped stage stays in the graph and is recorded in the run history with this reason.')))
       if (inheritedSkip) area.append(lockedNote('This skip comes from a parent workflow.'))
-      const inheritedStage = origins.steps?.[id] === 'inherited'
-      if (!removable(catalog, id)) area.append(lockedNote('Required for evidence, approval or change authority. It can be skipped but not removed.'))
-      else if (inheritedStage) area.append(lockedNote('This stage is inherited from the parent workflow and cannot be removed.'))
+      if (!skipped) area.append(...[dropNote(catalog, plan, id)].filter(Boolean))
+      if (origins.steps?.[id] === 'inherited') area.append(lockedNote('This stage is inherited from the parent workflow and cannot be removed.'))
       else area.append(button('back wf-before', 'remove-stage', id, icon('trash'), 'Remove ' + stageName(plan, id)))
     } else {
-      area.append(lockedNote('Required for evidence, approval or change authority. It cannot be skipped or removed.'))
+      area.append(lockedNote('This workflow ends here. Choose another ending to remove or skip it.'))
     }
 
     const buildAt = plan.steps.indexOf('BUILD')

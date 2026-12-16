@@ -39,7 +39,8 @@ retains superseded attempts.
 
 **Deliver through CI and review** is the default. The runner advances automatically
 after Publish and marks the run delivered when Done passes. Use the built-in
-**Draft PR** preset to end as soon as the draft opens. A repository that pins an
+**Draft PR** preset to end as soon as the draft opens; it is not offered when the
+repository workflow removes or skips Publish. A repository that pins an
 earlier ending limits which endings its derived workflows can use.
 
 A failed verification follows the existing repair path back to Build. Local
@@ -150,16 +151,24 @@ prerequisites each edit adds, removes or changes before you save.
   the workflow. An edge only adds a prerequisite to `to`, so it can fan out into
   parallel branches and join them again. A self-connection, an unknown or removed
   stage, a duplicate and any connection that forms an undeclared cycle are rejected.
-- **Removed stages.** `removed` drops an *optional* stage (`INVESTIGATE`,
-  `REPRODUCE`, `REVIEW-APP`, `DESC-SYNC`). Its prerequisites pass
-  to its dependents. A stage with nodes placed before it must have them moved first.
+- **Removed stages.** `removed` drops any stage except `DONE`, which ends
+  delivery, and the one the workflow ends at. Its prerequisites pass to its dependents. A removal past the ending
+  has no effect until the ending moves past it. A stage with nodes placed
+  before it must have them moved first. To remove the ending, choose another ending.
 - **Skips.** `skips` is a list of `{node, reason}`. The stage stays in the graph
   and is stepped over, and the reason (one line, up to 200 characters) is
-  required. Each stage may be skipped once. The reason appears in the run history.
-- **Required stages.** A stage that produces required evidence, an approval or
-  change authority (for example `BUILD` and `VERIFY`) cannot be removed or
-  skipped, and no edit may let another stage run without it. Every stage must
-  still reach the ending, so an unreachable stage is rejected.
+  required. Each stage may be skipped once, except `DONE` and the ending. The reason appears
+  in the run history.
+- **Dropped requirements.** A stage reads what earlier stages produce, and some
+  of it must pass (for example, `DONE` requires a passing verification, CI result
+  and bot feedback). Once every stage that produces an input is removed or
+  skipped, the stages that read it no longer require it, and `DONE` stops
+  checking live CI or bot feedback on GitHub for a removed `CI-WATCH` or
+  `BOT-FEEDBACK`. The editor lists each dropped requirement before you save.
+  Steps still read their inputs, so removing a stage whose output a kept stage
+  needs (for example `PLAN` before `BUILD`, or `PUBLISH` before `DONE`) saves
+  but stops the run at that stage. Every stage must still reach the ending, so
+  an unreachable stage is rejected.
 
 ### Bounded repair loops
 

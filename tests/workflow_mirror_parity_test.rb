@@ -118,11 +118,11 @@ class WorkflowMirrorGraphParityTest < Minitest::Test
     assert_equal [true, true], [mirror["results"].map { |r| r["ok"] }.include?(false), mirror["results"].map { |r| r["ok"] }.include?(true)]
   end
 
-  def test_a_skip_removal_or_loop_cannot_bypass_required_stages
-    %w[VERIFY BUILD PUBLISH DONE].each do |id|
-      refute ruby_graph_outcome("skips" => [{"node" => id, "reason" => "Not needed"}])["ok"], id
-      refute ruby_graph_outcome("removed" => [id])["ok"], id
+  def test_any_stage_but_the_ending_can_be_removed_or_skipped
+    outcomes = %w[VERIFY BUILD PUBLISH DONE].to_h do |id|
+      [id, [ruby_graph_outcome("removed" => [id])["ok"], ruby_graph_outcome("skips" => [{"node" => id, "reason" => "Not needed"}])["ok"]]]
     end
+    assert_equal({"VERIFY" => [true, true], "BUILD" => [true, true], "PUBLISH" => [true, true], "DONE" => [false, false]}, outcomes)
     refute ruby_graph_outcome("loops" => [WorkflowMirrorFixtures::LOOP.merge("retries" => 0)])["ok"]
   end
 
@@ -137,7 +137,8 @@ class WorkflowMirrorGraphParityTest < Minitest::Test
   def assert_catalog_limits_match(mirror)
     catalog = Giraffe::Workflows::Library.new(config).index["catalog"]
     assert_equal catalog["optional_stages"].sort, mirror["catalog"]["optional_stages"].sort
-    assert_equal catalog["required_stages"].sort, mirror["catalog"]["required_stages"].sort
+    passing = ->(reqs) { reqs.select { |req| req["pass_required"] }.sort_by { |req| [req["stage"], req["family"]] } }
+    assert_equal passing.(catalog["requirements"]), passing.(mirror["catalog"]["requirements"])
     assert_equal catalog.values_at("max_edges", "max_loops"), mirror["catalog"].values_at("max_edges", "max_loops")
   end
 

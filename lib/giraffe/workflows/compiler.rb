@@ -45,11 +45,13 @@ module Giraffe
 
       def builtins
         forms = {"default" => root}
-        if root["finish"] == "DONE"
+        if root["finish"] == "DONE" && !publish_dropped?(root)
           forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
         end
         forms
       end
+
+      def publish_dropped?(form) = form.fetch("removed", []).include?("PUBLISH") || form.fetch("skips", []).any? { |entry| entry["node"] == "PUBLISH" }
 
       def snapshot(form)
         validation.template!(form)

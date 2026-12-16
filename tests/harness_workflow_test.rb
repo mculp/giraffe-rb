@@ -36,6 +36,12 @@ class HarnessPlanWorkflowTest < Minitest::Test
     refute run.cancel_requested?
   end
 
+  def test_a_workflow_ending_at_plan_finishes_with_build_removed
+    run = start(workflow_models: ["haiku"], workflow: {"finish" => "PLAN", "removed" => ["BUILD"]})
+    execute(run)
+    assert_equal "planned", run.state["status"]
+  end
+
   def test_a_pre_delivery_workflow_pin_can_resume_through_its_original_ending
     settings, previous_signature, pin = read_settings
     run, runner = plan_workflow_read_runner(settings: settings, pin: pin)

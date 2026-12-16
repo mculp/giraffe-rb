@@ -7,24 +7,17 @@ require_relative "loop_rules"
 module Giraffe
   module Workflows
     # The rules for the graph an author draws: connections, removals, skips and repair loops. The editor and launch
-    # both end here, so they cannot disagree. Nothing may bypass a stage that supplies required evidence.
+    # both end here, so they cannot disagree. Any stage but the ending may be removed or skipped; at run time a stage
+    # no longer requires an input once every stage that produces it is removed or skipped.
     class GraphRules
-      # Stages that supply evidence some later stage demands a pass for, plus mutating stages that are not optional.
-      def self.required_stages
-        policy = Contract::POLICY.fetch("nodes")
-        gated = policy.values.flat_map { |n| n["inputs"].select { |i| i["pass_required"] }.map { |i| i["family"] } }
-        producers = policy.select { |_, n| n["outputs"].any? { |o| gated.include?(o["family"]) } }.keys
-        (producers | (policy.select { |_, n| n["mutation_guard"] }.keys - Contract::OPTIONAL_STAGES)) & Contract::STAGES
-      end
-
-      # What an author may remove or skip: optional, and not a supplier of required evidence.
-      def self.skippable_stages = Contract::OPTIONAL_STAGES - required_stages
-
-      def self.skippable!(id)
-        return if skippable_stages.include?(id)
-        raise Invalid, "Only optional stages can be removed or skipped." unless Contract::STAGES.include?(id)
-        kind = required_stages.include?(id) ? "is required for evidence, approval or change authority" : "is not optional"
-        raise Invalid.at("#{id} #{kind} and cannot be removed or skipped.", location: Invalid.stage(id))
+      # What each stage reads from earlier stages, and which stages produce it, so the editor can list the requirements
+      # a removal or skip drops.
+      def self.requirements
+        policy = Contract::POLICY.fetch("nodes").slice(*Contract::STAGES)
+        producers = ->(family) { policy.select { |_, node| node["outputs"].any? { |o| o["family"] == family } }.keys }
+        policy.flat_map do |stage, node|
+          node["inputs"].map { |i| {"stage" => stage, "family" => i["family"], "pass_required" => i["pass_required"] == true, "producers" => producers.(i["family"])} }
+        end
       end
 
       def self.check!(form) = new(form).check!
@@ -36,7 +29,6 @@ module Giraffe
       def check!
         shape!
         graph = Graph.new(form)
-        required_paths!(graph)
         LoopRules.new(form: form, graph: graph).check!
         skips!(graph)
       end
@@ -61,13 +53,18 @@ module Giraffe
       def removed!(removed)
         raise Invalid, "Remove each skipped stage only once." unless removed.is_a?(Array) && removed.uniq == removed
         raise Invalid, "Skip only stages by name." unless removed.all?(String)
-        removed.each { |id| self.class.skippable!(id) }
+        removed.each { |id| skippable!(id) }
       end
 
-      # A skip is declared in the workflow: an optional stage that stays in the graph, with the reason it is stepped over.
+      def skippable!(id)
+        raise Invalid.at("#{id} is where this workflow ends. Choose another ending before removing or skipping it.", location: Invalid.stage(id)) if id == form["finish"]
+        raise Invalid, "Only workflow stages can be removed or skipped." unless Contract::OPTIONAL_STAGES.include?(id)
+      end
+
+      # A skip is declared in the workflow: a stage that stays in the graph, with the reason it is stepped over.
       def skips!(graph)
         skips = form.fetch("skips", [])
-        limit = self.class.skippable_stages.size
+        limit = Contract::OPTIONAL_STAGES.size
         raise Invalid, "Use up to #{limit} skips." unless skips.is_a?(Array) && skips.size <= limit
         skips.each { |entry| skip!(entry, graph: graph) }
         raise Invalid, "Skip each stage only once." unless skips.map { |entry| entry["node"] }.uniq.size == skips.size
@@ -87,26 +84,9 @@ module Giraffe
 
       def skip_target!(entry, graph:)
         id = skip_name!(entry)
-        self.class.skippable!(id)
+        skippable!(id)
         return id if graph.steps.include?(id)
         raise Invalid.at("#{id} is not in this workflow, so it cannot be skipped.", location: Invalid.stage(id))
-      end
-
-      # No edit may let a stage run without a stage it originally waited for, if that stage is required.
-      def required_paths!(graph)
-        base = Graph.new(form.merge("edges" => [], "removed" => []))
-        self.class.required_stages.each { |req| required!(base: base, graph: graph, req: req) if base.steps.include?(req) }
-      end
-
-      def required!(base:, graph:, req:)
-        raise Invalid.at("#{req} is required and cannot be removed or skipped.", location: Invalid.stage(req)) unless graph.steps.include?(req)
-        base.steps.each { |stage| bypass!(base: base, graph: graph, stage: stage, req: req) }
-      end
-
-      def bypass!(base:, graph:, stage:, req:)
-        return unless graph.steps.include?(stage) && base.ancestors(stage).include?(req)
-        return if graph.ancestors(stage).include?(req)
-        raise Invalid.at("#{stage} would run without #{req}, which is required.", location: Invalid.stage(stage))
       end
     end
   end

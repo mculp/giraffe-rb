@@ -15,7 +15,7 @@ class WorkflowsGraphAndSkipsTest < Minitest::Test
   end
 
   def test_validation_errors_carry_a_structured_location
-    assert_equal({"stage" => "VERIFY"}, assert_raises(Invalid) { lib.validate(form(removed: %w[VERIFY])) }.location)
+    assert_equal({"stage" => "DONE"}, assert_raises(Invalid) { lib.validate(form(removed: %w[DONE])) }.location)
     assert_equal({"edge" => "BUILD->BUILD"}, assert_raises(Invalid) { lib.validate(form(edges: [{"from" => "BUILD", "to" => "BUILD"}])) }.location)
   end
 
@@ -28,15 +28,15 @@ class WorkflowsGraphAndSkipsTest < Minitest::Test
   end
 
   def test_invalid_edges_and_removals_are_refused
-    [{removed: %w[BUILD]}, {edges: [{"from" => "VERIFY", "to" => "BUILD"}]}, {edges: [{"from" => "BUILD", "to" => "BUILD"}]},
+    [{removed: %w[DONE]}, {edges: [{"from" => "VERIFY", "to" => "BUILD"}]}, {edges: [{"from" => "BUILD", "to" => "BUILD"}]},
      {edges: [{"from" => "BUILD", "to" => "NOPE"}]}].each { |attrs| assert_raises(Invalid) { Giraffe::Workflows::Graph.new(form(**attrs)) } }
-    invalid(removed: %w[BUILD])
+    invalid(removed: %w[DONE])
     invalid(edges: [{"from" => "BUILD"}])
   end
 
-  def test_graph_rules_name_the_stage_and_protect_required_stages
-    %w[VERIFY PUBLISH CI-WATCH DONE].each { |id| assert_match(/\A#{id} is required/, invalid(removed: [id]).message) }
-    assert_equal [true, true], [invalid(removed: %w[TRIAGE]).message.match?(/\ATRIAGE is not optional/), invalid(removed: %w[BUILD]).message.match?(/BUILD/)]
+  def test_graph_rules_name_the_stage_and_protect_only_the_ending
+    assert_match(/\ADONE is where this workflow ends/, invalid(removed: %w[DONE]).message)
+    assert_match(/Only workflow stages/, invalid(removed: %w[NOPE]).message)
     assert_match(/cannot be connected to itself/, invalid(edges: [{"from" => "BUILD", "to" => "BUILD"}]).message)
     assert_match(/cycle through/, invalid(edges: [{"from" => "VERIFY", "to" => "BUILD"}]).message)
     lib.validate(form(removed: %w[REPRODUCE DESC-SYNC]))
@@ -53,8 +53,8 @@ class WorkflowsGraphAndSkipsTest < Minitest::Test
   def test_declared_skip_is_read_from_the_pinned_plan_only_for_optional_stages
     conditions = Giraffe::Workflows::Conditions.new(run: Struct.new(:workflow).new(compiled(skips: [{"node" => "REPRODUCE", "reason" => "No bug"}])), services: nil)
     assert_equal [{"rule" => "template_skip", "reason" => "No bug"}, nil], [conditions.skip_reason("REPRODUCE", context: nil), conditions.skip_reason("INVESTIGATE", context: nil)]
-    forged = Giraffe::Workflows::Conditions.new(run: Struct.new(:workflow).new({"skips" => [{"node" => "VERIFY", "reason" => "x"}, {"node" => "INVESTIGATE", "reason" => ""}]}), services: nil)
-    assert_equal [nil, nil], [forged.skip_reason("VERIFY", context: nil), forged.skip_reason("INVESTIGATE", context: nil)]
+    forged = Giraffe::Workflows::Conditions.new(run: Struct.new(:workflow).new({"skips" => [{"node" => "w-a", "reason" => "x"}, {"node" => "INVESTIGATE", "reason" => ""}]}), services: nil)
+    assert_equal [nil, nil], [forged.skip_reason("w-a", context: nil), forged.skip_reason("INVESTIGATE", context: nil)]
   end
 
   private
@@ -74,8 +74,7 @@ class WorkflowsGraphAndSkipsTest < Minitest::Test
 
   def assert_invalid_skip_reasons
     ["", nil, "  "].each { |reason| assert_match(/needs a reason/, invalid(skips: [{"node" => "REPRODUCE", "reason" => reason}]).message) }
-    assert_match(/VERIFY is required/, invalid(skips: [{"node" => "VERIFY", "reason" => "faster"}]).message)
-    assert_match(/TRIAGE is not optional/, invalid(skips: [{"node" => "TRIAGE", "reason" => "faster"}]).message)
+    assert_match(/DONE is where this workflow ends/, invalid(skips: [{"node" => "DONE", "reason" => "faster"}]).message)
   end
 end
 
@@ -191,8 +190,7 @@ class WorkflowsToolsTest < Minitest::Test
   def test_plans_signed_before_the_tool_kind_stay_compatible
     contract = Giraffe::Workflows::Contract
     refute_equal contract::SIGNATURE, contract::PRE_TOOL_SIGNATURE
-    assert contract.compatible?({"contract" => contract::PRE_TOOL_SIGNATURE, "finish" => "DONE"})
-    assert contract.compatible?({"contract" => contract::SIGNATURE, "finish" => "DONE"})
+    %w[PRE_TOOL_SIGNATURE SIGNATURE FOUR_OPTIONAL_SIGNATURE].each { |name| assert contract.compatible?({"contract" => contract.const_get(name), "finish" => "DONE"}), name }
     refute contract.compatible?({"contract" => "bogus", "finish" => "DONE"})
   end
 
@@ -370,6 +368,13 @@ class WorkflowsPolicyTest < Minitest::Test
     library = Giraffe::Workflows::Library.new(cfg)
     assert_equal [["w-required"], ["w-required"]], [library.validate(form).dig("dependencies", "PUBLISH"), cfg.pinned["workflow_snapshot"].dig("dependencies", "PUBLISH")]
     assert_raises(Invalid) { policy["finish"] = "PLAN"; library.validate(form) }
+  end
+
+  def test_a_repository_that_drops_publish_offers_no_draft_pr_preset
+    [{"removed" => ["PUBLISH"]}, {"skips" => [{"node" => "PUBLISH", "reason" => "Local only"}]}].each do |policy|
+      library = Giraffe::Workflows::Library.new(Giraffe::Config.new(config.data.merge("workflow" => policy), resolved: true))
+      assert_equal %w[default], library.choices.map { |entry| entry["id"] }
+    end
   end
 
   private

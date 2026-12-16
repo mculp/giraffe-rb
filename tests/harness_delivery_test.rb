@@ -14,6 +14,18 @@ class HarnessDeliveryGatesTest < Minitest::Test
     assert_feedback(run: run, feedback: feedback)
   end
 
+  def test_done_delivers_without_the_ci_and_feedback_checks_of_removed_stages
+    run = run_without(%w[CI-WATCH BOT-FEEDBACK])
+    assert_equal "delivered", run.state["status"]
+    assert_empty run.coordinator.snapshot["artifacts"].select { |artifact| %w[ci_result bot_feedback].include?(artifact["family"]) }
+  end
+
+  private def run_without(removed)
+    @github = PostGitHub.new
+    settings = Giraffe::Config.new(config.data.merge("workflow" => {"finish" => "DONE", "removed" => removed}), resolved: true)
+    Giraffe::Run.start(settings, ticket: ticket).tap { |run| execute(run, data: post_publication_script, feedback: CleanFeedback.new) }
+  end
+
   private def delivery_gates_read_feedback
     @github, feedback = PostGitHub.new, CleanFeedback.new
     settings = Giraffe::Config.new(config.data.except("workflow"), resolved: true)
