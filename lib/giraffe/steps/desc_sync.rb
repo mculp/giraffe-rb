@@ -3,8 +3,12 @@
 require "digest"
 require "fileutils"
 require_relative "post_publication"
+require_relative "../requirements"
+require_relative "../workflows/step_tools"
 require_relative "../pull_request_summary"
 require_relative "desc_sync/evidence"
+require_relative "desc_sync/body"
+require_relative "desc_sync/proof_section"
 
 module Giraffe
   module Steps
@@ -12,67 +16,81 @@ module Giraffe
     # changed since the edit this run last made, and never twice for the same diff.
     class DescSync < PostPublication
       include Evidence
+      include Body
+
+      # The proof section this step would write for the current candidate, read from the run's evidence. It makes no
+      # outside call and records nothing, so a person can look at it before anything reaches the pull request.
+      def preview(context)
+        @context = context
+        @candidate = context.artifact_record("build_manifest").fetch("candidate_sha")
+        proof.text
+      end
 
       private
 
+      def desc_settings = context.run.workflow&.dig("settings", "DESC-SYNC") || {}
+      def attach_proof? = desc_settings["attach_proof"] == true
+
+      def proof
+        @proof ||= ProofSection.new(context, candidate, sources: desc_settings["evidence_sources"], format: desc_settings["proof_format"])
+      end
+
+      # What the saved record says about the proof, only when the option is on, so a default run records what it did before.
+      def proof_fields
+        return {} unless attach_proof?
+        {"proof_sha256" => Digest::SHA256.hexdigest(proof.text), "missing_clause_ids" => proof.missing}
+      end
+
       def perform
-        saved = context.attempted_artifact("description")
-        content = saved || sync
-        context.put("description", content, candidate: candidate, perspective: "external_service", covered: context.clause_ids) unless saved
+        @tool_outputs, @tool_rows = Workflows::StepTools.new(context, "DESC-SYNC").run
+        put_description unless context.attempted_artifact("description")
+        record_step_requirements
         context.finish
+      end
+
+      def put_description
+        context.put("description", sync, extra: attach_proof?, candidate: candidate, perspective: "external_service", covered: context.clause_ids)
+      end
+
+      def record_step_requirements
+        rows = Array(@tool_rows) + (attach_proof? ? [proof_requirement] : [])
+        context.record_requirements(rows) unless rows.empty?
+      end
+
+      def proof_requirement
+        missing = proof.missing
+        reason = "#{proof.rows.size - missing.size} of #{proof.rows.size} criteria have proof for head #{candidate}"
+        reason += "; marked MISSING PROOF, not satisfied: #{missing.join(', ')}" unless missing.empty?
+        Requirements.row("Every acceptance criterion is proven for this head or marked MISSING PROOF", true, reason)
       end
 
       def sync
         diff = context.git.diff(worktree, context.base_sha)
         diff_sha = Digest::SHA256.hexdigest(diff)
-        proof = evidence_section
-        unchanged_result(diff_sha, proof) || edit(diff, diff_sha, proof, unchanged_baseline(diff_sha))
+        evidence = evidence_section
+        unchanged_result(diff_sha, evidence) || edit(diff, diff_sha, evidence, unchanged_baseline(diff_sha, evidence))
       end
 
-      def unchanged_result(diff_sha, proof)
-        last = unchanged_baseline(diff_sha)
-        return unless last && proof.empty?
+      def unchanged_result(diff_sha, evidence)
+        last = unchanged_baseline(diff_sha, evidence)
+        return unless last && evidence.empty?
         common_fields("unchanged").merge(description(last, false))
       end
 
-      def unchanged_baseline(diff_sha)
-        return if context.effect(effect_key("description", candidate, diff_sha))
+      def unchanged_baseline(diff_sha, evidence)
+        return if context.effect(description_key(diff_sha, evidence))
         baseline = last_edit || context.runtime.dig("description_baselines", published.dig("pull_request", "id"))
-        baseline if baseline&.dig("diff_sha256") == diff_sha
+        return unless baseline&.dig("diff_sha256") == diff_sha
+        return if attach_proof? && (baseline["candidate_sha"] != candidate || baseline["proof_sha256"] != proof_fields["proof_sha256"])
+        baseline
       end
 
-      def edit(diff, diff_sha, proof, baseline)
-        key = description_key(diff, proof)
+      def edit(diff, diff_sha, evidence, baseline)
+        key = description_key(diff_sha, evidence)
         file = File.join(context.run.directory, "pr-body-#{candidate}-#{diff_sha}.md")
-        fields = body_fields(diff, file, proof, baseline)
+        fields = body_fields(diff, file, evidence, baseline)
         result = once(key, {"effect" => "description"}.merge(fields)) { send_edit(file, fields) }
         common_fields(result["edited"] ? "edited" : "unchanged").merge(result)
-      end
-
-      def description_key(diff, proof)
-        effect_key("description", candidate, Digest::SHA256.hexdigest(diff), *proof_identity(proof))
-      end
-
-      def proof_identity(proof) = proof.empty? ? [] : [Digest::SHA256.hexdigest(proof)]
-
-      def body_fields(diff, file, proof, baseline)
-        body, title = body_source(description_key(diff, proof), diff, baseline, file)
-        body = apply_evidence(body, proof)
-        File.write(file, body, mode: "w", perm: 0o600)
-        {"diff_sha256" => Digest::SHA256.hexdigest(diff), "body_sha256" => Digest::SHA256.hexdigest(body), "title" => title}
-      end
-
-      def body_source(key, diff, baseline, file)
-        return saved_body(context.effect(key), file) if context.effect(key)
-        baseline_body(baseline) || written_body(diff)
-      end
-
-      def baseline_body(baseline)
-        return unless baseline
-        path = File.join(context.run.directory, "pr-body.md")
-        return unless File.file?(path)
-        body = File.read(path)
-        [body, baseline["title"]] if Digest::SHA256.hexdigest(body) == baseline["body_sha256"]
       end
 
       def send_edit(file, fields)
@@ -92,7 +110,7 @@ module Giraffe
 
       # The body is generated once and saved before the intent is recorded, so a replay edits with the same bytes.
       def written_body(diff)
-        written, summary = PullRequestSummary.generate(context, diff)
+        written, summary = PullRequestSummary.generate(context, diff, proof: (proof.text if attach_proof?), tool_outputs: @tool_outputs)
         [summary, written.fetch("title")]
       end
 
@@ -103,7 +121,7 @@ module Giraffe
       end
 
       def description(record, edited)
-        {"diff_sha256" => record["diff_sha256"], "body_sha256" => record["body_sha256"], "edited" => edited, "title" => record["title"]}
+        {"diff_sha256" => record["diff_sha256"], "body_sha256" => record["body_sha256"], "edited" => edited, "title" => record["title"]}.merge(record.slice("proof_sha256", "missing_clause_ids"))
       end
 
       # The latest edit this run recorded to this pull request.

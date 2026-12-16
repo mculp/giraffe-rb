@@ -9,6 +9,7 @@ require_relative "graph_view"
 require_relative "observer"
 require_relative "control"
 require_relative "project/cli"
+require_relative "proof_preview"
 
 module Giraffe
   class Cli
@@ -108,8 +109,9 @@ module Giraffe
     end
 
     def existing
-      help(1) unless (MUTATIONS + %w[graph events status]).include?(@command)
+      help(1) unless (MUTATIONS + %w[graph events status preview_proof]).include?(@command)
       @run = Run.load(@args.shift || raise(Error, "run path is required"))
+      return ProofPreview.call(@run) if @command == "preview_proof"
       result = @controller.change(@run, @command, @args) if MUTATIONS.include?(@command)
       result || display(GraphView.new(@run))
     end

@@ -32,6 +32,43 @@ class WorkflowsTest < Minitest::Test
   def save(template) = @lib.save(template, @lib.index["revision"])
   def invalid(**fields) = assert_raises(Invalid) { @lib.validate(form(**fields)) }
 
+  def test_declared_options_per_node_are_accepted_and_undeclared_ones_name_the_node
+    @lib.validate(form(settings: {"PLAN" => {"required_sections" => ["Migration", "Rollback"]},
+                                  "DESC-SYNC" => {"attach_proof" => true, "prompt" => "Attach demos"}}))
+    error = assert_raises(Invalid) { @lib.validate(form(settings: {"DESC-SYNC" => {"model" => "haiku"}})) }
+    assert_match(/DESC-SYNC/, error.message)
+    error = assert_raises(Invalid) { @lib.validate(form(settings: {"PLAN" => {"required_sections" => []}})) }
+    assert_match(/PLAN required_sections/, error.message)
+    assert_match(/DESC-SYNC attach_proof/, assert_raises(Invalid) { @lib.validate(form(settings: {"DESC-SYNC" => {"attach_proof" => "yes"}})) }.message)
+    invalid(settings: {"PLAN" => {"allowed_tools" => ["x"]}})
+  end
+
+  def test_catalog_lists_only_declared_options_with_label_limits_and_additivity
+    contract = Giraffe::Workflows::Contract
+    catalog = @lib.index.fetch("catalog")
+    listed = catalog.fetch("declarations")
+    assert_equal contract::DECLARATIONS.map { |d| [d.node, d.key] }, listed.map { |d| d.values_at("node", "key") }
+    assert_equal contract::DECLARED_NODES.sort, listed.map { |d| d["node"] }.uniq.sort
+    listed.each do |entry|
+      assert_includes contract::OPTION_TYPES, entry["type"]
+      refute_empty entry["label"].to_s
+      assert_kind_of Hash, entry["limits"]
+      assert_includes [true, false], entry["additive"]
+    end
+    by = ->(node, key) { listed.find { |d| d["node"] == node && d["key"] == key } }
+    assert_equal %w[budget model output_format prompt required_sections tools], listed.select { |d| d["node"] == "PLAN" }.map { |d| d["key"] }.sort
+    assert_equal %w[attach_proof evidence_sources prompt proof_format tools], listed.select { |d| d["node"] == "DESC-SYNC" }.map { |d| d["key"] }.sort
+    assert_equal contract::OPTION_TYPES.sort, listed.map { |d| d["type"] }.uniq.sort
+    assert_nil by.("DESC-SYNC", "model")
+    assert_nil by.("PLAN", "attach_proof")
+    assert_equal 8, by.("PLAN", "required_sections").dig("limits", "max")
+    assert by.("PLAN", "required_sections")["additive"]
+    assert by.("DESC-SYNC", "attach_proof")["additive"]
+    refute by.("PLAN", "model")["additive"]
+    refute by.("PLAN", "budget")["additive"]
+    assert_empty listed.select { |d| d["node"] == "WORKTREE" }
+  end
+
   def tool(**changes)
     {"version" => "1.0", "argv" => ["selector", "--json"], "inputs" => ["candidate"], "outputs" => ["tests"],
      "capabilities" => {"network" => false, "writes" => false},
@@ -246,6 +283,49 @@ class WorkflowsTest < Minitest::Test
     assert_equal 1, effective.dig("settings", "PLAN", "budget")
   end
 
+  def test_weakening_an_inherited_requirement_names_the_node_and_option
+    save(form(id: "repo", scope: "repository", settings: {
+      "PLAN" => {"required_sections" => ["Rollback"], "model" => "haiku", "budget" => 2},
+      "DESC-SYNC" => {"attach_proof" => true}
+    }))
+    error = assert_raises(Invalid) { @lib.validate(form(parent: "repo", settings: {"DESC-SYNC" => {"attach_proof" => false}})) }
+    assert_match(/DESC-SYNC attach_proof cannot be weakened/, error.message)
+    error = assert_raises(Invalid) { @lib.validate(form(parent: "repo", settings: {"PLAN" => {"model" => "sonnet"}})) }
+    assert_match(/PLAN model cannot be weakened/, error.message)
+    error = assert_raises(Invalid) { @lib.validate(form(parent: "repo", settings: {"PLAN" => {"budget" => 3}})) }
+    assert_match(/PLAN budget cannot be weakened/, error.message)
+    effective = @lib.validate(form(parent: "repo", settings: {"PLAN" => {"required_sections" => ["Migration"]}}))
+    assert_equal %w[Rollback Migration], effective.dig("settings", "PLAN", "required_sections")
+    assert_equal true, effective.dig("settings", "DESC-SYNC", "attach_proof")
+  end
+
+  def test_pin_records_declarations_and_settings_and_verify_blocks_with_a_settings_changed_reason
+    plan = @lib.validate(form(settings: {"PLAN" => {"required_sections" => ["Rollback"]}}))
+    assert_equal Giraffe::Workflows::Contract.declarations_digest(plan["settings"]), plan["declarations"]
+    refute_equal Giraffe::Workflows::Contract.declarations_digest({}), plan["declarations"]
+    unrelated = Giraffe::Workflows::Contract.declarations_digest({"DESC-SYNC" => {"attach_proof" => true}})
+    refute_equal unrelated, plan["declarations"]
+    config = @config.data.merge("workflow_snapshot" => plan)
+    Giraffe::Workflows::Settings.verify!(plan, config)
+
+    edited = plan.merge("settings" => {"PLAN" => {"required_sections" => []}})
+    error = assert_raises(Invalid) { Giraffe::Workflows::Settings.verify!(edited, config) }
+    assert_match(/settings changed/, error.message)
+
+    stale = plan.merge("declarations" => "0" * 64)
+    error = assert_raises(Invalid) { Giraffe::Workflows::Settings.verify!(stale, config) }
+    assert_match(/settings changed/, error.message)
+  end
+
+  def test_a_personal_or_project_template_only_affects_runs_that_resolve_it
+    save(form(id: "strict", scope: "project", settings: {"PLAN" => {"required_sections" => ["Rollback"]}}))
+    assert_equal ["Rollback"], @lib.resolve("strict").dig("settings", "PLAN", "required_sections")
+    refute @lib.resolve("default").dig("settings", "PLAN")&.key?("required_sections")
+    elsewhere = Giraffe::Workflows::Compiler.new(@config, {})
+    assert_raises(Invalid) { elsewhere.compile("strict") }
+    refute elsewhere.compile("default").dig("settings", "PLAN")&.key?("required_sections")
+  end
+
   def test_an_operator_can_require_a_gate_in_the_repository_configuration
     policy = {"nodes" => [named("w-required")], "name" => "Team workflow"}
     config = Giraffe::Config.new(@config.data.merge("workflow" => policy), resolved: true)
@@ -293,6 +373,35 @@ class WorkflowsTest < Minitest::Test
     File.symlink(other, File.join(@config["runs_dir"], ".workflows"))
     assert_raises(Invalid) { save(form) }
     assert_empty Dir.children(other)
+  end
+
+  def test_declared_inputs_output_formats_and_read_only_tools_are_validated_and_pinned
+    tools = {
+      "ReadTool" => {"version" => "1", "argv" => ["true"], "inputs" => [], "outputs" => ["ok"],
+                     "capabilities" => {"network" => false, "writes" => false},
+                     "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 1024}},
+      "WriteTool" => {"version" => "1", "argv" => ["true"], "inputs" => [], "outputs" => ["ok"],
+                      "capabilities" => {"network" => false, "writes" => true},
+                      "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 1024}}
+    }
+    config = Giraffe::Config.new(@config.data.merge("workflow_tools" => tools), resolved: true)
+    lib = Giraffe::Workflows::Library.new(config)
+    plan = lib.validate(form(settings: {
+      "PLAN" => {"required_sections" => ["Migration", "Rollback"], "output_format" => "detailed", "tools" => ["ReadTool"]},
+      "DESC-SYNC" => {"attach_proof" => true, "evidence_sources" => %w[verification validation], "proof_format" => "checklist", "tools" => ["ReadTool"]}
+    }))
+    assert_equal "detailed", plan.dig("settings", "PLAN", "output_format")
+    assert_equal %w[verification validation], plan.dig("settings", "DESC-SYNC", "evidence_sources")
+    assert_equal "checklist", plan.dig("settings", "DESC-SYNC", "proof_format")
+    # Incompatible earlier-step input, invalid output format, unregistered tool, and write-capable tool on read-only step are rejected.
+    err = assert_raises(Invalid) { lib.validate(form(settings: {"DESC-SYNC" => {"evidence_sources" => ["unknown_input"]}})) }
+    assert_match(/DESC-SYNC evidence_sources: choose 1 or more/, err.message)
+    err = assert_raises(Invalid) { lib.validate(form(settings: {"DESC-SYNC" => {"proof_format" => "html"}})) }
+    assert_match(/DESC-SYNC proof_format: choose one of/, err.message)
+    err = assert_raises(Invalid) { lib.validate(form(settings: {"PLAN" => {"tools" => ["Unregistered"]}})) }
+    assert_match(/PLAN tools: list 1–4 unique registered tools/, err.message)
+    err = assert_raises(Invalid) { lib.validate(form(settings: {"PLAN" => {"tools" => ["WriteTool"]}})) }
+    assert_match(/write capability on a read-only step/, err.message)
   end
 
   def test_local_profile_allows_planning_and_verification_but_never_publication
