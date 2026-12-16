@@ -43,6 +43,7 @@ base ref before starting. Paths below resolve relative to the configuration file
   "models": {"plan": "opus", "review": "opus", "audit": "opus"},
   "call_budget_usd": 3.0,
   "run_budget_usd": 25.0,
+  "ignored_checks": ["Vercel"],
   "instructions": ["../your-app/CLAUDE.md"],
   "skills": {
     "build": ["../your-skill/SKILL.md"],
@@ -54,6 +55,8 @@ base ref before starting. Paths below resolve relative to the configuration file
 A `mirrored` store copies the run's records to a `backend` as they are written. `temper` is the default, so
 `backend` can be left out, and a run started before the key existed mirrors to Temper as it always has.
 With Temper, `context`, the Temper context ref, is required when `store` is `mirrored`.
+
+`ignored_checks` names GitHub check or status labels CI-WATCH and DONE do not treat as blocking, such as a deployment status the repository does not require. All other reported checks remain authoritative.
 
 `"backend": "sqlite"` mirrors to a SQLite file instead, with no Temper needed:
 

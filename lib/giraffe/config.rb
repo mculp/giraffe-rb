@@ -16,7 +16,7 @@ module Giraffe
       "store" => "mirrored", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "screen_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
-      "max_fix_rounds" => 3, "instructions" => [], "skills" => {}, "dry_run" => false,
+      "max_fix_rounds" => 3, "instructions" => [], "skills" => {}, "dry_run" => false, "ignored_checks" => [],
       "max_active_milestones" => 2, "max_active_issues" => 2, "per_milestone_cap" => nil
     }.freeze
     attr_reader :data
@@ -78,6 +78,8 @@ module Giraffe
       validate_spec_command!(data["spec_command"]) unless @resolved
       raise Error, "pr_base must be a ref name" unless data["pr_base"].is_a?(String) && !data["pr_base"].empty? && !data["pr_base"].start_with?("-")
       raise Error, "at least one executable check is required" if data["checks"].empty?
+      ignored = data.fetch("ignored_checks", [])
+      raise Error, "ignored_checks must be an array of check names" unless ignored.is_a?(Array) && ignored.all? { |name| name.is_a?(String) && !name.strip.empty? && !name.match?(/[\r\n\0]/) }
       %w[check_timeout call_timeout call_budget_usd run_budget_usd].each do |key|
         raise Error, "#{key} must be positive" unless data[key].is_a?(Numeric) && data[key].positive? && data[key].finite?
       end

@@ -47,7 +47,7 @@ module Giraffe
     # What the steps read and do outside the harness, as given or the real ones: checks:, github:, feedback:, review_app:.
     def adapters(given)
       argv = @run.config["review_app_command"]
-      [given[:checks] || Checks.new(@run.config, command: @command), given[:github] || PrGraph::GitHubPrCi.new,
+      [given[:checks] || Checks.new(@run.config, command: @command), given[:github] || PrGraph::GitHubPrCi.new(ignored_checks: @run.config["ignored_checks"] || []),
        given[:feedback] || PrGraph::GitHubFeedback.new, given[:review_app] || (argv && Giraffe::ReviewApp.new(argv, command: @command))]
     end
 

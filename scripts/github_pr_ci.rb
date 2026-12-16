@@ -41,10 +41,11 @@ module PrGraph
   class GitHubPrCi
     class AdapterError < ContractError; end
 
-    def initialize(runner: CommandRunner.new, clock: -> { Time.now.utc }, contract: PrCiContract.new)
+    def initialize(runner: CommandRunner.new, clock: -> { Time.now.utc }, contract: PrCiContract.new, ignored_checks: [])
       @runner = runner
       @clock = clock
       @contract = contract
+      @ignored_checks = ignored_checks || []
     end
 
     def publish(repo:, worktree:, base:, head:, title:, body_file:, pr_number: nil)
@@ -116,6 +117,7 @@ module PrGraph
       raw_checks = check_pages.flat_map { |page| page.fetch("check_runs", []) }
       raw_statuses = status_pages.flatten
       checks = normalize_check_runs(raw_checks, candidate_sha) + normalize_statuses(raw_statuses, candidate_sha)
+      checks = checks.reject { |check| ignored_check?(check) }
       checks = add_lineage(checks)
       authoritative = checks.group_by { |check| check["logical_id"] }.values.map do |runs|
         runs.max_by { |check| check["attempt"] }
@@ -163,6 +165,12 @@ module PrGraph
     end
 
     private
+
+    # A check or status the operator named as non-blocking (for example Vercel) is not authoritative evidence.
+    def ignored_check?(check)
+      label = check["logical_id"].sub(/\A(?:check:[^:]+:|status:)/, "")
+      @ignored_checks.any? { |name| label == name || label.end_with?("/#{name}") }
+    end
 
     def api(endpoint)
       JSON.parse(@runner.capture("gh", "api", "-H", "Accept: application/vnd.github+json", endpoint))
