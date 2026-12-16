@@ -145,6 +145,9 @@ A custom check is additional to the normal Build and Verify checks. Keep those
 mandatory checks in `checks`. The panel can choose a configured label and
 cannot supply executables, shell text, credentials or a working directory.
 
+For the architectural decision on when an operation is a graph node versus part
+of a named stage, see [Workflow Node Granularity (ADR)](adr-node-granularity.md).
+
 ## Repository, project and personal choices
 
 The **workflow name** opens the library. Use **Duplicate workflow** for an
