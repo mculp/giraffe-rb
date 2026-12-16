@@ -15,7 +15,7 @@ module Giraffe
     end
 
     def self.resolve_path(run_id, config_path)
-      catalog = Observer::Catalog.new(Config.load(config_path).fetch("runs_dir"))
+      catalog = Observer::Catalog.new(Config.load(config_path)["runs_dir"])
       catalog.rows
       catalog.open(run_id).path
     end

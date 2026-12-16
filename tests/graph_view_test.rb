@@ -363,6 +363,35 @@ class GraphViewTest < Minitest::Test
     assert_equal ["", JSON.generate("path" => @run.path, "error" => "event cursor must be a nonnegative integer") + "\n", 1], cli("events", @run.path, "--after", "-1")
   end
 
+  def test_local_mode_omits_sync_while_mirrored_mode_includes_sync
+    assert_equal %w[answer resume cancel], Giraffe::GraphView.new(@run).snapshot.fetch("commands")
+
+    mirrored_store = Object.new
+    mirrored_store.define_singleton_method(:sync_status) { {"mode" => "mirrored", "synced" => true} }
+    run_with_mirror = SimpleDelegator.new(@run)
+    run_with_mirror.define_singleton_method(:store) { mirrored_store }
+    assert_equal %w[answer resume cancel sync], Giraffe::GraphView.new(run_with_mirror).snapshot.fetch("commands")
+  end
+
+  def test_cli_read_commands_accept_run_id_with_config_and_require_config_for_bare_id
+    config_path = File.join(@tmp, "giraffe.json")
+    File.write(config_path, JSON.generate(
+      "repo" => @repo, "runs_dir" => File.join(@tmp, "runs"), "github_repo" => "example/app",
+      "store" => "local", "runner" => "scripted", "checks" => [["true"]], "spec_command" => ["ruby", "{spec}"], "profiles" => {}
+    ))
+
+    %w[status graph events].each do |cmd|
+      out, err, status = cli(cmd, @run.id, "--config", config_path)
+      assert_equal 0, status, "#{cmd} by run ID failed: #{err}"
+      parsed = JSON.parse(out)
+      assert_equal @run.id, parsed["run_id"] || parsed.dig("graph", "run_id")
+    end
+
+    _out, err, status = cli("status", @run.id)
+    assert_equal 1, status
+    assert_includes err, "--config is required"
+  end
+
   private
 
   def cli(*args)
@@ -401,34 +430,5 @@ class GraphViewTest < Minitest::Test
                                            "perspective" => "author", "covered_outcomes" => []}, JSON.generate(triage_brief))
     @run.coordinator.complete("TRIAGE", attempt_id)
     [attempt_id, saved.fetch("artifact_id")]
-  end
-
-  def test_local_mode_omits_sync_while_mirrored_mode_includes_sync
-    assert_equal %w[answer resume cancel], Giraffe::GraphView.new(@run).snapshot.fetch("commands")
-
-    mirrored_store = Object.new
-    mirrored_store.define_singleton_method(:sync_status) { {"mode" => "mirrored", "synced" => true} }
-    run_with_mirror = SimpleDelegator.new(@run)
-    run_with_mirror.define_singleton_method(:store) { mirrored_store }
-    assert_equal %w[answer resume cancel sync], Giraffe::GraphView.new(run_with_mirror).snapshot.fetch("commands")
-  end
-
-  def test_cli_read_commands_accept_run_id_with_config_and_require_config_for_bare_id
-    config_path = File.join(@tmp, "giraffe.json")
-    File.write(config_path, JSON.generate(
-      "repo" => @repo, "runs_dir" => File.join(@tmp, "runs"), "github_repo" => "example/app",
-      "store" => "local", "runner" => "scripted", "checks" => [["true"]], "spec_command" => ["ruby", "{spec}"], "profiles" => {}
-    ))
-
-    %w[status graph events].each do |cmd|
-      out, err, status = Open3.capture3(RbConfig.ruby, BIN, cmd, @run.id, "--config", config_path)
-      assert status.success?, "#{cmd} by run ID failed: #{err}"
-      parsed = JSON.parse(out)
-      assert_equal @run.id, parsed["run_id"] || parsed.dig("graph", "run_id")
-    end
-
-    _out, err, status = Open3.capture3(RbConfig.ruby, BIN, "status", @run.id)
-    refute status.success?
-    assert_includes err, "--config is required"
   end
 end
