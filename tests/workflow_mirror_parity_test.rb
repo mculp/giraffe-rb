@@ -225,4 +225,38 @@ class WorkflowMirrorParityTest < Minitest::Test
     expected_settings = Giraffe::Workflows::Contract::DECLARATIONS.group_by(&:node).transform_values { |decls| decls.map(&:key).sort }
     assert_equal expected_settings, schema.fetch("stageSettings").transform_values(&:sort)
   end
+
+  def test_default_parent_stages_are_not_marked_inherited_while_custom_parent_stages_are
+    skip "Node is required for origins parity test" unless system("command -v node >/dev/null 2>&1")
+    direct = Giraffe::Workflows::Compiler::BASE.merge("id" => "direct", "name" => "Direct copy", "scope" => "project",
+                                                      "parent" => "default", "version" => 0)
+    grandchild = Giraffe::Workflows::Compiler::BASE.merge("id" => "child", "name" => "Team child", "scope" => "personal",
+                                                          "parent" => "direct", "version" => 0)
+    compiler = Giraffe::Workflows::Compiler.new(@config, {"direct" => direct, "child" => grandchild})
+    direct_plan = compiler.compile("direct")
+    child_plan = compiler.compile("child")
+
+    assert_empty direct_plan.dig("origins", "steps")
+    assert_equal "inherited", child_plan.dig("origins", "steps", "REPRODUCE")
+    assert_equal "inherited", child_plan.dig("origins", "steps", "INVESTIGATE")
+
+    studio = File.expand_path("../plugins/giraffe/panel/studio-model.mjs", __dir__)
+    script = <<~JS
+      import { layout, sampleLibrary, saveSample } from #{studio.inspect};
+      let lib = sampleLibrary();
+      const direct = { id: 'direct', name: 'Direct copy', scope: 'project', parent: 'default', version: 0, finish: 'DONE', nodes: [], settings: {} };
+      const directPlan = layout(lib, direct);
+      lib = saveSample(lib, direct);
+      const child = { id: 'child', name: 'Team child', scope: 'personal', parent: 'direct', version: 0, finish: 'DONE', nodes: [], settings: {} };
+      const childPlan = layout(lib, child);
+      console.log(JSON.stringify({ direct: directPlan.origins.steps, child: childPlan.origins.steps }));
+    JS
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", script)
+    assert status.success?, "studio origins parity check failed: #{err}"
+    js = JSON.parse(out)
+    assert_equal "own", js.dig("direct", "REPRODUCE")
+    assert_equal "own", js.dig("direct", "INVESTIGATE")
+    assert_equal "inherited", js.dig("child", "REPRODUCE")
+    assert_equal "inherited", js.dig("child", "INVESTIGATE")
+  end
 end

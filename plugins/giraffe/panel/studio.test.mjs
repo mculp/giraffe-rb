@@ -158,6 +158,20 @@ test('copies of a built-in or an extended workflow do not restate inherited grap
   assert.deepEqual(prune({ ...parent, edges: [{ from: 'INVESTIGATE', to: 'WORKTREE' }], skips: [{ node: 'INVESTIGATE', reason: 'x' }] }, 'INVESTIGATE').edges, undefined)
 })
 
+test('duplicating the built-in default workflow keeps optional stages own while a custom parent marks its stages inherited', () => {
+  let library = sampleLibrary()
+  const copy = { ...duplicate(library.entries[0].template, true), id: 'my-default', name: 'My default', scope: 'personal' }
+  const directPlan = layout(library, copy)
+  assert.equal(directPlan.origins.steps.REPRODUCE, 'own')
+  assert.equal(directPlan.origins.steps.INVESTIGATE, 'own')
+  assert.ok(!layout(library, { ...copy, removed: ['REPRODUCE'] }).steps.includes('REPRODUCE'))
+
+  library = saveSample(library, { ...flow(library, {}, 'team'), scope: 'project', finish: 'DONE' })
+  const childPlan = layout(library, { ...flow(library, {}, 'mine', 'team'), finish: 'DONE' })
+  assert.equal(childPlan.origins.steps.REPRODUCE, 'inherited')
+  assert.equal(childPlan.origins.steps.INVESTIGATE, 'inherited')
+})
+
 test('server messages are located to the offending option', () => {
   const { catalog } = sampleLibrary()
   assert.deepEqual(locate(catalog, 'PLAN required_sections cannot be weakened: the override removes x.'), { node: 'PLAN', key: 'required_sections' })

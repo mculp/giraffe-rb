@@ -352,7 +352,7 @@ function originsOf(catalog, form, parent, graph) {
   const oldEdges = parent ? Object.entries(parent.dependencies).flatMap(([to, deps]) => deps.map(from => from + '>' + to)) : []
   return {
     nodes: Object.fromEntries(form.nodes.map(node => [node.id, tag(parent?.nodes.some(n => n.id === node.id))])),
-    steps: Object.fromEntries(graph.steps.map(id => [id, tag(parent?.steps.includes(id))])),
+    steps: Object.fromEntries(graph.steps.map(id => [id, tag(parent?.lineage?.length && parent.steps.includes(id))])),
     edges: Object.entries(graph.dependencies).flatMap(([to, deps]) => deps.map(from => ({ from, to, origin: tag(oldEdges.includes(from + '>' + to)) }))),
     required: Object.fromEntries(requiredStages(catalog).map(id => [id, tag(parent)])),
     skips: Object.fromEntries((form.skips || []).map(skip => [skip.node, tag(parent?.skips?.some(p => p.node === skip.node))])),

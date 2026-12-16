@@ -21,9 +21,10 @@ module Giraffe
       end
 
       # Only inherited stages and links are listed; anything absent is the workflow's own. This keeps every
-      # pinned snapshot, which is repeated in each journal row, small.
+      # pinned snapshot, which is repeated in each journal row, small. The built-in default has empty lineage,
+      # so its optional stages remain removable on direct children.
       def steps(graph, parent)
-        return {} unless parent
+        return {} unless parent && parent.fetch("lineage", []).any?
         graph.steps.select { |id| parent["steps"].include?(id) }.to_h { |id| [id, "inherited"] }
       end
 
