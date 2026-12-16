@@ -309,6 +309,27 @@ new results replace the earlier ones. If the full test set cannot run either,
 for example because the test tool itself is unavailable, the run stops with the
 stated reason.
 
+#### Fast test evidence for Build review
+
+The independent reviewer inside Build receives the results of `checks` before
+the post-Build selector and test runner execute. For a large suite, put a fast
+changed-test command in `checks` alongside your other required checks. Keep the
+selector and its linked test runner after Build and before Verify. The reviewer
+then sees the changed tests run on the candidate, while the later runner handles
+the wider selection or the full-suite fallback. A linked runner still repeats
+the required checks, so keep the changed-test command small.
+
+Use a trusted repository script that compares the candidate against the run's
+base, includes added and modified test files, and fails if any of those tests
+fail. Let it report an empty match explicitly when no test files changed. If it
+cannot establish the base, fail the check so it cannot be mistaken for an empty
+match. For example:
+
+| Repository | Example entry in `checks` | What the script runs |
+| --- | --- | --- |
+| Ruby with Minitest | `["bash", "scripts/check-changed-ruby-tests"]` | For each added or modified `*_test.rb`, run the repository's normal Minitest invocation, such as `bundle exec ruby -Ilib -Itest "$path"`. |
+| Node with its built-in test runner | `["bash", "scripts/check-changed-node-tests"]` | Run `node --test "$path"` for each added or modified test file using the repository's test naming rules. |
+
 ## Sandi as a registered tool
 
 `scripts/sandi_tool.rb` registers Sandi as a reusable blocking node. It runs the
