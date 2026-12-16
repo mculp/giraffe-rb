@@ -21,7 +21,7 @@ class SyncFailureTest < Minitest::Test
 
   def failure(message)
     backend = Giraffe::Backends::Temper.new(context: "c", run_id: "r", ticket: "T", cli: FailingCli.new(message), backoff: [])
-    assert_raises(Giraffe::Backends::Temper::Error) { backend.send(:temper, "resource", "list") }
+    assert_raises(Giraffe::Backends::Temper::Error) { backend.open! }
   end
 
   def test_classifies_codes
@@ -30,7 +30,7 @@ class SyncFailureTest < Minitest::Test
     assert_equal "incomplete_sync", Giraffe::SyncFailure.classify("connection reset")
   end
 
-  def test_helper_raises_coded_redacted_error
+  def test_open_raises_coded_redacted_error
     error = failure("access denied Authorization: Bearer abc.def.ghi token=hunter2")
     assert_equal "access_denied", error.code
     refute_match(/hunter2|abc\.def/, error.message)

@@ -27,10 +27,12 @@ module Giraffe
       named(settings).reader(settings, run_id: run_id, ticket: ticket, sleeper: sleeper)
     end
 
-    # `settings` is a configuration, or the one a run kept when it started: that may predate `backend`, and
-    # then names none.
+    def self.name_for(settings)
+      settings.fetch("backend", DEFAULT) || DEFAULT
+    end
+
     def self.named(settings)
-      name = settings["backend"] || DEFAULT
+      name = name_for(settings)
       BY_NAME.fetch(name) { raise Error, "unknown backend #{name}" }
     end
     private_class_method :named

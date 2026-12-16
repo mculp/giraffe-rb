@@ -3,53 +3,51 @@
 require "json"
 
 module Giraffe
-  # Incrementally reads and caches lines of run.state.jsonl by file offset so repeated locked
-  # appends on long runs stay O(1) instead of re-parsing the entire journal on every write.
+  # Incrementally reads and caches lines by file offset to avoid replaying the journal on each append.
   class StateJournal
+    Position = Data.define(:device, :inode, :offset, :mtime_nsec) do
+      def self.at(stat, offset:) = new(stat.dev, stat.ino, offset, stat.mtime.nsec)
+      def same_file?(stat) = inode == stat.ino && device == stat.dev
+      def unchanged?(stat) = same_file?(stat) && offset == stat.size && mtime_nsec == stat.mtime.nsec
+
+      def rewritten?(stat)
+        !same_file?(stat) || stat.size < offset || (stat.size == offset && mtime_nsec != stat.mtime.nsec)
+      end
+    end
+
     def initialize
-      reset!
+      @rows = []
+      @position = Position.new(nil, nil, 0, nil)
     end
 
     def read(file)
       stat = file.stat
-      return @rows.dup if unchanged?(stat)
-      reset! if rewritten?(stat)
-      read_from_offset(file, stat)
-      @rows.dup
+      return rows.dup if position.unchanged?(stat)
+      reset if position.rewritten?(stat)
+      read_from_offset(file, stat: stat)
+      rows.dup
     end
 
-    def record(file, row)
-      @rows << Marshal.load(Marshal.dump(row))
+    def record(file, row:)
+      rows << Marshal.load(Marshal.dump(row))
       stat = file.stat
-      update_stat(stat, stat.size)
+      @position = Position.at(stat, offset: stat.size)
     end
 
     private
 
-    def reset!
-      @rows, @offset, @dev, @ino, @mtime_nsec = [], 0, nil, nil, nil
+    attr_reader :rows, :position
+
+    def reset
+      @rows = []
+      @position = Position.new(nil, nil, 0, nil)
     end
 
-    def unchanged?(stat)
-      same_file?(stat) && stat.size == @offset && stat.mtime.nsec == @mtime_nsec
-    end
-
-    def rewritten?(stat)
-      return true unless same_file?(stat)
-      stat.size < @offset || (stat.size == @offset && stat.mtime.nsec != @mtime_nsec)
-    end
-
-    def same_file?(stat) = @ino && stat.ino == @ino && stat.dev == @dev
-
-    def read_from_offset(file, stat)
-      file.seek(@offset, IO::SEEK_SET)
+    def read_from_offset(file, stat:)
+      file.seek(position.offset, IO::SEEK_SET)
       added = file.each_line.map { |line| JSON.parse(line) }
-      @rows.concat(added)
-      update_stat(stat, file.pos)
-    end
-
-    def update_stat(stat, pos)
-      @dev, @ino, @offset, @mtime_nsec = stat.dev, stat.ino, pos, stat.mtime.nsec
+      rows.concat(added)
+      @position = Position.at(stat, offset: file.pos)
     end
   end
 end

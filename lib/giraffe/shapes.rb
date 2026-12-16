@@ -3,6 +3,7 @@
 require "digest"
 require "json"
 require_relative "../../scripts/event_log"
+require_relative "store/schema"
 
 module PrGraph
   # The JSON Schemas (draft 2020-12) Temper enforces on each data artifact kind a run is stored under,
@@ -48,89 +49,34 @@ module PrGraph
       contract("artifact").fetch("families").keys.map { |family| family_kind(family) }
     end
 
-    # Every governed kind and its schema.
     def build(activity: true)
       execution = contract("execution")
       execution["events"] = execution.fetch("events").except(*EventLog::ACTIVITY_EVENTS) unless activity
-      artifact = contract("artifact")
-      failure = contract("failure")
-      nodes = execution.dig("graph", "nodes")
-      families = artifact.fetch("families").keys
-      lookup = {"node" => nodes, "node_or_orchestrator" => nodes + ["ORCHESTRATOR"], "artifact_family" => families}
-
-      record = branch("artifact", artifact.dig("events", "artifact"), artifact.fetch("envelope"), lookup)
-      kinds = {
-        EVENT_LOG => transition(execution.fetch("events").map do |name, spec|
-          branch(name, spec, execution.fetch("envelope"), lookup, extra: execution.fetch("common_properties"))
-        end),
-        ARTIFACT_LOG => transition(artifact.fetch("events").map do |name, spec|
-          branch(name, spec, artifact.fetch("envelope"), lookup)
-        end),
-        FAILURE_LOG => transition(failure.fetch("events").map do |name, spec|
-          branch(name, {"required" => spec.fetch("required"), "properties" => {}}, {"required" => failure.dig("envelope", "required"),
-                 "properties" => execution.dig("envelope", "properties")}, lookup)
-        end),
-        MANIFEST => object({"name" => {"type" => "string", "minLength" => 1}, "text" => {"type" => "string"}}),
-        HARNESS => object({"version" => {"const" => 1}, "run_id" => {"type" => "string", "pattern" => PATTERNS.fetch("uuid")},
-                           "revision" => {"type" => "integer", "minimum" => 1}, "session" => {"type" => "string"},
-                           "config" => {"type" => "object"}, "ticket" => {"type" => "object"},
-                           "status" => {"type" => "string"}, "questions" => {"type" => "array"},
-                           "answers" => {"type" => "object"}, "created_at" => {"type" => "string"},
-                           "error" => {"type" => ["string", "null"]}, "runtime" => {"type" => "object"}},
-                          HIERARCHY_PROPERTIES)
-      }
-      families.each do |family|
-        family_record = record.merge("properties" => record.fetch("properties").merge("family" => {"const" => family}))
-        kinds[family_kind(family)] = object({"record" => family_record, "content" => {"type" => "string"}})
-      end
-      kinds[HARNESS_LIVE] = object(kinds.fetch(HARNESS).fetch("properties").slice(*HARNESS_LIVE_FIELDS))
-      kinds.transform_values do |schema|
-        {"$schema" => DIALECT, "title" => "giraffe run store #{Digest::SHA256.hexdigest(JSON.generate(schema))[0, 16]}"}.merge(schema)
-      end
+      StoreShapes.new(execution, artifact: contract("artifact"), failure: contract("failure")).build
     end
 
     def contract(name)
       JSON.parse(File.read(File.join(ROOT, "references", "#{name}-contract-v1.json")))
     end
 
-    # A transition: one write, a transition ID and the events it holds, each one of the log's event types.
-    def transition(branches)
-      object("transition_id" => {"type" => "string", "pattern" => PATTERNS.fetch("uuid")},
-             "events" => {"type" => "array", "minItems" => 1, "items" => {"oneOf" => branches}})
+    def transition(branches) = StoreSchema.transition(branches)
+
+    def object(properties, *optional)
+      StoreSchema.object(properties, optional: optional.fetch(0, {}))
     end
 
-    # An object that requires every key in `properties`, permits `optional`, and allows no other.
-    def object(properties, optional = {}) = {"type" => "object", "required" => properties.keys, "properties" => properties.merge(optional), "additionalProperties" => false}
-
-    # One event type: the envelope, its own properties, and `e` pinned to its name.
-    def branch(name, spec, envelope, lookup, extra: {})
-      properties = envelope.fetch("properties").merge(extra).merge(spec.fetch("properties"))
-      required = envelope.fetch("required") + spec.fetch("required")
-      properties = required.to_h { |key| [key, {}] }.merge(properties)
-      translated = properties.transform_values { |rules| rule(rules, lookup) }
-      translated["e"] = {"type" => "string", "const" => name}
-      {"type" => "object", "required" => required, "properties" => translated, "additionalProperties" => false}
+    def branch(*parts, extra: {})
+      StoreSchema.branch(StoreSchema::Branch.new(*parts, extra))
     end
 
-    # One contract rule as JSON Schema keywords. A rule the contract uses that is not listed here raises, so
-    # a new rule cannot reach the contract without a shape.
-    def rule(rules, lookup)
-      rules.each_with_object({}) do |(key, value), schema|
-        case key
-        when "type", "const", "enum", "minimum" then schema[key] = value
-        when "min_length" then schema["minLength"] = value
-        when "items" then schema["items"] = rule(value, lookup)
-        when "format" then schema.merge!(format(value, lookup))
-        else raise ArgumentError, "the contracts use a rule with no shape: #{key}"
-        end
-      end
+    def rule(*args)
+      rules, lookup = args
+      StoreSchema.rule(rules, lookup: lookup)
     end
 
-    def format(name, lookup)
-      return {"pattern" => PATTERNS.fetch(name)} if PATTERNS.key?(name)
-      return {"enum" => lookup.fetch(name)} if lookup.key?(name)
-
-      raise ArgumentError, "the contracts use a format with no shape: #{name}"
+    def format(*args)
+      name, lookup = args
+      StoreSchema.format(name, lookup: lookup)
     end
   end
 end

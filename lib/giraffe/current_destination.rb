@@ -5,33 +5,37 @@ require_relative "local_store"
 require_relative "run_state"
 
 module Giraffe
-  # The destination a run's remote is actually writing to, checked against the backend and context the run froze at
-  # start (revision 1 of its state journal). Editing giraffe.json affects only new runs, and mutating a later state
-  # revision or pointing a writer at another context cannot redirect a retry.
+  # A later configuration edit cannot redirect a writer to a destination other than the
+  # one the run froze at its first state revision.
   module CurrentDestination
-    # The settings a built backend writes to. Every backend names its own destination publicly.
+    Run = Data.define(:path, :run_id, :backend, :fallback)
+    Target = Data.define(:frozen, :backend)
+
     def self.settings(backend) = backend.settings
 
-    # Builds the live guard for a run on disk. Before the first state row lands, `fallback` stands in only on ENOENT.
-    def self.for_run(path, run_id, backend, fallback)
-      frozen = -> { RunState.initial(LocalStore.read_states(path), run_id).fetch("config") }
-      guard(frozen, backend, fallback: fallback)
+    def self.for_run(*args)
+      run = Run.new(*args)
+      initial = -> { RunState.initial(LocalStore.read_states(run.path), run.run_id).fetch("config") }
+      guard(initial, run.backend, fallback: run.fallback)
     end
 
-    # Whether `backend` still writes to the destination the run froze at start.
-    def self.guard(frozen, backend, fallback: nil)
-      lambda do
-        recorded = frozen.respond_to?(:call) ? read(frozen, fallback) : frozen
-        recorded["store"] == "mirrored" && Backends::Home.for(settings(backend)).named_by?(recorded)
-      end
+    def self.guard(*args, fallback: nil)
+      target = Target.new(*args)
+      frozen = target.frozen
+      source = frozen.respond_to?(:call) ? frozen : -> { frozen }
+      -> { matches?(read(source, fallback: fallback), backend: target.backend) }
     end
 
-    def self.read(source, fallback)
+    def self.matches?(recorded, backend:)
+      recorded["store"] == "mirrored" && Backends::Home.for(settings(backend)).named_by?(recorded)
+    end
+
+    def self.read(source, fallback:)
       source.call
     rescue Errno::ENOENT
       raise if fallback.nil?
       fallback
     end
-    private_class_method :read
+    private_class_method :matches?, :read
   end
 end
