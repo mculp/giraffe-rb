@@ -46,23 +46,60 @@ function ticketReference(input) {
   return { kind: 'project', reference: 'https://linear.app/' + projectMatch[1] + '/project/' + projectMatch[2], key: projectMatch[2] }
 }
 
+const templateFields = ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings', 'edges', 'removed', 'loops', 'skips']
+const commonNodeFields = ['id', 'kind', 'name', 'before', 'after']
+const nodeFields = {
+  approval: [...commonNodeFields, 'prompt'],
+  question: [...commonNodeFields, 'prompt'],
+  review: [...commonNodeFields, 'prompt', 'model', 'budget'],
+  check: [...commonNodeFields, 'check'],
+  tool: [...commonNodeFields, 'tool', 'inputs']
+}
+const modelOptions = ['model', 'budget', 'prompt']
+const stageSettings = {
+  TRIAGE: modelOptions,
+  INVESTIGATE: modelOptions,
+  REPRODUCE: modelOptions,
+  PLAN: [...modelOptions, 'required_sections', 'output_format', 'tools'],
+  BUILD: modelOptions,
+  VERIFY: modelOptions,
+  PUBLISH: modelOptions,
+  'DESC-SYNC': ['prompt', 'attach_proof', 'evidence_sources', 'proof_format', 'tools']
+}
+
+// Exported so parity tests keep the worker boundary aligned with Giraffe's Ruby contract.
+export const workflowSchema = { templateFields, nodeFields, stageSettings }
+
+function checkToolInputs(inputs) {
+  if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) throw new Error('Invalid template')
+  for (const binding of Object.values(inputs)) {
+    only(binding, ['value', 'from'])
+    if (binding.from !== undefined) only(binding.from, ['node', 'output'])
+  }
+}
+
 function workflowRequest(action, input) {
   if (action === 'workflows') return only(input, [])
   only(input, action === 'save_workflow' ? ['template', 'revision'] : ['template'])
   if (action === 'save_workflow' && !/^[0-9a-f]{64}$/.test(input.revision)) throw new Error('Missing library revision')
   const { template } = input
-  only(template, ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings', 'edges', 'removed', 'loops', 'skips'])
+  only(template, templateFields)
   if (!Array.isArray(template.nodes) || template.nodes.length > 24 || Buffer.byteLength(JSON.stringify(template)) > 49152) throw new Error('Invalid template')
   // The graph additions are optional. Giraffe judges their content; the worker only fixes their shape.
   for (const key of ['edges', 'removed', 'loops', 'skips']) {
     if (template[key] !== undefined && (!Array.isArray(template[key]) || template[key].length > 64)) throw new Error('Invalid template')
   }
+  for (const stage of template.removed || []) if (typeof stage !== 'string') throw new Error('Invalid template')
   for (const edge of template.edges || []) only(edge, ['from', 'to'])
   for (const entry of template.loops || []) only(entry, ['trigger', 'target', 'exit', 'retries'])
   for (const entry of template.skips || []) only(entry, ['node', 'reason'])
-  for (const node of template.nodes) only(node, ['id', 'kind', 'name', 'before', 'after', 'prompt', 'check', 'model', 'budget'])
-  only(template.settings, ['TRIAGE', 'INVESTIGATE', 'REPRODUCE', 'PLAN', 'BUILD', 'VERIFY', 'PUBLISH'])
-  for (const options of Object.values(template.settings)) only(options, ['model', 'budget', 'prompt'])
+  for (const node of template.nodes) {
+    if (!Object.hasOwn(nodeFields, node?.kind)) throw new Error('Invalid template')
+    only(node, nodeFields[node.kind])
+    if (node.kind === 'tool' && node.inputs !== undefined) checkToolInputs(node.inputs)
+  }
+  only(template.settings, Object.keys(stageSettings))
+  for (const [stage, options] of Object.entries(template.settings)) only(options, stageSettings[stage])
 }
 
 function validate(action, input) {

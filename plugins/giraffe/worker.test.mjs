@@ -293,10 +293,42 @@ test('workflow authoring accepts connections, skips and loops but only in their 
   // Valid shapes get past the worker. Without a configured Giraffe the controller then reports the missing setup.
   assert.equal((await send('validate_workflow', { template: { ...template, ...graph } })).code, 'configuration')
   await assert.rejects(send('validate_workflow', { template: { ...template, edges: [{ from: 'A', to: 'B', command: 'x' }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...template, removed: [{ node: 'INVESTIGATE' }] } }))
   await assert.rejects(send('validate_workflow', { template: { ...template, loops: [{ ...graph.loops[0], script: 'x' }] } }))
   await assert.rejects(send('validate_workflow', { template: { ...template, skips: [{ node: 'DESC-SYNC', reason: 'x', extra: 1 }] } }))
   await assert.rejects(send('validate_workflow', { template: { ...template, edges: 'all' } }))
   await assert.rejects(send('validate_workflow', { template: { ...template, other: [] } }))
+  await instance.deactivate()
+})
+
+test('workflow authoring accepts GIR-72 tool nodes, GIR-73 declared stage settings, and GIR-74 graph edits while blocking smuggled fields', async () => {
+  const instance = await mountWorker(worker, { host: mockHost() })
+  const send = (action, data) => instance.request('runs.' + action, data)
+  const selector = { id: 'w-select', kind: 'tool', name: 'Test selector', before: 'VERIFY', after: [], tool: 'Test selector', inputs: { mode: { value: 'changed' } } }
+  const runner = { id: 'w-run', kind: 'tool', name: 'Test runner', before: 'VERIFY', after: ['w-select'], tool: 'Test runner',
+    inputs: { tests: { from: { node: 'w-select', output: 'tests' } } } }
+  const full = {
+    id: 'full-flow', name: 'Full delivery', scope: 'personal', parent: 'default', version: 0, finish: 'DONE',
+    nodes: [selector, runner],
+    settings: {
+      PLAN: { prompt: 'Cite files.', model: 'sonnet', budget: 1.5, required_sections: ['Rollback'], output_format: 'detailed', tools: ['Sandi'] },
+      'DESC-SYNC': { prompt: 'Include proof.', attach_proof: true, evidence_sources: ['verification', 'browser_review'], proof_format: 'checklist', tools: ['Sandi'] }
+    },
+    edges: [{ from: 'INVESTIGATE', to: 'WORKTREE' }],
+    removed: ['REPRODUCE'],
+    skips: [{ node: 'REVIEW-APP', reason: 'No UI' }],
+    loops: [{ trigger: 'VERIFY', target: 'BUILD', exit: 'checks_pass', retries: 2 }]
+  }
+  assert.equal((await send('validate_workflow', { template: full })).code, 'configuration')
+  assert.equal((await send('save_workflow', { template: full, revision: 'a'.repeat(64) })).code, 'configuration')
+
+  // Reject executable or undeclared fields on tool nodes, tool input bindings, non-tool nodes, and stage settings.
+  await assert.rejects(send('validate_workflow', { template: { ...full, nodes: [{ ...selector, argv: ['sh'] }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...full, nodes: [{ ...selector, inputs: { mode: { command: 'sh' } } }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...full, nodes: [{ ...runner, inputs: { tests: { from: { node: 'w-select', output: 'tests', argv: ['x'] } } } }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...full, nodes: [{ id: 'w-a', kind: 'approval', name: 'Ok', before: 'PUBLISH', after: [], prompt: 'Go?', tool: 'Sandi' }] } }))
+  await assert.rejects(send('validate_workflow', { template: { ...full, settings: { 'DESC-SYNC': { model: 'opus' } } } }))
+  await assert.rejects(send('validate_workflow', { template: { ...full, settings: { WORKTREE: { prompt: 'x' } } } }))
   await instance.deactivate()
 })
 

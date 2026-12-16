@@ -212,4 +212,17 @@ class WorkflowMirrorParityTest < Minitest::Test
     end
     refute ruby_graph_outcome("loops" => [LOOP.merge("retries" => 0)])["ok"]
   end
+
+  def test_orca_worker_workflow_allowlist_matches_ruby_contract_and_declarations
+    skip "Node is required for worker parity test" unless system("command -v node >/dev/null 2>&1")
+    worker = File.expand_path("../plugins/giraffe/worker.mjs", __dir__)
+    out, err, status = Open3.capture3("node", "--input-type=module", "-e", "import { workflowSchema } from #{worker.inspect}; console.log(JSON.stringify(workflowSchema))")
+    assert status.success?, "worker schema load failed: #{err}"
+    schema = JSON.parse(out)
+    assert_equal Giraffe::Workflows::Validation::TEMPLATE_KEYS.sort, schema.fetch("templateFields").sort
+    expected_nodes = Giraffe::Workflows::Validation::FIELDS.transform_values { |keys| (Giraffe::Workflows::Validation::COMMON + keys).sort }
+    assert_equal expected_nodes, schema.fetch("nodeFields").transform_values(&:sort)
+    expected_settings = Giraffe::Workflows::Contract::DECLARATIONS.group_by(&:node).transform_values { |decls| decls.map(&:key).sort }
+    assert_equal expected_settings, schema.fetch("stageSettings").transform_values(&:sort)
+  end
 end
