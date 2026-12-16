@@ -38,7 +38,7 @@ header button:hover, header button[aria-pressed=true], .step:hover, .proof-row:h
 .busy svg { animation: spin .9s linear infinite }
 @keyframes spin { to {transform: rotate(360deg)} }
 .summary { padding: 15px var(--pad) 7px }
-.ticket { color: var(--dim); font: 600 12px/1.6 "SF Mono", Menlo, monospace; gap: 3px }
+.ticket { color: var(--dim); font: 600 12px/1.6 "SF Mono", Menlo, monospace; gap: 3px; min-height: 24px; min-width: 24px; padding: 2px 4px; margin: -2px -4px }
 button.ticket:hover { color: var(--ink) }
 h1 { margin: 6px 0 8px; font-size: clamp(16px, 5vw, 20px); line-height: 1.28; font-weight: 600; letter-spacing: -.42px; text-wrap: balance }
 .meta { color: var(--dim); font-size: 11px; gap: 5px; flex-wrap: wrap }
@@ -188,10 +188,11 @@ h2 { margin: 0 0 10px; font-size: 15px }
 .hint { font-size: 13px; margin: 14px 0; color: var(--dim) }
 .secondary { font-size: 12px; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); margin-top: 10px }
 @media (max-width: 285px) {
-  nav { gap: 10px }
+  nav { gap: 8px; padding: 0 10px }
+  nav .count { font-size: 9.5px; padding: 0 4px }
   .step { gap: 5px }
   .step-name { font-size: 12px }
-  .proof-row > .icon:first-child, nav .count { display: none }
+  .proof-row > .icon:first-child { display: none }
   .stage-status { font-size: 10px }
   .detail { padding-left: 33px }
 }
@@ -265,8 +266,8 @@ textarea.entry { display: block; min-height: 115px; resize: vertical }
 .prompt { border-top: 1px solid var(--line); margin: 15px 0; padding-top: 15px }
 .opening { color: var(--dim); padding: 18px var(--pad) }
 @media (max-width: 285px) {
-  #new { font-size: 11px; gap: 3px }
-  #source:not(.sample) { font-size: 0 }
+  #new { font-size: 11px; gap: 3px; min-height: 24px }
+  #source:not(.sample) { font-size: 9.5px; flex-shrink: 0 }
   header { gap: 2px }
   .controls { padding-top: 15px }
   .target { padding: 12px }
@@ -462,10 +463,10 @@ select.entry { min-width: 0; text-overflow: ellipsis; cursor: pointer }
   #new { font-size: 11px; padding: 0 5px }
 }
 @media (max-width: 285px) {
-  header #source:not(.sample) { font-size: 0 }
+  header #source:not(.sample) { font-size: 9.5px }
   header #source.sample { font-size: 9px; padding: 1px 3px }
   header strong { font-size: 13px }
-  header button { width: 23px }
+  header button { min-width: 24px; width: 24px; min-height: 24px }
   .wf-node { gap: 6px }
   .wf-wrap .wf-skipped, .wf-wrap .wf-loop-note, .wf-wrap .wf-located { margin-left: 45px }
   .wf-heading > strong { font-size: 13px }

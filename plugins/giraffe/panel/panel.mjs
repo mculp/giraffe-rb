@@ -38,7 +38,7 @@ function draw() {
   const previous = window.scrollY
   $('source').textContent = state.preview ? 'Preview' : state.setup ? 'Setup' : 'Local'
   $('source').className = state.preview ? 'sample' : ''
-  $('new').hidden = !!state.form
+  $('new').hidden = !!state.form || !(state.preview || state.project)
   $('studio').hidden = !!state.form || !(state.preview || state.project?.workflows)
   $('browse').hidden = false
   $('browse').disabled = !!state.form?.busy
