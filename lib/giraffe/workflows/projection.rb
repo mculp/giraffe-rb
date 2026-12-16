@@ -24,7 +24,7 @@ module Giraffe
 
       def workflow_revision_id = @state.dig("workflow_revision", "id") || 1
 
-      def customized? = @plan["id"] != "default" || @plan["nodes"].any? || @plan["finish"] != "DONE" || @plan["settings"].any?
+      def customized? = @plan["id"] != "default" || @plan["nodes"].any? || @plan["finish"] != "DONE" || @plan["settings"].any? || workflow_revision_id > 1
       def summary = @plan.slice(*SUMMARY)
 
       def project(snapshot)

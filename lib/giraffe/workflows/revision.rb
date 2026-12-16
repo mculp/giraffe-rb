@@ -63,7 +63,7 @@ module Giraffe
 
       def self.replay(prior, intent)
         point = prior["revision"]["insertion_point"]
-        added = prior["snapshot"]["nodes"].find { |n| n["id"] == point["node_id"] }
+        added = point && prior["snapshot"]["nodes"].find { |n| n["id"] == point["node_id"] }
         same = added && added["kind"] == (intent[:node_type] || Edit::DEFAULT_TYPE) && point["before"] == (intent[:before] || Edit::PUBLISH)
         raise Invalid, "This request ID was already used for a different change." unless same
         accepted(prior["revision"], prior["snapshot"], replayed: true)

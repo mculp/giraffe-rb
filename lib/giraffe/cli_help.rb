@@ -8,6 +8,7 @@ module Giraffe
              giraffe project_start PROJECT_ID --config FILE [--project-file FILE] [--workflow ID] [--background]
              giraffe project_tick RUN.jsonl
              giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N]
+             giraffe promote RUN.jsonl [--background]
              giraffe status|graph|events|preview_proof|harness|sync|cancel RUN.jsonl
              giraffe answer RUN.jsonl QUESTION_ID ANSWER [--summary]
              giraffe answer RUN.jsonl --answer QUESTION_ID=ANSWER [--answer ...] [--summary]
@@ -21,8 +22,8 @@ module Giraffe
              giraffe control --config FILE < request.json
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
-      Use --request-id ID on start, resume, harness, answer, approve, cancel or sync for safe retries.
-      Use --actor NAME to record who approved, requested changes or confirmed an edit (default: local).
+      Use --request-id ID on start, resume, promote, harness, answer, approve, cancel or sync for safe retries.
+      Use --actor NAME to record who approved, requested changes, promoted or confirmed an edit (default: local).
       A BUILD batch paused with edits keeps them on resume (--keep-edits, the default); --discard-edits removes them.
       --extra-turns N adds N turns to a unit that stopped on max_turns; pinned turns plus N may not exceed 200.
       Use --batch (JSON file, - for stdin, or inline JSON) or repeated --answer ID=TEXT to answer multiple questions at once.

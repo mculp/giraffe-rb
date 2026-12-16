@@ -8,7 +8,7 @@ module Giraffe
     # revisions under the real writer lock. A UI snapshot is never a lease.
     class RunCommands
       EDITS = RunInput::EDITS
-      COMMANDS = (%w[answer approve request_changes resume cancel sync] + EDITS).freeze
+      COMMANDS = (%w[answer approve request_changes resume promote cancel sync] + EDITS).freeze
 
       def initialize(config)
         @config = config
@@ -38,7 +38,7 @@ module Giraffe
 
       def controller_for(command, input)
         revision = EDITS.include?(command) ? input["expected_revision"] : input["revision"]
-        Controller.new(background: command == "resume", request_id: input["request_id"],
+        Controller.new(background: %w[resume promote].include?(command), request_id: input["request_id"],
                        expected_revision: revision, actor: input["actor"])
       end
 
@@ -74,10 +74,10 @@ module Giraffe
       end
 
       def writer_actions(run, snapshot, busy)
+        return ["promote"] if !busy && Workflows::Promotion.available?(run, snapshot)
         return [] if snapshot["terminal"] || %w[planned verified draft_pr cancelled delivered].include?(run.state["status"]) || run.cancel_requested?
         return ["cancel"] + (busy ? [] : ["project_tick"]) if run.state["kind"] == "project"
-        nodes = snapshot.fetch("nodes")
-        return (snapshot["publication"] && !busy ? ["resume"] : []) if !continuing?(run, nodes) && completed?(nodes, "PUBLISH")
+        return (snapshot["publication"] && !busy ? ["resume"] : []) if !continuing?(run, snapshot.fetch("nodes")) && completed?(snapshot.fetch("nodes"), "PUBLISH")
         ["cancel"] + (busy ? [] : [interaction(run.state["questions"])])
       end
 

@@ -166,7 +166,7 @@ h2 { margin: 0 0 10px; font-size: 15px }
 /* Run controls share the inspector's color scheme and spacing. */
 #new, .compact, .primary, .back, .examples, .repository, .ref, .key { display: flex; align-items: center; gap: 6px }
 #new { width: auto; padding: 0 8px 0 5px; color: var(--gold); background: color-mix(in srgb, var(--gold) 9%, transparent); font-size: 12px; font-weight: 550 }
-#new:hover, .answer:hover, .resume:hover { background: color-mix(in srgb, var(--gold) 18%, transparent) }
+#new:hover, .answer:hover, .resume:hover, .promote:hover { background: color-mix(in srgb, var(--gold) 18%, transparent) }
 #new .icon { width: 15px; height: 15px; stroke-width: 2 }
 button:disabled { cursor: default; opacity: .5 }
 .run-actions { display: flex; gap: 7px; margin: 12px 0 3px; flex-wrap: wrap }
@@ -174,7 +174,7 @@ button:disabled { cursor: default; opacity: .5 }
 .compact:hover { color: var(--ink); border-color: var(--dim) }
 .compact.cancel { color: var(--dim); background: none; margin-left: auto; font-weight: 400 }
 .cancel:hover { color: var(--red); border-color: currentColor }
-.answer, .resume { background: color-mix(in srgb, var(--gold) 9%, transparent); color: var(--gold); border-color: color-mix(in srgb, var(--gold) 30%, transparent) }
+.answer, .resume, .promote { background: color-mix(in srgb, var(--gold) 9%, transparent); color: var(--gold); border-color: color-mix(in srgb, var(--gold) 30%, transparent) }
 .answer { margin-top: 9px }
 .controls { padding: 18px var(--pad) 26px }
 .controls h1 { margin: 2px 0 20px; font-size: 20px; line-height: 1.25 }

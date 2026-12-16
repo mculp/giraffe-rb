@@ -17,6 +17,7 @@ const actions = {
   cancel: ['Cancel this run?', 'Cancel run', 'Cancelling…'],
   sync: ['Sync this run?', 'Sync now', 'Syncing…'],
   resume: ['Resume this run?', 'Resume run', 'Resuming…'],
+  promote: ['Continue to Done?', 'Continue to Done', 'Continuing…'],
   project_tick: ['Advance project schedule?', 'Advance schedule', 'Scheduling…']
 }
 
@@ -196,6 +197,7 @@ function change(form, run) {
     resume: run.workflow?.finish === 'DONE' ? 'Continue from the last checkpoint through CI, review gates and Done.' :
       run.workflow && run.workflow.finish !== 'PUBLISH' ? 'Continue to ' + title(run.workflow.finish) + ' with the remaining budget. No push or draft PR.' :
       'Continue from the last checkpoint. Giraffe can use the remaining budget, push a branch and open a draft PR.',
+    promote: 'Promote this run’s workflow from Draft PR to Done and continue through CI Watch, Bot Feedback, Validate, Review App, Desc Sync and Done on the existing pull request. No duplicate run or draft PR will be created.',
     sync: 'Copy the local journal and evidence to the configured mirror. This leaves the workflow at its current step.',
     project_tick: 'Reconcile recorded child outcomes and launch newly eligible milestones and issues within configured limits.'
   }
@@ -205,7 +207,7 @@ function change(form, run) {
   if (form.action === 'answer' || form.action === 'request_changes') box.append(input(form, true))
   if (form.action === 'approve') box.append(gateEvidence(form.question, run))
   if (form.action === 'request_changes' && run.workflow) box.append(el('p', 'explain', run.workflow.name + ' · v' + run.workflow.version))
-  if (form.action === 'resume') box.append(el('p', 'prompt', money(run.charged_usd) + ' of ' + money(run.budget_usd) + ' used or reserved'))
+  if (form.action === 'resume' || form.action === 'promote') box.append(el('p', 'prompt', money(run.charged_usd) + ' of ' + money(run.budget_usd) + ' used or reserved'))
   box.append(el('p', 'explain', notes[form.action]))
   return box
 }

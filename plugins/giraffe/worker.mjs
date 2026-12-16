@@ -6,7 +6,7 @@ const identifier = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/
 const authoring = ['workflows', 'validate_workflow', 'save_workflow']
 const inspections = ['observe', 'artifact']
 const edits = ['catalog_nodes', 'propose_edit', 'confirm_edit']
-const methods = [...inspections, 'review', 'start', 'project_tick', 'answer', 'approve', 'request_changes', 'resume', 'cancel', 'sync', ...edits, ...authoring]
+const methods = [...inspections, 'review', 'start', 'project_tick', 'answer', 'approve', 'request_changes', 'resume', 'promote', 'cancel', 'sync', ...edits, ...authoring]
 
 function short(value, limit) {
   if (typeof value !== 'string' || !value.trim() || Buffer.byteLength(value) > limit) throw new Error('Invalid edit')

@@ -5,6 +5,7 @@ require_relative "controller/request"
 require_relative "controller/editing"
 require_relative "resume_recovery"
 require_relative "workflows/approval"
+require_relative "workflows/promotion"
 
 module Giraffe
   # Both foreground and background commands go through the same harness. A
@@ -36,7 +37,7 @@ module Giraffe
       @run, @applied, @editing = run, false, nil
       @run.check_writable!
       return read_edit(command, args, &admit) if READ_ONLY_EDITS.include?(command)
-      Request.new(run.directory, @request_id, fingerprint(command, args)).once(run.id, admit: -> { admissible! }) { apply(command, args, &admit) }
+      Request.new(run.directory, @request_id, fingerprint(command, args)).once(run.id, admit: -> { admissible!(command) }) { apply(command, args, &admit) }
       finish(command, args)
     end
 
@@ -61,8 +62,9 @@ module Giraffe
     end
 
     # State-dependent validation, run only for a new request (a replay returns the saved result instead).
-    def admissible!
+    def admissible!(command)
       ResumeRecovery.new(@run, @recovery).validate! if @recovery.any?
+      (@run.reload!.expect!(@revision); Workflows::Promotion.validate!(@run)) if command == "promote"
     end
 
     def create(config, ticket, run_id)
@@ -73,7 +75,7 @@ module Giraffe
 
     def apply(command, args)
       yield if block_given?
-      return execute if %w[resume harness].include?(command)
+      return execute(promote: command == "promote") if %w[resume harness promote].include?(command)
       return answer(args) if command == "answer"
       return approve(args.first) if command == "approve"
       EDIT_COMMANDS.include?(command) ? edit(command, args) : maintenance(command)
@@ -81,10 +83,7 @@ module Giraffe
 
     def editing = @editing ||= Editing.new(@run, {actor: @actor, request_id: @request_id, expected_revision: @revision}, decide: method(:decide))
 
-    def edit(command, args)
-      @applied = true
-      @outcome = editing.apply(command, args)
-    end
+    def edit(command, args) = (@applied = true; @outcome = editing.apply(command, args))
 
     def edit_result(command, args)
       @outcome = editing.replay(command, args) unless @applied
@@ -112,10 +111,13 @@ module Giraffe
       end
     end
 
-    def execute(initial: false)
-      return Harness.new(@run).run(expected_revision: @revision, &recovery) unless @background
-      Background.launch(@run, handed_revision, initial: initial)
+    def execute(initial: false, promote: false)
+      prepare = promote ? -> { promote_workflow! } : recovery
+      return Harness.new(@run).run(expected_revision: @revision, &prepare) unless @background
+      Background.launch(@run, handed_revision(prepare), initial: initial)
     end
+
+    def promote_workflow! = Workflows::Promotion.promote!(@run, actor: @actor || Workflows::Approval::DEFAULT_ACTOR, request_id: @request_id || SecureRandom.uuid)
 
     # Recorded under the writer lock, before the harness runs. A background launch records first, then hands over the new revision.
     def recovery
@@ -124,9 +126,9 @@ module Giraffe
       -> { recovering.call }
     end
 
-    def handed_revision
-      return @revision unless recovery
-      @run.lock(expected_revision: @revision) { recovery.call }
+    def handed_revision(prepare)
+      return @revision unless prepare
+      @run.lock(expected_revision: @revision) { prepare.call }
       @run.state.fetch("revision")
     end
 

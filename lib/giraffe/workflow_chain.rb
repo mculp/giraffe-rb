@@ -2,15 +2,19 @@
 
 require_relative "errors"
 require_relative "workflows/contract"
+require_relative "workflows/graph"
 
 module Giraffe
   # A pre-workflow journal has no pin anywhere. Revision 1 is the pinned
-  # snapshot; each later one is a linked, single-insertion edit of its parent.
+  # snapshot; each later one is a linked insertion or promotion edit of its parent.
   # Rows that carry no "workflow_revision" repeat the revision in force.
   module WorkflowChain
-    # "origins" is derived from nodes, steps and dependencies, so it moves with an insertion.
+    # "origins" is derived from nodes, steps and dependencies, so it moves with an edit.
     SNAPSHOT_EDITABLE = %w[digest base_digest nodes steps dependencies origins].freeze
+    SNAPSHOT_PROMOTABLE = %w[digest base_digest finish steps dependencies origins].freeze
     REVISION_FIELDS = %w[id parent_revision_id actor request_id insertion_point run_id].freeze
+    PROMOTION_FIELDS = %w[id parent_revision_id actor request_id promotion run_id].freeze
+    PROMOTION = {"from" => "PUBLISH", "to" => "DONE"}.freeze
 
     # Returns the accepted revisions in order as {"id", "snapshot", "revision"}.
     def self.build(rows)
@@ -36,16 +40,46 @@ module Giraffe
 
     def self.next_revision!(chain, marker, row)
       snapshot = row.dig("config", "workflow_snapshot")
-      check_marker!(chain.last, marker, row)
-      verify_insertion!(chain.last["snapshot"], snapshot, marker["insertion_point"], chain.first["snapshot"])
+      kind = check_marker!(chain.last, marker, row)
+      verify_change!(kind, chain, marker, snapshot)
       {"id" => marker["id"], "snapshot" => snapshot, "revision" => marker}
     end
 
     def self.check_marker!(parent, marker, row)
-      raise Error, "invalid workflow revision record" unless marker.is_a?(Hash) && marker.keys.sort == REVISION_FIELDS.sort
+      kind = marker_kind!(marker)
       raise Error, "workflow revision gap or fork" unless marker["id"] == parent["id"] + 1 && marker["parent_revision_id"] == parent["id"]
       raise Error, "workflow revision belongs to another run" unless marker["run_id"] == row["run_id"]
       raise Error, "workflow revision needs an actor and request" unless %w[actor request_id].all? { |k| marker[k].is_a?(String) && !marker[k].empty? }
+      kind
+    end
+
+    def self.marker_kind!(marker)
+      raise Error, "invalid workflow revision record" unless marker.is_a?(Hash)
+      return :insertion if marker.keys.sort == REVISION_FIELDS.sort
+      return :promotion if marker.keys.sort == PROMOTION_FIELDS.sort
+      raise Error, "invalid workflow revision record"
+    end
+
+    def self.verify_change!(kind, chain, marker, snapshot)
+      parent, root = chain.last["snapshot"], chain.first["snapshot"]
+      return verify_insertion!(parent, snapshot, marker["insertion_point"], root) if kind == :insertion
+      verify_promotion!(parent, snapshot, marker["promotion"], root)
+    end
+
+    def self.verify_promotion!(parent, child, promotion, root)
+      raise Error, "workflow revision needs a pinned snapshot" unless [parent, child, root].all?(Hash)
+      raise Error, "workflow promotion must advance Publish to Done" unless promotion == PROMOTION && parent["finish"] == "PUBLISH" && child["finish"] == "DONE"
+      raise Error, "workflow promotion changed more than its stopping point" unless parent.except(*SNAPSHOT_PROMOTABLE) == child.except(*SNAPSHOT_PROMOTABLE)
+      raise Error, "workflow revision changed its base" unless child["base_digest"] == (root["base_digest"] || root["digest"])
+      verify_promoted_graph!(parent, child)
+    end
+
+    def self.verify_promoted_graph!(parent, child)
+      raise Error, "workflow promotion requires a delivery-compatible contract" unless Workflows::Contract.compatible?(child)
+      expected = Workflows::Graph.new(parent.merge("finish" => "DONE"))
+      raise Error, "workflow promotion rewrote earlier steps" unless child["steps"] == expected.steps && expected.steps.first(parent["steps"].size) == parent["steps"]
+      raise Error, "workflow promotion rewrote dependencies" unless child["dependencies"] == expected.dependencies
+      raise Error, "workflow promotion digest mismatch" unless child["digest"] == Workflows::Contract.digest(child.except("digest"))
     end
 
     def self.verify_insertion!(parent, child, point, root)

@@ -444,7 +444,7 @@ $('content').onclick = event => {
   if (action === 'artifact') return inspectArtifact(value)
   if (action === 'new') return show(newRun(state))
   if (action === 'studio') return openStudio()
-  if (['answer', 'approve', 'resume', 'cancel', 'sync', 'project_tick'].includes(action)) return show(runAction(state, action, value))
+  if (['answer', 'approve', 'resume', 'promote', 'cancel', 'sync', 'project_tick'].includes(action)) return show(runAction(state, action, value))
   if (action === 'browse') return browse()
   if (action === 'switch') return state.preview ? local() : preview()
   if (action === 'select') {

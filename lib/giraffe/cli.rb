@@ -14,7 +14,7 @@ require_relative "proof_preview"
 module Giraffe
   class Cli
     include CliHelp
-    MUTATIONS = %w[resume harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
+    MUTATIONS = %w[resume promote harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
     INSPECTIONS = %w[observe artifact].freeze
     FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor].freeze
 
@@ -70,7 +70,7 @@ module Giraffe
 
     def start_flags
       raise Error, "--workflow requires start" if @options[:workflow] && !%w[start project_start].include?(@command)
-      raise Error, "--background requires start or resume" if @options[:background] && !%w[start resume project_start].include?(@command)
+      raise Error, "--background requires start, resume or promote" if @options[:background] && !%w[start resume promote project_start].include?(@command)
       raise Error, "--dry-run requires start" if @options[:dry_run] && @command != "start"
       ResumeRecovery.check!(@command, @options)
       CliAnswer.check!(@command, @options)
