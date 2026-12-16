@@ -96,9 +96,7 @@ module Giraffe
     def details
       ledger = CallLedger.new(@run)
       reserved = ledger.entries.values.select { |call| call["state"] == "started" }.sum { |call| call["charge"] }
-      {"budget_usd" => @run.state.dig("config", "run_budget_usd"), "charged_usd" => ledger.spent, "reserved_usd" => reserved,
-       "created_at" => @run.state["created_at"], "ticket" => ticket_summary, "cancel_requested" => @run.cancel_requested?,
-       "inspection" => inspection}
+      {"budget_usd" => @run.state.dig("config", "run_budget_usd"), "charged_usd" => ledger.spent, "reserved_usd" => reserved, "created_at" => @run.state["created_at"], "ticket" => ticket_summary, "cancel_requested" => @run.cancel_requested?, "inspection" => inspection}
     end
 
     # A restored run is read-only. Whether its original repository and worktree exist here is reported as a state,
@@ -106,9 +104,7 @@ module Giraffe
     def inspection
       return unless Run.inspected?(@run.path)
       repo = @run.state.dig("config", "repo")
-      {"read_only" => true,
-       "repository" => repo.is_a?(String) && File.directory?(repo) ? "available" : "unavailable",
-       "worktree" => File.directory?(File.join(@run.directory, "worktree")) ? "available" : "unavailable"}
+      {"read_only" => true, "repository" => repo.is_a?(String) && File.directory?(repo) ? "available" : "unavailable", "worktree" => File.directory?(File.join(@run.directory, "worktree")) ? "available" : "unavailable"}
     end
 
     def ticket_summary
