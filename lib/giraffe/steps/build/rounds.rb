@@ -56,12 +56,15 @@ module Giraffe
           raise Error, RoundProgress::LIMIT_REASON
         end
 
-        # A fix that changed nothing, or a resume past recorded fixes, leaves nothing new to check or review.
+        # A fix that changed nothing, or a resume past recorded fixes, leaves nothing new to check or review,
+        # unless the previous check run hit a transient timeout (exit 124).
         def review(round)
           head = git.head(worktree)
-          @reviewed = examine(head, round) unless head == @reviewed&.candidate
+          @reviewed = examine(head, round) unless cached_review?(head)
           @reviewed
         end
+
+        def cached_review?(head) = head == @reviewed&.candidate && !@reviewed.timed_out?
 
         def examine(head, round)
           progress.reviewing(offset + round, head, recorded_fixes + round, recorded_fixes + rounds + 1)

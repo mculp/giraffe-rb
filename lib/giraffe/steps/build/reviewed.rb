@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../../checks"
+
 module Giraffe
   module Steps
     class Build
@@ -8,6 +10,7 @@ module Giraffe
       Reviewed = Data.define(:candidate, :checks, :reviews) do
         def blocking = reviews.last.fetch("findings").select { |finding| finding["severity"] == "blocking" }
         def failed_checks = checks.reject { |check| check["exit_code"].zero? }
+        def timed_out? = checks.any? { |check| check["exit_code"] == Checks::OVER_LIMIT }
         def passes? = blocking.empty? && failed_checks.empty?
 
         # What is saved when the candidate passes, so that recovery can reuse the whole history of reviews.
