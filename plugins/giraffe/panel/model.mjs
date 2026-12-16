@@ -96,6 +96,17 @@ export function toolReport(node) {
     repair: text(report.repair) || (report.evidence ? 'Fix the regressed files, then recheck on the changed candidate. The tool runs again on every new candidate.' : '')
   }
 }
+// Why an attempt passed or blocked. Anything but an explicit "met" counts as unmet, and an attempt with no
+// requirements, or any unmet one, is blocked: missing or invalid output is never shown as a pass.
+export function requirementsView(attempt) {
+  const list = attempt?.requirements
+  if (!Array.isArray(list) || !list.length) return null
+  const rows = list.filter(row => row && typeof row === 'object').map(row => ({
+    name: typeof row.requirement === 'string' ? row.requirement : 'Unnamed requirement',
+    met: row.status === 'met', reason: typeof row.reason === 'string' ? row.reason : ''
+  }))
+  return { outcome: rows.length && rows.every(row => row.met) ? 'passed' : 'blocked', rows }
+}
 const passedResults = ['passed', 'pass', 'completed', 'success', 'succeeded']
 const failedResults = ['failed', 'fail', 'failure', 'rejected', 'error']
 

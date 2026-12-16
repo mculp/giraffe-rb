@@ -3,9 +3,12 @@
 require_relative "progress"
 require_relative "gate_view"
 require_relative "gate_repair"
+require_relative "gate_review"
 require_relative "tool_node"
 require_relative "tool_store"
 require_relative "../step_context"
+require_relative "../attempt_provenance"
+require_relative "../requirements"
 require "time"
 
 module Giraffe
@@ -13,6 +16,8 @@ module Giraffe
     # An added node has its own durable attempt in the harness checkpoint.
     # It has no lease to write a candidate or publish a PR.
     class Gate
+      include GateReview
+
       def initialize(run, services, node, progress)
         @run, @services, @node, @progress = run, services, node, progress
         @record = attempt
@@ -20,14 +25,19 @@ module Giraffe
       end
 
       def execute
-        check_candidate! if @record["candidate_sha"]
-        save(@record)
+        begin_attempt
         result = perform
         @run.check_cancelled!
         finish("completed", result) unless result == :repaired
       end
 
       private
+
+      def begin_attempt
+        check_candidate! if @record["candidate_sha"]
+        save(@record)
+        AttemptProvenance.record(@run, @node["id"], @record["attempt_id"], @node)
+      end
 
       def attempt
         previous = @progress.current(@node)
@@ -58,8 +68,19 @@ module Giraffe
       def perform
         kind = @node.fetch("kind")
         return wait_for_person if %w[approval question].include?(kind)
-        return send(kind) if %w[check review tool].include?(kind)
+        return explained(kind) if %w[check review tool].include?(kind)
         raise Invalid, "Unknown workflow node."
+      end
+
+      # A gate passes only with its requirement met; every block keeps the unmet requirement and its reason.
+      def explained(kind)
+        result = send(kind)
+        explain(true, result) unless result == :repaired
+        result
+      end
+
+      def explain(met, reason)
+        @context.record_requirements([Requirements.row("#{@node['name']} #{@node['kind']} completes with no blockers", met, reason)])
       end
 
       def wait_for_person
@@ -88,38 +109,18 @@ module Giraffe
       def tool
         ToolNode.new(@run, @node, @progress, @context).call(@record).then { |summary, rec| (@record = rec) && summary }
       rescue ToolBlocked => blocked
+        blocked!(blocked)
+      end
+
+      def blocked!(blocked)
         @record = blocked.record
+        explain(false, blocked.message)
         finish("failed", blocked.message)
         GateRepair.route?(@run, @context, @node, blocked) ? :repaired : raise(Error, "#{@node['name']} · #{blocked.message}")
       end
 
-      def review
-        @services.model.begin_attempt(@record["attempt_id"], @node)
-        result = @context.ask("review", review_inputs, unit: @node["id"])
-        blockers = note(result)["findings"].select { |item| item["severity"] == "blocking" }
-        fail_gate(review_failure(blockers)) unless blockers.empty?
-        "No blocking findings"
-      end
-
-      # The operator sees where to start, without publishing review prose,
-      # absolute paths or names that are absent from this candidate's diff.
-      def review_failure(blockers)
-        summary = blockers.one? ? "1 blocking finding" : "#{blockers.size} blocking findings"
-        files = blockers.map { |item| item.fetch("file") } & changed_paths
-        files.empty? ? summary : "#{summary} in #{files.first(3).join(', ')}"
-      end
-
-      def changed_paths
-        names = @context.git.call(@context.worktree, "diff", "--name-only", "-z", "#{@context.base_sha}...HEAD", "--")
-        names.split("\0").select { |name| name.match?(/\A[\p{L}\p{N}._\/ -]{1,100}\z/) && !PrGraph::ContentScan.violation(name, name) }
-      end
-
-      def review_inputs
-        {"plan" => @context.artifact("implementation_plan"), "diff" => @context.git.diff(@context.worktree, @context.base_sha),
-         "checks" => @context.artifact("build_manifest")["checks"], "candidate_sha" => @record["candidate_sha"]}
-      end
-
       def fail_gate(message)
+        explain(false, message)
         finish("failed", message)
         raise Error, "#{@node['name']} · #{message}"
       end

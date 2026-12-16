@@ -8,7 +8,7 @@ module Giraffe
              giraffe project_start PROJECT_ID --config FILE [--project-file FILE] [--workflow ID] [--background]
              giraffe project_tick RUN.jsonl
              giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N]
-             giraffe status|graph|events|harness|sync|cancel RUN.jsonl
+             giraffe status|graph|events|preview_proof|harness|sync|cancel RUN.jsonl
              giraffe answer RUN.jsonl QUESTION_ID ANSWER
              giraffe approve RUN.jsonl APPROVAL_ID
              giraffe request_changes RUN.jsonl APPROVAL_ID [NOTE]

@@ -1,6 +1,6 @@
-import { copy, duplicate, entry, isBuiltin, kinds, layout, saveSample, scopes, stages, uuid } from './studio-model.mjs'
+import { copy, declared, duplicate, entry, isBuiltin, kinds, layout, locate, saveSample, scopes, stages, uuid } from './studio-model.mjs'
 import { drawStudio, wire } from './studio-view.mjs'
-import { optionsFrom, toolFrom } from './studio-fields.mjs'
+import { annotate, optionsFrom, reuseFrom, settingsFrom, toolFrom } from './studio-fields.mjs'
 
 export class Studio {
   constructor(root, { host, preview, library, id, repository, returnLabel, close }) {
@@ -17,6 +17,7 @@ export class Studio {
       if (!this.busy) this.apply(new FormData(event.target))
     }
     root.onchange = event => this.updateFields(event.target)
+    root.oninput = event => this.refresh(event.target)
     root.onkeydown = event => {
       if (event.key === 'Escape') {
         event.stopPropagation()
@@ -162,7 +163,23 @@ export class Studio {
       case 'reset': {
         const next = this.writable()
         delete next.settings[this.selected]
+        this.pending = null
         return this.change(next, this.selected)
+      }
+      case 'reset-option': {
+        // Removes one override while keeping sibling unsaved edits; inherited value shows again.
+        const form = this.root.querySelector('.wf-editor')
+        const current = form ? settingsFrom(new FormData(form), declared(this.library.catalog, this.selected)) :
+          { ...(this.pending || this.draft.settings[this.selected]) }
+        delete current[value]
+        this.pending = current
+        return this.show('core', 'reset-option')
+      }
+      case 'reuse': {
+        const source = this.root.querySelector('[name=reuse]')?.value
+        if (!source) return
+        this.pending = reuseFrom(this, this.selected, source)
+        return this.show('core')
       }
       case 'remove': {
         const next = this.writable()
@@ -187,8 +204,17 @@ export class Studio {
     this.root.querySelector('[name=name]')?.select()
   }
 
+  // Keeps the effective values, inline errors and diff in step with what is typed.
+  refresh(input) {
+    if (this.mode !== 'core' || !input.name?.startsWith('opt:')) return
+    this.optionError = null
+    annotate(input.form, this, this.selected, settingsFrom(new FormData(input.form), declared(this.library.catalog, this.selected)))
+  }
+
   inspect(id) {
     this.selected = id
+    this.pending = null
+    this.optionError = null
     const node = this.plan.nodes.find(n => n.id === id)
     if (!node) return this.show('core')
     this.locked = isBuiltin(this.draft) || !this.draft.nodes.some(n => n.id === id)
@@ -197,6 +223,7 @@ export class Studio {
   }
 
   updateFields(input) {
+    if (this.mode === 'core' && input.name?.startsWith('opt:')) return this.refresh(input)
     if (!['before', 'scope', 'parent', 'finish', 'tool'].includes(input.name)) return
     const data = new FormData(input.form)
     this.error = null
@@ -238,7 +265,8 @@ export class Studio {
     }
     const next = this.writable()
     if (this.mode === 'core') {
-      const options = optionsFrom(data)
+      const options = settingsFrom(data, declared(this.library.catalog, this.selected))
+      this.pending = null
       if (Object.keys(options).length) next.settings[this.selected] = options
       else delete next.settings[this.selected]
       return this.change(next, this.selected)
@@ -281,6 +309,15 @@ export class Studio {
     } catch (error) {
       this.error = error.message
       this.conflict = error.code === 'workflow_conflict'
+      // Show a rejected override beside the option that caused it.
+      const option = locate(this.library.catalog, error.message)
+      if (option && this.root.isConnected) {
+        this.optionError = { ...option, message: error.message }
+        this.error = null
+        this.selected = option.node
+        this.pending = null
+        this.mode = 'core'
+      }
     } finally {
       this.busy = false
       if (this.root.isConnected) drawStudio(this)

@@ -9,7 +9,8 @@ module Giraffe
     class Progress
       ATTEMPT_KEYS = %w[attempt_id iteration result candidate_sha approved_at actor request_id note started_at finished_at
                         evidence_sha256 tool_version resolved_inputs outputs outputs_ref outputs_sha256 selection
-                        required_checks reason_code evidence warnings].freeze
+                        required_checks reason_code evidence warnings
+                        definition settings_sha256 evidence_digests].freeze
       def initialize(state, graph)
         @plan = state.dig("config", "workflow_snapshot")
         @records = state.dig("runtime", "workflow_progress") || {}
