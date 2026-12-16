@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../../scripts/content_scan"
+
 module Giraffe
   # Turns a failed sync into a structured, credential-free {error, code} pair for .sync.json and the panel.
   module SyncFailure
@@ -22,7 +24,8 @@ module Giraffe
     module_function
 
     def redact(text)
-      REDACTIONS.reduce(text.to_s) { |memo, (pattern, replacement)| memo.gsub(pattern, replacement) }
+      cleaned = REDACTIONS.reduce(text.to_s) { |memo, (pattern, replacement)| memo.gsub(pattern, replacement) }
+      PrGraph::ContentScan.redact(cleaned)
     end
 
     def classify(text)

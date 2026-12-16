@@ -53,4 +53,22 @@ class SyncFailureTest < Minitest::Test
     assert_equal "incomplete_sync", described["code"]
     refute_match(/s3cret|ghp_abcdefghijkl/, described["error"])
   end
+
+  def test_redact_strips_content_scan_credentials
+    samples = [
+      "lin_api_1234567890abcdef1234567890abcdef",
+      "AIzaSyDummyKey1234567890123456789012345",
+      "sk_live_1234567890abcdef1234",
+      "rk_live_1234567890abcdef1234",
+      "ASIAIOSFODNN7EXAMPLE",
+      "bkua_1234567890abcdef1234567890abcdef",
+      "-----BEGIN RSA PRIVATE KEY-----"
+    ]
+    samples.each do |secret|
+      described = Giraffe::SyncFailure.describe(RuntimeError.new("403 forbidden for #{secret}"))
+      assert_equal "access_denied", described["code"]
+      refute_includes described["error"], secret
+      assert_includes described["error"], "[REDACTED]"
+    end
+  end
 end
