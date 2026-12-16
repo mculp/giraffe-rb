@@ -22,9 +22,10 @@ module Giraffe
     end
 
     def self.parse_body(body)
-      raise Refusal, "invalid" unless body && body.bytesize <= MAX_PROJECT_BYTES
-      parsed = JSON.parse(body)
-      raise Refusal, "invalid" if body.bytesize > MAX_BYTES && !project_payload?(parsed)
+      text = body&.dup&.force_encoding(Encoding::UTF_8)
+      raise Refusal, "invalid" unless text && text.valid_encoding? && text.bytesize <= MAX_PROJECT_BYTES
+      parsed = JSON.parse(text)
+      raise Refusal, "invalid" if text.bytesize > MAX_BYTES && !project_payload?(parsed)
       parsed
     end
 

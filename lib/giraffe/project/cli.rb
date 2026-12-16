@@ -54,7 +54,7 @@ module Giraffe
       end
 
       def load_project
-        return JSON.parse(File.read(@options[:project_file])) if @options[:project_file]
+        return JSON.parse(File.read(@options[:project_file], encoding: Encoding::UTF_8)) if @options[:project_file]
         id = @args.shift || raise(Error, "project ID or --project-file is required")
         Tickets::LinearProject.new(id, http: Tickets::Https.new, env: ENV).fetch
       end

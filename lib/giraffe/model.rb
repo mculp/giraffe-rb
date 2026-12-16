@@ -20,8 +20,8 @@ module Giraffe
 
     # One question for a model: which role, in which attempt and unit of work, about what, and where it may look.
     Request = Data.define(:role, :attempt, :unit, :inputs, :cwd, :writable) do
-      def schema = JSON.parse(File.read(File.join(ROOT, "schemas", "#{role}.json"))).tap { |schema| Schema.check!(schema) }
-      def instructions = File.read(File.join(ROOT, "prompts", "#{role}.md"))
+      def schema = JSON.parse(File.read(File.join(ROOT, "schemas", "#{role}.json"), encoding: Encoding::UTF_8)).tap { |schema| Schema.check!(schema) }
+      def instructions = File.read(File.join(ROOT, "prompts", "#{role}.md"), encoding: Encoding::UTF_8)
 
       # An answer stands for this question, on this commit, given what people have answered so far.
       # A granted turn budget makes a fresh key, so a resumed writer never replays the call that ran out of turns.

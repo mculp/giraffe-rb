@@ -22,7 +22,7 @@ module Giraffe
     attr_reader :data
 
     def self.load(path, overrides: {})
-      raw = path ? JSON.parse(File.read(path)) : {}
+      raw = path ? JSON.parse(File.read(path, encoding: Encoding::UTF_8)) : {}
       root = path ? File.dirname(File.expand_path(path)) : Dir.pwd
       new(DEFAULTS.merge(raw).merge(overrides), relative_to: root)
     rescue JSON::ParserError => e
@@ -119,7 +119,7 @@ module Giraffe
         raise Error, "profile inputs must be file path arrays" unless paths.is_a?(Array)
         paths.map do |path|
           full = File.expand_path(path, root)
-          text = File.read(full)
+          text = File.read(full, encoding: Encoding::UTF_8)
           raise Error, "profile input exceeds 64 KB: #{full}" if text.bytesize > 65_536
           {"path" => full, "sha256" => Digest::SHA256.hexdigest(text), "text" => text}
         end

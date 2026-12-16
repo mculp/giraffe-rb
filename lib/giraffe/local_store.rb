@@ -69,7 +69,7 @@ module Giraffe
 
     def sync_status
       target = sibling(".sync.json")
-      File.exist?(target) ? JSON.parse(File.read(target)) : {"mode" => mirrored? ? "mirrored" : "local", "synced" => false}
+      File.exist?(target) ? JSON.parse(File.read(target, encoding: Encoding::UTF_8)) : {"mode" => mirrored? ? "mirrored" : "local", "synced" => false}
     end
 
     def sync(state)
@@ -96,7 +96,7 @@ module Giraffe
       held = remote.read_records(PrGraph::Shapes::MANIFEST)
       manifests = Dir.glob(sibling(".coordinator/*.json")).sort.to_h do |file|
         name = File.basename(file)
-        scrubbed = MirrorScrub.manifest(File.read(file))
+        scrubbed = MirrorScrub.manifest(File.read(file, encoding: Encoding::UTF_8))
         existing = MirrorScrub.reconcile_manifest(held, name, scrubbed, @backend)
         remote.commit_manifest(name, scrubbed) unless existing
         [name, existing || scrubbed]
@@ -130,7 +130,7 @@ module Giraffe
     end
 
     def live_manifest(file)
-      live { remote.commit_manifest(File.basename(file), MirrorScrub.manifest(File.read(file))) }
+      live { remote.commit_manifest(File.basename(file), MirrorScrub.manifest(File.read(file, encoding: Encoding::UTF_8))) }
     end
 
     private

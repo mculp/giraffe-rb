@@ -8,7 +8,7 @@ module Giraffe
     class JsonFile
       def initialize(path) = @path = path
 
-      def fetch = JSON.parse(File.read(@path))
+      def fetch = JSON.parse(File.read(@path, encoding: Encoding::UTF_8))
     end
   end
 end

@@ -38,7 +38,9 @@ module Giraffe
 
       def read_file(file)
         raise Invalid, "Invalid workflow library." unless file.stat.file? && file.stat.size <= LIMIT
-        file.read(LIMIT + 1)
+        data = file.read(LIMIT + 1)&.force_encoding(Encoding::UTF_8)
+        raise Invalid, "Invalid workflow library." unless data&.valid_encoding?
+        data
       end
 
       def parse(data)

@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
 require "optparse"
+require_relative "utf8"
 require_relative "cli_help"
+
+Giraffe::Utf8.configure!
 require_relative "cli_answer"
 require_relative "controller"
 require_relative "tickets"
@@ -19,8 +22,8 @@ module Giraffe
     FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor].freeze
 
     def initialize(args, stdin: $stdin)
-      @command = args.shift
-      @args, @options, @stdin = args, {}, stdin
+      @command, *@args = Utf8.args(args)
+      @options, @stdin = {}, stdin
     end
 
     def call
