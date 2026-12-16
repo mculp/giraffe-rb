@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -11,7 +12,10 @@ import {
 import { renderItemsHtml } from '../scripts/orca_items_html.mjs';
 
 const BRIDGE = fileURLToPath(new URL('../scripts/orca_items_bridge.mjs', import.meta.url));
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const GIRAFFE = join(ROOT, 'bin', 'giraffe');
 const ENV = { ORCA_AGENT_SESSION_ID: 'orca_session_id:test-bot-chat' };
+const OWNER_REQUEST = '21FD7ADA-8B66-48AF-88DD-1AF202A0DB29';
 const RUN = 'run-GIR-166';
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -27,12 +31,13 @@ function refusal(code, message = code) {
   return { status: 1, stdout: JSON.stringify({ id: 'rpc', ok: false, error: { code, message } }), stderr: '' };
 }
 
-function fakeOrca() {
-  const calls = [];
-  const items = new Map();
+function fakeOrca(store = {}) {
+  const calls = store.calls ?? [];
+  const items = new Map(store.items);
   const beforeSet = new Map();
   const guards = new Map();
-  let sequence = 0;
+  const activeWaits = new Set(store.activeWaits);
+  let sequence = store.sequence ?? 0;
 
   function event(item, kind, data, actor = 'bot') {
     const result = { id: `e${++sequence}`, kind, actor: { kind: actor }, data };
@@ -161,6 +166,9 @@ function fakeOrca() {
       link(item, args[1]);
     } else if (command === 'done' || command === 'cancel') {
       if (guards.has(number) && !has('force')) return refusal('item_has_open_work', guards.get(number));
+      if (!has('force') && item.links.some(({ kind, ref }) => kind === 'automation' && activeWaits.has(ref))) {
+        return refusal('item_has_open_work', 'A linked wait is active');
+      }
       if (has('force') || command === 'cancel') assert.ok(fields.reason?.trim());
       status(item, command === 'done' ? 'done' : 'canceled', 'bot', fields.reason);
     } else {
@@ -171,7 +179,8 @@ function fakeOrca() {
 
   return {
     orca: createOrcaClient({ orcaBin: 'fake-orca', env: ENV, spawn }),
-    calls, items, beforeSet, guards, event, status,
+    spawn, calls, items, beforeSet, guards, event, status, activeWaits,
+    snapshot: () => ({ sequence, calls, items: [...items], activeWaits: [...activeWaits] }),
     writes: () => calls.filter(({ command }) => !['list', 'show'].includes(command)),
     answer(number, text, { answers, requestId } = {}) {
       const item = items.get(number);
@@ -424,6 +433,12 @@ test('close guards block done and cancel until explicit force and reason are pro
     [['done', 'Owner approved closing linked work.'], ['cancel', 'Owner approved closing linked work.']]);
 });
 
+function expectedRequestId(run, node, item, event) {
+  const hex = createHash('sha256').update(`orca-item-answer:${run}:${node}:${item}:${event}`).digest('hex');
+  const variant = '89ab'[Number.parseInt(hex[16], 16) % 4];
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 test('answers bind to the latest ask, resolve exact options and persist acceptances and refusals', (t) => {
   const f = fixture(t);
   const a = gateProjection(12, SHA_B);
@@ -457,18 +472,18 @@ test('answers bind to the latest ask, resolve exact options and persist acceptan
   assert.equal(refusalReport.report[0].action, 'decision_refused');
   assert.equal(refusalReport.report[0].code, 'invalid_choice');
   assert.deepEqual(requests.map(({ choice, note, request_id }) => ({ choice, note, request_id })), [
-    { choice: null, note: 'Looks good to me', request_id: freeform.id },
+    { choice: null, note: 'Looks good to me', request_id: expectedRequestId(RUN, 'w-gate', gate.uid, freeform.id) },
   ]);
   assert.equal(gate.events.filter(({ data }) => data.text?.includes('Giraffe decision refusal:')).length, 1);
   assert.ok(f.calls.some(({ command, number, args }) => command === 'show' && number === gate.number
     && args.includes('--after') && args.includes(next.nodes['w-gate'].active_ask_event_id)));
-  const answer = f.answer(gate.number, '  APPROVE & PUBLISH  ', { requestId: 'request-abc' });
+  const answer = f.answer(gate.number, '  APPROVE & PUBLISH  ', { requestId: OWNER_REQUEST });
   const accepted = syncDecisions(options);
   assert.equal(accepted.report[0].action, 'decision_accepted');
   assert.deepEqual(requests[1], {
     action: 'decide_item', run_id: RUN, node_id: 'w-gate', question_id: 'q-1', expected_revision: 13,
     expected_candidate_sha: SHA_C, expected_verification_sha256: VERIFY, choice: 'approve',
-    note: '  APPROVE & PUBLISH  ', actor: 'owner', request_id: 'request-abc', resume: false,
+    note: '  APPROVE & PUBLISH  ', actor: 'owner', request_id: OWNER_REQUEST, resume: false,
   });
   assert.deepEqual(syncDecisions(options).report, []);
   assert.equal(requests.length, 2);
@@ -521,10 +536,11 @@ test('HTML is self-contained and escapes projection text, anchor IDs and decisio
   for (const [, anchor] of html.matchAll(/href="#([^"]+)"/gu)) assert.ok(html.includes(`id="${anchor}"`));
 });
 
-test('Giraffe CLI uses exact argv and stdin and decodes Ruby stderr refusals', (t) => {
+test('Giraffe CLI uses exact argv and stdin and decodes refusals from either stream', (t) => {
   const f = fixture(t);
   const calls = [];
   const value = gateProjection(12, SHA_B);
+  let controlReply = { status: 1, stdout: '', stderr: JSON.stringify({ code: 'stale_revision' }) };
   const giraffe = createGiraffeClient({
     giraffeBin: '/fake paths/bin/giraffe',
     spawn: (bin, args, options) => {
@@ -532,7 +548,7 @@ test('Giraffe CLI uses exact argv and stdin and decodes Ruby stderr refusals', (
       assert.equal(options.shell, false);
       calls.push([args, options.input]);
       return args[0] === 'items' ? { status: 0, stdout: JSON.stringify(value) }
-        : { status: 1, stdout: '', stderr: JSON.stringify({ code: 'stale_revision' }) };
+        : controlReply;
     },
   });
   assert.deepEqual(giraffe.items(RUN, { runsDir: '/runs with spaces', atRevision: 12 }), JSON.parse(JSON.stringify(value)));
@@ -544,6 +560,10 @@ test('Giraffe CLI uses exact argv and stdin and decodes Ruby stderr refusals', (
   assert.equal(synced.report[0].code, 'stale_revision');
   assert.deepEqual(calls[1][0], ['control', '--config', f.options.config]);
   assert.equal(JSON.parse(calls[1][1]).actor, 'owner');
+  controlReply = { status: 0, stdout: JSON.stringify({ ok: false, error: { code: 'stale_candidate', message: 'SHA changed' } }), stderr: '' };
+  assert.throws(() => giraffe.decide(f.options.config, {}), { code: 'stale_candidate', message: 'SHA changed' });
+  controlReply = { status: 0, stdout: JSON.stringify({ code: 'stale_question' }), stderr: '' };
+  assert.throws(() => giraffe.decide(f.options.config, {}), { code: 'stale_question' });
 });
 
 test('repair reopen can be disabled and waiting updates replay without writes', (t) => {
@@ -560,4 +580,223 @@ test('repair reopen can be disabled and waiting updates replay without writes', 
   const build = f.items.get(initial.nodes['w-build'].item_number);
   assert.deepEqual(build.events.filter(({ kind }) => kind === 'status').map(({ data }) => data.to), ['done']);
   assert.match(build.description, new RegExp(SHA_A, 'u'));
+});
+
+function cliJson(bin, args, env, expectedStatus = 0) {
+  const result = spawnSync(bin, args, { cwd: ROOT, env, shell: false, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  assert.ifError(result.error);
+  assert.equal(result.status, expectedStatus, [bin, ...args, result.stderr, result.stdout].join('\n'));
+  return JSON.parse(result.stdout);
+}
+
+function demoFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'giraffe-orca-e2e-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const rubyBin = join(homedir(), '.local', 'share', 'mise', 'installs', 'ruby', '3.4.2', 'bin');
+  const path = [existsSync(join(rubyBin, 'ruby')) && rubyBin, process.env.PATH].filter(Boolean).join(delimiter);
+  const env = { ...process.env, ...ENV, PATH: path };
+  const info = cliJson('ruby', ['scripts/orca_items_demo.rb', 'prepare', '--dir', join(root, 'demo')], env);
+  env.PATH = [info.gh_bin_dir, path].join(delimiter);
+
+  const store = join(root, 'orca.json');
+  const orca = join(root, 'orca.mjs');
+  const proxy = join(root, 'recording-giraffe.mjs');
+  const trace = join(root, 'control.jsonl');
+  const state = join(root, 'orca-items-state.json');
+  const html = join(root, 'run.html');
+  const markers = join(root, 'markers');
+  const readStore = () => JSON.parse(readFileSync(store, 'utf8'));
+  const writeStore = (fake) => writeFileSync(store, JSON.stringify(fake.snapshot()));
+  writeStore(fakeOrca());
+  writeFileSync(trace, '');
+  // Give each real CLI invocation the same Orca model as the unit tests and a shared on-disk store.
+  writeFileSync(orca, `#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createOrcaClient } from ${JSON.stringify(new URL('../scripts/orca_items_bridge.mjs', import.meta.url).href)};
+const CLOSED = ${JSON.stringify(CLOSED)};
+const ENV = ${JSON.stringify(ENV)};
+const store = ${JSON.stringify(store)};
+${success.toString()}
+${refusal.toString()}
+${fakeOrca.toString()}
+const fake = fakeOrca(JSON.parse(readFileSync(store, 'utf8')));
+const result = fake.spawn('fake-orca', process.argv.slice(2), { shell: false, env: process.env });
+writeFileSync(store, JSON.stringify(fake.snapshot()));
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+process.exitCode = result.status;
+`, { mode: 0o700 });
+  // Record the actual request and response status while forwarding the real Ruby CLI unchanged.
+  writeFileSync(proxy, `#!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, readFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+const input = args[0] === 'control' ? readFileSync(0, 'utf8') : undefined;
+const result = spawnSync(${JSON.stringify(GIRAFFE)}, args, { input, shell: false, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+if (result.error) throw result.error;
+if (input !== undefined) appendFileSync(${JSON.stringify(trace)}, JSON.stringify({
+  request: JSON.parse(input), status: result.status, stdout: result.stdout, stderr: result.stderr,
+}) + '\\n');
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+process.exitCode = result.status;
+`, { mode: 0o700 });
+
+  const command = (verb, args, status) => cliJson(process.execPath, [
+    BRIDGE, verb, ...args, '--orca-bin', orca, '--json',
+  ], env, status);
+  const reconcile = (revision) => command('reconcile', [
+    '--run-id', info.run_id, '--config', info.config_path, '--at-revision', String(revision),
+    '--state-file', state, '--markers-dir', markers, '--html-path', html,
+  ]);
+  return {
+    info, state, html, orca, env, command, readStore, writeStore, reconcile,
+    items: () => new Map(readStore().items),
+    sync: () => command('sync-decisions', [
+      '--state-file', state, '--config', info.config_path, '--giraffe-bin', proxy, '--reconcile-after',
+    ]),
+    controlCalls: () => readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map((entry) => JSON.parse(entry)),
+    giraffe: createGiraffeClient({ env }),
+  };
+}
+
+function demoAnswer(fixture, text, requestId) {
+  const fake = fakeOrca(fixture.readStore());
+  const record = JSON.parse(readFileSync(fixture.state, 'utf8')).nodes['w-human-approval'];
+  const answer = fake.answer(record.item_number, text, { answers: record.active_ask_event_id, requestId });
+  fixture.writeStore(fake);
+  return answer;
+}
+
+function assertPublished(fixture, ready, { note, requestId }) {
+  const result = fixture.sync();
+  const { info } = fixture;
+  const gate = ready.nodes['w-human-approval'];
+  assert.equal(result.report.length, 1);
+  assert.equal(result.report[0].action, 'decision_accepted');
+  const calls = fixture.controlCalls();
+  const accepted = calls.at(-1);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.deepEqual(accepted.request, {
+    action: 'decide_item', run_id: info.run_id, node_id: 'w-human-approval', question_id: info.question_id,
+    expected_revision: info.approval_revision, expected_candidate_sha: info.sha2,
+    expected_verification_sha256: info.verification_sha256, choice: 'approve',
+    note, actor: 'owner', request_id: requestId, resume: true,
+  });
+  const response = JSON.parse(accepted.stdout);
+  assert.equal(response.action, 'approve');
+  assert.equal(response.resumed, true);
+  assert.equal(response.projection.items.find(({ node_id }) => node_id === 'PUBLISH').status, 'done');
+  assert.equal(result.report[0].item_number, gate.item_number);
+  assert.equal(result.reconciliation.revision, response.revision);
+  assert.equal(fixture.items().get(ready.nodes.PUBLISH.item_number).status, 'done');
+  const count = fixture.readStore().calls.length;
+  assert.deepEqual(fixture.sync().report, []);
+  assert.equal(fixture.controlCalls().length, calls.length);
+  assert.ok(fixture.readStore().calls.slice(count).every(({ command }) => ['show', 'list'].includes(command)));
+}
+
+test('real Ruby demo reconciles both historical revisions, refuses freeform, and publishes with a derived UUID', (t) => {
+  const f = demoFixture(t);
+  const { info } = f;
+  const prior = f.giraffe.items(info.run_id, { runsDir: info.runs_dir, atRevision: info.sha1_failure_revision });
+  const failure = prior.items.find(({ node_id }) => node_id === 'VERIFY');
+  assert.equal(failure.status, 'waiting');
+  assert.equal(failure.attempt_count, 1);
+  assert.equal(failure.candidate_sha, info.sha1);
+  const proof = failure.artifacts.find(({ candidate_sha }) => candidate_sha === info.sha1);
+  assert.ok(proof.snapshot_path);
+  const a = f.reconcile(info.sha1_failure_revision);
+  const verifyNo = a.nodes.VERIFY.item_number;
+  const frozen = f.readStore().calls.find(({ command, number, attachments }) =>
+    command === 'comment' && number === verifyNo && attachments.some(({ path }) => path === proof.snapshot_path));
+  const attached = frozen.attachments.find(({ path }) => path === proof.snapshot_path);
+  assert.equal(createHash('sha256').update(attached.contents).digest('hex'), proof.content_sha256);
+  assert.match(attached.contents, /lint.*failed|greeting must include please/iu);
+  assert.match(frozen.fields.text, new RegExp(failure.evidence_key, 'u'));
+
+  const start = f.readStore().calls.length;
+  const b = f.reconcile(info.approval_revision);
+  const afterRepair = f.readStore().calls.slice(start);
+  assert.equal(b.nodes.VERIFY.item_number, verifyNo);
+  for (const name of ['BUILD', 'VERIFY']) {
+    const record = b.nodes[name];
+    assert.equal(record.candidate_sha, info.sha2);
+    assert.equal(record.attempt_count, 2);
+    assert.equal(record.status, 'done');
+    const changes = afterRepair.filter(({ number }) => number === record.item_number);
+    const reopen = changes.findIndex(({ command, args }) => command === 'set' && args.includes('in-progress'));
+    const done = changes.findIndex(({ command }) => command === 'done');
+    assert.ok(reopen >= 0 && done > reopen, `${name} must move in progress before closing`);
+    assert.ok(changes.slice(reopen + 1, done).some(({ command, attachments }) => command === 'comment' && attachments.length));
+  }
+  const gate = b.nodes['w-human-approval'];
+  const decision = gate.active_decision;
+  const ask = afterRepair.find(({ command, number, args }) => command === 'set' && number === gate.item_number && args.includes('--ask'));
+  assert.equal(gate.status, 'needs-you');
+  assert.equal(gate.active_ask_event_id, f.items().get(gate.item_number).askEvent);
+  assert.equal(ask.args[ask.args.indexOf('--ask') + 1], decision.ask);
+  assert.deepEqual(ask.args.flatMap((arg, index) => arg === '--option' ? [ask.args[index + 1]] : []),
+    decision.options.map(({ label, detail }) => `${label} | ${detail}`));
+  assert.equal(Number(ask.args[ask.args.indexOf('--recommended') + 1]), decision.recommended);
+  assert.ok(ask.fields.comment.includes(info.sha2) && ask.fields.comment.includes(info.verification_sha256));
+  assert.equal(decision.binding.revision, info.approval_revision);
+  const umbrella = f.items().get(b.run_item.item_number);
+  assert.ok(umbrella.description.includes(`[VERIFY — DEMO-1](item:${verifyNo})`));
+  assert.ok(umbrella.links.some(({ kind, ref }) => kind === 'file' && ref === f.html));
+  assert.ok(readFileSync(f.html, 'utf8').includes(info.sha2));
+  assert.ok(readFileSync(f.html, 'utf8').includes(info.verification_sha256));
+
+  const stable = (report) => Object.fromEntries(Object.entries({ ...report.nodes, run: report.run_item })
+    .map(([id, { uid, item_number }]) => [id, [uid, item_number]]));
+  for (const recover of [false, true]) {
+    const checkpoint = f.readStore().calls.length;
+    if (recover) rmSync(f.state);
+    assert.deepEqual(stable(f.reconcile(info.approval_revision)), stable(b));
+    const replay = f.readStore().calls.slice(checkpoint);
+    assert.ok(replay.every(({ command }) => ['list', 'show'].includes(command)));
+    assert.equal(replay.filter(({ command, args }) => command === 'list' && args.includes('--link')).length,
+      recover ? Object.keys(b.nodes).length + 1 : 0);
+    assert.equal(f.items().size, Object.keys(b.nodes).length + 1);
+  }
+
+  const freeform = demoAnswer(f, 'Looks good to me');
+  const declined = f.sync();
+  assert.deepEqual(declined.report.map(({ action, choice, code }) => [action, choice, code]), [['decision_refused', null, 'invalid']]);
+  const rejected = f.controlCalls()[0];
+  assert.equal(rejected.status, 1);
+  assert.deepEqual(JSON.parse(rejected.stderr), { code: 'invalid' });
+  assert.equal(rejected.request.choice, null);
+  assert.equal(rejected.request.request_id, expectedRequestId(info.run_id, 'w-human-approval', gate.uid, freeform.id));
+  assert.equal(f.giraffe.items(info.run_id, { config: info.config_path }).revision, info.approval_revision);
+  assert.ok(f.items().get(gate.item_number).events.some(({ data }) => data.text?.includes('Giraffe declined the answer')));
+
+  const publish = b.nodes.PUBLISH.item_number;
+  const active = fakeOrca(f.readStore());
+  active.activeWaits.add('active-demo-wait');
+  f.writeStore(active);
+  cliJson(f.orca, ['bot', 'item', 'link', String(publish), 'automation:active-demo-wait', '--json'], f.env);
+  const guard = f.command('verify-close-guard', ['--item', String(publish)], 1);
+  assert.deepEqual(guard, { ok: false, blocked: true, error_code: 'item_has_open_work', error_message: 'A linked wait is active' });
+  const waiting = fakeOrca(f.readStore());
+  assert.equal(waiting.items.get(publish).status, 'waiting');
+  assert.deepEqual(waiting.calls.at(-1).args, [String(publish)]);
+  waiting.activeWaits.delete('active-demo-wait');
+  f.writeStore(waiting);
+
+  const approve = decision.options.find(({ id }) => id === 'approve');
+  const note = `${approve.label} | ${approve.detail}`;
+  const answer = demoAnswer(f, note, 'e42');
+  const requestId = expectedRequestId(info.run_id, 'w-human-approval', gate.uid, answer.id);
+  assert.match(requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+  assertPublished(f, b, { note, requestId });
+});
+
+test('real Ruby demo preserves a native owner request UUID verbatim and publishes', (t) => {
+  const f = demoFixture(t);
+  const ready = f.reconcile(f.info.approval_revision);
+  const note = ready.nodes['w-human-approval'].active_decision.options.find(({ id }) => id === 'approve').label;
+  demoAnswer(f, note, OWNER_REQUEST);
+  assertPublished(f, ready, { note, requestId: OWNER_REQUEST });
 });

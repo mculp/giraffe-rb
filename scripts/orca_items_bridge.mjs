@@ -15,6 +15,7 @@ const GIRAFFE_BIN = fileURLToPath(new URL('../bin/giraffe', import.meta.url));
 const STATUS = new Set(['planned', 'in-progress', 'waiting', 'needs-you', 'done', 'canceled']);
 const CLOSED = new Set(['done', 'canceled']);
 const FILE_FLAGS = ['description', 'done-means', 'comment', 'text', 'note', 'reason'];
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 const array = (value) => Array.isArray(value) ? value : [];
 const statusOf = (value) => String(value ?? '').replaceAll('_', '-');
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
@@ -45,7 +46,7 @@ function jsonCommand(bin, args, { spawn, env, input } = {}) {
     } catch {
       continue;
     }
-    if (body?.ok === false || body?.error || (output.status !== 0 && body?.code)) {
+    if (body?.ok === false || body?.error || body?.code) {
       const refusal = body.error ?? body;
       const code = refusal.code ?? body.code ?? (typeof refusal === 'string' ? refusal : 'command_refused');
       throw new CommandError(code, refusal.message ?? (typeof refusal === 'string' ? refusal : code), refusal);
@@ -537,18 +538,19 @@ function updateItem(context, projection, entries, byRef, state, options, orca, r
   };
   const knownAttempt = Number(context.view.item.description?.match(/^Attempts: (\d+)$/mu)?.[1] ?? record.attempt_count ?? 0);
   const knownCandidate = context.view.item.description?.match(/^Candidate: ([^\n]+)$/mu)?.[1] ?? record.candidate_sha;
-  const newResult = statusOf(context.view.item.status) === 'done'
+  const currentStatus = statusOf(context.view.item.status);
+  const newResult = (currentStatus === 'done' || currentStatus === 'waiting')
     && entry.status === 'done' && (
       (entry.attempt_count ?? 0) > knownAttempt
       || (entry.candidate_sha && knownCandidate && entry.candidate_sha !== knownCandidate)
     );
 
   // On closed items the field edit and the reopen must succeed in the same CAS operation.
-  if (newResult && options.reopenOnNewCandidate === false) {
+  if (newResult && currentStatus === 'done' && options.reopenOnNewCandidate === false) {
     postEvidence(context, orca, report);
     return;
   }
-  if (CLOSED.has(statusOf(context.view.item.status))) {
+  if (CLOSED.has(currentStatus) || (newResult && options.reopenOnNewCandidate !== false)) {
     const reopened = applySet(context, orca, report, ({ item }) => {
       const changes = changedFields(item);
       if (!Object.keys(changes).length && !newResult && statusOf(item.status) === entry.status) return {};
@@ -677,6 +679,17 @@ function answerChoice(decision, text) {
   return matches.length === 1 ? matches[0].id : null;
 }
 
+function answerRequestId(runId, nodeId, record, event) {
+  const supplied = event.data?.requestId;
+  if (typeof supplied === 'string' && UUID.test(supplied)) return supplied;
+  const key = `orca-item-answer:${runId}:${nodeId}:${record.uid || record.item_number}:${event.id}`;
+  const bytes = createHash('sha256').update(key).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
 function controlDecision(giraffe, config, request) {
   try {
     const result = giraffe.decide(config, request);
@@ -753,7 +766,7 @@ export function syncDecisions(options = {}) {
           action: 'decide_item', run_id: runId, node_id: nodeId, question_id: binding.question_id ?? null,
           expected_revision: binding.revision, expected_candidate_sha: binding.candidate_sha ?? null,
           expected_verification_sha256: binding.verification_sha256 ?? null, choice: answerChoice(decision, note),
-          note, actor: 'owner', request_id: event.data?.requestId || event.id, resume: options.resume !== false,
+          note, actor: 'owner', request_id: answerRequestId(runId, nodeId, record, event), resume: options.resume !== false,
         };
         const outcome = controlDecision(giraffe, config, request);
         processed.add(event.id);
