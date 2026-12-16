@@ -1,207 +1,441 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# A stand-in for the `temper` CLI, for tests and eval fixtures. It serves one context from
-# FAKE_TEMPER_CONTEXT (a JSON file of {"context", "rows", "contents", "artifacts", "shapes"}) and saves
-# writes back to the file. It answers:
-#
-#   resource list, show, create, update
-#   data-artifact commit     stores kind, intent, precedence, correlation, supersedes, and the content with
-#                            its object keys sorted, as Temper returns them. An enforcing shape for the kind
-#                            refuses non-conforming content, naming the failing JSON path, and stores nothing.
-#   data-artifact list       the resource's artifacts in commit order, without superseded ones unless
-#                            --include-folded, with Temper's row keys
-#   data-artifact schema declare, list, show
-#                            shapes by kind (show adds the schema); a schema using a keyword outside the
-#                            subset checked here is refused
-#
-# It appends every invocation to FAKE_TEMPER_LOG. Any other context, and any invocation containing
-# FAKE_TEMPER_FAIL, answers with the CLI's API error. The first data-artifact commit containing
-# FAKE_TEMPER_LOSE_ONCE stores its write and then answers with that error, as a write that landed but
-# reported failure; the loss is recorded under "lost" in the context file. FAKE_TEMPER_MESSAGE replaces
-# "unavailable" in the FAKE_TEMPER_FAIL refusal, to stand in for a missing context or a denied access.
-
 require "json"
 
-File.open(ENV.fetch("FAKE_TEMPER_LOG"), "a") { |log| log.puts(ARGV.join(" ")) }
-path = ENV.fetch("FAKE_TEMPER_CONTEXT")
-project = JSON.parse(File.read(path))
-refuse = lambda do |message = "forbidden"|
-  puts JSON.generate("code" => "api", "message" => "API error: #{message}")
-  exit 1
-end
-fail_on = ENV["FAKE_TEMPER_FAIL"].to_s
-refuse.call(ENV["FAKE_TEMPER_MESSAGE"] || "unavailable") if !fail_on.empty? && ARGV.join(" ").include?(fail_on)
-option = ->(name) { (index = ARGV.index(name)) && ARGV[index + 1] }
-file = ->(name) { File.read(option.call(name).delete_prefix("@")) }
-save = lambda do |output|
-  File.write(path, JSON.generate(project))
-  puts JSON.generate(output)
-end
+# The fixture builder copies this file on its own into the evaluator worktree.
+module FakeTemper
+  class Refused < StandardError; end
+  class Unsupported < StandardError; end
 
-SCHEMA_KEYWORDS = %w[type const enum minimum minLength pattern required properties additionalProperties items minItems oneOf $schema title].freeze
-
-# The first keyword in a schema that conform does not check, so a shape cannot rely on a rule the fake skips.
-unchecked = lambda do |schema|
-  return nil unless schema.is_a?(Hash)
-
-  extra = (schema.keys - SCHEMA_KEYWORDS).first
-  return extra if extra
-
-  children = schema.fetch("properties", {}).values + [schema["items"]].compact + schema.fetch("oneOf", [])
-  children << schema["additionalProperties"] if schema["additionalProperties"].is_a?(Hash)
-  children.each do |child|
-    found = unchecked.call(child)
-    return found if found
-  end
-  nil
-end
-
-# The ways a value fails a schema, each naming its JSON path; empty when it conforms.
-conform = lambda do |schema, value, path|
-  types = Array(schema["type"])
-  type_ok = lambda do |type|
-    case type
-    when "object" then value.is_a?(Hash)
-    when "array" then value.is_a?(Array)
-    when "string" then value.is_a?(String)
-    when "integer" then value.is_a?(Integer)
-    when "number" then value.is_a?(Numeric)
-    when "boolean" then [true, false].include?(value)
-    when "null" then value.nil?
+  class Command
+    def initialize(args)
+      @args = args
     end
-  end
-  return ["#{path}: must have type #{types.join(' or ')}"] if types.any? && types.none?(&type_ok)
 
-  errors = []
-  errors << "#{path}: must equal #{schema['const'].inspect}" if schema.key?("const") && value != schema["const"]
-  errors << "#{path}: must be one of #{schema['enum'].join(', ')}" if schema["enum"] && !schema["enum"].include?(value)
-  errors << "#{path}: must be at least #{schema['minimum']}" if schema["minimum"] && value.is_a?(Numeric) && value < schema["minimum"]
-  if value.is_a?(String)
-    errors << "#{path}: must have at least #{schema['minLength']} characters" if schema["minLength"] && value.length < schema["minLength"]
-    if schema["pattern"]
-      pattern = Regexp.new(schema["pattern"].sub(/\A\^/, "\\A").sub(/\$\z/, "\\z"))
-      errors << "#{path}: must match #{schema['pattern']}" unless value.match?(pattern)
+    def parts
+      args.first(args.first(2) == %w[data-artifact schema] ? 3 : 2)
     end
+
+    def target = args[2]
+    def schema_target = args[3]
+    def text = args.join(" ")
+    def includes?(flag) = args.include?(flag)
+
+    def option(name)
+      index = args.index(name)
+      args[index + 1] if index
+    end
+
+    def options(name)
+      args.each_index.select { |i| args[i] == name }.map { |i| args[i + 1] }
+    end
+
+    def file(flag) = File.read(option(flag).delete_prefix("@"))
+    def json_file(flag) = JSON.parse(file(flag))
+
+    private
+
+    attr_reader :args
   end
-  if value.is_a?(Hash)
-    (schema["required"] || []).each { |key| errors << "#{path}: missing required property #{key}" unless value.key?(key) }
-    properties = schema["properties"] || {}
-    value.each do |key, inner|
-      if properties.key?(key) then errors.concat(conform.call(properties[key], inner, "#{path}.#{key}"))
-      elsif schema["additionalProperties"] == false then errors << "#{path}: unexpected property #{key}"
-      elsif schema["additionalProperties"].is_a?(Hash) then errors.concat(conform.call(schema["additionalProperties"], inner, "#{path}.#{key}"))
+
+  class Project
+    def initialize(path)
+      @path = path
+      @state = JSON.parse(File.read(path))
+    end
+
+    def check_context!(id)
+      raise Refused, "forbidden" unless id == state.fetch("context")
+    end
+
+    def resource(id)
+      rows.find { |row| row["id"] == id } || raise(Refused, "forbidden")
+    end
+
+    def add_resource(row, body:)
+      rows << row
+      (state["contents"] ||= {})[row.fetch("id")] = body
+    end
+
+    def update_body(id, body:)
+      state.fetch("contents")[id] = body
+    end
+
+    def rows = state.fetch("rows")
+    def contents = state.fetch("contents", {})
+    def artifacts = state.fetch("artifacts", [])
+    def shapes = state.fetch("shapes", {})
+
+    def add_artifact(artifact)
+      (state["artifacts"] ||= []) << artifact
+    end
+
+    def add_shape(kind, shape:)
+      (state["shapes"] ||= {})[kind] = shape
+    end
+
+    def lost_commit?(pattern) = state.fetch("lost", []).include?(pattern)
+
+    def record_lost_commit(pattern)
+      state["lost"] = state.fetch("lost", []) + [pattern]
+    end
+
+    def save
+      File.write(path, JSON.generate(state))
+    end
+
+    private
+
+    attr_reader :path, :state
+  end
+
+  class Resources
+    def initialize(project, command:)
+      @project, @command = project, command
+    end
+
+    def list
+      project.check_context!(command.option("--context"))
+      rows = project.rows
+      title_filter = command.option("--title-contains")
+      rows = rows.select { |row| row["title"].include?(title_filter) } if title_filter
+      {"rows" => rows, "total" => rows.length, "returned" => rows.length, "truncated" => false}
+    end
+
+    def show
+      content = project.contents[command.target] || raise(Refused, "forbidden")
+      {"id" => command.target, "content" => content}
+    end
+
+    def create
+      project.check_context!(command.option("--context"))
+      id = format("01a00000-0000-7000-8000-%012d", project.rows.length + 100)
+      project.add_resource(resource_row(id), body: command.file("--body"))
+      project.save
+      {"id" => id}
+    end
+
+    def update
+      row = project.resource(command.target)
+      row["open_meta"] = read_metadata if command.option("--open-meta")
+      project.update_body(command.target, body: command.file("--body")) if command.option("--body")
+      project.save
+      {"id" => command.target}
+    end
+
+    private
+
+    attr_reader :project, :command
+
+    def resource_row(id)
+      {"id" => id, "doc_type_name" => command.option("--type"), "title" => command.option("--title"), "open_meta" => read_metadata}
+    end
+
+    def read_metadata = JSON.parse(command.option("--open-meta"))
+  end
+
+  class Artifacts
+    def initialize(project, command:, environment:, validation:)
+      @project, @command, @environment, @validation = project, command, environment, validation
+    end
+
+    def commit
+      project.resource(command.target)
+      artifact = new_artifact
+      check_shape!(artifact)
+      store(artifact)
+      {"artifact_id" => artifact.fetch("id")}
+    end
+
+    def list
+      project.resource(command.target)
+      artifacts = project.artifacts.select { |artifact| artifact["resource"] == command.target }
+      folded = artifacts.flat_map { |artifact| artifact["supersedes"] }
+      matching(artifacts).filter_map { |artifact| visible_row(artifact, folded: folded) }
+    end
+
+    private
+
+    attr_reader :project, :command, :environment, :validation
+
+    def new_artifact
+      id = format("02a00000-0000-7000-8000-%012d", project.artifacts.length + 1)
+      {"id" => id, "resource" => command.target, "kind" => command.option("--kind"), "intent" => command.option("--intent"),
+       "precedence" => Float(command.option("--precedence") || 0), "correlation" => command.option("--correlation"),
+       "supersedes" => command.options("--supersedes"), "content" => sorted(command.json_file("--content"))}
+    end
+
+    def sorted(value)
+      case value
+      when Hash then value.sort.to_h { |key, inner| [key, sorted(inner)] }
+      when Array then value.map { |inner| sorted(inner) }
+      else value
       end
     end
-  end
-  if value.is_a?(Array)
-    errors << "#{path}: must have at least #{schema['minItems']} items" if schema["minItems"] && value.length < schema["minItems"]
-    value.each_with_index { |inner, index| errors.concat(conform.call(schema["items"], inner, "#{path}[#{index}]")) } if schema["items"]
-  end
-  if schema["oneOf"]
-    results = schema["oneOf"].map { |branch| conform.call(branch, value, path) }
-    matched = results.count(&:empty?)
-    if matched.zero? then errors.concat(results.min_by(&:length))
-    elsif matched > 1 then errors << "#{path}: matches more than one oneOf branch"
+
+    def check_shape!(artifact)
+      shape = project.shapes[artifact["kind"]]
+      return unless shape && shape["enforcement"] == "enforcing"
+      error = validation.errors(shape.fetch("schema"), value: artifact["content"]).first
+      raise Refused, "content does not conform to the #{artifact['kind']} shape: #{error}" if error
+    end
+
+    def store(artifact)
+      project.add_artifact(artifact)
+      pattern = simulated_loss
+      project.record_lost_commit(pattern) if pattern
+      project.save
+      raise Refused, "unavailable" if pattern
+    end
+
+    def simulated_loss
+      pattern = environment.fetch("FAKE_TEMPER_LOSE_ONCE", "")
+      pattern if !pattern.empty? && command.text.include?(pattern) && !project.lost_commit?(pattern)
+    end
+
+    def matching(artifacts)
+      kind, intent = command.option("--kind"), command.option("--intent")
+      artifacts = artifacts.select { |artifact| artifact["kind"] == kind } if kind
+      artifacts = artifacts.select { |artifact| artifact["intent"] == intent } if intent
+      artifacts
+    end
+
+    def visible_row(artifact, folded:)
+      is_folded = folded.include?(artifact["id"])
+      return if is_folded && !command.includes?("--include-folded")
+      {"artifact_id" => artifact["id"], "artifact_kind" => artifact["kind"], "intent" => artifact["intent"],
+       "precedence" => artifact["precedence"], "is_folded" => is_folded, "resource_id" => artifact["resource"],
+       "shape_state" => shape_state(artifact), "content" => artifact["content"]}
+    end
+
+    def shape_state(artifact)
+      shape = project.shapes[artifact["kind"]]
+      return "never_declared" unless shape
+      validation.errors(shape.fetch("schema"), value: artifact["content"]).empty? ? "conforming" : "non_conforming"
     end
   end
-  errors
-end
 
-sorted = lambda do |value|
-  case value
-  when Hash then value.sort_by { |key, _| key }.to_h { |key, inner| [key, sorted.call(inner)] }
-  when Array then value.map { |inner| sorted.call(inner) }
-  else value
-  end
-end
-
-shape_state = lambda do |artifact|
-  shape = project.fetch("shapes", {})[artifact["kind"]]
-  if shape.nil? then "never_declared"
-  elsif conform.call(shape["schema"], artifact["content"], "$").empty? then "conforming"
-  else "non_conforming"
-  end
-end
-
-case ARGV.first(2)
-when %w[resource list]
-  refuse.call unless option.call("--context") == project.fetch("context")
-  rows = project.fetch("rows")
-  rows = rows.select { |row| row["title"].include?(option.call("--title-contains")) } if option.call("--title-contains")
-  puts JSON.generate("rows" => rows, "total" => rows.length, "returned" => rows.length, "truncated" => false)
-when %w[resource show]
-  content = project.fetch("contents", {})[ARGV[2]] or refuse.call
-  puts JSON.generate("id" => ARGV[2], "content" => content)
-when %w[resource create]
-  refuse.call unless option.call("--context") == project.fetch("context")
-  id = format("01a00000-0000-7000-8000-%012d", project["rows"].length + 100)
-  project["rows"] << {"id" => id, "doc_type_name" => option.call("--type"), "title" => option.call("--title"),
-                      "open_meta" => JSON.parse(option.call("--open-meta"))}
-  (project["contents"] ||= {})[id] = file.call("--body")
-  save.call("id" => id)
-when %w[resource update]
-  row = project["rows"].find { |candidate| candidate["id"] == ARGV[2] } or refuse.call
-  row["open_meta"] = JSON.parse(option.call("--open-meta")) if option.call("--open-meta")
-  project["contents"][ARGV[2]] = file.call("--body") if option.call("--body")
-  save.call("id" => ARGV[2])
-when %w[data-artifact commit]
-  refuse.call unless project["rows"].any? { |row| row["id"] == ARGV[2] }
-  artifacts = (project["artifacts"] ||= [])
-  id = format("02a00000-0000-7000-8000-%012d", artifacts.length + 1)
-  supersedes = ARGV.each_index.select { |i| ARGV[i] == "--supersedes" }.map { |i| ARGV[i + 1] }
-  artifact = {"id" => id, "resource" => ARGV[2], "kind" => option.call("--kind"), "intent" => option.call("--intent"),
-              "precedence" => Float(option.call("--precedence") || 0), "correlation" => option.call("--correlation"),
-              "supersedes" => supersedes, "content" => sorted.call(JSON.parse(file.call("--content")))}
-  shape = project.fetch("shapes", {})[artifact["kind"]]
-  if shape && shape["enforcement"] == "enforcing" && (errors = conform.call(shape["schema"], artifact["content"], "$")).any?
-    refuse.call("content does not conform to the #{artifact['kind']} shape: #{errors.first}")
-  end
-  artifacts << artifact
-  lose_on = ENV["FAKE_TEMPER_LOSE_ONCE"].to_s
-  if !lose_on.empty? && ARGV.join(" ").include?(lose_on) && !project.fetch("lost", []).include?(lose_on)
-    project["lost"] = project.fetch("lost", []) + [lose_on]
-    File.write(path, JSON.generate(project))
-    refuse.call("unavailable")
-  end
-  save.call("artifact_id" => id)
-when %w[data-artifact list]
-  refuse.call unless project["rows"].any? { |row| row["id"] == ARGV[2] }
-  artifacts = project.fetch("artifacts", []).select { |artifact| artifact["resource"] == ARGV[2] }
-  folded = artifacts.flat_map { |artifact| artifact["supersedes"] }
-  artifacts = artifacts.select { |artifact| artifact["kind"] == option.call("--kind") } if option.call("--kind")
-  artifacts = artifacts.select { |artifact| artifact["intent"] == option.call("--intent") } if option.call("--intent")
-  artifacts = artifacts.reject { |artifact| folded.include?(artifact["id"]) } unless ARGV.include?("--include-folded")
-  puts JSON.generate(artifacts.map do |artifact|
-    {"artifact_id" => artifact["id"], "artifact_kind" => artifact["kind"], "intent" => artifact["intent"],
-     "precedence" => artifact["precedence"], "is_folded" => folded.include?(artifact["id"]), "resource_id" => artifact["resource"],
-     "shape_state" => shape_state.call(artifact), "content" => artifact["content"]}
-  end)
-when %w[data-artifact schema]
-  case ARGV[2]
-  when "declare"
-    refuse.call unless ARGV[3] == project.fetch("context")
-    schema = JSON.parse(file.call("--content"))
-    if (keyword = unchecked.call(schema))
-      refuse.call("the fake Temper does not check the #{keyword} keyword, so a shape may not use it")
+  class Shapes
+    def initialize(project, command:, validation:)
+      @project, @command, @validation = project, command, validation
     end
-    shapes = (project["shapes"] ||= {})
-    kind = option.call("--kind")
-    version = shapes.key?(kind) ? shapes[kind]["version"] + 1 : 1
-    shapes[kind] = {"shape_id" => format("03a00000-0000-7000-8000-%012d", shapes.length + 1), "kind" => kind,
-                    "enforcement" => option.call("--enforcement") || "advisory", "version" => version, "schema" => schema}
-    save.call(shapes[kind].slice("shape_id", "kind", "enforcement", "version"))
-  when "show"
-    shape = project.fetch("shapes", {}).values.find { |candidate| candidate["shape_id"] == ARGV[3] } or refuse.call("shape not found")
-    puts JSON.generate(shape.slice("shape_id", "kind", "enforcement", "version", "schema"))
-  when "list"
-    refuse.call unless option.call("--context") == project.fetch("context")
-    puts JSON.generate(project.fetch("shapes", {}).values.map { |shape| shape.slice("shape_id", "kind", "enforcement", "version") })
-  else
-    warn "fake temper: unsupported command #{ARGV.join(' ')}"
-    exit 2
+
+    def declare
+      project.check_context!(command.schema_target)
+      schema = command.json_file("--content")
+      check_keywords!(schema)
+      shape = declare_shape(schema)
+      shape.slice("shape_id", "kind", "enforcement", "version")
+    end
+
+    def show
+      shape = project.shapes.values.find { |row| row["shape_id"] == command.schema_target } || raise(Refused, "shape not found")
+      shape.slice("shape_id", "kind", "enforcement", "version", "schema")
+    end
+
+    def list
+      project.check_context!(command.option("--context"))
+      project.shapes.values.map { |row| row.slice("shape_id", "kind", "enforcement", "version") }
+    end
+
+    private
+
+    attr_reader :project, :command, :validation
+
+    def check_keywords!(schema)
+      keyword = validation.unchecked(schema)
+      raise Refused, "the fake Temper does not check the #{keyword} keyword, so a shape may not use it" if keyword
+    end
+
+    def declare_shape(schema)
+      kind = command.option("--kind")
+      shape = build_shape(kind, schema: schema)
+      project.add_shape(kind, shape: shape)
+      project.save
+      shape
+    end
+
+    def build_shape(kind, schema:)
+      version = project.shapes.fetch(kind, {"version" => 0}).fetch("version") + 1
+      {"shape_id" => format("03a00000-0000-7000-8000-%012d", project.shapes.length + 1), "kind" => kind,
+       "enforcement" => command.option("--enforcement") || "advisory", "version" => version, "schema" => schema}
+    end
   end
-else
-  warn "fake temper: unsupported command #{ARGV.join(' ')}"
-  exit 2
+
+  class Validation
+    KEYWORDS = %w[type const enum minimum minLength pattern required properties additionalProperties items minItems oneOf $schema title].freeze
+    TYPES = {"object" => Hash, "array" => Array, "string" => String, "integer" => Integer, "number" => Numeric, "null" => NilClass}.freeze
+
+    def unchecked(schema)
+      return unless schema.is_a?(Hash)
+      extra = (schema.keys - KEYWORDS).first
+      extra || children(schema).lazy.filter_map { |child| unchecked(child) }.first
+    end
+
+    def errors(schema, value:, path: "$")
+      types = Array(schema["type"])
+      return ["#{path}: must have type #{types.join(' or ')}"] if types.any? && types.none? { |type| of_type?(type, value: value) }
+      checks = ValueChecks.new(schema, value: value, path: path, validation: self)
+      checks.scalars + checks.collection + checks.alternatives
+    end
+
+    private
+
+    def children(schema)
+      children = schema.fetch("properties", {}).values + [schema["items"]].compact + schema.fetch("oneOf", [])
+      additional = schema["additionalProperties"]
+      children << additional if additional.is_a?(Hash)
+      children
+    end
+
+    def of_type?(type, value:)
+      return [true, false].include?(value) if type == "boolean"
+      expected = TYPES[type]
+      expected && expected === value
+    end
+  end
+
+  class ValueChecks
+    def initialize(schema, value:, path:, validation:)
+      @schema, @value, @path, @validation = schema, value, path, validation
+    end
+
+    def scalars
+      errors = []
+      errors << "#{path}: must equal #{schema['const'].inspect}" if schema.key?("const") && value != schema["const"]
+      errors << "#{path}: must be one of #{schema['enum'].join(', ')}" if schema["enum"] && !schema["enum"].include?(value)
+      errors << "#{path}: must be at least #{schema['minimum']}" if schema["minimum"] && value.is_a?(Numeric) && value < schema["minimum"]
+      value.is_a?(String) ? errors + text : errors
+    end
+
+    def collection
+      case value
+      when Hash then properties
+      when Array then items
+      else []
+      end
+    end
+
+    def alternatives
+      return [] unless schema["oneOf"]
+      results = schema["oneOf"].map { |branch| validation.errors(branch, value: value, path: path) }
+      one_of_errors(results)
+    end
+
+    private
+
+    attr_reader :schema, :value, :path, :validation
+
+    def one_of_errors(results)
+      matched = results.count(&:empty?)
+      return results.min_by(&:length) if matched.zero?
+      return ["#{path}: matches more than one oneOf branch"] if matched > 1
+      []
+    end
+
+    def text
+      errors = []
+      errors << "#{path}: must have at least #{schema['minLength']} characters" if schema["minLength"] && value.length < schema["minLength"]
+      pattern = schema["pattern"]
+      errors << "#{path}: must match #{pattern}" if pattern && !matches?(pattern)
+      errors
+    end
+
+    def matches?(pattern)
+      strict = pattern.sub(/\A\^/, "\\A").sub(/\$\z/, "\\z")
+      value.match?(Regexp.new(strict))
+    end
+
+    def properties
+      required = schema.fetch("required", [])
+      errors = (required || []).filter_map { |key| "#{path}: missing required property #{key}" unless value.key?(key) }
+      fields = schema.fetch("properties", {})
+      errors + value.flat_map { |key, element| property(key, value: element, fields: fields || {}) }
+    end
+
+    def property(key, value:, fields:)
+      return validation.errors(fields[key], value: value, path: "#{path}.#{key}") if fields.key?(key)
+      additional = schema["additionalProperties"]
+      return ["#{path}: unexpected property #{key}"] if additional == false
+      additional.is_a?(Hash) ? validation.errors(additional, value: value, path: "#{path}.#{key}") : []
+    end
+
+    def items
+      errors = []
+      errors << "#{path}: must have at least #{schema['minItems']} items" if schema["minItems"] && value.length < schema["minItems"]
+      return errors unless schema["items"]
+      errors + value.each_with_index.flat_map { |element, index| validation.errors(schema["items"], value: element, path: "#{path}[#{index}]") }
+    end
+  end
+
+  class CLI
+    RESOURCE_ACTIONS = {"list" => :list, "show" => :show, "create" => :create, "update" => :update}.freeze
+    ARTIFACT_ACTIONS = {"commit" => :commit, "list" => :list}.freeze
+    SHAPE_ACTIONS = {"declare" => :declare, "show" => :show, "list" => :list}.freeze
+
+    def initialize(command, environment: ENV)
+      @command, @environment = command, environment
+    end
+
+    def run
+      puts JSON.generate(result)
+    rescue Refused => error
+      refuse(error)
+    rescue Unsupported
+      unsupported
+    end
+
+    private
+
+    attr_reader :command, :environment
+
+    def result
+      File.open(environment.fetch("FAKE_TEMPER_LOG"), "a") { |log| log.puts(command.text) }
+      project = Project.new(environment.fetch("FAKE_TEMPER_CONTEXT"))
+      check_refusal!
+      dispatch(project)
+    end
+
+    def refuse(error)
+      puts JSON.generate("code" => "api", "message" => "API error: #{error.message}")
+      exit 1
+    end
+
+    def unsupported
+      warn "fake temper: unsupported command #{command.text}"
+      exit 2
+    end
+
+    def check_refusal!
+      pattern = environment.fetch("FAKE_TEMPER_FAIL", "")
+      return if pattern.empty? || !command.text.include?(pattern)
+      raise Refused, environment.fetch("FAKE_TEMPER_MESSAGE", "unavailable")
+    end
+
+    def dispatch(project)
+      type, action, schema_action = command.parts
+      return dispatch_resource(project, action: action) if type == "resource"
+      raise Unsupported unless type == "data-artifact"
+      return dispatch_schema(project, action: schema_action) if action == "schema"
+      dispatch_artifact(project, action: action)
+    end
+
+    def dispatch_resource(project, action:)
+      Resources.new(project, command: command).public_send(RESOURCE_ACTIONS.fetch(action) { raise Unsupported })
+    end
+
+    def dispatch_artifact(project, action:)
+      Artifacts.new(project, command: command, environment: environment, validation: Validation.new)
+               .public_send(ARTIFACT_ACTIONS.fetch(action) { raise Unsupported })
+    end
+
+    def dispatch_schema(project, action:)
+      Shapes.new(project, command: command, validation: Validation.new).public_send(SHAPE_ACTIONS.fetch(action) { raise Unsupported })
+    end
+  end
+
+  def self.run(args) = CLI.new(Command.new(args)).run
 end
+
+FakeTemper.run(ARGV)

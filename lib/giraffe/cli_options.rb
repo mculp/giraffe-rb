@@ -1,0 +1,69 @@
+# frozen_string_literal: true
+
+require "optparse"
+require_relative "cli_answer"
+require_relative "cli_help"
+require_relative "resume_recovery"
+require_relative "utf8"
+
+module Giraffe
+  class CliOptions
+    Request = Data.define(:command, :args, :options)
+    VALUE_FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor].freeze
+    TOGGLES = %w[dry-run background keep-edits discard-edits].freeze
+    INTEGER_FLAGS = %w[after expected-revision extra-turns].freeze
+    INSPECTIONS = %w[observe artifact].freeze
+    MUTATIONS = %w[resume promote harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
+    START_COMMANDS = %w[start project_start].freeze
+
+    def initialize(argv)
+      @command, *@args = Utf8.args(argv)
+      @options = {}
+    end
+
+    def parse
+      parser.parse!(args)
+      help if !command || %w[-h --help].include?(command)
+      validate
+      Request.new(command: command, args: args, options: options)
+    end
+
+    def help(code = 0)
+      puts parser
+      exit code
+    end
+
+    private
+
+    attr_reader :command, :args, :options
+
+    def parser
+      @parser ||= OptionParser.new(CliHelp::USAGE) { |opts| register_flags(opts) }
+    end
+
+    def register_flags(parser)
+      VALUE_FLAGS.each { |flag| parser.on("--#{flag} VALUE") { |value| options[key(flag)] = value } }
+      TOGGLES.each { |flag| parser.on("--#{flag}") { options[key(flag)] = true } }
+      INTEGER_FLAGS.each { |flag| parser.on("--#{flag} N", Integer) { |value| options[key(flag)] = value } }
+      CliAnswer.flags(parser, options: options)
+      parser.on("-h", "--help") { help }
+    end
+
+    def key(flag) = flag.tr("-", "_").to_sym
+
+    def validate
+      start_flags
+      raise Error, "--runs-dir requires observe or artifact" if options[:runs_dir] && !INSPECTIONS.include?(command)
+      return if MUTATIONS.include?(command) || START_COMMANDS.include?(command) || command == "project_tick"
+      raise Error, "request flags require a write command" if options.values_at(:request_id, :expected_revision).any?
+    end
+
+    def start_flags
+      raise Error, "--workflow requires start" if options[:workflow] && !START_COMMANDS.include?(command)
+      raise Error, "--background requires start, resume or promote" if options[:background] && !%w[start resume promote project_start].include?(command)
+      raise Error, "--dry-run requires start" if options[:dry_run] && command != "start"
+      ResumeRecovery.check!(command, raw: options)
+      CliAnswer.check!(command, options: options)
+    end
+  end
+end

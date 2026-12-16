@@ -1,14 +1,12 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require_relative "../lib/giraffe/cli"
+require_relative "../lib/giraffe/cli_options"
 
 # How `giraffe resume` reads --keep-edits, --discard-edits and --extra-turns, before any run is touched.
 class CliResumeFlagsTest < Minitest::Test
   def parsed(*args)
-    cli = Giraffe::Cli.new(args)
-    cli.send(:parse)
-    cli.instance_variable_get(:@options)
+    Giraffe::CliOptions.new(args).parse.options
   end
 
   def refusal(*args) = assert_raises(Giraffe::Error) { parsed(*args) }.message

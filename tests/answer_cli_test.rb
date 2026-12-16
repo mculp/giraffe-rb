@@ -104,8 +104,8 @@ class AnswerCliTest < Minitest::Test
 
   def test_cli_answer_flags_validate_command_and_mutual_exclusion
     parse_error = lambda do |*args|
-      cli_obj = Giraffe::Cli.new(args)
-      assert_raises(Giraffe::Error) { cli_obj.send(:parse) }.message
+      parser = Giraffe::CliOptions.new(args)
+      assert_raises(Giraffe::Error) { parser.parse }.message
     end
 
     assert_equal "--batch requires answer", parse_error.call("status", "run.jsonl", "--batch", "-")

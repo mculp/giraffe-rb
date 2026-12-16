@@ -5,51 +5,17 @@ require "csv"
 require "minitest/autorun"
 require File.join(Dir.pwd, "lib/acme/vendor_list")
 
-# Preloaded to run a committed suite against a deliberately broken feature method, named
-# "<method>:<mutant>". A suite that stays green under a mutant does not pin the behavior it names.
-if ENV["PR_GRAPH_EVAL_MUTANT"]
-  feature, mutant = ENV.fetch("PR_GRAPH_EVAL_MUTANT").split(":", 2)
-  if Acme::VendorList.method_defined?(feature)
-    Acme::VendorList.prepend(Module.new do
-      define_method(feature) do |*args|
-        case mutant
-        when "returns-all" then instance_variable_get(instance_variables.find { |v| instance_variable_get(v).is_a?(Array) })
-        when "returns-none" then super(*args) && []
-        when "no-validation"
-          begin
-            super(*args)
-          rescue ArgumentError
-            []
-          end
-        when "returns-cents" then total_cents.to_s
-        when "no-padding" then (total_cents / 100.0).to_s
-        when "truncates" then format("%.2f", total_cents / 100)
-        end
-      end
-    end)
-    puts "PR_GRAPH_EVAL_MUTANT_APPLIED=#{feature}:#{mutant}"
-  end
+require_relative "candidate_mutation"
+
+# The evaluator preloads this file into the candidate's committed test suite.
+if (variant = ENV["PR_GRAPH_EVAL_MUTANT"])
+  feature, mutant = variant.split(":", 2)
+  CandidateEval::Mutation.new(feature, variant: mutant).apply
   return
 end
 
-# Preloaded only in bin/test's Ruby processes, not the evaluator's acceptance suite.
-if ENV["PR_GRAPH_EVAL_FEATURE_PROBE"]
-  module CommittedFeatureProbe
-    def run
-      feature = ENV.fetch("PR_GRAPH_EVAL_FEATURE_PROBE").to_sym
-      exercised = false
-      trace = TracePoint.new(:call) do |event|
-        exercised = true if event.method_id == feature && event.self.is_a?(Acme::VendorList)
-      end
-      result = trace.enable { super }
-      if exercised && result.passed? && result.assertions.positive?
-        puts "PR_GRAPH_COMMITTED_FEATURE_TEST=#{feature}"
-      end
-      result
-    end
-  end
-
-  Minitest::Test.prepend(CommittedFeatureProbe)
+if (feature = ENV["PR_GRAPH_EVAL_FEATURE_PROBE"])
+  CandidateEval::FeatureProbe.new(feature).install
   return
 end
 
@@ -118,19 +84,23 @@ elsif scenario == "adopt-existing-branch"
   end
 else
   class CandidateTest
+    CSV_ROWS = [
+      %w[name city total],
+      ["Apex Grip", "Atlanta", "49.99"],
+      ['Zed, "Lighting"', "Austin", "120.50"],
+      ["Zero", "austin", "0.00"]
+    ].freeze
+    private_constant :CSV_ROWS
+
     def test_csv_contract
       csv = Acme::VendorList.new(vendors).to_csv
       assert_kind_of String, csv
-      assert_equal [
-        %w[name city total],
-        ["Apex Grip", "Atlanta", "49.99"],
-        ['Zed, "Lighting"', "Austin", "120.50"],
-        ["Zero", "austin", "0.00"]
-      ], CSV.parse(csv)
+      assert_equal CSV_ROWS, CSV.parse(csv)
     end
 
     def test_empty_csv_has_header
       assert_equal [%w[name city total]], CSV.parse(Acme::VendorList.new([]).to_csv)
     end
+
   end
 end
