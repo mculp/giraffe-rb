@@ -3,6 +3,7 @@
 require "json"
 require "rubygems/version"
 require_relative "../command"
+require_relative "../model_usage"
 require_relative "claude_argv"
 
 module Giraffe
@@ -43,7 +44,7 @@ module Giraffe
       # What claude printed: its answer and what it cost, or why it is not an answer.
       def read(step, result)
         doc = JSON.parse(result["stdout"])
-        usage = {"cost_usd" => doc.fetch("total_cost_usd", 0.0), "turns" => doc.fetch("num_turns", 0)}
+        usage = reported_usage(doc)
         return {"output" => doc["structured_output"][ENVELOPE], "usage" => usage} if succeeded?(result, doc)
         raise failure(step, result, doc).tap { |error| error.usage = usage }
       end
@@ -51,6 +52,11 @@ module Giraffe
       def succeeded?(result, doc)
         result["status"].zero? && doc["type"] == "result" && doc["subtype"] == "success" && !doc["is_error"] &&
           doc["structured_output"].is_a?(Hash) && doc["structured_output"].key?(ENVELOPE)
+      end
+
+      def reported_usage(doc)
+        billing = {"cost_usd" => doc.fetch("total_cost_usd", 0.0), "turns" => doc.fetch("num_turns", 0)}
+        billing.merge(ModelUsage.tokens(doc["usage"]))
       end
 
       def failure(step, result, doc)

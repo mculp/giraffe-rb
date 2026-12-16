@@ -5,6 +5,7 @@ require "tempfile"
 require_relative "../../../scripts/temper_cli"
 require_relative "../shapes"
 require_relative "kind_map"
+require_relative "legacy_activity"
 require_relative "../store"
 require_relative "../sync_failure"
 
@@ -55,7 +56,7 @@ module Giraffe
       def open!
         @resource = find_resource || create_resource
         declared = temper("data-artifact", "schema", "list", "--context", context).to_h { |shape| [shape["kind"], shape] }
-        shapes.each do |kind, schema|
+        declaration_shapes.each do |kind, schema|
           physical = physical_kind(kind)
           next if declared_current?(declared[physical], schema)
 
@@ -68,14 +69,16 @@ module Giraffe
 
       # Writes one data artifact and returns its ID.
       def commit(kind:, content:, precedence:, correlation:)
-        with_file(JSON.generate(content)) do |path|
-          temper("data-artifact", "commit", resource, "--kind", physical_kind(kind), "--intent", "member", "--precedence", precedence.to_s,
+        physical = physical_kind(kind)
+        with_file(commit_body(kind, content)) do |path|
+          temper("data-artifact", "commit", resource, "--kind", physical, "--intent", "member", "--precedence", precedence.to_s,
                  "--content", "@#{path}", "--correlation", correlation).fetch("artifact_id")
         end
       end
 
       def contents(kind)
-        temper("data-artifact", "list", resource, "--kind", physical_kind(kind)).map { |row| row.fetch("content") }
+        records = temper("data-artifact", "list", resource, "--kind", physical_kind(kind)).map { |row| row.fetch("content") }
+        @legacy_activity && kind == PrGraph::Shapes::EVENT_LOG ? records.map { |content| LegacyActivity.decode(content) } : records
       end
 
       def holds_run?
@@ -99,6 +102,13 @@ module Giraffe
 
       def shapes
         @shapes ||= PrGraph::Shapes.build
+      end
+
+      def declaration_shapes = @legacy_activity ? PrGraph::Shapes.build(activity: false) : shapes
+
+      def commit_body(kind, content)
+        content = LegacyActivity.encode(content) if @legacy_activity && kind == PrGraph::Shapes::EVENT_LOG
+        JSON.generate(content)
       end
 
       def versioned_kinds
@@ -125,10 +135,14 @@ module Giraffe
         raise Error, "multiple live resources claim run #{run_id}; reconcile them before writing" if matches.length > 1
         return nil if matches.empty?
         @kind_map = matches.first.dig("open_meta", "giraffe_kind_map")
-        if @kind_map && @kind_map != versioned_kinds
-          raise Error, KindMap::MISMATCH
-        end
+        validate_kind_map!
         matches.first.fetch("id")
+      end
+
+      def validate_kind_map!
+        return if @kind_map.nil? || @kind_map == versioned_kinds
+        @legacy_activity = KindMap.pre_activity?(@kind_map, versioned_kinds)
+        raise Error, KindMap::MISMATCH unless @legacy_activity
       end
 
       def create_resource

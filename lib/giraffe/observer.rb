@@ -47,7 +47,7 @@ module Giraffe
       graph = GraphView.new(@run, child_loader: method(:open_child)).snapshot(view)
       link_attempts(graph.fetch("nodes"), view.fetch("state"), checks)
       Diagnostics.new(@run, view.fetch("state")).annotate(graph)
-      selected(graph).merge(activity(view["state"].fetch("events"), after)).merge(details, "publication" => view["publication"])
+      selected(graph).merge(activity(view.fetch("state"), after)).merge(details, "publication" => view["publication"])
     end
 
     def open_child(_parent, id)
@@ -117,18 +117,25 @@ module Giraffe
        "worktree" => File.directory?(File.join(@run.directory, "worktree")) ? "available" : "unavailable"}
     end
 
-    def activity(events, after)
+    def activity(state, after)
+      events = state.fetch("events")
       after ||= [events.length - PAGE, 0].max
       raise Error, "event cursor is outside this run" unless after.is_a?(Integer) && after.between?(0, events.length)
-      page = events.slice(after, PAGE).map { |row| public_event(row) }
+      page = events.slice(after, PAGE).map { |row| public_event(row, state.fetch("attempts")) }
       {"after" => after, "next_cursor" => after + page.size, "events" => page}
     end
 
-    def public_event(row)
+    def public_event(row, attempts)
       fields = row.slice(*EVENT_FIELDS)
       return fields.merge("note" => row["note"]) if row["e"] == "node" && row["phase"] == "partial" && row["node"] == "CI-WATCH" && row["note"].is_a?(String)
+      return fields.merge(public_activity(row, attempts)) if PrGraph::EventLog::ACTIVITY_EVENTS.include?(row["e"])
       return fields unless row["e"] == "edge" && row["to"] == "BUILD"
       fields.merge(row.slice("finding_id", "from_attempt_id"), "reason" => Diagnostics.edge_reason(row))
+    end
+
+    def public_activity(row, attempts)
+      preview = ArtifactPreview.new("verification", "reason" => PrGraph::ContentScan.redact(row["reason"].to_s)).content
+      row.slice("role", "status", "question_id", "call_id").merge("node" => attempts.dig(row["attempt_id"], "node"), "reason" => preview["reason"]).compact
     end
   end
 end

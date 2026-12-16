@@ -171,6 +171,48 @@
         "charged_cents": {"type": "number", "minimum": 0}
       }
     },
+    "question": {
+      "required": ["question_id"],
+      "properties": {
+        "activity_id": {"type": "string", "min_length": 1},
+        "question_id": {"type": "string", "min_length": 1},
+        "role": {"type": "string"},
+        "attempt_id": {"type": "string", "format": "uuid"}
+      }
+    },
+    "answer": {
+      "required": ["question_id"],
+      "properties": {
+        "activity_id": {"type": "string", "min_length": 1},
+        "question_id": {"type": "string", "min_length": 1},
+        "role": {"type": "string"},
+        "attempt_id": {"type": "string", "format": "uuid"}
+      }
+    },
+    "pause": {
+      "required": ["status"],
+      "properties": {
+        "activity_id": {"type": "string", "min_length": 1},
+        "status": {"type": "string", "enum": ["paused", "waiting_for_answers"]},
+        "reason": {"type": "string"}
+      }
+    },
+    "refusal": {
+      "required": ["reason"],
+      "properties": {
+        "activity_id": {"type": "string", "min_length": 1},
+        "role": {"type": "string"},
+        "attempt_id": {"type": "string", "format": "uuid"},
+        "call_id": {"type": "string"},
+        "reason": {"type": "string"}
+      }
+    },
+    "resume": {
+      "required": [],
+      "properties": {
+        "activity_id": {"type": "string", "min_length": 1}
+      }
+    },
     "publish": {
       "required": ["pr", "candidate_sha"],
       "properties": {

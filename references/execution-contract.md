@@ -33,6 +33,7 @@ The v1 contract encodes:
 - parent conversation, run, candidate SHA, and PR identities;
 - wake-source registration, arming, and terminal lifecycle;
 - usage telemetry, including product-specific evidence sources;
+- human questions and answers, pauses, refusals, and resumes for the activity timeline;
 - terminal `done`, pinned to the latest published candidate SHA.
 
 The validator enforces structural transitions before append. The coordinator is responsible for
@@ -40,6 +41,11 @@ graph readiness, BUILD-only mutation authorization, evidence freshness, optional
 and gate decisions. The separate artifact v1 contract owns immutable payloads, checksums,
 lineage, wake binding, and evidence coverage. Keeping those policies outside execution v1
 prevents the event vocabulary from silently becoming an incomplete coordinator.
+
+Activity records keep question and call identities with timestamps. The human answer text remains
+in harness state. An interrupted activity append is retried from that state using its activity ID.
+Existing Temper runs pinned to the preceding event shape carry activity in a usage note and decode
+it when reading the execution journal.
 
 The diagram in the skill and the dependency map had one ambiguity: the VALIDATE prose said
 "first green VERIFY" while the graph placed VALIDATE after PUBLISH. V1 chooses the drawn graph:

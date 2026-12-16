@@ -137,7 +137,10 @@ module Giraffe
 
       def check_pin
         stored = stored_map
-        raise Error, KindMap::MISMATCH if stored && JSON.parse(stored) != KindMap.current
+        return unless stored
+        map = JSON.parse(stored)
+        current = KindMap.current
+        raise Error, KindMap::MISMATCH unless map == current || KindMap.pre_activity?(map, current)
       end
     end
   end

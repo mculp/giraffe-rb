@@ -51,9 +51,9 @@ module Giraffe
     def call(request, &accept)
       key = request.key(@git.head(request.cwd), @run.state["answers"], granted_turns(request))
       kept = @ledger.output(key)
-      return deliver(kept, request, key, &accept) if kept
+      return deliver({"output" => kept, "reservation" => @ledger.reservation(key)}, request, key, &accept) if kept
 
-      ask_with_retry(request, key, &accept)
+      deliver_or_retry(paid_call(request, key), request, key, &accept)
     end
 
     def begin_attempt(attempt, options = {})
@@ -80,8 +80,7 @@ module Giraffe
       limit = budget
       task = request.for_runner(prompt(request, @ledger.refusal(key)), limit).with(model: @options&.dig("model"))
       task = task.with(max_turns: effective_turns(granted_turns(request))) if granted_turns(request)
-      result = guarded(request) { billed(key, request.role, limit) { @runner.call(task) } }
-      result.fetch("output")
+      guarded(request) { billed(key, request, limit) { @runner.call(task) } }
     end
 
     # Extra turns recorded for this writable unit, read from run state; the pinned config and earlier calls stay as they were.
@@ -99,12 +98,17 @@ module Giraffe
     end
 
     # Billed before its result is judged: a refused result still cost what it reported.
-    def billed(key, role, limit)
-      reservation = @ledger.reserve(key, role, limit)
-      yield.tap { |result| @ledger.finished(reservation, result.fetch("usage")) }
+    def billed(key, request, limit)
+      reservation = @ledger.reserve(key, request.role, limit, attempt: request.attempt)
+      bill_result(reservation, yield)
     rescue Error => error
-      @ledger.failed(reservation, error.usage)
+      @ledger.failed(reservation, error.usage) if reservation
       raise
+    end
+
+    def bill_result(reservation, result)
+      @ledger.finished(reservation, result.fetch("usage"))
+      result.merge("reservation" => reservation)
     end
 
     def guard_repository!(request, before)
@@ -113,30 +117,26 @@ module Giraffe
       raise Error, "writer changed repository identity or committed outside the harness"
     end
 
-    def ask_with_retry(request, key, &accept)
-      output = paid_call(request, key)
-      deliver_or_retry(output, request, key, &accept)
-    end
-
-    def deliver_or_retry(output, request, key, &accept)
-      deliver(output, request, key, &accept)
+    def deliver_or_retry(call, request, key, &accept)
+      deliver(call, request, key, &accept)
     rescue InvalidOutput, PrGraph::ContentError
       @run.check_cancelled!
       deliver(paid_call(request, key), request, key, &accept)
     end
 
-    def deliver(output, request, key)
-      keep(output, request, key)
+    def deliver(call, request, key)
+      output, reservation = call.fetch_values("output", "reservation")
+      keep(output, request, key, reservation)
       park_on_questions!(output, request, key)
       block_given? ? yield(output) : output
     rescue InvalidOutput, PrGraph::ContentError => error
-      @ledger.refuse(key, request, error.message)
+      @ledger.refuse(key, request, error.message, reservation: reservation)
       raise
     end
 
-    def keep(output, request, key)
+    def keep(output, request, key, reservation)
       Schema.validate!(request.schema, output)
-      @ledger.keep(key, request, output) unless @ledger.output(key)
+      @ledger.keep(key, request, output, reservation: reservation) unless @ledger.output(key)
     end
 
     def park_on_questions!(output, request, key)

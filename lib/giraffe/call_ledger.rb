@@ -2,6 +2,7 @@
 
 require "securerandom"
 require_relative "errors"
+require_relative "model_usage"
 require_relative "../../scripts/content_scan"
 
 module Giraffe
@@ -12,11 +13,17 @@ module Giraffe
     def entries = @run.state.fetch("runtime").fetch("calls", {})
     def output(key) = entries.dig(key, "output")
     def refusal(key) = entries.dig(key, "refused")
+    def reservation(key) = entries.dig(key, "reservation")
     def spent = entries.values.sum { |entry| entry.fetch("charge", 0.0) }
 
     # What a call came to. Neither carries a charge: the call itself was charged under its reservation.
-    def keep(key, request, output) = write(key, outcome(request).merge("output" => output))
-    def refuse(key, request, reason) = write(key, outcome(request).merge("refused" => PrGraph::ContentScan.redact(reason)))
+    def keep(key, request, output, reservation: nil)
+      write(key, outcome(request, reservation).merge("output" => output))
+    end
+
+    def refuse(key, request, reason, reservation: nil)
+      write(key, outcome(request, reservation).merge("refused" => PrGraph::ContentScan.redact(reason)))
+    end
 
     # Only the attempt in progress can ask again, and an output is as long as a model made it, so those of
     # earlier attempts leave the state. Whatever carries a charge stays.
@@ -26,25 +33,28 @@ module Giraffe
     end
 
     # Returns the reservation, an entry of its own so that asking again keeps any earlier unknown charge.
-    def reserve(key, role, limit)
+    def reserve(key, role, limit, attempt: nil)
       "#{key}:#{SecureRandom.uuid}".tap do |reservation|
-        write(reservation, "role" => role, "charge" => limit, "state" => "started")
+        retry_of = self.reservation(key) if refusal(key)
+        write(reservation, {"role" => role, "attempt" => attempt, "charge" => limit, "state" => "started", "retry_of" => retry_of}.compact)
       end
     end
 
     def finished(reservation, usage)
-      raise InvalidOutput, "runner returned an invalid cost" unless billable?(usage)
-      bill(reservation, "finished", usage)
+      return bill(reservation, "finished", usage) if billable?(usage)
+      record_tokens(reservation, usage)
+      raise InvalidOutput, "runner returned an invalid cost"
     end
 
     # A failed call that reported no usable cost keeps its reservation.
     def failed(reservation, usage)
-      bill(reservation, "failed", usage) if billable?(usage)
+      return bill(reservation, "failed", usage) if billable?(usage)
+      record_tokens(reservation, usage)
     end
 
     private
 
-    def outcome(request) = {"role" => request.role, "attempt" => request.attempt}
+    def outcome(request, reservation) = {"role" => request.role, "attempt" => request.attempt, "reservation" => reservation}.compact
 
     def billable?(usage)
       cost = usage && usage["cost_usd"]
@@ -53,6 +63,13 @@ module Giraffe
 
     def bill(reservation, state, usage)
       write(reservation, entries.fetch(reservation).merge("charge" => usage.fetch("cost_usd"), "state" => state, "usage" => usage))
+    end
+
+    def record_tokens(reservation, usage)
+      tokens = ModelUsage.tokens(usage)
+      return if tokens.empty?
+      entry = entries.fetch(reservation)
+      write(reservation, entry.merge("usage" => entry["usage"].to_h.merge(tokens)))
     end
 
     def write(key, entry) = @run.checkpoint_entry("calls", key, entry)

@@ -11,6 +11,7 @@ require_relative "config"
 require_relative "current_destination"
 require_relative "run_creation"
 require_relative "run_answer"
+require_relative "run_activity"
 require_relative "run_state"
 require_relative "writer_lock"
 
@@ -86,7 +87,7 @@ module Giraffe
       self
     end
 
-    def sync = store.sync(state)
+    def sync = activity.sync
 
     def config = @config ||= Config.new(state.fetch("config"), resolved: true)
     def id = state.fetch("run_id")
@@ -111,10 +112,13 @@ module Giraffe
     # workflow edit (which appends under the same lock) cannot land between them.
     def save!(proposed = state)
       check_writable!
-      @state = store.append_state_after_read { |rows| RunState.next_row(proposed, rows, store.run_id, workflow) }
+      @state = activity.append_state(proposed)
       @config = nil
-      @state
+      @state.tap { |saved| activity.flush(saved) }
     end
+
+    def activity = @activity ||= RunActivity.new(self)
+    private :activity
 
     def check_writable!
       return unless Run.inspected?(path)

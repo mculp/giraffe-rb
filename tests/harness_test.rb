@@ -844,6 +844,17 @@ class HarnessTest < Minitest::Test
     end
   end
 
+  def test_sqlite_mirror_accepts_the_pre_activity_schema_pin
+    path = sqlite_path
+    run = start(store: "mirrored", backend: "sqlite", database: path)
+    previous = Giraffe::Backends::KindMap.current(PrGraph::Shapes.build(activity: false))
+    sqlite_exec(path, "UPDATE runs SET kind_map = ? WHERE run_id = ?", JSON.generate(previous), run.id)
+    run = Giraffe::Run.load(run.path)
+    run.update(status: "waiting_for_answers", questions: [{"id" => "q", "text" => "Which greeting?"}])
+    assert run.sync["synced"]
+    assert_equal %w[run_start question pause], sqlite_events(path, run.id).map { |event| event.fetch("e") }
+  end
+
   def test_a_reader_on_a_missing_database_names_the_path_and_creates_nothing
     path = sqlite_path
     reader = Giraffe::Backends.reader(sqlite_settings(path), run_id: SecureRandom.uuid, ticket: ticket["id"])
@@ -2709,8 +2720,10 @@ class HarnessTest < Minitest::Test
     verify = observed.fetch("nodes").find { |node| node["id"] == "VERIFY" }
     failed, passed = verify.fetch("attempts")
     edge = observed.fetch("events").find { |event| event["e"] == "edge" && event["from"] == "VERIFY" }
+    raw = snapshot.fetch("edges").first
     assert_match(/ac_audit found unmet criteria/, failed.fetch("reason"))
-    assert_equal failed.values_at("attempt_id", "reason"), edge.values_at("from_attempt_id", "reason")
+    assert_equal raw.values_at("reason", "finding_id"), edge.values_at("reason", "finding_id")
+    assert_equal failed.values_at("attempt_id", "reason", "finding_id"), edge.values_at("from_attempt_id", "reason", "finding_id")
     refute passed.key?("reason")
     assert_equal [failed["attempt_id"], passed["attempt_id"]].sort, verify["artifacts"].map { |row| row["attempt_id"] }.sort
   end
@@ -2736,6 +2749,29 @@ class HarnessTest < Minitest::Test
     assert_match(/giraffe-run-event-log-[0-9a-f]{16}\z/, map[PrGraph::Shapes::EVENT_LOG])
     assert data.fetch("shapes").key?(map[PrGraph::Shapes::EVENT_LOG])
     refute data.fetch("shapes").key?(PrGraph::Shapes::EVENT_LOG)
+  end
+
+  def test_temper_activity_round_trips_with_a_pre_activity_schema_pin
+    run = start(store: "mirrored")
+    path = ENV.fetch("FAKE_TEMPER_CONTEXT")
+    data = JSON.parse(File.read(path))
+    kind = PrGraph::Shapes::EVENT_LOG
+    map = data.fetch("rows").first.fetch("open_meta").fetch("giraffe_kind_map")
+    current = map.fetch(kind)
+    legacy = Giraffe::Backends::KindMap.previous_event_kind
+    map[kind] = legacy
+    old_shape = PrGraph::Shapes.build(activity: false).fetch(kind)
+    data.fetch("shapes")[legacy] = data.fetch("shapes").delete(current).merge("kind" => legacy, "schema" => old_shape)
+    data.fetch("artifacts").each { |record| record["kind"] = legacy if record["kind"] == current }
+    File.write(path, JSON.generate(data))
+
+    run = Giraffe::Run.load(run.path)
+    run.update(status: "waiting_for_answers", questions: [{"id" => "q", "text" => "Which greeting?"}])
+    run.answer("q", "Use fixed")
+    assert run.sync["synced"]
+    data = JSON.parse(File.read(path))
+    assert_equal old_shape, data.dig("shapes", legacy, "schema"), "the pinned enforcing schema stays valid"
+    assert_equal run.events, remote_of(run).read_records(kind).flat_map { |record| record.fetch("events") }
   end
 
   def test_resource_create_lost_acknowledgement_is_reconciled_without_duplicate
@@ -5148,6 +5184,9 @@ class HarnessTest < Minitest::Test
     end
     ledger.failed(reservation, nil)
     assert_equal 3.0, ledger.spent
+    ledger.failed(reservation, {"input_tokens" => 19})
+    assert_equal 3.0, ledger.spent
+    assert_equal 19, ledger.entries.dig(reservation, "usage", "input_tokens")
     ledger.finished(reservation, {"cost_usd" => 0.5})
     assert_equal 0.5, ledger.spent
   end
@@ -5197,6 +5236,11 @@ class HarnessTest < Minitest::Test
       {"output" => reproduced, "cost_usd" => 0.10}
     ]
     runner = Giraffe::Runners::Scripted.new(data)
+    runner.define_singleton_method(:call) do |task|
+      result = super(task)
+      result["usage"].merge!("input_tokens" => 12, "output_tokens" => 7, "cache_read_input_tokens" => 2)
+      result
+    end
     run = start_bug(run_budget_usd: 2.0)
     error = assert_raises(Giraffe::InvalidOutput) { execute(run, runner) }
     assert_match(/could not reproduce/, error.message)
@@ -5212,6 +5256,14 @@ class HarnessTest < Minitest::Test
     assert_match(/could not reproduce/, refusal_in(repro_calls[2]))
     assert_equal "draft_pr", Giraffe::Run.load(run.path).state["status"]
     assert_in_delta 0.45, spent(Giraffe::Run.load(run.path)), 0.0001
+    reopened = Giraffe::Run.load(run.path)
+    activity = reopened.events.select { |event| %w[refusal pause resume].include?(event["e"]) }
+    assert_equal %w[refusal refusal pause resume], activity.map { |event| event.fetch("e") }
+    ledger = Giraffe::CallLedger.new(reopened).entries
+    first, second = activity.first(2).map { |event| event.fetch("call_id") }
+    assert_equal first, ledger.fetch(second).fetch("retry_of")
+    third = ledger.values.find { |call| call["retry_of"] == second }
+    assert_equal [12, 7, 2], third.fetch("usage").values_at("input_tokens", "output_tokens", "cache_read_input_tokens")
   end
 
   def test_harness_test_sharding_partitions_methods_preserves_order_and_rejects_invalid_specs

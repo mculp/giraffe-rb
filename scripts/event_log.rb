@@ -15,6 +15,7 @@ module PrGraph
     UUID = /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i.freeze
     SESSION = /\A[A-Za-z0-9_-]{1,128}\z/.freeze
     GIT_SHA = /\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z/i.freeze
+    ACTIVITY_EVENTS = %w[question answer pause refusal resume].freeze
     OUTCOME_NODE = {
       "verify" => "VERIFY",
       "ci" => "CI-WATCH",

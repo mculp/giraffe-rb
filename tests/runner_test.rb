@@ -85,6 +85,15 @@ class RunnerTest < Minitest::Test
     refute options[:env].key?("LINEAR_API_KEY")
   end
 
+  def test_claude_passes_reported_token_counts_on_success_and_failure
+    tokens = {"input_tokens" => 17, "output_tokens" => 8, "cache_read_input_tokens" => 42, "cache_creation_input_tokens" => 0}
+    doc = success.merge("usage" => tokens.merge("extra" => "ignored"))
+    expected = {"cost_usd" => 0.12, "turns" => 2}.merge(tokens)
+    assert_equal expected, call(doc).fetch("usage")
+    error = assert_raises(Giraffe::MaxTurns) { call(doc.merge("subtype" => "error_max_turns")) }
+    assert_equal expected, error.usage
+  end
+
   def test_writer_has_scoped_edits_but_no_shell_tool
     call(success, writable: true)
     argv = @command.requests.last.first

@@ -48,7 +48,7 @@ module Giraffe
       def annotate_attempt(attempt)
         id = attempt["attempt_id"]
         edge = @by_attempt[id]
-        attempt["reason"] = self.class.edge_reason(edge) if edge
+        attempt.merge!(edge.slice("finding_id"), "reason" => self.class.edge_reason(edge)) if edge
         sandi = @run.state.dig("runtime", "sandi_checks", id)
         attempt["sandi"] = sandi if sandi
       end

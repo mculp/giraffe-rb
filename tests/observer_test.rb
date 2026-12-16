@@ -117,7 +117,7 @@ class ObserverTest < Minitest::Test
     assert_equal false, missing["preview_available"]
   end
 
-  def test_cursor_and_metadata_progress_independently
+  def test_cursor_and_metadata_progress_when_a_question_parks_the_run
     run = start
     cursor = read(run.id).dig("run", "cursor")
     attempt = run.coordinator.start("TRIAGE")
@@ -128,12 +128,34 @@ class ObserverTest < Minitest::Test
     before = files
     parked = read(run.id, after: result["next_cursor"])["run"]
     assert_equal before, files
-    assert_empty parked["events"]
+    assert_equal %w[question pause], parked["events"].map { |event| event.fetch("e") }
+    assert_equal ["TRIAGE", "q", attempt["attempt_id"]], parked["events"].first.values_at("node", "question_id", "attempt_id")
+    assert_equal "waiting_for_answers", parked["events"].last.fetch("status")
+    refute_includes JSON.generate(parked["events"]), "Which greeting?"
     assert_operator parked["revision"], :>, result["revision"]
     assert_equal "waiting_for_answers", parked["nodes"].find { |node| node["id"] == "TRIAGE" }["status"]
     assert_equal "Which greeting?", parked["questions"].first["text"]
     assert_raises(Giraffe::Error) { read(run.id, after: 999) }
     assert_raises(Giraffe::Error) { read(run.id, after: -1) }
+  end
+
+  def test_activity_outbox_survives_an_interrupted_append_without_duplicate_events
+    run = start
+    log = run.store.event_log
+    log.define_singleton_method(:emit_many) { |*| raise IOError, "simulated interrupted append" }
+    assert_raises(IOError) do
+      run.update(status: "waiting_for_answers", questions: [{"id" => "q", "text" => "Which greeting?"}])
+    end
+    restored = Giraffe::Run.load(run.path)
+    restored.sync
+    restored = Giraffe::Run.load(run.path)
+    restored.answer("q", "Private answer")
+    restored.update(status: "running")
+    events = restored.events.drop(1)
+    assert_equal %w[question pause answer resume], events.map { |event| event.fetch("e") }
+    assert_equal ["q", "q"], events.filter_map { |event| event["question_id"] }
+    assert events.all? { |event| Time.iso8601(event.fetch("ts")) }
+    refute_includes JSON.generate(events), "Private answer"
   end
 
   def test_a_long_tail_record_does_not_hide_an_active_run

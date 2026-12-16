@@ -2,6 +2,7 @@
 
 require "digest"
 require "json"
+require_relative "../../scripts/event_log"
 
 module PrGraph
   # The JSON Schemas (draft 2020-12) Temper enforces on each data artifact kind a run is stored under,
@@ -48,8 +49,9 @@ module PrGraph
     end
 
     # Every governed kind and its schema.
-    def build
+    def build(activity: true)
       execution = contract("execution")
+      execution["events"] = execution.fetch("events").except(*EventLog::ACTIVITY_EVENTS) unless activity
       artifact = contract("artifact")
       failure = contract("failure")
       nodes = execution.dig("graph", "nodes")
