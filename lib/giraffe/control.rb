@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "controller"
+require_relative "items"
 require_relative "observer"
 require_relative "control/review"
 require_relative "control/project_review"
@@ -39,9 +40,9 @@ module Giraffe
     def call(input)
       raise Refusal, "invalid" unless input.is_a?(Hash)
       return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
-      return inspect_run(input) if %w[observe artifact restore].include?(input["action"])
+      return inspect_run(input) if %w[observe artifact restore project_items].include?(input["action"])
       return project_action(input) if %w[review start project_tick].include?(input["action"])
-      RunCommands.new(config).change(input)
+      input["action"] == "decide_item" ? Items::DecisionRouter.new(config).call(input) : RunCommands.new(config).change(input)
     end
 
     private
@@ -62,6 +63,7 @@ module Giraffe
     def inspect_run(input)
       return Restore.new(config).call(input) if input["action"] == "restore"
       return observe(input) if input["action"] == "observe"
+      return Items::Projection.control(config, input: input) if input["action"] == "project_items"
       raise Refusal, "invalid" unless input.keys.sort == %w[action artifact_id id]
       Observer::Artifact.new(config["runs_dir"]).read(input["id"], artifact_id: input["artifact_id"])
     end

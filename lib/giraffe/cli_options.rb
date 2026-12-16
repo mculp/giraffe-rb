@@ -11,8 +11,8 @@ module Giraffe
     Request = Data.define(:command, :args, :options)
     VALUE_FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor].freeze
     TOGGLES = %w[dry-run background keep-edits discard-edits].freeze
-    INTEGER_FLAGS = %w[after expected-revision extra-turns].freeze
-    INSPECTIONS = %w[observe artifact].freeze
+    INTEGER_FLAGS = %w[after expected-revision extra-turns at-revision].freeze
+    INSPECTIONS = %w[observe artifact items].freeze
     MUTATIONS = %w[resume promote harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
     START_COMMANDS = %w[start project_start].freeze
 
@@ -53,7 +53,8 @@ module Giraffe
 
     def validate
       start_flags
-      raise Error, "--runs-dir requires observe or artifact" if options[:runs_dir] && !INSPECTIONS.include?(command)
+      raise Error, "--runs-dir requires observe, artifact or items" if options[:runs_dir] && !INSPECTIONS.include?(command)
+      raise Error, "--at-revision requires items" if options[:at_revision] && command != "items"
       return if MUTATIONS.include?(command) || START_COMMANDS.include?(command) || command == "project_tick"
       raise Error, "request flags require a write command" if options.values_at(:request_id, :expected_revision).any?
     end

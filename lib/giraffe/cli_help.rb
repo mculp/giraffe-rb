@@ -19,6 +19,7 @@ module Giraffe
              giraffe propose_edit|confirm_edit RUN.jsonl [NODE_TYPE [BEFORE] | text "Add a Human Approval gate before Publish"]
              giraffe observe [RUN_ID] --runs-dir DIR [--after SEQ]
              giraffe artifact RUN_ID ARTIFACT_ID --runs-dir DIR
+             giraffe items RUN_ID (--runs-dir DIR | --config FILE) [--at-revision N]
              giraffe control --config FILE < request.json
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
