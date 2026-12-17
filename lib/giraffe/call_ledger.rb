@@ -37,9 +37,12 @@ module Giraffe
     def interrupt_unsettled(attempt)
       entries.to_a.each do |key, entry|
         next unless entry["attempt"] == attempt && entry.key?("model") && entry["state"] == "started" && !entry.key?("ended")
-        write(key, entry: entry.merge("ended" => "interrupted"))
+        interrupted(key)
       end
     end
+
+    # A call stopped before it returned, as by a cancel, keeps its reservation's charge.
+    def interrupted(reservation) = write(reservation, entry: entries.fetch(reservation).merge("ended" => "interrupted"))
 
     def finish_attempt(node, extra: {})
       run.checkpoint("last_step", value: node) do
@@ -64,6 +67,9 @@ module Giraffe
     end
 
     # A failed call that reported no usable cost keeps its reservation, and is marked as having ended.
+    # A cancelled call was interrupted, not failed; either keeps its reservation unless it reported a cost.
+    def stopped(reservation, error:) = error.is_a?(Cancelled) ? interrupted(reservation) : failed(reservation, usage: error.usage)
+
     def failed(reservation, usage:)
       return bill(reservation, state: "failed", usage: usage) if billable?(usage)
       record_tokens(reservation, usage: usage, ended: {"ended" => "failed"})

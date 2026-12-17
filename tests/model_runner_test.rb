@@ -5,6 +5,7 @@ require "tmpdir"
 require "fileutils"
 require "rbconfig"
 require_relative "../lib/giraffe/harness"
+require_relative "../lib/giraffe/graph_view"
 
 # What Model asks of a runner: these go through Model and a real runner, so they hold whatever the runner's own interface is.
 require_relative "support/core_model_runner_fixture"
@@ -266,5 +267,24 @@ class ModelRunnerRecoveryTest < Minitest::Test
   private def cancel_and_refuse(run)
     run.cancel
     raise Giraffe::InvalidOutput, "bad output"
+  end
+end
+
+# A call the operator cancels in flight was interrupted: it is not a failure, and its reservation stays charged.
+class ModelCancelledCallTest < Minitest::Test
+  include CoreModelRunnerFixture
+
+  def test_a_call_cancelled_in_flight_is_interrupted_and_keeps_its_reservation
+    run = start
+    cancel_in_flight(run, attempt: run.coordinator.start("TRIAGE").fetch("attempt_id"))
+    triage = Giraffe::GraphView.new(run).snapshot["nodes"].find { |node| node["id"] == "TRIAGE" }["attempts"].last
+    assert_equal [false, [], [{"model" => nil, "state" => "interrupted"}]], triage.values_at("active", "active_models", "model_history")
+    assert_equal [[3.0, "started"]], Giraffe::CallLedger.new(run).entries.values.map { |entry| entry.values_at("charge", "state") }
+  end
+
+  private def cancel_in_flight(run, attempt:)
+    runner = Giraffe::Runners::Scripted.new({"triage" => [->(_) { run.cancel.then { raise Giraffe::Cancelled, "run cancelled" } }]})
+    model = Giraffe::Model.new(run, runner: runner, git: StillGit.new)
+    assert_raises(Giraffe::Cancelled) { model.call(asked("triage").with(attempt: attempt)) }
   end
 end

@@ -95,7 +95,7 @@ module Giraffe
       reservation = ledger.reserve(key, request: request, limit: limit, model: model)
       bill_result(reservation, result: yield)
     rescue Error => error
-      ledger.failed(reservation, usage: error.usage) if reservation
+      ledger.stopped(reservation, error: error) if reservation
       raise
     end
 
