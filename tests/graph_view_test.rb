@@ -163,6 +163,77 @@ class GraphViewRowFieldsTest < Minitest::Test
   end
 end
 
+# A REPRODUCE row reads Skipped when the reproduction did not apply, while the coordinator still counts it as done.
+class GraphViewReproduceRowTest < Minitest::Test
+  include WorkflowGraphViewSupport::Fixtures
+
+  REASON = "Ticket triage identifies a feature, not a reported defect."
+
+  def test_a_not_applicable_reproduction_row_is_skipped_with_its_reason
+    reproduce("status" => "not_applicable", "base_sha" => base_sha, "reason" => REASON)
+    row = row_for(Giraffe::GraphView.new(subject).snapshot, node: "REPRODUCE")
+    assert_equal ["skipped", REASON], row.values_at("run_state", "reason")
+  end
+
+  def test_a_reproduction_that_ran_stays_completed
+    reproduce("status" => "not_reproduced", "base_sha" => base_sha, "steps" => ["Open the page"], "expected" => "A greeting", "observed" => "A greeting",
+              "evidence" => [{"command" => "run", "excerpt" => "ok"}], "reason" => "It works.")
+    row = row_for(Giraffe::GraphView.new(subject).snapshot, node: "REPRODUCE")
+    assert_equal "completed", row["run_state"]
+  end
+
+  def test_downstream_steps_stay_satisfied_and_the_report_is_unchanged
+    report = {"status" => "not_applicable", "base_sha" => base_sha, "reason" => REASON}
+    reproduce(report)
+    snapshot = Giraffe::GraphView.new(subject).snapshot
+    plan = row_for(snapshot, node: "PLAN")
+    assert_equal "runnable", plan["status"]
+    assert_empty plan["blocked_reasons"].grep(/REPRODUCE/)
+    assert_equal report, JSON.parse(File.binread(File.join(subject.directory, stored_ref)))
+  end
+
+  private
+
+  def tree = File.join(tmp, "worktree")
+
+  def git(*args)
+    out, status = Open3.capture2e("git", "-C", tree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args)
+    raise out unless status.success?
+    out.strip
+  end
+
+  def base_sha
+    @base_sha ||= begin
+      FileUtils.mkdir_p(tree)
+      git("init", "-q")
+      File.write(File.join(tree, "README.md"), "x\n")
+      git("add", ".")
+      git("commit", "-q", "-m", "base")
+      git("rev-parse", "HEAD")
+    end
+  end
+
+  def stored_ref
+    subject.coordinator.snapshot.fetch("artifacts").find { |item| item["family"] == "repro_report" }.fetch("content_ref")
+  end
+
+  def finish(node, family, content, **options)
+    id = subject.coordinator.start(node, **options).fetch("attempt_id")
+    meta = {"family" => family, "node" => node, "attempt_id" => id, "producer" => "giraffe-harness", "input_sha" => base_sha, "candidate_sha" => nil,
+            "content_type" => "application/json", "wake_id" => nil, "perspective" => "author", "covered_outcomes" => []}
+    subject.coordinator.put_artifact(meta, content: JSON.generate(content))
+    subject.coordinator.complete(node, attempt_id: id)
+  end
+
+  def reproduce(report)
+    finish("TRIAGE", "triage_brief", GraphViewTriageCompleter.new(subject).brief)
+    finish("WORKTREE", "worktree_manifest", {"branch" => "codex/giraffe-#{subject.id}", "base_sha" => base_sha})
+    reports = %w[ticket prior_art codebase].to_h { |name| [name, {"questions" => [], "summary" => "Read #{name}", "findings" => []}] }
+    finish("INVESTIGATE", "investigation_report", {"reports" => reports})
+    finish("REPRODUCE", "repro_report", report, worktree: tree)
+  end
+end
+
 # Snapshot key order, validation errors, definition digest, and policy node ordering.
 class GraphViewSnapshotDefinitionTest < Minitest::Test
   include WorkflowGraphViewSupport::Fixtures
