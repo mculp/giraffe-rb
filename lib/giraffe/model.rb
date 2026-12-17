@@ -40,7 +40,7 @@ module Giraffe
       ledger.retire_outcomes(attempt)
     end
 
-    def finish_attempt(node) = ledger.finish_attempt(node)
+    def finish_attempt(node, extra: {}) = ledger.finish_attempt(node, extra: extra)
 
     private
 

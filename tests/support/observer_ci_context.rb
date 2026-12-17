@@ -12,6 +12,7 @@ class ObserverCiContext
   Run = Data.define(:coordinator) do
     def check_cancelled! = nil
     def state = {"runtime" => {}}
+    def config = {}
   end
 
   class GitHub

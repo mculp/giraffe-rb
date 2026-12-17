@@ -82,8 +82,10 @@ module Giraffe
       def poll(wake)
         context.run.check_cancelled!
         manifest = context.github.reconcile_ci(repo: repo, pr_number: pr_number, candidate_sha: candidate, wake_id: wake)
-        PrGraph::GitHub::IgnoredChecks.filter_manifest(manifest, patterns: context.run.config["ignored_checks"].to_a)
+        PrGraph::GitHub::IgnoredChecks.filter_manifest(manifest, patterns: ignored_checks)
       end
+
+      def ignored_checks = context.run.respond_to?(:config) ? context.run.config["ignored_checks"].to_a : []
 
       def conclude(manifest)
         context.fire_wake(manifest.fetch("wake_id"), kind: "ci")

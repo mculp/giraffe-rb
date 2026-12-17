@@ -109,8 +109,7 @@ module Giraffe
     def perform_attempt(attempt)
       return unless attempt
       perform(attempt.fetch("node"), attempt: attempt.fetch("attempt_id"))
-      model.finish_attempt(attempt.fetch("node"))
-      run_guard.record_elapsed!
+      model.finish_attempt(attempt.fetch("node"), extra: run_guard.elapsed_checkpoint)
       current_run.sync
     end
 

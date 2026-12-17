@@ -30,6 +30,7 @@ module Giraffe
     def activate!
       run.check_cancelled!
       sync if run.state["status"] == "queued"
+      return if run.state["status"] == "running" && run.state["error"].nil?
       run.update(status: "running", error: nil)
     end
 

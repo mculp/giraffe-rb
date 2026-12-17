@@ -32,9 +32,9 @@ module Giraffe
       run.checkpoint("calls", value: current) unless current.size == entries.size
     end
 
-    def finish_attempt(node)
+    def finish_attempt(node, extra: {})
       run.checkpoint("last_step", value: node) do
-        {"calls" => entries.select { |_key, entry| entry.key?("charge") }}
+        {"calls" => entries.select { |_key, entry| entry.key?("charge") }}.merge(extra)
       end
     end
 

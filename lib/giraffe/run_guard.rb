@@ -32,6 +32,8 @@ module Giraffe
       breach!(cap: "max_model_calls", observed: calls, limit: max_model_calls, step: role)
     end
 
+    def elapsed_checkpoint = {ELAPSED_KEY => elapsed_seconds.round(3)}
+
     def record_elapsed!
       run.checkpoint(ELAPSED_KEY, value: elapsed_seconds.round(3))
     end

@@ -16,7 +16,7 @@ class RubyVersionGuardTest < Minitest::Test
   end
 
   def test_bin_giraffe_fails_fast_on_older_ruby_versions
-    %w[2.6.10 3.3.6].each do |old_version|
+    %w[2.6.10 3.2.9].each do |old_version|
       script = pretend_ruby_version(old_version: old_version)
       assert_ruby_refused(script: script, old_version: old_version)
     end
@@ -41,7 +41,7 @@ class RubyVersionGuardTest < Minitest::Test
     assert_version_diagnostic(stderr, version: old_version)
   end
 
-  def test_bin_giraffe_under_system_ruby_when_older_than_3_4
+  def test_bin_giraffe_under_system_ruby_when_older_than_3_3
     system_ruby, ver = old_system_ruby_version
 
     assert_system_ruby_refused(system_ruby: system_ruby, ver: ver) if ver
@@ -57,7 +57,7 @@ class RubyVersionGuardTest < Minitest::Test
 
   private def unsupported_version?(version)
     major, minor = version.strip.split(".").map(&:to_i)
-    major < 3 || (major == 3 && minor < 4)
+    major < 3 || (major == 3 && minor < 3)
   end
 
   private def assert_system_ruby_refused(system_ruby:, ver:)
@@ -68,7 +68,7 @@ class RubyVersionGuardTest < Minitest::Test
     assert_version_diagnostic(stderr, version: ver.strip)
   end
   private def assert_version_diagnostic(stderr, version:)
-    assert_includes stderr, "Ruby >= 3.4"
+    assert_includes stderr, "Ruby >= 3.3"
     assert_includes stderr, version
     assert_includes stderr, ".ruby-version"
   end
