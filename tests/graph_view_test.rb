@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "open3"
 require_relative "support/workflow_graph_view_helpers"
 
 # Node status transitions derived by GraphView from attempts, manifests, questions, and run state.
@@ -176,6 +177,13 @@ class GraphViewReproduceRowTest < Minitest::Test
     assert_equal({"rule" => "not_applicable", "reason" => REASON}, row["skip"])
   end
 
+  def test_the_panel_reads_the_not_applicable_row_as_skipped_with_its_reason
+    skip "node is unavailable" unless system("node", "--version", out: File::NULL, err: File::NULL)
+    reproduce("status" => "not_applicable", "base_sha" => base_sha, "reason" => REASON)
+    row = row_for(Giraffe::GraphView.new(subject).snapshot, node: "REPRODUCE")
+    assert_equal ["Skipped", REASON], panel_reading(row)
+  end
+
   def test_a_reproduction_that_ran_stays_completed
     reproduce("status" => "not_reproduced", "base_sha" => base_sha, "steps" => ["Open the page"], "expected" => "A greeting", "observed" => "A greeting",
               "evidence" => [{"command" => "run", "excerpt" => "ok"}], "reason" => "It works.")
@@ -195,6 +203,14 @@ class GraphViewReproduceRowTest < Minitest::Test
   end
 
   private
+
+  def panel_reading(row)
+    model = File.expand_path("../plugins/giraffe/panel/model.mjs", __dir__)
+    script = "import {stateOf,states} from #{model.to_json}; const s=stateOf(JSON.parse(process.argv[1]),{steps:['REPRODUCE']}); console.log(JSON.stringify([states[s.state],s.reason]))"
+    out, status = Open3.capture2("node", "--input-type=module", "-e", script, JSON.generate(row))
+    assert status.success?, "node failed"
+    JSON.parse(out)
+  end
 
   def tree = File.join(tmp, "worktree")
 
