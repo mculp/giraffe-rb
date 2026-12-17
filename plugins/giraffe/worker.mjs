@@ -46,14 +46,15 @@ function ticketReference(input) {
   return { kind: 'project', reference: 'https://linear.app/' + projectMatch[1] + '/project/' + projectMatch[2], key: projectMatch[2] }
 }
 
-const templateFields = ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings', 'edges', 'removed', 'loops', 'skips']
+const templateFields = ['id', 'name', 'scope', 'parent', 'version', 'finish', 'nodes', 'settings', 'edges', 'removed', 'loops', 'skips', 'project_mode']
 const commonNodeFields = ['id', 'kind', 'name', 'before', 'after']
 const nodeFields = {
   approval: [...commonNodeFields, 'prompt'],
   question: [...commonNodeFields, 'prompt'],
   review: [...commonNodeFields, 'prompt', 'model', 'budget'],
   check: [...commonNodeFields, 'check'],
-  tool: [...commonNodeFields, 'tool', 'inputs']
+  tool: [...commonNodeFields, 'tool', 'inputs'],
+  custom: [...commonNodeFields, 'prompt']
 }
 const modelOptions = ['model', 'budget', 'prompt']
 const stageSettings = {

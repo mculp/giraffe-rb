@@ -5,6 +5,7 @@ require_relative "cli_answer"
 require_relative "cli_help"
 require_relative "resume_recovery"
 require_relative "utf8"
+require_relative "workflows/contract"
 
 module Giraffe
   class CliOptions
@@ -59,11 +60,16 @@ module Giraffe
     end
 
     def start_flags
-      raise Error, "--workflow requires start" if options[:workflow] && !START_COMMANDS.include?(command)
+      check_workflow_flag!
       raise Error, "--background requires start, resume or promote" if options[:background] && !%w[start resume promote project_start].include?(command)
       raise Error, "--dry-run requires start" if options[:dry_run] && command != "start"
       ResumeRecovery.check!(command, raw: options)
       CliAnswer.check!(command, options: options)
+    end
+
+    def check_workflow_flag!
+      raise Error, "--workflow requires start" if options[:workflow] && !START_COMMANDS.include?(command)
+      raise Workflows::Invalid, "Adopt PR requires pull request input." if options[:workflow] == Workflows::Contract::ADOPT_PR_ID && command == "start"
     end
   end
 end

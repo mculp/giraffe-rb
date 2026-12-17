@@ -3,6 +3,7 @@
 require_relative "contract"
 require_relative "graph_rules"
 require_relative "option_validation"
+require_relative "project_presets"
 require_relative "tool_validation"
 
 module Giraffe
@@ -13,8 +14,8 @@ module Giraffe
       OPTIONS = %w[prompt model budget].freeze
       COMMON = %w[id kind name before after].freeze
       FIELDS = {"approval" => ["prompt"], "question" => ["prompt"], "review" => OPTIONS, "check" => ["check"],
-                "tool" => %w[tool inputs]}.freeze
-      TEMPLATE_KEYS = %w[id name scope parent version finish nodes settings edges removed loops skips].freeze
+                "tool" => %w[tool inputs], "custom" => ["prompt"]}.freeze
+      TEMPLATE_KEYS = %w[id name scope parent version finish nodes settings edges removed loops skips project_mode].freeze
 
       def initialize(config) = @config = config
 
@@ -42,6 +43,7 @@ module Giraffe
       end
 
       def details!(form, graph: true)
+        ProjectPresets.validate_mode!(form)
         nodes!(form["nodes"], stages: Contract.stages(form.fetch("finish")))
         settings!(form["settings"], stages: Contract.stages(form.fetch("finish")))
         GraphRules.check!(form) if graph

@@ -14,7 +14,7 @@ module Giraffe
   class Config
     # Validates configuration keys, repository/backend references, command shapes, and numeric bounds.
     class Validator
-      EXTRA_KEYS = %w[repo runs_dir context database github_repo script profiles unsandboxed_checks].freeze
+      EXTRA_KEYS = %w[repo runs_dir context database github_repo script profiles unsandboxed_checks checkout_hooks].freeze
       POSITIVE_NUMBERS = %w[check_timeout call_timeout call_budget_usd run_budget_usd].freeze
       POSITIVE_INTS = %w[max_turns max_fix_rounds].freeze
       PROJECT_LIMITS = %w[max_active_milestones max_active_issues per_milestone_cap].freeze
@@ -41,6 +41,11 @@ module Giraffe
         unknown = data.keys - allowed_keys
         unknown.delete("workflow_snapshot") if resolved
         raise Error, "unknown configuration key(s): #{unknown.join(', ')}" if unknown.any?
+        validate_policies!
+      end
+
+      def validate_policies!
+        raise Error, "checkout_hooks must be refuse" if data.key?("checkout_hooks") && data["checkout_hooks"] != "refuse"
         Workflows::Settings.validate!(data)
         PostPublicationConfig.validate!(data)
       end

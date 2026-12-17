@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "run_input"
+require_relative "../workflows/contract"
+require_relative "stack_pr_base"
 
 module Giraffe
   class Control
@@ -66,11 +68,14 @@ module Giraffe
 
       def compatible?(run)
         saved = run.state.fetch("config")
-        ignored = %w[base workflow_snapshot max_active_milestones max_active_issues per_milestone_cap] + Workflows::Settings::KEYS
+        ignored = %w[base pr_base workflow_snapshot max_active_milestones max_active_issues per_milestone_cap] + Workflows::Settings::KEYS
         return false if config.data.fetch("dry_run", nil) || saved.except(*ignored) != config.data.except(*ignored)
         return false unless catalog_preserved?(saved)
-        saved["base"] == config["base"] || PrGraph::EventLog::GIT_SHA.match?(saved["base"].to_s)
+        base_allowed?(saved) && pr_base_allowed?(run, saved: saved)
       end
+
+      def base_allowed?(saved) = saved["base"] == config["base"] || PrGraph::EventLog::GIT_SHA.match?(saved["base"].to_s)
+      def pr_base_allowed?(run, saved:) = saved["pr_base"] == config["pr_base"] || StackPrBase.allowed?(config, run: run, saved: saved)
 
       # A run executes its pinned copy. New choices are harmless, but
       # removing or replacing an old capability must still revoke control.

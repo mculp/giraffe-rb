@@ -4,6 +4,7 @@ require_relative "child_launcher"
 require_relative "outcomes"
 require_relative "pinned_snapshot"
 require_relative "preview"
+require_relative "presets"
 require_relative "scheduler"
 
 module Giraffe
@@ -22,14 +23,20 @@ module Giraffe
       def tick
         preview = Preview.build(read_pinned!["graph"])
         project.activate_queued!
-        plan = Scheduler.decide(preview: preview, records: outcomes.collect(preview), limits: limits)
-        launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview: preview)
-        {"run_id" => project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
+        preset_mode ? Presets.new(project, launcher: launcher, outcomes: outcomes).tick(preview) : scheduled_tick(preview)
       end
 
       private
 
       attr_reader :project, :launcher, :milestone_launcher, :outcomes
+
+      def scheduled_tick(preview)
+        plan = Scheduler.decide(preview: preview, records: outcomes.collect(preview), limits: limits)
+        launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview: preview)
+        {"run_id" => project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
+      end
+
+      def preset_mode = Workflows::Contract.project_mode(project.workflow)
 
       def dispatch_all(decisions, preview:)
         project.reload!

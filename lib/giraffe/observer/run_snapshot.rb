@@ -14,7 +14,8 @@ module Giraffe
       def snapshot(after:)
         view, checks = verified_view
         graph = graph_from(view, checks: checks)
-        selected(graph).merge(EventPage.new(view.fetch("state")).after(after)).merge(details, "publication" => view["publication"])
+        selected(graph).merge(EventPage.new(view.fetch("state")).after(after))
+                       .merge(details, "publication" => view["publication"]).merge(Observer::Completion.read(run))
       end
 
       private
@@ -66,8 +67,16 @@ module Giraffe
         ledger = CallLedger.new(run)
         reserved = ledger.entries.values.select { |call| call["state"] == "started" }.sum { |call| call["charge"] }
         {"budget_usd" => run.state.dig("config", "run_budget_usd"), "charged_usd" => ledger.spent, "reserved_usd" => reserved,
-         "usage_by_role" => UsageSummary.new(run).by_role.then { |r| r unless r.empty? }, "created_at" => run.state["created_at"], "ticket" => run.state["ticket"].slice("id", "title"),
+         "usage_by_role" => UsageSummary.new(run).by_role.then { |r| r unless r.empty? }, "created_at" => run.state["created_at"], "ticket" => ticket_summary,
          "cancel_requested" => run.cancel_requested?, "inspection" => inspection, "build_interruption" => InterruptionSummary.of(run), "worktree_summary" => WorktreeSummary.of(run)}.compact
+      end
+
+      def ticket_summary
+        ticket = run.state["ticket"]
+        summary = ticket.slice("id", "title")
+        pr = ticket["pull_request"]
+        return summary unless Workflows::AdoptPr.adopted?(run.workflow) && pr.is_a?(Hash)
+        summary.merge("pull_request" => pr.slice("repository", "number", "base_sha", "head_sha"))
       end
 
       def inspection

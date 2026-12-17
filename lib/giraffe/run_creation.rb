@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "workflows/adopt_pr"
+
 module Giraffe
   # Persist enough to reopen the run before acknowledging its creation. For a
   # queued run the first mirror sync belongs to the independent writer.
@@ -12,6 +14,7 @@ module Giraffe
     # A plain single-ticket run passes none of them and its state is unchanged.
     def initialize(config:, ticket:, id:, options: {})
       raise Error, "invalid run ID" unless id.match?(PrGraph::EventLog::UUID)
+      Workflows::AdoptPr.validate_start!(config, ticket: ticket)
       @config, @ticket, @id, @deferred = config, ticket, id, options.fetch(:deferred, false)
       @hierarchy = build_hierarchy(options)
       @path = File.join(config["runs_dir"], id, "run.jsonl")
@@ -86,8 +89,10 @@ module Giraffe
       list.dup
     end
 
+    def entry = Workflows::AdoptPr.adopted?(config["workflow_snapshot"]) ? "adopt" : "ticket"
+
     def emit_start(run)
-      payload = {"e" => "run_start", "entry" => "ticket", "ticket" => ticket.fetch("id")}
+      payload = {"e" => "run_start", "entry" => entry, "ticket" => ticket.fetch("id")}
       run.store.event_log.emit(path, run_id: id, session: run.state["session"], payload: payload)
       run
     end

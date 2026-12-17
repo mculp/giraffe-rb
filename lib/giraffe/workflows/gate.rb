@@ -42,6 +42,7 @@ module Giraffe
       end
 
       def run_review = review
+      def begin_model_attempt = services.model.begin_attempt(record["attempt_id"])
 
       def park_for_person(extra: {})
         id = "workflow-#{record['attempt_id']}"

@@ -2,6 +2,7 @@
 
 require_relative "../project/pinned_snapshot"
 require_relative "../project/scheduler"
+require_relative "../workflows/contract"
 
 module Giraffe
   class GraphRollup
@@ -41,10 +42,17 @@ module Giraffe
       attr_reader :loader, :current_project
 
       def pending_items(run, graph:)
-        return Array(graph["milestones"]) + unassigned_issues(graph) if run.state["kind"] == "project"
+        return project_items(run, graph: graph) if run.state["kind"] == "project"
         ms = Array(graph["milestones"]).find { |m| m["id"] == run.state.dig("ticket", "id") }
         return [] unless ms
         Array(ms["issue_ids"]).map { |id| Array(graph["issues"]).find { |i| i["id"] == id } || {"id" => id} }
+      end
+
+      def project_items(run, graph:)
+        mode = Workflows::Contract.project_mode(run.workflow)
+        return [] if mode == "prototype"
+        return Array(graph["issues"]) if mode == "stack"
+        Array(graph["milestones"]) + unassigned_issues(graph)
       end
 
       def unassigned_issues(graph)

@@ -4,6 +4,7 @@ require_relative "controller/execution"
 require_relative "controller/request"
 require_relative "controller/editing"
 require_relative "workflows/approval"
+require_relative "run_summary"
 
 module Giraffe
   # All clients use the same admission, receipt, and execution methods.
@@ -127,7 +128,7 @@ module Giraffe
     def result
       handle = {"path" => run.path, "run_id" => run.id, "request_id" => authority.id}.compact
       return handle.merge("status" => "accepted") if background
-      handle.merge(run.state.slice("status", "questions"), "sync" => run.store.sync_status)
+      handle.merge(run.state.slice("status", "questions"), "sync" => run.store.sync_status, "completion" => RunSummary.for(run))
     end
   end
 end

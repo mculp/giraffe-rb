@@ -3,6 +3,7 @@
 require "rbconfig"
 require "io/wait"
 require_relative "../harness"
+require_relative "../completion"
 
 module Giraffe
   # The CLI waits for the writer lock. A clean process leaves the caller's sockets, threads, and locks behind.
@@ -37,7 +38,10 @@ module Giraffe
 
     def self.spawn_writer(path, revision:, writer:)
       args = [RbConfig.ruby, __FILE__, path, revision.to_s]
-      Process.detach(Process.spawn(*args, 3 => writer, in: File::NULL, out: File::NULL, err: File::NULL, close_others: true))
+      log = File.open(File.join(File.dirname(path), "background.log"), File::WRONLY | File::CREAT | File::APPEND, 0o600)
+      Process.detach(Process.spawn(*args, 3 => writer, in: File::NULL, out: log, err: log, close_others: true))
+    ensure
+      log&.close
     end
 
     def self.acknowledge(reader)
@@ -59,15 +63,29 @@ module Giraffe
 
     def execute(path, expected_revision:)
       Process.setsid
-      Harness.new(Run.load(path)).run(expected_revision: expected_revision) { notify("ready") }
+      run = Run.load(path)
+      announce(run.reload!, state: harness(run, expected_revision: expected_revision))
     rescue StandardError => error
-      notify(PrGraph::ContentScan.redact(error.message)) unless channel.closed?
-      raise
+      fail_launch(error)
     end
 
     private
 
     attr_reader :channel
+
+    def harness(run, expected_revision:) = Harness.new(run).run(expected_revision: expected_revision) { notify("ready") }
+
+    def fail_launch(error)
+      notify(PrGraph::ContentScan.redact(error.message)) unless channel.closed?
+      raise error
+    end
+
+    def announce(run, state:)
+      return unless state["status"] == "delivered"
+      completion = Completion.new(run)
+      completion.record
+      completion.lines.each { |line| warn line }
+    end
 
     def notify(message)
       channel.puts(message)

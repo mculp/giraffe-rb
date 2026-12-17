@@ -8,6 +8,7 @@ require_relative "cli_run_target"
 require_relative "cli_run_view"
 require_relative "cli_inspection"
 require_relative "controller"
+require_relative "completion"
 require_relative "tickets"
 require_relative "control"
 require_relative "project/cli"
@@ -25,7 +26,7 @@ module Giraffe
     end
 
     def call
-      puts JSON.pretty_generate(execute)
+      puts JSON.pretty_generate(Completion.finish(command, run: active_run, result: execute))
     rescue StandardError => error
       warn JSON.generate(failure(error))
       exit 1
@@ -35,7 +36,8 @@ module Giraffe
 
     attr_reader :parser, :request, :controller, :run, :stdin
 
-    def command = request.command
+    def command = request&.command
+    def active_run = run || controller&.run
     def args = request.args
     def options = request.options
 
@@ -89,7 +91,7 @@ module Giraffe
       view = CliRunView.new(run)
       return view.events(after: options.fetch(:after, 0)) if command == "events"
       return view.graph if command == "graph"
-      view.status
+      view.status(command: command)
     end
 
     def restore

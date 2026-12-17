@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "contract"
+require_relative "cut_order"
 
 module Giraffe
   module Workflows
@@ -10,10 +11,9 @@ module Giraffe
       attr_reader :steps, :dependencies, :nodes
 
       def initialize(form)
-        @nodes = form.fetch("nodes").to_h { |node| [node["id"], node] }
-        @dependencies, @steps = {}, []
-        Contract.stages(form.fetch("finish")).each { |stage| wire(stage) }
-        @finish = form.fetch("finish")
+        @nodes, @finish = form.fetch("nodes").to_h { |node| [node["id"], node] }, form.fetch("finish")
+        @stages, @dependencies, @steps = Contract.stages(@finish), {}, []
+        @stages.each { |stage| wire(stage) }
         generalize(edges: form.fetch("edges", []), removed: form.fetch("removed", []))
       end
 
@@ -25,7 +25,7 @@ module Giraffe
 
       private
 
-      attr_reader :finish
+      attr_reader :finish, :stages
 
       # Explicit form: removals bridge their prerequisites onto dependents, edges only ever add prerequisites,
       # so a required stage's own prerequisites can never be bypassed. Absent keys keep the cut form untouched.
@@ -81,27 +81,14 @@ module Giraffe
       def wire(stage)
         inputs = Contract::DEPENDENCIES.fetch(stage)
         group = nodes.values.select { |node| node["before"] == stage }
-        ids = group.map { |node| node["id"] }
-        ordered(group: group, ids: ids).each { |node| append(id: node["id"], inputs: node["after"].empty? ? inputs : node["after"]) }
-        append(id: stage, inputs: ids.empty? ? inputs : ids - group.flat_map { |node| node["after"] })
+        CutOrder.new(nodes: nodes, stages: stages, steps: steps).order(group).each { |node| append(id: node["id"], inputs: node["after"].empty? ? inputs : node["after"]) }
+        leaves = group.reject { |node| group.any? { |other| other["after"].include?(node["id"]) } }.map { |node| node["id"] }
+        append(id: stage, inputs: leaves.empty? ? inputs : leaves)
       end
 
       def append(id:, inputs:)
         steps << id
         dependencies[id] = inputs
-      end
-
-      def ordered(group:, ids:)
-        links = group.flat_map { |node| node["after"] }
-        raise Invalid, "Connect nodes at the same insertion point." unless (links - ids).empty?
-        sorted = []
-        sorted << next_node(group - sorted) until sorted.size == group.size
-        sorted
-      end
-
-      def next_node(remaining)
-        pending = remaining.map { |n| n["id"] }
-        remaining.find { |n| (n["after"] & pending).empty? } || raise(Invalid, "These connections form a cycle.")
       end
     end
   end

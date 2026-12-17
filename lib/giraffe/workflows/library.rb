@@ -12,7 +12,8 @@ module Giraffe
       end
 
       def resolve(id = nil)
-        Compiler.new(config: config, templates: id.nil? || id == "default" ? {} : store.read).compile(id || "default")
+        chosen = id || "default"
+        Compiler.new(config: config, templates: Contract::RESERVED.include?(chosen) ? {} : store.read).compile(chosen)
       end
 
       def index(forms = store.read)
@@ -67,7 +68,7 @@ module Giraffe
 
       def check!(form, forms:)
         Validation.new(config).template!(form)
-        raise Invalid, "Copy the repository workflow to edit it." if builtin?(form["id"], forms: forms)
+        raise Invalid, "Copy a built-in workflow to edit it." if builtin?(form["id"], forms: forms) || Contract::RESERVED.include?(form["id"])
         previous = forms[form["id"]]
         raise Invalid, "Use up to 32 saved workflows per repository." unless previous || forms.size < 32
         raise Conflict unless form["version"] == (previous ? previous["version"] : 0)
@@ -89,7 +90,9 @@ module Giraffe
         {"stage" => stage, "change" => gained.empty? ? "lost" : lost.empty? ? "gained" : "changed", "gained" => gained, "lost" => lost}
       end
 
-      def builtin?(id, forms:) = id == "default" || (id == Compiler::DRAFT_PRESET && !forms.key?(id))
+      def builtin?(id, forms:)
+        id == "default" || ([Compiler::DRAFT_PRESET] + Contract::PROJECT_PRESETS.keys).include?(id) && !forms.key?(id)
+      end
 
       def updated(old:, form:, expected:)
         raise Conflict unless expected == revision(old)

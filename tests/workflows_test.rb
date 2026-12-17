@@ -232,8 +232,8 @@ class WorkflowsRevisionAndInheritanceTest < Minitest::Test
   include WorkflowLibraryFixtures
 
   def test_default_and_graph_with_a_fork_and_join
-    assert_equal [Giraffe::Harness::ORDER, [%w[default DONE], %w[giraffe-draft-pr PUBLISH]], "PUBLISH", "DONE"],
-                 [lib.resolve["steps"], lib.choices.map { |c| c.values_at("id", "finish") }, lib.resolve("giraffe-draft-pr")["steps"].last, lib.validate(form(finish: "DONE"))["steps"].last]
+    choices = [%w[default DONE], %w[giraffe-draft-pr PUBLISH], %w[giraffe-project-prototype DONE], %w[giraffe-project-stack DONE], %w[adopt-pr PLAN]]
+    assert_equal [Giraffe::Harness::ORDER, choices, "PUBLISH", "DONE"], [lib.resolve["steps"], lib.choices.map { |c| c.values_at("id", "finish") }, lib.resolve("giraffe-draft-pr")["steps"].last, lib.validate(form(finish: "DONE"))["steps"].last]
     assert_equal [["Check 1", "Lint"], false], [lib.index.dig("catalog", "checks"), lib.index.to_json.include?("private-binary")]
     plan = lib.validate(form(finish: "PUBLISH", nodes: [named("w-c", after: %w[w-a w-b]), named("w-b"), named("w-a")]))
     assert_equal [%w[w-b w-a w-c PUBLISH], ["VERIFY"], ["w-c"], false], [plan["steps"].last(4), plan.dig("dependencies", "w-a"), plan.dig("dependencies", "PUBLISH"), File.exist?(config["runs_dir"])]
@@ -300,7 +300,7 @@ class WorkflowsRevisionAndInheritanceTest < Minitest::Test
   def unsafe_node_forms
     [{nodes: [named("w-a", command: "/bin/echo")]}, {nodes: [named("w-a", kind: "publish")]}, {nodes: [named("w-a", after: ["BUILD"])]},
      {nodes: [named("w-a", after: ["w-b"]), named("w-b", after: ["w-a"])]}, {nodes: [named("w-a"), named("w-a")]},
-     {nodes: [named("w-a", after: ["w-b"]), named("w-b", before: "VERIFY")]}, {nodes: [named("w-a", before: "PLAN", kind: "review")]},
+     {nodes: [named("w-a", before: "VERIFY", after: ["w-b"]), named("w-b", before: "PUBLISH")]}, {nodes: [named("w-a", before: "PLAN", kind: "review")]},
      {nodes: [named("w-a", kind: "check", check: "executable").except("prompt")]}, {nodes: [named("w-a", prompt: "ghp_" + "g" * 36)]}]
   end
 
@@ -373,7 +373,7 @@ class WorkflowsPolicyTest < Minitest::Test
   def test_a_repository_that_drops_publish_offers_no_draft_pr_preset
     [{"removed" => ["PUBLISH"]}, {"skips" => [{"node" => "PUBLISH", "reason" => "Local only"}]}].each do |policy|
       library = Giraffe::Workflows::Library.new(Giraffe::Config.new(config.data.merge("workflow" => policy), resolved: true))
-      assert_equal %w[default], library.choices.map { |entry| entry["id"] }
+      assert_equal %w[default adopt-pr], library.choices.map { |entry| entry["id"] }
     end
   end
 
@@ -419,7 +419,7 @@ class WorkflowsConcurrencyAndProfileTest < Minitest::Test
   def test_a_stale_editor_cannot_save_into_another_repository_with_the_same_checks
     changed = Giraffe::Workflows::Library.new(Giraffe::Config.new(config.data.merge("github_repo" => "example/other"), resolved: true))
     assert_raises(Conflict) { changed.save(form, expected: lib.index["revision"]) }
-    assert_equal %w[default giraffe-draft-pr], changed.choices.map { |entry| entry["id"] }
+    assert_equal %w[default giraffe-draft-pr giraffe-project-prototype giraffe-project-stack adopt-pr], changed.choices.map { |entry| entry["id"] }
   end
 
   def test_a_library_cannot_write_outside_its_own_directory
@@ -443,7 +443,7 @@ class WorkflowsConcurrencyAndProfileTest < Minitest::Test
     local = Giraffe::Workflows::Library.new(local_cfg)
     assert_local_profile_checks(local_cfg, local: local)
     assert_equal ["VERIFY", false, "PLAN"], [local.resolve["steps"].last, local.resolve["steps"].include?("PUBLISH"), local.validate(form(finish: "PLAN"))["steps"].last]
-    assert_equal [["default"], true], [local.index["entries"].map { |row| row["template"]["id"] }, assert_raises(Invalid) { local.save(form(finish: "PUBLISH"), expected: local.index["revision"]) }.is_a?(Invalid)]
+    assert_equal [%w[default adopt-pr], true], [local.index["entries"].map { |row| row["template"]["id"] }, assert_raises(Invalid) { local.save(form(finish: "PUBLISH"), expected: local.index["revision"]) }.is_a?(Invalid)]
   end
 
   private

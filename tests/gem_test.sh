@@ -46,4 +46,20 @@ ruby -I "$packed/lib" -rgiraffe -e '
   end
   puts "ok 3: the gem includes the controller, observer, controls, Orca plugin and guide"
 ' "$packed"
-echo "3 gem tests passed"
+
+ruby -I "$packed/lib" -e '
+  require "rbconfig"
+  require "giraffe/runtime"
+  %w[Command Repository ScreenChecks Error].each do |name|
+    abort "missing Giraffe::#{name}" unless Giraffe.const_defined?(name, false)
+  end
+  %w[Controller Harness Workflows Control Observer Git].each do |name|
+    abort "runtime import loaded Giraffe::#{name}" if Giraffe.const_defined?(name, false)
+  end
+  loaded = File.realpath(Giraffe::Repository.instance_method(:call).source_location.first)
+  abort "runtime loaded from the checkout, not the gem" unless loaded.start_with?("#{File.realpath(ARGV.first)}/")
+  output = Giraffe::Command.new.run!([RbConfig.ruby, "-e", "print :ok"], cwd: ARGV.first)
+  abort "runtime command failed: #{output.inspect}" unless output == "ok"
+  puts "ok 4: require \"giraffe/runtime\" loads only the runtime from the gem"
+' "$packed"
+echo "4 gem tests passed"

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../investigation_scope"
+require_relative "../workflows/adopt_pr"
 
 module Giraffe
   module Steps
@@ -11,6 +12,7 @@ module Giraffe
 
       def call(context)
         @context = context
+        @diff = Workflows::AdoptPr.diff(context)
         reports = PERSPECTIVES.to_h { |perspective| [perspective, investigate(perspective)] }
         context.put("investigation_report", content: report(reports))
         context.finish
@@ -18,7 +20,7 @@ module Giraffe
 
       private
 
-      attr_reader :context
+      attr_reader :context, :diff
 
       def report(reports)
         rulings = InvestigationScope.effective(context.run, attempt_id: context.attempt)
@@ -27,7 +29,9 @@ module Giraffe
       end
 
       def investigate(perspective)
-        context.ask("investigate", inputs: {"perspective" => perspective, "triage" => context.artifact("triage_brief")}, unit: perspective)
+        inputs = {"perspective" => perspective, "triage" => context.artifact("triage_brief")}
+        inputs["diff"] = diff if diff
+        context.ask("investigate", inputs: inputs, unit: perspective)
       end
     end
   end

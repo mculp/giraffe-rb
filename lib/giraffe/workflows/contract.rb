@@ -48,20 +48,24 @@ module Giraffe
       POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
       DEPENDENCIES = GRAPH.fetch("dependencies").slice(*STAGES).freeze
       BEFORE = {"approval" => STAGES, "question" => STAGES, "check" => STAGES.drop(3), "tool" => %w[VERIFY PUBLISH],
-                "review" => %w[VERIFY PUBLISH]}.freeze
-      PRE_TOOL_BEFORE = BEFORE.except("tool").freeze
+                "review" => %w[VERIFY PUBLISH], "custom" => STAGES.drop(2)}.freeze
+      PROTOTYPE_PRESET = "giraffe-project-prototype"
+      STACK_PRESET = "giraffe-project-stack"
+      PROJECT_PRESETS = {PROTOTYPE_PRESET => "prototype", STACK_PRESET => "stack"}.freeze
+      PROJECT_MODES = %w[prototype stack].freeze
+      ADOPT_PR_ID = "adopt-pr"
+      RESERVED = %w[default adopt-pr].freeze
+      PRE_CUSTOM_BEFORE = BEFORE.except("custom").freeze
+      PRE_TOOL_BEFORE = PRE_CUSTOM_BEFORE.except("tool").freeze
+      CONDITIONAL_STAGES = GRAPH.fetch("conditional_gates", {}).values.flatten.map { |gate| gate.fetch("node") }.uniq.freeze
       NODE_ID = /\Aw-[a-z0-9-]{1,48}\z/
       TEMPLATE_ID = /\A[a-z0-9][a-z0-9_-]{0,63}\z/
       MAX_NODES = 24
 
-      def self.fields!(data, allowed:)
-        raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?
-      end
+      def self.fields!(data, allowed:) = (raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?)
 
       # A single line of up to 200 characters, as a skip reason or a loop's exit condition must be.
-      def self.line?(value)
-        value.is_a?(String) && !value.strip.empty? && value.size <= 200 && !value.match?(/[[:cntrl:]]/)
-      end
+      def self.line?(value) = value.is_a?(String) && !value.strip.empty? && value.size <= 200 && !value.match?(/[[:cntrl:]]/)
 
       def self.canonical(value)
         case value
@@ -80,17 +84,20 @@ module Giraffe
       # The closed set of conditions that end a repair loop. The engine, not free text, decides when one holds.
       LOOP_EXITS = %w[trigger_passes checks_pass no_open_findings approval_granted].freeze
       # The signature before explicit edges and removals existed. Older pinned runs remain replayable.
-      EDGELESS_SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES]).freeze
+      EDGELESS_SIGNATURE = digest([GRAPH, POLICY, PRE_CUSTOM_BEFORE, STAGES]).freeze
+      PRE_CUSTOM_SIGNATURE = digest([GRAPH, POLICY, PRE_CUSTOM_BEFORE, STAGES, OPTIONAL_STAGES, "edges-v1"]).freeze
       SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES, OPTIONAL_STAGES, "edges-v1"]).freeze
       # Plans pinned under the four-optional-stage contract remove and skip only those four, so they run unchanged.
-      FOUR_OPTIONAL_SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES, %w[INVESTIGATE REPRODUCE REVIEW-APP DESC-SYNC], "edges-v1"]).freeze
+      FOUR_OPTIONAL_SIGNATURE = digest([GRAPH, POLICY, PRE_CUSTOM_BEFORE, STAGES, %w[INVESTIGATE REPRODUCE REVIEW-APP DESC-SYNC], "edges-v1"]).freeze
       DRAFT_STAGES = STAGES.take(STAGES.index("PUBLISH") + 1).freeze
       PRE_TOOL_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE, STAGES]).freeze
       PRE_DELIVERY_SIGNATURE = digest([GRAPH, POLICY, PRE_TOOL_BEFORE.merge("approval" => DRAFT_STAGES, "question" => DRAFT_STAGES,
                                                                             "check" => DRAFT_STAGES.drop(3)), DRAFT_STAGES]).freeze
 
+      def self.project_mode(workflow) = workflow.is_a?(Hash) ? workflow["project_mode"] : PROJECT_PRESETS[workflow]
+
       def self.compatible?(plan)
-        [SIGNATURE, FOUR_OPTIONAL_SIGNATURE, EDGELESS_SIGNATURE, PRE_TOOL_SIGNATURE].include?(plan["contract"]) ||
+        [SIGNATURE, PRE_CUSTOM_SIGNATURE, FOUR_OPTIONAL_SIGNATURE, EDGELESS_SIGNATURE, PRE_TOOL_SIGNATURE].include?(plan["contract"]) ||
           (plan["contract"] == PRE_DELIVERY_SIGNATURE && DRAFT_STAGES.include?(plan["finish"]))
       end
 
@@ -109,7 +116,7 @@ module Giraffe
       # Bind the actual checks and model limits without disclosing argv to the UI.
       def self.execution(config)
         keys = %w[runner model models workflow_models call_budget_usd run_budget_usd checks workflow_checks lint screen_checks spec_command sandbox_checks]
-        keys.concat(%w[proof_command review_app_command review_app_seed workflow_tools].select { |key| config[key] })
+        keys.concat(%w[proof_command review_app_command review_app_seed workflow_tools checkout_hooks].select { |key| config[key] })
         keys << "unsandboxed_checks" unless config["unsandboxed_checks"].to_a.empty?
         digest(keys.map { |key| [key, config[key]] })
       end

@@ -99,7 +99,9 @@ module Giraffe
       end
 
       def check_file(file)
-        raise Error, "unsafe run file" unless regular?(file)
+        raise Error, "unsafe run file" unless File.lstat(file).file?
+      rescue Errno::ENOENT
+        nil
       end
     end
   end

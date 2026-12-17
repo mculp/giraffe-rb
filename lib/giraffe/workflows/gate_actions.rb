@@ -46,7 +46,20 @@ module Giraffe
         end
       end
 
-      BY_KIND = {"approval" => Approval, "question" => Question, "check" => Check, "review" => Review, "tool" => Tool}.freeze
+      class Custom
+        def call(gate) = gate.explained { run(gate) }
+
+        private
+
+        def run(gate)
+          gate.begin_model_attempt
+          result = gate.context.ask("custom", inputs: {"step" => gate.node["name"], "instruction" => gate.node["prompt"]}, unit: gate.node["id"])
+          gate.note(result)
+          result["summary"].to_s.strip.empty? ? "Custom step completed" : result["summary"]
+        end
+      end
+
+      BY_KIND = {"approval" => Approval, "question" => Question, "check" => Check, "review" => Review, "tool" => Tool, "custom" => Custom}.freeze
       private_constant :BY_KIND
 
       def self.for(kind)

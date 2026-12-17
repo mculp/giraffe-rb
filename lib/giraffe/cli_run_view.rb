@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "cli_status"
 require_relative "graph_view"
 
 module Giraffe
@@ -12,11 +13,7 @@ module Giraffe
 
     def events(after:) = view.events(after: after)
 
-    def status
-      snapshot = graph
-      {"path" => run.path, "status" => snapshot["status"], "questions" => run.state["questions"], "error" => run.state["error"],
-       "cancel_requested" => run.cancel_requested?, "graph" => snapshot, "sync" => snapshot["storage"]}
-    end
+    def status(command: "status") = CliStatus.for(run, graph: graph, command: command)
 
     private
 

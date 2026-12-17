@@ -27,21 +27,26 @@ module Giraffe
         end
       end
 
+      attr_reader :git
+
       def initialize(config, git: Git.new)
         @config, @git = config, git
       end
 
-      def resolve(workflow_id)
-        workflow = Workflows::Library.new(config).resolve(workflow_id)
-        sha = resolve_commit
+      def workflow(workflow_id) = Workflows::Library.new(config).resolve(workflow_id)
+
+      def resolve(workflow_id) = resolve_for(workflow(workflow_id))
+
+      def resolve_for(plan, sha: nil)
+        commit = sha || resolve_commit
         verify_origin if config["runner"] == "claude"
         verify_checkout
-        Resolved.new(config: config, workflow: workflow, sha: sha)
+        Resolved.new(config: config, workflow: plan, sha: commit)
       end
 
       private
 
-      attr_reader :config, :git
+      attr_reader :config
 
       def resolve_commit
         git.resolve_commit(config["repo"], ref: config["base"])
