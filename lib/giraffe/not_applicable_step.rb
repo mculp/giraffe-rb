@@ -23,7 +23,8 @@ module Giraffe
       end
       path = record && File.join(run.directory, record.fetch("content_ref"))
       path && File.file?(path) && !File.symlink?(path) ? JSON.parse(File.binread(path)) : nil
-    rescue JSON::ParserError, SystemCallError, KeyError
+    rescue JSON::ParserError, SystemCallError, KeyError, PrGraph::ContractError
+      # A tampered or missing artifact is flagged per artifact elsewhere; it must not hide the rest of the graph.
       nil
     end
   end
