@@ -172,7 +172,8 @@ class GraphViewReproduceRowTest < Minitest::Test
   def test_a_not_applicable_reproduction_row_is_skipped_with_its_reason
     reproduce("status" => "not_applicable", "base_sha" => base_sha, "reason" => REASON)
     row = row_for(Giraffe::GraphView.new(subject).snapshot, node: "REPRODUCE")
-    assert_equal ["skipped", REASON], row.values_at("run_state", "reason")
+    assert_equal ["skipped", REASON, "completed"], row.values_at("run_state", "reason", "status")
+    assert_equal({"rule" => "not_applicable", "reason" => REASON}, row["skip"])
   end
 
   def test_a_reproduction_that_ran_stays_completed
@@ -180,6 +181,7 @@ class GraphViewReproduceRowTest < Minitest::Test
               "evidence" => [{"command" => "run", "excerpt" => "ok"}], "reason" => "It works.")
     row = row_for(Giraffe::GraphView.new(subject).snapshot, node: "REPRODUCE")
     assert_equal "completed", row["run_state"]
+    refute row.key?("skip")
   end
 
   def test_downstream_steps_stay_satisfied_and_the_report_is_unchanged
