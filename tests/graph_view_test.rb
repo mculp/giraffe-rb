@@ -123,8 +123,9 @@ class GraphViewRowFieldsTest < Minitest::Test
   end
 
   def expected_verify_attempts
-    [{"attempt_id" => "a1", "iteration" => 1, "state" => "closed", "start_seq" => 4, "done_seq" => 5},
-     {"attempt_id" => "a2", "iteration" => 2, "state" => "open", "start_seq" => 6}]
+    untimed = {"started_at" => nil, "finished_at" => nil}
+    [{"attempt_id" => "a1", "iteration" => 1, "state" => "closed", "start_seq" => 4, "done_seq" => 5, **untimed, "active" => false, "active_models" => [], "model_history" => []},
+     {"attempt_id" => "a2", "iteration" => 2, "state" => "open", "start_seq" => 6, **untimed, "active" => true, "active_models" => [], "model_history" => []}]
   end
 
   def expected_verify_artifacts
@@ -396,7 +397,7 @@ class GraphViewLiveTest < Minitest::Test
 
   def test_an_attempt_in_progress_is_active_then_waiting_then_paused_then_cancelled
     id = subject.coordinator.start("TRIAGE").fetch("attempt_id")
-    running = [{"attempt_id" => id, "iteration" => 1, "state" => "open", "start_seq" => 2}]
+    running = [{"attempt_id" => id, "iteration" => 1, "state" => "open", "start_seq" => 2, "started_at" => logged_ts(2), "finished_at" => nil}]
     view = Giraffe::GraphView.new(subject)
     assert_lifecycle_statuses(view, attempt_id: id, running: running)
     assert_equal ["cancelled", "Cancellation requested by the operator"], view.snapshot.values_at("status", "error")
@@ -404,7 +405,7 @@ class GraphViewLiveTest < Minitest::Test
 
   def test_a_completed_node_shows_its_closed_attempt_and_artifact_and_unlocks_what_depends_on_it
     attempt_id, artifact_id = complete_triage
-    done = [{"attempt_id" => attempt_id, "iteration" => 1, "state" => "closed", "start_seq" => 2, "done_seq" => 3}]
+    done = with_activity([{"attempt_id" => attempt_id, "iteration" => 1, "state" => "closed", "start_seq" => 2, "done_seq" => 3, "started_at" => logged_ts(2), "finished_at" => logged_ts(3)}], active: false)
     snapshot = Giraffe::GraphView.new(subject).snapshot
     assert_same_json expected_snapshot(statuses: {"TRIAGE" => "completed", "INVESTIGATE" => "runnable", "WORKTREE" => "runnable"}, attempts: {"TRIAGE" => done}, artifacts: {"TRIAGE" => [triage_artifact_row(artifact_id)]}), actual: snapshot
     assert_equal 3, snapshot["cursor"]
@@ -437,11 +438,18 @@ class GraphViewLiveTest < Minitest::Test
   def complete_triage = GraphViewTriageCompleter.new(subject).complete
   def triage_brief = GraphViewTriageCompleter.new(subject).brief
 
+  def logged_ts(seq) = File.foreach(subject.path).map { |line| JSON.parse(line) }.find { |event| event["seq"] == seq }.fetch("ts")
+
+  # Only a running run's open attempt is active. Cancelling leaves the attempt open with no done event, so it stops
+  # being active and keeps no finish time.
+  def with_activity(rows, active:) = rows.map { |row| row.merge("active" => active, "active_models" => [], "model_history" => []) }
+
   def assert_lifecycle_statuses(view, attempt_id:, running:)
-    assert_same_json expected_snapshot(statuses: {"TRIAGE" => "active"}, attempts: {"TRIAGE" => running}), actual: view.snapshot
-    assert_transition(view, running: running, status: "waiting_for_answers") { subject.update(status: "waiting_for_answers", questions: asking(attempt_id)) }
-    assert_transition(view, running: running, status: "paused") { subject.update(status: "paused") }
-    assert_transition(view, running: running, status: "cancelled") { subject.cancel }
+    assert_same_json expected_snapshot(statuses: {"TRIAGE" => "active"}, attempts: {"TRIAGE" => with_activity(running, active: true)}), actual: view.snapshot
+    stopped = with_activity(running, active: false)
+    assert_transition(view, running: stopped, status: "waiting_for_answers") { subject.update(status: "waiting_for_answers", questions: asking(attempt_id)) }
+    assert_transition(view, running: stopped, status: "paused") { subject.update(status: "paused") }
+    assert_transition(view, running: stopped, status: "cancelled") { subject.cancel }
   end
 
   def assert_transition(view, running:, status:)

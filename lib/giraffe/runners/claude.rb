@@ -42,6 +42,9 @@ module Giraffe
         raise ClaudeFailure.malformed(step: task.step, result: result, profile: task.profile)
       end
 
+      # The model a call for this task runs on, recorded when the call is dispatched.
+      def model_for(task) = ClaudeArgv.new(config: config, task: task).model
+
       private
 
       attr_reader :config, :command, :checked
