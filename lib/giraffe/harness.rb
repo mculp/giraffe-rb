@@ -46,9 +46,9 @@ module Giraffe
                 :model, :services, :schedule, :context, :run_guard, :custom_guard
 
     def adapters(given)
-      argv = current_run.config["review_app_command"]
+      argv, ignored = current_run.config["review_app_command"], current_run.config["ignored_checks"].to_a
       [given.fetch(:checks) { nil } || Checks.new(current_run.config, command: command),
-       given.fetch(:github) { nil } || PrGraph::GitHubPrCi.new,
+       PrGraph::GitHub::FilteredCiAdapter.wrap(given.fetch(:github) { nil } || PrGraph::GitHubPrCi.new(ignored_checks: ignored), patterns: ignored),
        given.fetch(:feedback) { nil } || PrGraph::GitHubFeedback.new,
        given.fetch(:review_app) { nil } || (argv && Giraffe::ReviewApp.new(argv, command: command))]
     end

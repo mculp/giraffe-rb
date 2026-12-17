@@ -431,3 +431,61 @@ class CheckTailExcerptTest < Minitest::Test
     assert_includes unrecognized_excerpt, "... [output omitted] ..."
   end
 end
+
+class TargetRubyResolutionTest < Minitest::Test
+  include CoreCheckFixture
+
+  def test_config_accepts_and_validates_ignored_checks_and_screen_check_paths
+    %w[ignored_checks screen_check_paths].each { |key| assert_string_list_validation(key) }
+  end
+
+  def test_target_ruby_resolves_across_version_files_and_managers
+    assert_resolves_manager(file: ".ruby-version", body: "3.3.5\n", manager: :mise, dir: "installs/ruby/3.3.5")
+    assert_resolves_manager(file: ".tool-versions", body: "ruby 3.3.4\n", manager: :rbenv, dir: "versions/3.3.4")
+    assert_resolves_manager(file: "mise.toml", body: "[tools]\nruby = \"3.2\"\n", manager: :asdf, dir: "installs/ruby/3.2.6")
+    assert_resolves_manager(file: ".ruby-version", body: "ruby-3.3.2\n", manager: :chruby, dir: ".rubies/ruby-3.3.2")
+    assert_resolves_manager(file: ".ruby-version", body: "3.3.1\n", manager: :rvm, dir: "rubies/ruby-3.3.1")
+  end
+
+  def test_checks_run_prepends_target_repo_ruby_bin_ahead_of_global_ruby
+    fake_bin = install_fake_ruby(root: File.join(tmp, "mise-root"), rel: "installs/ruby/3.3.9")
+    File.write(File.join(tmp, ".ruby-version"), "3.3.9\n")
+    result = with_env("MISE_DATA_DIR" => File.join(tmp, "mise-root")) { run_script('puts ENV["PATH"].split(File::PATH_SEPARATOR).first') }
+    assert_equal fake_bin, result["excerpt"].strip
+  end
+
+  private
+
+  def assert_string_list_validation(key)
+    assert_equal ["ok/*"], Giraffe::Config.new(config.data.merge(key => ["ok/*"]))[key]
+    ["bad", [""], [1]].each { |bad| assert_raises(Giraffe::Error) { Giraffe::Config.new(config.data.merge(key => bad)) } }
+  end
+
+  def assert_resolves_manager(file:, body:, manager:, dir:)
+    project = File.join(tmp, "proj-#{manager}")
+    home = File.join(tmp, "home-#{manager}")
+    FileUtils.mkdir_p(project)
+    File.write(File.join(project, file), body)
+    assert_equal install_fake_ruby(root: home, rel: dir), Giraffe::Sandbox::RubyPaths.new(cwd: project, env: manager_env(manager, home: home), home: home).target_bin_dir
+  end
+
+  def manager_env(manager, home:)
+    {mise: {"MISE_DATA_DIR" => home}, rbenv: {"RBENV_ROOT" => home}, asdf: {"ASDF_DATA_DIR" => home}, chruby: {}, rvm: {"rvm_path" => home}}.fetch(manager)
+  end
+
+  def install_fake_ruby(root:, rel:)
+    bin = File.join(root, rel, "bin")
+    FileUtils.mkdir_p(bin)
+    File.write(File.join(bin, "ruby"), "#!/bin/sh\necho fake\n")
+    File.chmod(0o755, File.join(bin, "ruby"))
+    bin
+  end
+
+  def with_env(values)
+    saved = ENV.to_h.slice(*values.keys)
+    ENV.update(values)
+    yield
+  ensure
+    values.each_key { |key| saved.key?(key) ? ENV[key] = saved[key] : ENV.delete(key) }
+  end
+end

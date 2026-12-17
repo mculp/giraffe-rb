@@ -85,7 +85,7 @@ module Giraffe
         return [record["result"]] if status == "failed"
         return [record["note"].then { |note| note ? note : "Changes requested" }] if status == "changes_requested"
         return [] unless status == "blocked"
-        parents = plan["dependencies"][node["id"]].map { |id| extra_nodes.dig(id, "name").then { |name| name ? name : id } }
+        parents = plan["dependencies"][node["id"]].reject { |id| progress.skipped?(id) }.map { |id| extra_nodes.dig(id, "name").then { |name| name ? name : id } }
         parents.empty? ? [] : ["Waiting for #{parents.join(' + ')}"]
       end
 

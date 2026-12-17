@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
-require "minitest/autorun"
+require "fileutils"
 require "json"
+require "minitest/autorun"
+require "tmpdir"
 require_relative "../lib/giraffe/runners/claude"
 require_relative "../lib/giraffe/runners/task"
 
@@ -188,7 +190,30 @@ class BuildShellProfileTest < Minitest::Test
     refute_includes error.message, "build_sandbox"
   end
 
+  def test_build_shell_prepends_target_repo_ruby_bin_while_preserving_git_credential_block
+    Dir.mktmpdir do |dir|
+      fake_bin = create_target_ruby(dir, version: "3.3.8")
+      env = with_env("RBENV_ROOT" => File.join(dir, "rbenv")) { capture_env_in(sandboxed_profile, cwd: dir) }
+      assert_equal [fake_bin, "1", ""], [env["PATH"].split(File::PATH_SEPARATOR).first, env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"], env["GIT_CONFIG_VALUE_0"]]
+    end
+  end
+
   private
+
+  def create_target_ruby(dir, version:)
+    File.write(File.join(dir, ".ruby-version"), "#{version}\n")
+    bin = File.join(dir, "rbenv", "versions", version, "bin")
+    FileUtils.mkdir_p(bin)
+    File.write(File.join(bin, "ruby"), "#!/bin/sh\n")
+    bin
+  end
+
+  def capture_env_in(profile, cwd:)
+    ok = JSON.generate({"type" => "result", "subtype" => "success", "is_error" => false, "structured_output" => {"output" => {}}, "total_cost_usd" => 0.1, "num_turns" => 1})
+    command = StubCommand.new({"status" => 0, "stdout" => ok, "stderr" => ""})
+    Giraffe::Runners::Claude.new(config, command: command).call(Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: cwd, writable: true, budget_usd: 2, profile: profile))
+    command.requests.last.last[:env]
+  end
 
   def sandboxed_profile = Profile.sandboxed(writes: ["~/.gem"], domains: ["rubygems.org"], hidden: ["~/.ssh"])
 

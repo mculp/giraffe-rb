@@ -4,6 +4,7 @@ require "json"
 require "rubygems/version"
 require_relative "../command"
 require_relative "../model_usage"
+require_relative "../sandbox/ruby_paths"
 require_relative "claude_argv"
 require_relative "claude_failure"
 
@@ -47,18 +48,23 @@ module Giraffe
 
       # Input travels over stdin, never in process arguments.
       def capture(task)
-        command.capture(ClaudeArgv.new(config: config, task: task).to_a, cwd: task.cwd, env: environment(task.profile), clean_env: true,
+        command.capture(ClaudeArgv.new(config: config, task: task).to_a, cwd: task.cwd, env: environment(task.profile, cwd: task.cwd), clean_env: true,
                         input: task.prompt, timeout: config["call_timeout"])
       end
 
       # Only model authentication is inherited. A call that may run commands has them run with that authentication
       # scrubbed, so project code never holds it, and gets safe toolchain/proxy variables; its subagents run on the profile's model.
-      def environment(profile)
+      def environment(profile, cwd:)
         env = ENV.slice(*inherited(profile), "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN").merge("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1")
-        env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1" if profile.shell?
-        env.merge!(NO_GIT_CREDENTIALS) if profile.unrestricted_shell?
+        apply_shell_env!(env, profile: profile, cwd: cwd) if profile.shell?
         env["CLAUDE_CODE_SUBAGENT_MODEL"] = profile.subagents if profile.subagents?
         env
+      end
+
+      def apply_shell_env!(env, profile:, cwd:)
+        env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
+        env.merge!(NO_GIT_CREDENTIALS) if profile.unrestricted_shell?
+        env.replace(Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(env))
       end
 
       def inherited(profile) = profile.shell? ? SHELL_ENV : Command::BASE_ENV

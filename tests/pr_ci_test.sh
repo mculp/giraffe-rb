@@ -31,7 +31,7 @@ rescue PrGraph::ContractError => error
 end
 
 class FakeRunner
-  attr_accessor :pulls, :pull_request, :check_pages, :status_pages, :failure
+  attr_accessor :pulls, :pull_request, :check_pages, :status_pages, :failure, :run_logs, :check_details
   attr_reader :calls, :create_count
 
   def initialize
@@ -39,6 +39,8 @@ class FakeRunner
     @create_count = 0
     @pulls = []
     @failure = nil
+    @run_logs = {}
+    @check_details = {}
     @repository = {"node_id" => "repo-node-1", "full_name" => "acme/app"}
     @pull_request = {
       "node_id" => "pr-node-17",
@@ -62,6 +64,7 @@ class FakeRunner
       @create_count += 1
       return "https://github.com/acme/app/pull/17\n"
     end
+    return @run_logs.fetch(command[3]) { raise PrGraph::CommandRunner::CommandError, "no log" } if command[0, 3] == ["gh", "run", "view"]
 
     endpoint = command.last
     value = case endpoint
@@ -69,6 +72,7 @@ class FakeRunner
             when %r{\Arepos/acme/app/pulls\?} then @pulls
             when "repos/acme/app/pulls/17" then @pull_request
             when %r{/check-runs\?} then @check_pages
+            when %r{\Arepos/acme/app/check-runs/(\d+)\z} then @check_details.fetch(Regexp.last_match(1))
             when %r{/statuses\?} then @status_pages
             else raise "unexpected command: #{command.inspect}"
             end
@@ -237,5 +241,55 @@ assert_error("timed out") do
 end
 puts "ok 9 - bounds external commands with a hard timeout"
 
-puts "1..9"
+runner.failure = nil
+runner.check_pages = [
+  {"check_runs" => [
+    {"id" => 401, "name" => "rspec", "head_sha" => SHA_A, "status" => "completed",
+     "conclusion" => "success", "started_at" => "2026-09-08T12:01:00Z",
+     "completed_at" => "2026-09-08T12:05:00Z", "details_url" => "https://github.com/acme/app/actions/runs/555/job/1",
+     "app" => {"node_id" => "gha"}},
+    {"id" => 402, "name" => "preview/vercel", "head_sha" => SHA_A, "status" => "completed",
+     "conclusion" => "failure", "started_at" => "2026-09-08T12:01:00Z",
+     "completed_at" => "2026-09-08T12:05:00Z", "details_url" => "https://vercel.test/1",
+     "app" => {"node_id" => "vercel"}}
+  ]}
+]
+runner.status_pages = [[{
+  "id" => 403, "context" => "codecov/patch", "sha" => SHA_A, "state" => "pending",
+  "created_at" => "2026-09-08T12:02:00Z", "updated_at" => "2026-09-08T12:02:00Z",
+  "target_url" => "https://codecov.test/1", "creator" => {"node_id" => "codecov"}
+}]]
+filtered = PrGraph::GitHubPrCi.new(runner: runner, clock: clock, ignored_checks: ["preview/*", "/^codecov\\//"]).reconcile_ci(
+  repo: "acme/app", pr_number: 17, candidate_sha: SHA_A, wake_id: WAKE
+)
+assert(filtered["overall"] == "passed", "ignored checks should not fail or pend CI")
+assert(filtered["authoritative_run_ids"] == ["check-run:401"], "ignored checks should be excluded from authoritative runs")
+puts "ok 10 - ignores configured non-blocking checks by name, glob, or regex"
+
+secret = "ghp_" + ("A1b2C3d4E5f6" * 3)
+runner.run_logs["555"] = ("noise line\n" * 1500) + "Failure: secret=#{secret}\nexpected 200 got 500\n"
+log = adapter.failed_check_log(
+  repo: "acme/app",
+  check: {"run_id" => "check-run:401", "details_url" => "https://github.com/acme/app/actions/runs/555/job/1"}
+)
+assert(log && log.include?("expected 200 got 500"), "failed Actions log excerpt was not captured")
+assert(log.include?("[REDACTED]") && !log.include?("ghp_"), "failed CI log did not redact secrets")
+assert(log.bytesize <= PrGraph::GitHub::CheckLogs::MAX_BYTES && log.valid_encoding?, "failed CI log exceeded byte bound")
+assert(runner.calls.any? { |call| call == ["gh", "run", "view", "555", "--repo", "acme/app", "--log-failed"] }, "gh run view --log-failed was not called")
+puts "ok 11 - captures bounded, secret-scrubbed failing GitHub Actions logs"
+
+runner.check_details["402"] = {"output" => {"title" => "Lint failed", "summary" => "2 offenses", "text" => "token #{secret}"}}
+fallback = adapter.failed_check_log(
+  repo: "acme/app",
+  check: {"run_id" => "check-run:402", "details_url" => "https://external.test/build/402"}
+)
+assert(fallback.include?("Lint failed") && fallback.include?("2 offenses") && fallback.include?("[REDACTED]"), "check-run output fallback failed")
+inline = adapter.failed_check_log(
+  repo: "acme/app",
+  check: {"run_id" => "status:999", "details_url" => "https://external.test/status/999", "summary" => "Deploy preview failed"}
+)
+assert(inline == "Deploy preview failed", "inline fallback failed")
+puts "ok 12 - falls back gracefully to check-run output and inline fields"
+
+puts "1..12"
 RUBY

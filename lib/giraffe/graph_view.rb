@@ -10,6 +10,7 @@ require_relative "graph_rollup"
 require_relative "run_history"
 require_relative "skipped_gate"
 require_relative "not_applicable_step"
+require_relative "graph_view/node_scope"
 require_relative "workflows/projection"
 require_relative "workflows/contract"
 
@@ -49,7 +50,8 @@ module Giraffe
 
     def scoped_nodes(rows, artifacts:)
       scope = NodeScope.new(run)
-      rows.map { |row| NotApplicableStep.mark(run, row: scope.apply(annotate_attempts(row)), artifacts: artifacts) }
+      scoped = rows.map { |row| NotApplicableStep.mark(run, row: scope.apply(annotate_attempts(row)), artifacts: artifacts) }
+      scope.sanitize_blocked(scoped)
     end
 
     # An attempt can have closed even if the event and the current candidate
@@ -112,66 +114,5 @@ module Giraffe
       rows = definition["nodes"].map { |name, rules| NodeView.new(name, rules: rules, dependencies: definition["dependencies"].fetch(name), progress: progress).to_h }
       rows.map { |row| SkippedGate.mark(run, row: row, candidate: view["projection"]["current_candidate"]) }
     end
-
-    class NodeScope
-      def initialize(run)
-        @run = run
-      end
-
-      RUNNING = %w[active waiting_for_answers paused cancelled].freeze
-      RETIRED_REASON = "retired legacy node; BUILD's own self_review output is the review evidence"
-
-      def apply(row)
-        state, reason = scope_of(row)
-        row = row.merge("run_state" => state, "reason" => reason)
-        row = row.merge("retired" => true) if retired?(row)
-        row["id"] == "BUILD" ? row.merge("review_evidence" => row["artifacts"].select { |a| a["family"] == "self_review" }) : row
-      end
-
-      private
-
-      attr_reader :run
-
-      def retired?(row) = row["id"] == "SELF-REVIEW" || (row["status"] == "retired")
-
-      def scope_of(row)
-        return [nil, RETIRED_REASON] if retired?(row) && row["attempts"].empty?
-        return ["running", "attempt in progress"] if RUNNING.include?(row["status"])
-        return ["failed", "pull request publication could not be confirmed"] if row["status"] == "unconfirmed"
-        started_scope(row) || unstarted(row)
-      end
-
-      def started_scope(row)
-        return ["skipped", row.dig("skip", "reason")] if row["status"] == "skipped"
-        return ["completed", "result recorded"] if row["status"] == "completed"
-        ["failed", row.dig("attempts", -1, "reason") || "attempt failed"] if row["status"] == "failed"
-      end
-
-      def unstarted(row)
-        finish = run.workflow&.fetch("finish", nil) || "PUBLISH"
-        return out_of_scope(row, finish: finish) if outside?(row, finish: finish)
-        return ["pending", "ready for the runner"] if row["status"] == "runnable"
-        ["pending", pending_reason(row)]
-      end
-
-      def pending_reason(row)
-        row["blocked_reasons"].first || "waiting for #{Array(row['dependencies']).join(' + ')}"
-      end
-
-      def out_of_scope(row, finish:)
-        return ["out_of_scope", "#{row['id']} is not scheduled by this workflow"] unless Workflows::Contract::STAGES.include?(row["id"])
-        return ["out_of_scope", "#{row['id']} was removed from this workflow"] if removed?(row, finish: finish)
-        ["out_of_scope", "finish at #{finish == 'PUBLISH' ? 'draft' : finish.downcase}: this run ends before #{row['id']}"]
-      end
-
-      def outside?(row, finish:)
-        !row["kind"] && (!Workflows::Contract.stages(finish).include?(row["id"]) || removed?(row, finish: finish))
-      end
-
-      def removed?(row, finish:)
-        Workflows::Contract.stages(finish).include?(row["id"]) && Array(run.workflow&.dig("removed")).include?(row["id"])
-      end
-    end
-    private_constant :NodeScope
   end
 end

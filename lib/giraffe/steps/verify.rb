@@ -6,6 +6,7 @@ require_relative "verify/failure_identity"
 require_relative "verify/regression_proof"
 require_relative "verify/screen_gate"
 require_relative "verify/spec_audit"
+require_relative "verify/spec_audit_repair"
 
 module Giraffe
   module Steps
@@ -20,13 +21,14 @@ module Giraffe
 
       private
 
-      attr_reader :context
+      attr_reader :context, :screen_result
 
       def git = context.git
       def worktree = context.worktree
       def run = context.run
 
       def verify_candidate(candidate)
+        @screen_result = nil
         audit = AcceptanceAudit.new(context)
         checks = ChecksCache.new(run).fetch_or_run(candidate) { context.read_only_checks(run.config["checks"] + run.config["lint"]) }
         content = {"candidate_sha" => candidate, "checks" => checks}
@@ -40,11 +42,16 @@ module Giraffe
       end
 
       def screen_rejection(content, screen:)
-        result = screen.check(content.fetch("candidate_sha"))
-        return unless result
+        @screen_result = screen.check(content.fetch("candidate_sha"))
+        return unless screen_result
+        apply_screen_result(content, result: screen_result)
+        screen_result.rejection
+      end
+
+      def apply_screen_result(content, result:)
         content["checks"] += result.checks
-        content["screenshots"] = result.screenshots
-        result.rejection
+        content["screenshots"] = result.screenshots unless result.screenshots.empty? && result.checks.empty?
+        content["screen_check_provenance"] = result.provenance if result.provenance
       end
 
       def save_verification(content, reason:, covered:)
@@ -62,7 +69,9 @@ module Giraffe
 
       # The spec audit already carries the outcomes, and full proofs can outgrow the state.
       def repair_feedback(content)
-        content.except("mutation_proofs").merge("answers_seen" => RunState.repair_input_count(run.state))
+        base = content.except("mutation_proofs").merge("answers_seen" => RunState.repair_input_count(run.state))
+        repairs = SpecAuditRepair.new(worktree: worktree).for(content)
+        repairs.empty? ? base : base.merge("spec_audit_repairs" => repairs)
       end
 
       # An unchanged candidate after a new fix attempt can still count toward the recurrence stop.
@@ -74,9 +83,22 @@ module Giraffe
       def audit_candidate(content, audit:, screen:)
         candidate = content.fetch("candidate_sha")
         audit.call(content, candidate: candidate) { |output| content["screens"] = screen.rulings(output, shots: content["screenshots"].to_a) }
-        screen.rejection(content.fetch("screens")) || audit.rejection(content, candidate: candidate) || prove_candidate(content, candidate: candidate)
+        screen_or_audit_rejection(content, audit: audit, screen: screen, candidate: candidate) || prove_candidate(content, candidate: candidate)
       rescue BaselineFailed => error
         error.message
+      end
+
+      def screen_or_audit_rejection(content, audit:, screen:, candidate:)
+        if (bad = screen.rejection(content.fetch("screens"))) then return bad end
+        record_passed_screens(screen, candidate: candidate, content: content)
+        if (bad = audit.rejection(content, candidate: candidate)) then return bad end
+        screen.record_human_look_passed(candidate)
+        nil
+      end
+
+      def record_passed_screens(screen, candidate:, content:)
+        return unless screen_result && screen_result.provenance.nil?
+        screen.record_passed(candidate, checks: screen_result.checks, screenshots: content["screenshots"].to_a)
       end
 
       def prove_candidate(content, candidate:)

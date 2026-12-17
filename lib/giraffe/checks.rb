@@ -6,6 +6,7 @@ require_relative "checks/excerpt"
 require_relative "checks/sandi_status"
 require_relative "checks/test_summary"
 require_relative "checks/tool_outputs"
+require_relative "sandbox/ruby_paths"
 require_relative "sandbox/seatbelt"
 
 module Giraffe
@@ -19,7 +20,7 @@ module Giraffe
     end
 
     def run(cwd, commands: config["checks"], network: false)
-      env = ENV.slice(*Command::PROJECT_ENV).merge("CI" => "1")
+      env = project_env(cwd)
       commands.map do |argv|
         status, output = capture(argv: confined(argv, cwd: cwd, network: network), cwd: cwd, env: env)
         check_result(argv: argv, status: status, output: output)
@@ -73,8 +74,13 @@ module Giraffe
 
     def capture_tool(cwd, tool:)
       limits = tool.fetch("limits")
-      command.capture(tool_argv(cwd, tool: tool), cwd: cwd, env: ENV.slice(*Command::PROJECT_ENV).merge("CI" => "1"), clean_env: true,
+      command.capture(tool_argv(cwd, tool: tool), cwd: cwd, env: project_env(cwd), clean_env: true,
                       timeout: limits.fetch("timeout_seconds"), limit: limits.fetch("max_output_bytes"))
+    end
+
+    def project_env(cwd)
+      base = ENV.slice(*Command::PROJECT_ENV).merge("CI" => "1")
+      Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(base)
     end
 
     def tool_argv(cwd, tool:)

@@ -21,13 +21,14 @@ module Giraffe
 
     def initialize(run, runner:, git: Git.new, ledger: CallLedger.new(run))
       @run, @runner, @git, @ledger = run, runner, git, ledger
-      @options, @run_guard = nil, nil
+      @options, @run_guard, @refuse_questions = nil, nil, nil
     end
 
     # Returns the output, or with a block, what the block returns after saving or refusing it. A refused
     # output from a fresh call is asked for once more with the refusal reason before pausing; a kept
     # output that fails validation is refused without paying again.
-    def call(request, &accept)
+    def call(request, refuse_questions: nil, &accept)
+      @refuse_questions = refuse_questions
       key = request.key(head: git.head(request.cwd), answers: run.state["answers"], grant: granted_turns(request))
       kept = ledger.output(key)
       return deliver({"output" => kept, "reservation" => ledger.reservation(key)}, request: request, key: key, &accept) if kept
@@ -43,7 +44,7 @@ module Giraffe
 
     private
 
-    attr_reader :run, :runner, :git, :ledger, :options, :run_guard
+    attr_reader :run, :runner, :git, :ledger, :options, :run_guard, :refuse_questions
 
     def prompt(request, refusal:)
       profiles = run.config["profiles"].fetch("instructions", []) + run.config["profiles"].fetch(request.role, [])
@@ -125,14 +126,16 @@ module Giraffe
     end
 
     def accept_output(output, request:, key:, reservation:)
-      keep(output, request: request, key: key, reservation: reservation)
+      Schema.validate!(output, schema: request.schema)
+      refuse_questions!(output, request: request)
+      ledger.keep(key, request: request, output: output, reservation: reservation) unless ledger.output(key)
       park_on_questions!(output, request: request, key: key)
       block_given? ? yield(output) : output
     end
 
-    def keep(output, request:, key:, reservation:)
-      Schema.validate!(output, schema: request.schema)
-      ledger.keep(key, request: request, output: output, reservation: reservation) unless ledger.output(key)
+    def refuse_questions!(output, request:)
+      return unless refuse_questions && output.fetch("questions").any?
+      raise InvalidOutput, refuse_questions
     end
 
     def park_on_questions!(output, request:, key:)

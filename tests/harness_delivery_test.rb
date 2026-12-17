@@ -886,3 +886,59 @@ class HarnessSeedApprovalTest < Minitest::Test
     refute run.state.fetch("runtime").fetch("effects", {}).values.any? { |effect| %w[deploy seed].include?(effect["effect"]) }
   end
 end
+
+class HarnessCiLogAndIgnoredChecksTest < Minitest::Test
+  include HarnessFixture
+  extend HarnessSharding
+
+  def test_ci_watch_hands_failing_ci_log_to_build_in_post_publication_feedback
+    @github = ci_with_failed_log
+    data = ci_repair_script
+    run = start(workflow: {"finish" => "DONE"})
+    execute(run, data: data, feedback: CleanFeedback.new)
+    assert_build_received_ci_log(run)
+  end
+
+  def test_ci_watch_ignores_configured_non_blocking_checks
+    @github = ci_with_ignored_failure
+    run = start(workflow: {"finish" => "DONE"}, ignored_checks: ["flaky-preview"])
+    execute(run, data: post_publication_script, feedback: CleanFeedback.new)
+    assert_equal "delivered", run.state["status"]
+    assert_equal ["check-run:1"], kept_artifact(run, family: "ci_result")["authoritative_run_ids"]
+  end
+
+  private
+
+  def ci_with_failed_log
+    PostGitHub.new.tap do |gh|
+      gh.ci = %w[failed passed]
+      gh.define_singleton_method(:failed_check_log) { |repo:, check:| "rspec failed on #{repo}: #{check['logical_id']}: expected 200 got 500" }
+    end
+  end
+
+  def ci_repair_script
+    post_publication_script.tap do |data|
+      data["build"] << edit("Fix CI failure", content: "puts 'fixed for ci'\n")
+      %w[review audit pr_body].each { |key| data[key] *= 2 }
+    end
+  end
+
+  def assert_build_received_ci_log(run)
+    assert_equal "delivered", run.state["status"]
+    evidence = inputs_of_calls_to("build").last.dig("post_publication_feedback", "evidence")
+    assert_includes evidence.first.fetch("log_excerpt"), "expected 200 got 500"
+  end
+
+  def ci_with_ignored_failure
+    inject = method(:add_flaky_check)
+    PostGitHub.new.tap do |gh|
+      original = gh.method(:reconcile_ci)
+      gh.define_singleton_method(:reconcile_ci) { |**args| inject.call(original.call(**args)) }
+    end
+  end
+
+  def add_flaky_check(result)
+    flaky = result["checks"].first.merge("logical_id" => "check:github:flaky-preview", "run_id" => "check-run:9", "state" => "failed")
+    result.merge("overall" => "failed", "checks" => result["checks"] + [flaky], "authoritative_run_ids" => %w[check-run:1 check-run:9])
+  end
+end

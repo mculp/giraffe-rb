@@ -262,6 +262,13 @@ class GraphViewDeclaredSkipAndRemovedTest < Minitest::Test
     assert_declared_skips(snapshot)
   end
 
+  def test_downstream_nodes_never_list_removed_or_skipped_stages_in_blocked_reasons
+    run = default_run("finish" => "DONE", "removed" => ["REPRODUCE"], "skips" => [{"node" => "REVIEW-APP", "reason" => "No UI"}])
+    blocked = {"PLAN" => ["dependency REPRODUCE is incomplete", "dependency INVESTIGATE is incomplete"],
+               "DESC-SYNC" => ["Waiting for REVIEW-APP + CI-WATCH"], "REPRODUCE" => ["dependency INVESTIGATE is incomplete"]}
+    assert_sanitized_downstream(view_of_run(run, blocked: blocked).snapshot)
+  end
+
   private
 
   def default_run(policy)
@@ -270,15 +277,29 @@ class GraphViewDeclaredSkipAndRemovedTest < Minitest::Test
   end
 
   def assert_removed_and_bridged(snapshot)
-    assert_equal ["out_of_scope", "REPRODUCE was removed from this workflow"], row_for(snapshot, node: "REPRODUCE").values_at("run_state", "reason")
+    removed = row_for(snapshot, node: "REPRODUCE")
+    assert_equal ["out_of_scope", "out_of_scope", "REPRODUCE was removed from this workflow", []],
+                 removed.values_at("status", "run_state", "reason", "blocked_reasons")
     assert_equal %w[INVESTIGATE WORKTREE], row_for(snapshot, node: "PLAN")["dependencies"].sort
     assert_equal "default", snapshot.dig("workflow", "id")
   end
 
   def assert_declared_skips(snapshot)
-    assert_equal ["skipped", "skipped", "No UI"], row_for(snapshot, node: "REVIEW-APP").values_at("status", "run_state", "reason")
-    assert_equal ["skipped", "skipped", "Manual"], row_for(snapshot, node: "DESC-SYNC").values_at("status", "run_state", "reason")
+    assert_equal ["skipped", "skipped", "No UI", []], row_for(snapshot, node: "REVIEW-APP").values_at("status", "run_state", "reason", "blocked_reasons")
+    assert_equal ["skipped", "skipped", "Manual", []], row_for(snapshot, node: "DESC-SYNC").values_at("status", "run_state", "reason", "blocked_reasons")
     assert_equal %w[DESC-SYNC REVIEW-APP], snapshot["skips"].map { |row| row["node"] }.sort
+  end
+
+  def view_of_run(run, blocked:)
+    fake_view = {"state" => state_of, "projection" => {"current_candidate" => nil, "terminal" => false, "runnable" => [], "blocked" => blocked, "validation_error" => nil}}
+    coordinator = Object.new.tap { |c| c.define_singleton_method(:read_view) { fake_view }; c.define_singleton_method(:policy) { WorkflowGraphViewSupport::POLICY } }
+    Giraffe::GraphView.new(WorkflowGraphViewSupport::RunStandIn.new(run, coordinator: coordinator))
+  end
+
+  def assert_sanitized_downstream(snapshot)
+    assert_equal ["out_of_scope", "out_of_scope", []], row_for(snapshot, node: "REPRODUCE").values_at("status", "run_state", "blocked_reasons")
+    assert_equal ["dependency INVESTIGATE is incomplete"], row_for(snapshot, node: "PLAN")["blocked_reasons"]
+    assert_equal ["Waiting for CI-WATCH"], row_for(snapshot, node: "DESC-SYNC")["blocked_reasons"]
   end
 end
 

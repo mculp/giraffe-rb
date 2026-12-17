@@ -950,3 +950,87 @@ class HarnessVerifyRebuildTest < Minitest::Test
     refute passed.key?("reason")
   end
 end
+
+class HarnessScreenSkipOnNonViewDiffTest < Minitest::Test
+  include HarnessFixture
+  extend HarnessSharding
+
+  def test_screen_checks_constructor_keywords_remain_unchanged
+    params = Giraffe::ScreenChecks.instance_method(:initialize).parameters
+    assert_equal [[:keyreq, :git], [:keyreq, :checks], [:keyreq, :worktree], [:keyreq, :commands]], params
+  end
+
+  def test_verify_skips_rerunning_screen_checks_on_test_only_diff_after_prior_pass
+    counter = File.join(tmp, "screen_runs.log")
+    run = start(screen_checks: [counting_screen_check(counter)], spec_command: [RbConfig.ruby, "{spec}"])
+    execute(run, data: test_only_rebuild_script)
+    assert_reused_screen_check(run, counter: counter)
+  end
+
+  def test_verify_skips_rerunning_screen_checks_on_backend_only_diff_after_prior_pass
+    counter = File.join(tmp, "screen_backend_runs.log")
+    data = test_only_rebuild_script.tap { |d| d["build"][1]["writes"]["lib/service.rb"] = "module Service; end\n" }
+    run = start(screen_checks: [counting_screen_check(counter)], spec_command: [RbConfig.ruby, "{spec}"])
+    execute(run, data: data)
+    assert_reused_screen_check(run, counter: counter)
+  end
+
+  def test_verify_reruns_screen_checks_when_view_file_changes
+    counter = File.join(tmp, "screen_view_runs.log")
+    run = start(screen_checks: [counting_screen_check(counter)], spec_command: [RbConfig.ruby, "{spec}"])
+    execute(run, data: view_change_rebuild_script)
+    assert_equal 2, File.readlines(counter).length
+    refute verification_of(run).key?("screen_check_provenance")
+  end
+
+  def test_ui_ticket_without_screen_checks_does_not_reask_person_on_test_only_diff
+    runner = Giraffe::Runners::Scripted.new(ui_human_look_test_only_script)
+    run = start(spec_command: [RbConfig.ruby, "{spec}"])
+    execute(run, data: runner)
+    run.answer(run.state["questions"].first["id"], text: "Looks great on mobile")
+    assert_no_second_human_question(run, runner: runner)
+  end
+
+  private
+
+  def counting_screen_check(counter)
+    code = "File.open(#{counter.inspect}, 'a') { |f| f.puts('ran') }; File.write(File.join(ARGV[0], 'hud.png'), 'pixels')"
+    [RbConfig.ruby, "-e", code, "{shots}"]
+  end
+
+  def test_only_rebuild_script
+    spec_rebuild_script.tap { |data| data["audit"] = [ruled(looks_fine("hud.png"))] * 2 }
+  end
+
+  def view_change_rebuild_script
+    test_only_rebuild_script.tap { |data| data["build"][1]["writes"]["app/views/home.html.erb"] = "<h1>Updated</h1>\n" }
+  end
+
+  def ui_human_look_test_only_script
+    spec_rebuild_script.tap do |data|
+      data["triage"][0]["ui"] = true
+      data["audit"] *= 2
+    end
+  end
+
+  def spec_rebuild_script
+    data = script
+    data["build"][0]["writes"]["test/x_test.rb"] = "exit 0\n"
+    data["build"] << {"output" => {"questions" => [], "summary" => "Fix spec"}, "writes" => {"test/x_test.rb" => pinning_spec}}
+    data.merge("review" => data["review"] * 2, "spec_audit" => [audit_of("test/x_test.rb:1")] * 2)
+  end
+
+  def assert_reused_screen_check(run, counter:)
+    assert_equal "draft_pr", run.state["status"]
+    assert_equal 1, File.readlines(counter).length
+    prov = verification_of(run).fetch("screen_check_provenance")
+    assert_match(/\Ano view changes since \h{7}\z/, prov["skipped_reason"])
+    assert_match(/\A\h{40}\z/, prov["reused_from_sha"])
+  end
+
+  def assert_no_second_human_question(run, runner:)
+    execute(run, data: runner)
+    assert_equal "draft_pr", run.state["status"]
+    assert_match(/\Ano view changes since \h{7}\z/, verification_of(run).dig("screen_check_provenance", "skipped_reason"))
+  end
+end

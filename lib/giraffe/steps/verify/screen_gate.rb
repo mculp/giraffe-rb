@@ -1,21 +1,35 @@
 # frozen_string_literal: true
 
 require_relative "../../screen_checks"
+require_relative "screen_cache"
 
 module Giraffe
   module Steps
     class Verify
       class ScreenGate
         MISSING = "This ticket changes what people see and its screen checks left no screenshot"
-        Result = Data.define(:checks, :screenshots, :rejection)
+        Result = Data.define(:checks, :screenshots, :rejection, :provenance)
 
-        def initialize(context) = @context = context
+        def initialize(context)
+          @context = context
+          @cache = ScreenCache.new(context.run)
+        end
 
         def check(candidate)
           commands = run.config["screen_checks"].to_a
-          return ask_a_person_to_look(candidate) if commands.empty?
-          checks, screenshots = checks_for(candidate, commands: commands)
-          Result.new(checks: checks, screenshots: screenshots, rejection: check_rejection(checks, screenshots: screenshots))
+          return check_human_look(candidate) if commands.empty?
+          reuse_checks(candidate) || run_checks(candidate, commands: commands)
+        end
+
+        def record_passed(candidate, checks:, screenshots:)
+          return if run.config["screen_checks"].to_a.empty? || checks.empty?
+          clean = checks.map { |row| row.except("reused_from_sha", "skipped_reason") }
+          cache.store(candidate, mode: "screen_checks", checks: clean, screenshots: screenshots)
+        end
+
+        def record_human_look_passed(candidate)
+          return unless run.config["screen_checks"].to_a.empty? && ui_ticket?
+          cache.store(candidate, mode: "human_look")
         end
 
         def rulings(output, shots:)
@@ -33,10 +47,33 @@ module Giraffe
 
         private
 
-        attr_reader :context
+        attr_reader :context, :cache
 
         def run = context.run
         def ui_ticket? = context.runtime.fetch("ui", nil) || context.artifact("triage_brief")["ui"]
+
+        def check_human_look(candidate)
+          cached = cached_for(candidate, mode: "human_look")
+          return Result.new(checks: [], screenshots: [], rejection: nil, provenance: cache.provenance(cached["candidate_sha"])) if cached
+          ask_a_person_to_look(candidate)
+        end
+
+        def reuse_checks(candidate)
+          cached = cached_for(candidate, mode: "screen_checks")
+          return unless cached
+          prov = cache.provenance(cached["candidate_sha"])
+          Result.new(checks: cached["checks"].map { |row| row.merge(prov) }, screenshots: cached["screenshots"], rejection: nil, provenance: prov)
+        end
+
+        def cached_for(candidate, mode:)
+          cached = cache.fetch(candidate, git: context.git, worktree: context.worktree)
+          cached if cached && cached["mode"] == mode
+        end
+
+        def run_checks(candidate, commands:)
+          checks, screenshots = checks_for(candidate, commands: commands)
+          Result.new(checks: checks, screenshots: screenshots, rejection: check_rejection(checks, screenshots: screenshots), provenance: nil)
+        end
 
         def checks_for(candidate, commands:)
           checks = ScreenChecks.new(git: context.git, checks: context.checks, worktree: context.worktree, commands: commands)

@@ -2,6 +2,7 @@
 
 require_relative "batch"
 require_relative "still_red"
+require_relative "../verify/spec_audit_repair"
 
 module Giraffe
   module Steps
@@ -35,8 +36,14 @@ module Giraffe
         end
 
         def fix_verification(plan, feedback:)
-          Batch.new(context, unit: "verification-fix", assignment: {"plan" => plan, "verification_feedback" => feedback}).call
+          Batch.new(context, unit: "verification-fix", assignment: verification_assignment(plan, feedback: feedback)).call
           StillRed.new(context, feedback: feedback).call
+        end
+
+        def verification_assignment(plan, feedback:)
+          base = {"plan" => plan, "verification_feedback" => feedback}
+          repairs = Array(feedback["spec_audit_repairs"])
+          repairs.empty? ? base : base.merge("assignment" => Verify::SpecAuditRepair.assignment_for(repairs))
         end
       end
     end

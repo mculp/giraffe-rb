@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "post_publication"
+require_relative "../../pr_graph/github/ignored_checks"
 
 module Giraffe
   module Steps
@@ -80,15 +81,31 @@ module Giraffe
 
       def poll(wake)
         context.run.check_cancelled!
-        context.github.reconcile_ci(repo: repo, pr_number: pr_number, candidate_sha: candidate, wake_id: wake)
+        manifest = context.github.reconcile_ci(repo: repo, pr_number: pr_number, candidate_sha: candidate, wake_id: wake)
+        PrGraph::GitHub::IgnoredChecks.filter_manifest(manifest, patterns: context.run.config["ignored_checks"].to_a)
       end
 
       def conclude(manifest)
         context.fire_wake(manifest.fetch("wake_id"), kind: "ci")
         return context.finish if manifest.fetch("overall") == "passed"
         failing = failed_checks(manifest)
-        checks = failing.map { |check| check.slice("logical_id", "state", "details_url") }
-        fail_red("CI failed: #{failing.map { |check| check['logical_id'] }.sort.join(', ')}", cause: failing.map { |check| check.values_at("logical_id", "state") }.sort, evidence: checks)
+        fail_red(failure_reason(failing), cause: failing.map { |check| check.values_at("logical_id", "state") }.sort,
+                 evidence: failing.map { |check| failure_evidence(check) })
+      end
+
+      def failure_reason(failing) = "CI failed: #{failing.map { |check| check['logical_id'] }.sort.join(', ')}"
+
+      def failure_evidence(check)
+        base = check.slice("logical_id", "state", "details_url")
+        log = fetch_log(check)
+        log ? base.merge("log_excerpt" => log) : base
+      end
+
+      def fetch_log(check)
+        return unless context.github.respond_to?(:failed_check_log)
+        context.github.failed_check_log(repo: repo, check: check)
+      rescue StandardError
+        nil
       end
 
       def failed_checks(manifest)

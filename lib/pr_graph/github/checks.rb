@@ -2,34 +2,37 @@
 
 require "digest"
 require_relative "check_record"
+require_relative "ignored_checks"
 
 module PrGraph
   module GitHub
     class Checks
       Observation = Data.define(:repository, :pr, :candidate, :wake)
 
-      def initialize(transport, clock:, contract:)
+      def initialize(transport, clock:, contract:, ignored_checks: [])
         @transport, @clock, @contract = transport, clock, contract
+        @default_ignored = Array(ignored_checks)
       end
 
-      def reconcile(pull, candidate_sha:, wake_id:)
-        reconcile_observed(pull, candidate_sha: candidate_sha, wake_id: wake_id)
+      def reconcile(pull, candidate_sha:, wake_id:, ignored_checks: nil)
+        ignored = ignored_checks.nil? ? default_ignored : ignored_checks
+        reconcile_observed(pull, candidate_sha: candidate_sha, wake_id: wake_id, ignored: ignored)
       rescue KeyError, JSON::ParserError => error
         fail!("malformed GitHub response: #{error.message}")
       end
 
-      def reconcile_target(candidate_sha:, wake_id:, **target)
-        reconcile(PrInput.pull(target), candidate_sha: candidate_sha, wake_id: wake_id)
+      def reconcile_target(candidate_sha:, wake_id:, ignored_checks: nil, **target)
+        reconcile(PrInput.pull(target), candidate_sha: candidate_sha, wake_id: wake_id, ignored_checks: ignored_checks)
       end
 
       private
 
-      attr_reader :transport, :clock, :contract
+      attr_reader :transport, :clock, :contract, :default_ignored
 
-      def reconcile_observed(pull, candidate_sha:, wake_id:)
+      def reconcile_observed(pull, candidate_sha:, wake_id:, ignored: default_ignored)
         observation = observe(pull, candidate: candidate_sha, wake: wake_id)
-        series = CheckLineage.new(check_rows(pull, candidate: candidate_sha))
-        result = manifest(observation, series: series)
+        rows = IgnoredChecks.filter_rows(check_rows(pull, candidate: candidate_sha), patterns: ignored)
+        result = manifest(observation, series: CheckLineage.new(rows))
         contract.validate_ci!(result)
         result
       end

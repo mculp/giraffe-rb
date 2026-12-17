@@ -617,3 +617,44 @@ class HarnessUncaughtMutationTest < Minitest::Test
     assert_includes runner.calls.select { |call| call[:step] == "build" }.last[:prompt], "passes_without_change"
   end
 end
+
+class HarnessSpecAuditAutoRepairTest < Minitest::Test
+  include HarnessFixture
+  extend HarnessSharding
+
+  def test_passes_without_change_sends_exact_target_and_refuses_human_question_without_pausing
+    data = auto_repair_script
+    run = start_with_spec("test/weak_test.rb")
+    execute(run, data: data)
+    assert_auto_repaired(run)
+  end
+
+  def test_build_prompt_instructs_immediate_delete_or_rewrite_for_passes_without_change
+    prompt = File.read(File.join(ROOT, "prompts", "build.md"))
+    assert_includes prompt, "passes_without_change"
+    assert_match(/delete or rewrite/i, prompt)
+    assert_match(/NEVER.*questions|never.*ask a human/i, prompt)
+  end
+
+  private
+
+  def auto_repair_script
+    data = script
+    data["build"][0]["writes"]["test/weak_test.rb"] = "def test_always_passes\n  exit 0\nend\ntest_always_passes\n"
+    data["build"].concat(repair_build_responses)
+    data.merge("review" => data["review"] * 2, "audit" => data["audit"] * 2, "spec_audit" => [audit_of("test/weak_test.rb:2"), audit_of("test/weak_test.rb:1")])
+  end
+
+  def repair_build_responses
+    [{"output" => {"questions" => ["Should I delete test/weak_test.rb?"]}},
+     {"output" => {"questions" => [], "summary" => "Rewrite weak test"}, "writes" => {"test/weak_test.rb" => pinning_spec}}]
+  end
+
+  def assert_auto_repaired(run)
+    assert_equal "draft_pr", run.state["status"]
+    assert_empty run.state["questions"]
+    repairs = run.state.dig("runtime", "verification_feedback", "spec_audit_repairs")
+    assert_equal %w[test/weak_test.rb test_always_passes delete_or_rewrite], repairs.first.values_at("path", "example", "action")
+    assert_match(/Do not ask a person/i, refusal_in(calls_to("build").last))
+  end
+end

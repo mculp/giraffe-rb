@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "target_ruby"
+
 module Giraffe
   module Sandbox
     # Discovers writable gem/bundler paths and readable Ruby version-manager runtimes for a target worktree.
@@ -9,6 +11,7 @@ module Giraffe
 
       def initialize(cwd:, env: ENV, home: Dir.home)
         @cwd, @env, @home = cwd, env, home
+        @target_ruby = TargetRuby.new(cwd: cwd, env: env, home: home)
       end
 
       def writable
@@ -19,9 +22,12 @@ module Giraffe
         [*ruby_installs, *manager_reads, *rvm_dirs("rubies")].uniq
       end
 
+      def target_bin_dir = target_ruby.bin_dir
+      def env_with_target_path(base_env) = target_ruby.env_with_path(base_env)
+
       private
 
-      attr_reader :cwd, :env, :home
+      attr_reader :cwd, :env, :home, :target_ruby
 
       def explicit_writes
         single = ENV_PATHS.filter_map { |key| present(env[key]) }
@@ -65,27 +71,7 @@ module Giraffe
         clean == version || clean.start_with?("#{version}.")
       end
 
-      def target_version
-        raw = read_ruby_version || read_tool_versions || read_mise_toml
-        raw&.delete_prefix("ruby-")
-      end
-
-      def read_ruby_version
-        path = File.join(cwd, ".ruby-version")
-        present(File.read(path, encoding: Encoding::UTF_8).lines.first&.strip) if File.file?(path)
-      end
-
-      def read_tool_versions
-        path = File.join(cwd, ".tool-versions")
-        return nil unless File.file?(path)
-        File.read(path, encoding: Encoding::UTF_8)[/^\s*ruby\s+([^\s#]+)/, 1]
-      end
-
-      def read_mise_toml
-        path = %w[mise.toml .mise.toml].map { |name| File.join(cwd, name) }.find { |file| File.file?(file) }
-        return nil unless path
-        File.read(path, encoding: Encoding::UTF_8)[/^\s*ruby\s*=\s*["']([^"']+)["']/, 1]
-      end
+      def target_version = target_ruby.version
 
       def manager_roots = existing_dirs([*mise_roots, *rbenv_roots, *asdf_roots])
       def mise_roots = [present(env["MISE_DATA_DIR"]), xdg_path(key: "XDG_DATA_HOME", fallback: ".local/share", leaf: "mise")].compact.uniq

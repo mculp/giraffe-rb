@@ -2,6 +2,8 @@
 
 require_relative "../../protected_paths"
 require_relative "../../workflows/skipped_inputs"
+require_relative "../verify/spec_audit_repair"
+require_relative "commit_subject"
 require_relative "recovery"
 
 module Giraffe
@@ -11,8 +13,9 @@ module Giraffe
       # `Ticket: <id> - <title>` line, and it ends with a trailer naming the batch, so that a commit a crash left behind,
       # before it could be checkpointed, is taken up rather than written twice.
       class Batch
-        SUBJECT_LIMIT = 72
-        TAG_LIMIT = 24
+        SUBJECT_LIMIT = CommitSubject::SUBJECT_LIMIT
+        TAG_LIMIT = CommitSubject::TAG_LIMIT
+        PAST = CommitSubject::PAST
 
         def initialize(context, unit:, assignment:) = (@context, @unit, @assignment = context, unit, assignment)
 
@@ -61,10 +64,23 @@ module Giraffe
         end
 
         def ask_the_writer(kept = nil)
+          inputs = writer_inputs(kept)
+          repairs = spec_audit_repairs
+          refusal = repairs.empty? ? nil : Verify::SpecAuditRepair.question_refusal(repairs)
+          context.ask("build", inputs: inputs, writable: true, unit: unit, refuse_questions: refusal) { |output| accept_writer(output, repairs: repairs) }
+        end
+
+        def writer_inputs(kept)
           test_plan = Workflows::SkippedInputs.artifact(context, family: "test_plan", stage: "PLAN")
           inputs = assignment.merge(test_plan ? {"test_plan" => test_plan} : {}).merge("reproduction" => context.runtime["reproduction"])
-          inputs = inputs.merge("interrupted_edits" => recovery.kept_edits(kept)) if kept
-          context.ask("build", inputs: inputs, writable: true, unit: unit)
+          kept ? inputs.merge("interrupted_edits" => recovery.kept_edits(kept)) : inputs
+        end
+
+        def spec_audit_repairs = Array(assignment.dig("verification_feedback", "spec_audit_repairs"))
+
+        def accept_writer(output, repairs:)
+          raise InvalidOutput, Verify::SpecAuditRepair.noop_refusal(repairs) if repairs.any? && git.changed_paths(worktree).empty?
+          output
         end
 
         # Autocorrect belongs to BUILD; VERIFY runs it read-only and refuses any resulting mutation. What the writer
@@ -81,59 +97,11 @@ module Giraffe
           git.commit(worktree, message: message) || git.head(worktree)
         end
 
-        # What the writer said it did, else what the batch was for; made unique among the branch's commits so that
-        # rounds that report the same thing can still be told apart.
         def subject(output)
-          text = summary_line(output.is_a?(Hash) ? output["summary"] : nil) || fallback
-          existing = taken
-          candidate = shorten(text, limit: SUBJECT_LIMIT)
-          existing.include?(candidate) ? unique_subject(text, existing: existing) : candidate
+          CommitSubject.new(unit: unit, assignment: assignment, taken: taken).for(output)
         end
-
-        def unique_subject(text, existing:)
-          candidate = suffixed(text, suffix: " (#{unit_tag})")
-          return candidate unless existing.include?(candidate)
-          (2..).lazy.map { |n| suffixed(text, suffix: " (#{unit_tag} ##{n})") }.find { |alt| !existing.include?(alt) }
-        end
-
-        def unit_tag = unit.to_s[0, TAG_LIMIT].sub(/[-_\s]+\z/, "").then { |part| part.empty? ? "unit" : part }
-
-        def suffixed(text, suffix:) = "#{shorten(text, limit: [SUBJECT_LIMIT - suffix.length, 1].max)}#{suffix}"
 
         def taken = git.call(worktree, "log", "--format=%s", "#{context.base_sha}..HEAD").lines.map(&:strip)
-
-        def summary_line(text)
-          line = text.to_s.lines.map { |each| each.strip.sub(/[.:;,]+\z/, "") }.find { |each| !each.empty? }
-          line && imperative(line[0].upcase + line[1..])
-        end
-
-        # Past-tense verbs the writer commonly opens with; any other first word is left as written.
-        PAST = %w[Added Moved Fixed Removed Renamed Replaced Updated Changed Extracted Made Wrote Ran Kept Took Built
-                  Split Handled Introduced Simplified Restored Reordered Tightened Dropped Wired Pinned].zip(
-                    %w[Add Move Fix Remove Rename Replace Update Change Extract Make Write Run Keep Take Build
-                       Split Handle Introduce Simplify Restore Reorder Tighten Drop Wire Pin]
-                  ).to_h.freeze
-
-        def imperative(line)
-          first, rest = line.split(/\s+/, 2)
-          verb = PAST.fetch(first, first)
-          rest ? "#{verb} #{rest}" : verb
-        end
-
-        def fallback
-          intent = summary_line(assignment.dig("assignment", "intent")) if assignment["assignment"].is_a?(Hash)
-          return intent if intent
-          return "Fix verification failures" if unit == "verification-fix"
-          round = unit[/\Afix-(\d+)\z/, 1]
-          round ? "Fix review findings (round #{round.to_i + 1})" : "Fix review findings"
-        end
-
-        def shorten(text, limit:)
-          return text if text.length <= limit
-          cut = text[0, limit + 1]
-          cut = cut.include?(" ") ? cut.sub(/\s+\S*\z/, "") : text[0, limit]
-          cut.rstrip
-        end
 
         def guard_changed_paths!
           protected_paths = ProtectedPaths.new(hooks_prefix: git.hooks_prefix(worktree))
