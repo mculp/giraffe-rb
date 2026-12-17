@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.description = "A Ruby harness that runs every required step as code and calls a model only for judgment or " \
                      "for writing code, each call with a fresh context, a fixed tool list and a validated output schema."
   spec.homepage = "https://github.com/mculp/giraffe-rb"
-  spec.required_ruby_version = ">= 3.4"
+  spec.required_ruby_version = ">= 3.3"
   spec.metadata["source_code_uri"] = spec.homepage
   spec.metadata["rubygems_mfa_required"] = "true"
 

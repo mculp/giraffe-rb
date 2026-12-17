@@ -26,6 +26,8 @@ module Giraffe
   class BaselineFailed < Error; end
   # A model call that stopped because it used its whole turn budget.
   class MaxTurns < Error; end
+  # A run that reached an un-resettable safety ceiling (wall-clock time, model calls, BUILD attempts, or loop ticks).
+  class RunLimitExceeded < Error; end
   class Parked < Error; end
   class Cancelled < Error; end
   class RunLocked < Error; end

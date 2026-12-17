@@ -7,6 +7,7 @@ require_relative "../errors"
 require_relative "../post_publication_config"
 require_relative "../workflows/settings"
 require_relative "check_commands"
+require_relative "run_limits"
 require_relative "shell_settings"
 
 module Giraffe
@@ -97,6 +98,7 @@ module Giraffe
       def validate_positive_numbers!
         POSITIVE_NUMBERS.each { |key| raise Error, "#{key} must be positive" unless positive_number?(data[key]) }
         POSITIVE_INTS.each { |key| raise Error, "#{key} must be a positive integer" unless positive_int?(data[key]) }
+        RunLimits.validate!(data)
       end
 
       def validate_project_limits!

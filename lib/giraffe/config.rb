@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "yaml"
 require_relative "backends"
 require_relative "config/profile_loader"
 require_relative "config/validator"
@@ -13,6 +14,7 @@ module Giraffe
       "store" => "mirrored", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "screen_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
+      "max_run_seconds" => 7200, "max_model_calls" => 60, "max_build_attempts" => 5,
       "max_fix_rounds" => 3, "instructions" => [], "skills" => {}, "dry_run" => false,
       "max_active_milestones" => 2, "max_active_issues" => 2, "per_milestone_cap" => nil,
       # BUILD's shell: sandbox mode ("standard", "strict", or "off"), roles that get it, extra writable paths, and allowed hosts.
@@ -23,12 +25,32 @@ module Giraffe
     attr_reader :data
 
     def self.load(path, overrides: {})
-      raw = path ? JSON.parse(File.read(path, encoding: Encoding::UTF_8)) : {}
+      raw = path ? parse_file(path) : {}
       root = path ? File.dirname(File.expand_path(path)) : Dir.pwd
       new(DEFAULTS.merge(raw).merge(overrides), relative_to: root)
+    end
+
+    def self.parse_file(path)
+      text = File.read(path, encoding: Encoding::UTF_8)
+      return parse_yaml(text) if path.end_with?(".yml", ".yaml")
+      JSON.parse(text)
     rescue JSON::ParserError => e
       raise Error, "invalid configuration JSON: #{e.message}"
     end
+
+    def self.parse_yaml(text)
+      parsed = YAML.safe_load(text, aliases: false) || {}
+      raise Error, "invalid configuration YAML: top-level mapping required" unless parsed.is_a?(Hash)
+      stringify_keys(parsed)
+    rescue Psych::Exception => e
+      raise Error, "invalid configuration YAML: #{e.message}"
+    end
+
+    def self.stringify_keys(value)
+      return value.transform_keys(&:to_s).transform_values { |item| stringify_keys(item) } if value.is_a?(Hash)
+      value.is_a?(Array) ? value.map { |item| stringify_keys(item) } : value
+    end
+    private_class_method :parse_file, :parse_yaml, :stringify_keys
 
     def initialize(data, relative_to: Dir.pwd, resolved: false)
       @data = data.dup
@@ -57,8 +79,9 @@ module Giraffe
     end
 
     def resolve_directories!(root)
-      data["repo"] = File.expand_path(data.fetch("repo", "."), root)
-      data["runs_dir"] = File.expand_path(data.fetch("runs_dir", ".giraffe/runs"), root)
+      in_dotdir = File.basename(root) == ".giraffe"
+      data["repo"] = File.expand_path(data.fetch("repo", in_dotdir ? ".." : "."), root)
+      data["runs_dir"] = File.expand_path(data.fetch("runs_dir", in_dotdir ? "runs" : ".giraffe/runs"), root)
     end
 
     def resolve_database!(root)

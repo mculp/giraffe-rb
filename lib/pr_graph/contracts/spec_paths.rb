@@ -37,13 +37,13 @@ module PrGraph
         SOURCE_FILE.match?(path) || tracked_executable?(path, root: root)
       end
 
-      def self.tracked_executable?(path, root: root)
+      def self.tracked_executable?(path, root:)
         return false unless root && EXECUTABLE_PATH.match?(path)
 
         regular_file_in_root?(path, root: root) && tracked_file?(path, root: root) && recognized_shebang?(File.join(root, path))
       end
 
-      def self.regular_file_in_root?(path, root: root)
+      def self.regular_file_in_root?(path, root:)
         base = File.realpath(root)
         expanded = File.expand_path(path, base)
         File.lstat(expanded).file? && File.realpath(expanded).start_with?("#{base}/") && !path.split("/").include?("..")
@@ -51,7 +51,7 @@ module PrGraph
         false
       end
 
-      def self.tracked_file?(path, root: root)
+      def self.tracked_file?(path, root:)
         _, _, status = Open3.capture3("git", "-C", root, "ls-files", "--error-unmatch", "--", path)
         status.success?
       end

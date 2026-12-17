@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "run"
+require_relative "run_guard"
 require_relative "git"
 require_relative "checks"
 require_relative "model"
@@ -24,7 +25,7 @@ module Giraffe
     ORDER = Workflows::Contract.stages("DONE")
 
     def initialize(run, runner: nil, **given)
-      @run, @current_run, @runner = run, run, runner
+      @run, @current_run, @runner, @custom_guard = run, run, runner, given[:run_guard]
       @command = Command.new(cancelled: -> { run.cancel_requested? })
       @git = Git.new(command: command)
       @checks, @github, @feedback, @review_app = adapters(given)
@@ -42,7 +43,7 @@ module Giraffe
     private
 
     attr_reader :current_run, :runner, :command, :git, :checks, :github, :feedback, :review_app,
-                :model, :services, :schedule, :context
+                :model, :services, :schedule, :context, :run_guard, :custom_guard
 
     def adapters(given)
       argv = current_run.config["review_app_command"]
@@ -60,6 +61,7 @@ module Giraffe
     end
 
     def prepare_services
+      @run_guard = custom_guard.nil? ? RunGuard.new(current_run) : custom_guard
       @model = Model.new(current_run, runner: runner || Runners.for(current_run, command: command), git: git)
       @services = Services.new(git: git, checks: checks, github: github, model: model, feedback: feedback, review_app: review_app)
       @schedule = Workflows::Schedule.new(run: current_run, services: services)
@@ -74,10 +76,11 @@ module Giraffe
       begin_run
       run_workflow
     rescue StandardError => error
-      record_stop(error) unless error.is_a?(Parked)
+      error.is_a?(Parked) ? run_guard&.record_elapsed! : record_stop(error)
     end
 
     def record_stop(error)
+      run_guard&.record_elapsed! unless error.is_a?(RunLimitExceeded)
       return current_run.update(status: "cancelled", error: error.message) if error.is_a?(Cancelled)
       current_run.update(status: "paused", **RunAnswer.stop_fields(current_run, error: error))
       current_run.sync
@@ -93,15 +96,21 @@ module Giraffe
     def advance
       projection = replayed_projection
       return :finished if schedule.finished?(projection)
-      perform_attempt(schedule.next_attempt(projection))
+      perform_attempt(next_guarded_attempt(projection))
     rescue PrGraph::Coordinator::DeliveryGateChanged => error
       perform_attempt(schedule.refresh_delivery(error.gate))
+    end
+
+    def next_guarded_attempt(projection)
+      run_guard.check_advance!(projection: projection)
+      schedule.next_attempt(projection)
     end
 
     def perform_attempt(attempt)
       return unless attempt
       perform(attempt.fetch("node"), attempt: attempt.fetch("attempt_id"))
       model.finish_attempt(attempt.fetch("node"))
+      run_guard.record_elapsed!
       current_run.sync
     end
 
@@ -111,7 +120,7 @@ module Giraffe
     def perform(node, attempt:)
       @node, @attempt = node, attempt
       @context = StepContext.new(run: current_run, services: services, node: node, attempt: attempt)
-      model.begin_attempt(attempt, options: schedule.options(node))
+      model.begin_attempt(attempt, options: schedule.options(node), guard: run_guard)
       AttemptProvenance.record(current_run, node: node, attempt: attempt, settings: schedule.options(node))
       (Steps.for(node) || legacy_step(node)).call(context)
     end

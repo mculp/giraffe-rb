@@ -3,9 +3,9 @@
 
 def ensure_supported_ruby!
   major, minor = RUBY_VERSION.split(".").map(&:to_i)
-  return if major > 3 || (major == 3 && minor >= 4)
+  return if major > 3 || (major == 3 && minor >= 3)
 
-  abort("giraffe requires Ruby >= 3.4 (running Ruby #{RUBY_VERSION}). Install or activate Ruby 3.4 (see .ruby-version).")
+  abort("giraffe requires Ruby >= 3.3 (running Ruby #{RUBY_VERSION}). Install or activate Ruby 3.3+ (see .ruby-version).")
 end
 
 ensure_supported_ruby!

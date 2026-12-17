@@ -307,7 +307,7 @@ class HarnessVerifyRecurrenceRestartTest < Minitest::Test
     batch_data["build"][3] = {"output" => {"questions" => ["Need direction on clause 1"]}}
     batch_data["build"].insert(4, edit("Attempt 3 after answer", content: "puts 'fixed after answer 1'\n"))
     batch_runner = Giraffe::Runners::Scripted.new(batch_data)
-    second_run = start
+    second_run = start(max_build_attempts: 10)
     [batch_runner, second_run]
   end
 
@@ -418,7 +418,7 @@ class HarnessCliVerifyRecurrenceTest < Minitest::Test
     assert_includes build_prompts.last, "Verify the greeting directly against app.rb"
 
     # Answering by raw stop_id also lifts a stop when state["questions"] is empty and allows a later independent stop.
-    bare_run = start
+    bare_run = start(max_build_attempts: 10)
     bare_runner = Giraffe::Runners::Scripted.new(distinct_edits_script(8))
     [bare_run, bare_runner]
   end

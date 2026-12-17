@@ -15,6 +15,8 @@ module Giraffe
         PROOF_PATH = %r{(?:[^\s"'(=]*/)?giraffe-proof-[^/\s]+/tree(?=/|\s|\z|['":])}
         SEED = /(?<![\w-])--?seed[= ]\d+\b/i
         TIMING = /\b\d+(?:\.\d+)?\s*(?:ms|s|sec|secs|seconds?|(?:runs|assertions|examples|tests)\/s)\b/i
+        TIMESTAMP = /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/
+        PID = /\bpid[= :]\d+\b/i
 
         def self.for(content) = new(content).to_s
 
@@ -113,7 +115,8 @@ module Giraffe
 
         def normalize(text)
           text.to_s.gsub(UUID, "<uuid>").gsub(HEX, "<sha>").gsub(/\b0x[0-9a-f]+\b/i, "<addr>")
-              .gsub(PROOF_PATH, "<tree>").gsub(TIMING, "<time>").gsub(SEED, "--seed <n>").gsub(/\s+/, " ").strip
+              .gsub(PROOF_PATH, "<tree>").gsub(TIMESTAMP, "<ts>").gsub(PID, "pid=<pid>")
+              .gsub(TIMING, "<time>").gsub(SEED, "--seed <n>").gsub(/\s+/, " ").strip
         end
       end
     end
