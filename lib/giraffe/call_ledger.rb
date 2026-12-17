@@ -32,17 +32,28 @@ module Giraffe
       run.checkpoint("calls", value: current) unless current.size == entries.size
     end
 
+    # An attempt that starts or resumes has none of its calls in flight, so one that never settled was interrupted.
+    # Its reservation stays as it was.
+    def interrupt_unsettled(attempt)
+      entries.to_a.each do |key, entry|
+        next unless entry["attempt"] == attempt && entry.key?("model") && entry["state"] == "started" && !entry.key?("ended")
+        write(key, entry: entry.merge("ended" => "interrupted"))
+      end
+    end
+
     def finish_attempt(node, extra: {})
       run.checkpoint("last_step", value: node) do
         {"calls" => entries.select { |_key, entry| entry.key?("charge") }}.merge(extra)
       end
     end
 
-    # Returns the reservation, an entry of its own so that asking again keeps any earlier unknown charge.
-    def reserve(key, role:, limit:, attempt: nil)
+    # Returns the reservation, an entry of its own so that asking again keeps any earlier unknown charge. It names the
+    # model the runner resolved for the call, nil when the runner uses none.
+    def reserve(key, request:, limit:, model: nil)
       "#{key}:#{SecureRandom.uuid}".tap do |reservation|
         retry_of = self.reservation(key) if refusal(key)
-        write(reservation, entry: {"role" => role, "attempt" => attempt, "charge" => limit, "state" => "started", "retry_of" => retry_of}.compact)
+        entry = outcome(request, reservation: nil).merge("charge" => limit, "state" => "started", "retry_of" => retry_of).compact
+        write(reservation, entry: entry.merge("model" => model))
       end
     end
 
@@ -52,10 +63,10 @@ module Giraffe
       raise InvalidOutput, "runner returned an invalid cost"
     end
 
-    # A failed call that reported no usable cost keeps its reservation.
+    # A failed call that reported no usable cost keeps its reservation, and is marked as having ended.
     def failed(reservation, usage:)
       return bill(reservation, state: "failed", usage: usage) if billable?(usage)
-      record_tokens(reservation, usage: usage)
+      record_tokens(reservation, usage: usage, ended: {"ended" => "failed"})
     end
 
     private
@@ -73,11 +84,11 @@ module Giraffe
       write(reservation, entry: entries.fetch(reservation).merge("charge" => usage.fetch("cost_usd"), "state" => state, "usage" => usage))
     end
 
-    def record_tokens(reservation, usage:)
+    def record_tokens(reservation, usage:, ended: {})
       tokens = ModelUsage.tokens(usage)
-      return if tokens.empty?
-      entry = entries.fetch(reservation)
-      write(reservation, entry: entry.merge("usage" => entry["usage"].to_h.merge(tokens)))
+      return if tokens.empty? && ended.empty?
+      entry = entries.fetch(reservation).merge(ended)
+      write(reservation, entry: tokens.empty? ? entry : entry.merge("usage" => entry["usage"].to_h.merge(tokens)))
     end
 
     def write(key, entry:) = run.checkpoint_entry("calls", key: key, value: entry)

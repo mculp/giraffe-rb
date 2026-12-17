@@ -1081,3 +1081,55 @@ class HarnessBuildRedQuestionsTest < Minitest::Test
                  run.state["questions"].first["text"]
   end
 end
+
+# A BUILD attempt stays active from its writer call through its checks to its reviewer call, while only the call
+# executing right now is an active model.
+class HarnessBuildTimelineTest < Minitest::Test
+  include HarnessFixture
+  extend HarnessSharding
+
+  # Names each role's model the way a real runner reports what it resolved.
+  class NamedModels < Giraffe::Runners::Scripted
+    def model_for(task) = "#{task.step}-model"
+  end
+
+  # A check that reads the run through the observer, as a panel would while the check runs.
+  OBSERVING = <<~RUBY
+    require %<observer>p
+    observer = Giraffe::Observer.new(%<runs>p)
+    build = observer.read(observer.read["runs"].first["run_id"]).dig("run", "nodes").find { |node| node["id"] == "BUILD" }
+    File.open(%<out>p, "a") { |file| file.puts(JSON.generate(build["attempts"].last)) }
+  RUBY
+
+  def test_build_is_active_through_writer_checks_and_review_with_only_the_executing_call_as_an_active_model
+    seen = {}
+    execute(start(checks: scenario_settings["checks"] + [observing_check]), data: NamedModels.new(timeline_script(seen)))
+    assert_equal [true, ["build-model"], [{"model" => "build-model", "state" => "running"}]], seen[:writer]
+    assert_checks_ran_with_no_active_model
+    assert_equal [true, ["review-model"], %w[finished running]], [*seen[:review].first(2), seen[:review][2].map { |call| call["state"] }]
+  end
+
+  private
+
+  def runs = File.join(tmp, "runs")
+  def observed_checks = File.join(tmp, "checks-observed.jsonl")
+  def observing_check = [RbConfig.ruby, "-e", format(OBSERVING, observer: File.join(ROOT, "lib", "giraffe", "observer"), runs: runs, out: observed_checks)]
+
+  def build_attempt
+    observer = Giraffe::Observer.new(runs)
+    observer.read(observer.read["runs"].first["run_id"]).dig("run", "nodes").find { |node| node["id"] == "BUILD" }["attempts"].last
+  end
+
+  def timeline_script(seen)
+    data = script
+    writer, reviewer = data["build"][0], data["review"][0]
+    data["build"] = [->(_) { seen[:writer] ||= build_attempt.values_at("active", "active_models", "model_history"); writer }]
+    data.merge("review" => [->(_) { seen[:review] ||= build_attempt.values_at("active", "active_models", "model_history"); reviewer }])
+  end
+
+  def assert_checks_ran_with_no_active_model
+    open = File.readlines(observed_checks).map { |line| JSON.parse(line) }.select { |row| row && row["finished_at"].nil? }
+    refute_empty open, "a check ran while BUILD was open"
+    open.each { |row| assert_equal [true, [], ["build-model"]], [row["active"], row["active_models"], row["model_history"].map { |call| call["model"] }] }
+  end
+end

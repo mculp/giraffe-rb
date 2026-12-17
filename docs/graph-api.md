@@ -106,6 +106,17 @@ the latest 100 events. Pass `next_cursor` as `--after` to fetch up to 100 subseq
 events. Use the new snapshot on every response, even with an empty page. Keep
 events only for the same run ID. A sequence outside the current history is refused.
 
+Every attempt row, including gate, approval and tool attempts, carries `started_at` and
+`finished_at` (ISO 8601 strings, or null when no event or record gave the time), `active`,
+`active_models` and `model_history`. Times come from the attempt's start and done events in the
+whole event log, not the page. `active` is true only while the attempt is open and the run is
+running; billing and reservations never set it. Cancelling a run leaves its open attempt inactive
+with a null `finished_at`. `model_history` lists each model call of the attempt in dispatch order
+as `{model, state}`, where `model` is what the runner resolved (null for the scripted runner) and
+`state` is `running`, `finished`, `failed` or `interrupted`. `active_models` names the models whose
+calls are executing now, so it is empty while a stage runs its checks. Both lists are empty for an
+attempt with no calls and for calls recorded before models were kept.
+
 The selected run also includes `publication`. It is null until the current
 candidate has a closed Publish attempt, a publish event and a matching draft
 manifest. The object contains `repository`, `number`, `head_sha` and `github_com`.

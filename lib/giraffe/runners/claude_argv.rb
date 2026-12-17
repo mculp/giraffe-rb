@@ -37,6 +37,9 @@ module Giraffe
          "--max-turns", max_turns.to_s, "--max-budget-usd", task.budget_usd.to_s, "--model", model, *effort]
       end
 
+      # The model this task's call runs on: the task's own, else the one configured for its step, else the run's.
+      def model = task.model || configured_models.fetch(task.step, config["model"])
+
       private
 
       attr_reader :config, :task
@@ -52,7 +55,6 @@ module Giraffe
       def profile = task.profile
       # The task's turn limit wins over the pinned config, which is never changed; no call exceeds the cap.
       def max_turns = [Integer(task.max_turns || config["max_turns"]), MAX_TURNS].min
-      def model = task.model || configured_models.fetch(task.step, config["model"])
       def configured_models = config["models"].is_a?(Hash) ? config["models"] : {}
     end
   end

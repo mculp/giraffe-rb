@@ -38,6 +38,7 @@ module Giraffe
     def begin_attempt(attempt, options: {}, guard: nil)
       @options, @run_guard = options, guard
       ledger.retire_outcomes(attempt)
+      ledger.interrupt_unsettled(attempt)
     end
 
     def finish_attempt(node, extra: {}) = ledger.finish_attempt(node, extra: extra)
@@ -64,7 +65,7 @@ module Giraffe
       limit = budget
       task = request.for_runner(prompt: prompt(request, refusal: ledger.refusal(key)), budget: limit).with(model: options&.dig("model"), profile: tool_profile(request))
       task = task.with(max_turns: effective_turns(granted_turns(request))) if granted_turns(request)
-      guarded(request) { billed(key, request: request, limit: limit) { runner.call(task) } }
+      guarded(request) { billed(key, request: request, limit: limit, model: runner.model_for(task)) { runner.call(task) } }
     end
 
     def active_guard = run_guard.nil? ? RunGuard.new(run, ledger: ledger) : run_guard
@@ -90,8 +91,8 @@ module Giraffe
     end
 
     # Billed before its result is judged: a refused result still cost what it reported.
-    def billed(key, request:, limit:)
-      reservation = ledger.reserve(key, role: request.role, limit: limit, attempt: request.attempt)
+    def billed(key, request:, limit:, model:)
+      reservation = ledger.reserve(key, request: request, limit: limit, model: model)
       bill_result(reservation, result: yield)
     rescue Error => error
       ledger.failed(reservation, usage: error.usage) if reservation

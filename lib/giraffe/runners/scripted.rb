@@ -25,6 +25,9 @@ module Giraffe
         {"output" => entry.fetch("output"), "usage" => {"cost_usd" => entry.fetch("cost_usd", 0.0), "turns" => 1}}
       end
 
+      # A scripted call runs on no model.
+      def model_for(_task) = nil
+
       private
 
       attr_reader :script, :positions, :on_advance

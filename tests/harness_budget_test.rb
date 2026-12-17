@@ -138,7 +138,7 @@ class HarnessCallLedgerTest < Minitest::Test
 
   private def assert_ledger
     ledger = Giraffe::CallLedger.new(start)
-    reservation = ledger.reserve("key", role: "triage", limit: 3.0)
+    reservation = ledger.reserve("key", request: triage_request, limit: 3.0)
     assert_equal 3.0, ledger.spent
     [ledger, reservation]
   end
@@ -162,9 +162,11 @@ class HarnessCallLedgerTest < Minitest::Test
     assert_charge(ledger: ledger, reservation: reservation)
   end
 
+  private def triage_request(attempt: nil) = Giraffe::Model::Request.new(role: "triage", attempt: attempt, unit: "main", inputs: {}, cwd: repo, writable: false)
+
   private def read_ledger
     ledger = Giraffe::CallLedger.new(start)
-    first = Giraffe::Model::Request.new(role: "triage", attempt: "first", unit: "main", inputs: {}, cwd: repo, writable: false)
+    first = triage_request(attempt: "first")
     later = first.with(attempt: "later")
     ledger.keep("kept", request: first, output: {"questions" => []})
     [ledger, later]
@@ -172,7 +174,7 @@ class HarnessCallLedgerTest < Minitest::Test
 
   private def assert_reservation(ledger:, later:)
     ledger.refuse("refused", request: later, reason: "bad token ghp_#{'a' * 36}")
-    reservation = ledger.reserve("kept", role: "triage", limit: 1.0)
+    reservation = ledger.reserve("kept", request: triage_request, limit: 1.0)
     assert_equal({"questions" => []}, ledger.output("kept"))
     assert_equal "bad token [REDACTED]", ledger.refusal("refused")
     reservation

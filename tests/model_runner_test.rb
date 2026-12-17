@@ -101,8 +101,8 @@ class ModelClaudeRunnerTest < Minitest::Test
     command = FakeCommand.new(REVIEW)
     run = start(models: {"review" => "opus"})
     Giraffe::Model.new(run, runner: Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("review"))
-    argv = command.requests.last.first
-    assert_equal "opus", argv[argv.index("--model") + 1]
+    assert_equal "opus", command.requests.last.first.then { |argv| argv[argv.index("--model") + 1] }
+    assert_equal ["opus"], Giraffe::CallLedger.new(run).entries.values.filter_map { |entry| entry["model"] if entry.key?("charge") }, "the call's entry names the model it ran on"
   end
 end
 

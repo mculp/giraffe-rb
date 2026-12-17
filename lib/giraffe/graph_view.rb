@@ -5,6 +5,7 @@ require "json"
 require_relative "run"
 require_relative "node_view"
 require_relative "attempt_provenance"
+require_relative "attempt_timeline"
 require_relative "requirements"
 require_relative "graph_rollup"
 require_relative "run_history"
@@ -44,13 +45,13 @@ module Giraffe
       definition = definition_of(run.graph, policy: run.coordinator.policy)
       graph = Workflows::Projection.new(run: run, view: view).apply(position(view, definition: definition).merge(projected(view, definition: definition)).merge(controls))
       confirmed = confirm_publication(graph, publication: view["publication"]).merge("pr_mismatch" => latest_mismatch(graph["candidate_sha"]))
-      confirmed.merge("nodes" => scoped_nodes(confirmed.fetch("nodes"), artifacts: view.dig("state", "artifacts")))
+      confirmed.merge("nodes" => scoped_nodes(confirmed.fetch("nodes"), state: view.fetch("state")))
                .merge(run.state.slice("kind", "parent_run_id").compact).merge(RunHistory.of(run, candidate: confirmed["candidate_sha"]))
     end
 
-    def scoped_nodes(rows, artifacts:)
-      scope = NodeScope.new(run)
-      scoped = rows.map { |row| NotApplicableStep.mark(run, row: scope.apply(annotate_attempts(row)), artifacts: artifacts) }
+    def scoped_nodes(rows, state:)
+      scope, timeline = NodeScope.new(run), AttemptTimeline.new(run, events: state.fetch("events"))
+      scoped = rows.map { |row| NotApplicableStep.mark(run, row: scope.apply(annotate_attempts(timeline.expose(row))), artifacts: state["artifacts"]) }
       scope.sanitize_blocked(scoped)
     end
 
