@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "open3"
 require_relative "support/workflow_graph_view_helpers"
 
 # Node status transitions derived by GraphView from attempts, manifests, questions, and run state.
@@ -160,6 +161,124 @@ class GraphViewRowFieldsTest < Minitest::Test
     remaining = snapshot["nodes"].select { |step| step["run_state"] == "out_of_scope" }
     assert_equal Giraffe::Workflows::Contract::STAGES.drop_while { |id| id != finish }.drop(1), remaining.map { |step| step["id"] }
     assert remaining.all? { |step| step["reason"].include?("this run ends before #{step['id']}") }
+  end
+end
+
+# A REPRODUCE row reads Skipped when the reproduction did not apply, while the coordinator still counts it as done.
+class GraphViewReproduceRowTest < Minitest::Test
+  include WorkflowGraphViewSupport::Fixtures
+
+  REASON = "Ticket triage identifies a feature, not a reported defect."
+
+  def test_a_not_applicable_reproduction_row_is_skipped_with_its_reason
+    reproduce("status" => "not_applicable", "base_sha" => base_sha, "reason" => REASON)
+    row = row_for(Giraffe::GraphView.new(subject).snapshot, node: "REPRODUCE")
+    assert_equal ["skipped", REASON, "completed"], row.values_at("run_state", "reason", "status")
+    assert_equal({"rule" => "not_applicable", "reason" => REASON}, row["skip"])
+  end
+
+  def test_the_panel_reads_the_not_applicable_row_as_skipped_with_its_reason
+    skip "node is unavailable" unless system("node", "--version", out: File::NULL, err: File::NULL)
+    reproduce("status" => "not_applicable", "base_sha" => base_sha, "reason" => REASON)
+    row = row_for(Giraffe::GraphView.new(subject).snapshot, node: "REPRODUCE")
+    assert_equal ["Skipped", REASON], panel_reading(row)
+  end
+
+  def test_a_reproduction_that_ran_stays_completed
+    reproduce("status" => "not_reproduced", "base_sha" => base_sha, "steps" => ["Open the page"], "expected" => "A greeting", "observed" => "A greeting",
+              "evidence" => [{"command" => "run", "excerpt" => "ok"}], "reason" => "It works.")
+    row = row_for(Giraffe::GraphView.new(subject).snapshot, node: "REPRODUCE")
+    assert_equal "completed", row["run_state"]
+    refute row.key?("skip")
+  end
+
+  def test_downstream_steps_stay_satisfied_and_the_report_is_unchanged
+    report = {"status" => "not_applicable", "base_sha" => base_sha, "reason" => REASON}
+    reproduce(report)
+    snapshot = Giraffe::GraphView.new(subject).snapshot
+    assert_equal ["runnable", []], [row_for(snapshot, node: "PLAN")["status"], row_for(snapshot, node: "PLAN")["blocked_reasons"].grep(/REPRODUCE/)]
+    assert_equal report, JSON.parse(File.binread(File.join(subject.directory, stored_ref)))
+  end
+
+  private
+
+  def panel_reading(row)
+    model = File.expand_path("../plugins/giraffe/panel/model.mjs", __dir__)
+    script = "import {stateOf,states} from #{model.to_json}; const s=stateOf(JSON.parse(process.argv[1]),{steps:['REPRODUCE']}); console.log(JSON.stringify([states[s.state],s.reason]))"
+    out, status = Open3.capture2("node", "--input-type=module", "-e", script, JSON.generate(row))
+    assert status.success?, "node failed"
+    JSON.parse(out)
+  end
+
+  def tree = File.join(tmp, "worktree")
+
+  def git(*args)
+    out, status = Open3.capture2e("git", "-C", tree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args)
+    raise out unless status.success?
+    out.strip
+  end
+
+  def base_sha
+    @base_sha ||= init_tree && git("rev-parse", "HEAD")
+  end
+
+  def init_tree
+    FileUtils.mkdir_p(tree)
+    git("init", "-q")
+    File.write(File.join(tree, "README.md"), "x\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "base")
+  end
+
+  def stored_ref
+    subject.coordinator.snapshot.fetch("artifacts").find { |item| item["family"] == "repro_report" }.fetch("content_ref")
+  end
+
+  def finish(node, family:, content:, **options)
+    id = subject.coordinator.start(node, **options).fetch("attempt_id")
+    meta = {"family" => family, "node" => node, "attempt_id" => id, "producer" => "giraffe-harness", "input_sha" => base_sha, "candidate_sha" => nil,
+            "content_type" => "application/json", "wake_id" => nil, "perspective" => "author", "covered_outcomes" => []}
+    subject.coordinator.put_artifact(meta, content: JSON.generate(content))
+    subject.coordinator.complete(node, attempt_id: id)
+  end
+
+  def reproduce(report)
+    finish("TRIAGE", family: "triage_brief", content: GraphViewTriageCompleter.new(subject).brief)
+    finish("WORKTREE", family: "worktree_manifest", content: {"branch" => "codex/giraffe-#{subject.id}", "base_sha" => base_sha})
+    reports = %w[ticket prior_art codebase].to_h { |name| [name, {"questions" => [], "summary" => "Read #{name}", "findings" => []}] }
+    finish("INVESTIGATE", family: "investigation_report", content: {"reports" => reports})
+    finish("REPRODUCE", family: "repro_report", content: report, worktree: tree)
+  end
+end
+
+# Default repository workflows with skips or removals project cleanly and expose declared skips before execution.
+class GraphViewDeclaredSkipAndRemovedTest < Minitest::Test
+  include WorkflowGraphViewSupport::Fixtures
+
+  def test_default_repository_workflow_projects_removed_stages_and_declared_skips_immediately
+    policy = {"removed" => ["REPRODUCE"], "skips" => [{"node" => "REVIEW-APP", "reason" => "No UI"}, {"node" => "DESC-SYNC", "reason" => "Manual"}]}
+    snapshot = Giraffe::GraphView.new(default_run(policy)).snapshot
+    assert_removed_and_bridged(snapshot)
+    assert_declared_skips(snapshot)
+  end
+
+  private
+
+  def default_run(policy)
+    cfg = Giraffe::Config.new(config.data.merge("workflow" => policy), resolved: true)
+    Giraffe::Run.start(cfg.pinned(Giraffe::Workflows::Library.new(cfg).resolve), ticket: subject.state.fetch("ticket"))
+  end
+
+  def assert_removed_and_bridged(snapshot)
+    assert_equal ["out_of_scope", "REPRODUCE was removed from this workflow"], row_for(snapshot, node: "REPRODUCE").values_at("run_state", "reason")
+    assert_equal %w[INVESTIGATE WORKTREE], row_for(snapshot, node: "PLAN")["dependencies"].sort
+    assert_equal "default", snapshot.dig("workflow", "id")
+  end
+
+  def assert_declared_skips(snapshot)
+    assert_equal ["skipped", "skipped", "No UI"], row_for(snapshot, node: "REVIEW-APP").values_at("status", "run_state", "reason")
+    assert_equal ["skipped", "skipped", "Manual"], row_for(snapshot, node: "DESC-SYNC").values_at("status", "run_state", "reason")
+    assert_equal %w[DESC-SYNC REVIEW-APP], snapshot["skips"].map { |row| row["node"] }.sort
   end
 end
 

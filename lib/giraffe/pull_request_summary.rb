@@ -2,6 +2,7 @@
 
 require "digest"
 require_relative "errors"
+require_relative "workflows/skipped_inputs"
 
 module Giraffe
   # GitHub hosts the human-authored body. Only the delimited summary is managed by Giraffe.
@@ -13,9 +14,14 @@ module Giraffe
 
     # proof: is an optional, already generated evidence section appended to the written summary inside the markers.
     def self.generate(context, diff:, proof: nil, tool_outputs: nil)
-      inputs = {"diff" => diff, "verification" => context.artifact("verification"), "ui_proof_pending" => context.runtime["ui"]}
-      inputs = inputs.merge("tool_outputs" => tool_outputs) if tool_outputs && !tool_outputs.empty?
+      inputs = summary_inputs(context, diff: diff, tool_outputs: tool_outputs)
       context.ask("pr_body", inputs: inputs) { |output| [output, wrap([output.fetch("body").strip, proof].compact.join("\n\n"))] }
+    end
+
+    def self.summary_inputs(context, diff:, tool_outputs:)
+      verification = Workflows::SkippedInputs.artifact(context, family: "verification", stage: "VERIFY")
+      inputs = {"diff" => diff}.merge(verification ? {"verification" => verification} : {}).merge("ui_proof_pending" => context.runtime["ui"])
+      tool_outputs && !tool_outputs.empty? ? inputs.merge("tool_outputs" => tool_outputs) : inputs
     end
 
     def self.wrap(text)

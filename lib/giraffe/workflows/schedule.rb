@@ -113,7 +113,7 @@ module Giraffe
 
       def prepare(stage)
         run.reload!
-        return unless plan && plan["nodes"].any? { |node| node["before"] == stage }
+        return unless plan && !plan["nodes"].empty?
         progress = Progress.new(state: run.state, graph: run.coordinator.snapshot)
         gate = progress.pending(stage)
         perform(gate, progress: progress) if gate

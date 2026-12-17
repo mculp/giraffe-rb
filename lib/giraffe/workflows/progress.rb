@@ -51,9 +51,20 @@ module Giraffe
       end
 
       def pending(stage)
-        group = plan["nodes"].select { |node| node["before"] == stage }
+        targets = gated_stages(stage)
+        group = plan["nodes"].select { |node| targets.include?(node["before"]) }
         ordered = plan["steps"].filter_map { |id| group.find { |n| n["id"] == id } }
         ordered.find { |node| current(node)&.fetch("status") != "completed" }
+      end
+
+      def skipped?(stage) = Array(plan["skips"]).any? { |entry| entry.is_a?(Hash) && entry["node"] == stage }
+
+      # Core stage plus any skipped core stages that feed it, so gates placed before a skipped stage still run.
+      def gated_stages(stage, seen: [])
+        return seen if seen.include?(stage)
+        seen << stage
+        core_parents(stage).each { |parent| gated_stages(parent, seen: seen) if skipped?(parent) }
+        seen
       end
 
       def assert_ready!(stage)
@@ -96,6 +107,14 @@ module Giraffe
       def public_attempt(row, node:, status:)
         status = "superseded" if row["subject"] != subject(node)
         row.slice(*ATTEMPT_KEYS).merge("state" => status)
+      end
+
+      def core_parents(id, seen: [])
+        Array(plan.dig("dependencies", id)).flat_map do |dep|
+          next [] if seen.include?(dep)
+          seen << dep
+          Contract::STAGES.include?(dep) ? [dep] : core_parents(dep, seen: seen)
+        end
       end
 
       def last_completed(name)

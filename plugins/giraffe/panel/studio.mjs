@@ -227,7 +227,7 @@ export class Studio {
         return this.show('flow')
       case 'remove-stage': {
         const next = this.writable()
-        next.removed = [...(next.removed || []), value]
+        next.removed = [...new Set([...(next.removed || []), value])]
         return this.change(prune(next, value), value)
       }
       case 'restore-stage': {

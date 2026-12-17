@@ -368,7 +368,7 @@ export function flowFields(studio) {
   area.append(links)
 
   if (core) {
-    const skipped = (plan.skips || []).find(entry => entry.node === id)
+    const skipped = (draft.skips || []).find(entry => entry.node === id) || (plan.skips || []).find(entry => entry.node === id)
     const inheritedSkip = origins.skips?.[id] === 'inherited'
     if (removable(catalog, id, plan.finish)) {
       const box = el('input', '')

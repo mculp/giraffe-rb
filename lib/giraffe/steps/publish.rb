@@ -2,6 +2,7 @@
 
 require "digest"
 require_relative "../pull_request_summary"
+require_relative "../workflows/skipped_inputs"
 require_relative "publish/recovery"
 
 module Giraffe
@@ -36,7 +37,7 @@ module Giraffe
 
       def verified_candidate
         git.clean!(worktree)
-        candidate = context.artifact_record("verification").fetch("candidate_sha")
+        candidate = Workflows::SkippedInputs.record(context, family: "verification", stage: "VERIFY", fallback: "build_manifest").fetch("candidate_sha")
         raise Error, "verified candidate changed before publication" unless git.head(worktree) == candidate
         candidate
       end

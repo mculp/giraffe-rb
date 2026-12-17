@@ -9,6 +9,7 @@ require_relative "requirements"
 require_relative "graph_rollup"
 require_relative "run_history"
 require_relative "skipped_gate"
+require_relative "not_applicable_step"
 require_relative "workflows/projection"
 require_relative "workflows/contract"
 
@@ -42,13 +43,13 @@ module Giraffe
       definition = definition_of(run.graph, policy: run.coordinator.policy)
       graph = Workflows::Projection.new(run: run, view: view).apply(position(view, definition: definition).merge(projected(view, definition: definition)).merge(controls))
       confirmed = confirm_publication(graph, publication: view["publication"]).merge("pr_mismatch" => latest_mismatch(graph["candidate_sha"]))
-      confirmed.merge("nodes" => scoped_nodes(confirmed.fetch("nodes")))
+      confirmed.merge("nodes" => scoped_nodes(confirmed.fetch("nodes"), artifacts: view.dig("state", "artifacts")))
                .merge(run.state.slice("kind", "parent_run_id").compact).merge(RunHistory.of(run, candidate: confirmed["candidate_sha"]))
     end
 
-    def scoped_nodes(rows)
+    def scoped_nodes(rows, artifacts:)
       scope = NodeScope.new(run)
-      rows.map { |row| scope.apply(annotate_attempts(row)) }
+      rows.map { |row| NotApplicableStep.mark(run, row: scope.apply(annotate_attempts(row)), artifacts: artifacts) }
     end
 
     # An attempt can have closed even if the event and the current candidate
@@ -159,10 +160,17 @@ module Giraffe
 
       def out_of_scope(row, finish:)
         return ["out_of_scope", "#{row['id']} is not scheduled by this workflow"] unless Workflows::Contract::STAGES.include?(row["id"])
+        return ["out_of_scope", "#{row['id']} was removed from this workflow"] if removed?(row, finish: finish)
         ["out_of_scope", "finish at #{finish == 'PUBLISH' ? 'draft' : finish.downcase}: this run ends before #{row['id']}"]
       end
 
-      def outside?(row, finish:) = !row["kind"] && !Workflows::Contract.stages(finish).include?(row["id"])
+      def outside?(row, finish:)
+        !row["kind"] && (!Workflows::Contract.stages(finish).include?(row["id"]) || removed?(row, finish: finish))
+      end
+
+      def removed?(row, finish:)
+        Workflows::Contract.stages(finish).include?(row["id"]) && Array(run.workflow&.dig("removed")).include?(row["id"])
+      end
     end
     private_constant :NodeScope
   end

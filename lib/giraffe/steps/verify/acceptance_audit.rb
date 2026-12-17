@@ -12,7 +12,7 @@ module Giraffe
         def initialize(context)
           @context = context
           @clause_ids = context.clause_ids
-          @rulings = context.artifact("investigation_report").fetch("scope_rulings", [])
+          @rulings = investigation_rulings
           @scope = PrGraph::AuditScope.new(@rulings)
         end
 
@@ -37,6 +37,12 @@ module Giraffe
         attr_reader :context, :clause_ids, :rulings, :scope
 
         def contract = context.ac_audit_contract
+
+        def investigation_rulings
+          context.artifact("investigation_report").fetch("scope_rulings", [])
+        rescue Error
+          []
+        end
 
         def park_for_evidence(content, candidate:)
           id = "verify-evidence-#{context.attempt}-#{candidate}"

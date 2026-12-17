@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../mutation_runner"
+require_relative "../../workflows/skipped_inputs"
 require_relative "../../../../scripts/spec_audit_contract"
 require_relative "mutation_proofs"
 require_relative "spec_command"
@@ -29,7 +30,8 @@ module Giraffe
         def paths = @paths ||= changed_paths.call(context.worktree, base_sha: context.base_sha, candidate: candidate)
 
         def inputs
-          {"test_plan" => context.artifact("test_plan"), "diff" => context.git.diff(context.worktree, base: context.base_sha), "changed_specs" => paths}
+          test_plan = Workflows::SkippedInputs.artifact(context, family: "test_plan", stage: "PLAN")
+          {"test_plan" => test_plan, "diff" => context.git.diff(context.worktree, base: context.base_sha), "changed_specs" => paths}.compact
         end
 
         # Inside the model call, so that a spec the audit cannot stand behind is refused and asked again.

@@ -29,7 +29,12 @@ module Giraffe
 
       def workflow_revision_id = state.dig("workflow_revision", "id").then { |id| id.nil? ? 1 : id }
 
-      def customized? = plan["id"] != "default" || plan["nodes"].any? || plan["finish"] != "DONE" || plan["settings"].any? || workflow_revision_id > 1
+      def customized?
+        plan["id"] != "default" || plan["nodes"].any? || plan["finish"] != "DONE" ||
+          plan["settings"].any? || workflow_revision_id > 1 || graph_edited?
+      end
+
+      def graph_edited? = %w[edges removed loops skips].any? { |key| Array(plan[key]).any? }
       def summary = plan.slice(*SUMMARY)
 
       def project(snapshot)
@@ -91,9 +96,14 @@ module Giraffe
       end
 
       def readiness(node)
-        return "blocked" unless core_nodes.dig(node["before"], "status") == "runnable"
+        return "blocked" unless stage_runnable?(node["before"])
         return "blocked" if %w[cancelled planned verified].include?(state["status"])
         node["after"].all? { |id| progress.current(extra_nodes.fetch(id))&.dig("status") == "completed" } ? "runnable" : "blocked"
+      end
+
+      def stage_runnable?(stage)
+        return true if core_nodes.dig(stage, "status") == "runnable"
+        progress.skipped?(stage) && core_nodes.any? { |id, row| row["status"] == "runnable" && progress.gated_stages(id).include?(stage) }
       end
     end
   end

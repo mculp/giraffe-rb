@@ -268,6 +268,24 @@ check = <<~'HTML'
       action('duplicate')
       $('#wf-name').value = 'Mobile release'
       click('[type=submit]')
+      // Workflow Studio Flow editor: empty skip reason stays checked on re-open, valid reason renders Skipped, remove/restore updates the graph.
+      action('flow', 'REPRODUCE')
+      $('[name=skip]').click()
+      click('[type=submit]')
+      assert($('.wf-invalid') && $('.wf-located').textContent.includes('needs a reason'), 'empty skip reason flags the stage')
+      action('flow', 'REPRODUCE')
+      assert($('[name=skip]').checked, 're-opening Flow keeps Skip checked while fixing an empty reason')
+      $('[name=skip_reason]').value = 'Feature ticket'
+      click('[type=submit]')
+      assert(!$('[role=alert]') && $('[data-id="REPRODUCE"] .wf-skipped').textContent.includes('Feature ticket'), 'applied skip renders on the diagram')
+      action('flow', 'INVESTIGATE')
+      action('remove-stage', 'INVESTIGATE')
+      assert(!$('[data-id="INVESTIGATE"]') && $('.wf-removed').textContent.includes('Investigate'), 'removing a stage updates the preview graph')
+      action('restore-stage', 'INVESTIGATE')
+      assert($('[data-id="INVESTIGATE"]'), 'restoring a removed stage puts it back cleanly')
+      action('flow', 'REPRODUCE')
+      $('[name=skip]').click()
+      click('[type=submit]')
       action('insert', 'PUBLISH')
       const toolChoice = $('.wf-choice[data-value="tool"]')
       assert(toolChoice && !toolChoice.disabled && toolChoice.textContent.includes('tool'), 'catalog lists registered tools as an addable step')
@@ -589,6 +607,21 @@ check = <<~'HTML'
       click('#new')
       assert($('.target').textContent.includes('Temper') && $('.target').textContent.includes('+your-team/giraffe-runs'),
         'Temper review shows backend and context destination')
+      // Runtime not_applicable REPRODUCE (status completed, run_state skipped) renders as Skipped with no green checkmark.
+      const reproReason = 'Ticket triage identifies a feature, not a reported defect.'
+      live = { ...live, revision: 42, status: 'verified', terminal: false, inspection: null, storage: { mode: 'local', backend: 'local' },
+        nodes: samples[1].nodes.map(node => node.id === 'REPRODUCE'
+          ? { ...node, status: 'completed', run_state: 'skipped', reason: reproReason, skip: { rule: 'not_applicable', reason: reproReason } }
+          : node) }
+      click('[data-action="back"]')
+      click('#refresh')
+      await tick()
+      click('[data-value="Workflow"]')
+      const reproRow = $('[data-id="REPRODUCE"]')
+      assert(reproRow.classList.contains('skipped') && reproRow.querySelector('.stage-status').textContent === 'Skipped', 'not_applicable REPRODUCE shows Skipped')
+      assert(reproRow.querySelector('.reason').textContent === reproReason, 'not_applicable REPRODUCE shows its reason')
+      assert(reproRow.querySelector('.dot.skipped') && !reproRow.querySelector('.dot.completed') && !reproRow.querySelector('.dot svg'),
+        'not_applicable REPRODUCE uses the dashed skipped dot without a green checkmark')
       fits()
     }
   </script>

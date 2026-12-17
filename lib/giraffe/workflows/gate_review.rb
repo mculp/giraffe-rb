@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "skipped_inputs"
+
 module Giraffe
   module Workflows
     # What a review gate does. It reads through the Gate it is mixed into: services, context, node and record, and
@@ -29,8 +31,9 @@ module Giraffe
       end
 
       def review_inputs
-        {"plan" => context.artifact("implementation_plan"), "diff" => context.git.diff(context.worktree, base: context.base_sha),
-         "checks" => context.artifact("build_manifest")["checks"], "candidate_sha" => record["candidate_sha"]}
+        plan = SkippedInputs.artifact(context, family: "implementation_plan", stage: "PLAN")
+        {"plan" => plan, "diff" => context.git.diff(context.worktree, base: context.base_sha),
+         "checks" => context.artifact("build_manifest")["checks"], "candidate_sha" => record["candidate_sha"]}.compact
       end
     end
   end

@@ -44,7 +44,7 @@ module Giraffe
       end
 
       def skipped
-        context.run.state.fetch("runtime").fetch("skipped_steps", {}).select { |_node, row| row["candidate_sha"] == candidate }.map { |node, row| row.merge("node" => node) }
+        context.run.state.fetch("runtime").fetch("skipped_steps", {}).select { |_node, row| row["candidate_sha"].nil? || row["candidate_sha"] == candidate }.map { |node, row| row.merge("node" => node) }
       end
     end
   end

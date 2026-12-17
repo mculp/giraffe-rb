@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../protected_paths"
+require_relative "../../workflows/skipped_inputs"
 require_relative "recovery"
 
 module Giraffe
@@ -60,7 +61,8 @@ module Giraffe
         end
 
         def ask_the_writer(kept = nil)
-          inputs = assignment.merge("test_plan" => context.artifact("test_plan"), "reproduction" => context.runtime["reproduction"])
+          test_plan = Workflows::SkippedInputs.artifact(context, family: "test_plan", stage: "PLAN")
+          inputs = assignment.merge(test_plan ? {"test_plan" => test_plan} : {}).merge("reproduction" => context.runtime["reproduction"])
           inputs = inputs.merge("interrupted_edits" => recovery.kept_edits(kept)) if kept
           context.ask("build", inputs: inputs, writable: true, unit: unit)
         end

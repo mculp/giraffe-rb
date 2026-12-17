@@ -503,13 +503,14 @@ function step(node, state) {
   const open = state.node === node.id
   const { state: place, reason } = stateOf(node, state.run)
   const stopped = node.status === 'paused' && Boolean(stopInfo(state.run)?.stopped)
+  const dotStatus = ['skipped', 'out_of_scope'].includes(place) ? place : node.status
   const mark = stopped ? 'alert' :
-    {completed: 'check', failed: 'close', changes_requested: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[node.status]
-  const dot = el('span', 'dot ' + node.status + (place === 'completed' ? '' : ' ' + place) + (stopped ? ' stopped' : ''), mark ? icon(mark) : null)
+    {completed: 'check', failed: 'close', changes_requested: 'close', waiting_for_answers: 'alert', paused: 'stop', cancelled: 'close'}[dotStatus]
+  const dot = el('span', 'dot ' + dotStatus + (place === 'completed' || place === dotStatus ? '' : ' ' + place) + (stopped ? ' stopped' : ''), mark ? icon(mark) : null)
   const label = stopped ? 'Stopped' : ['skipped', 'out_of_scope'].includes(place) ? states[place] : (names[node.status] || title(node.status))
   const heading = disclosure(button('step', 'step', node.id, dot, el('span', 'step-name', node.name || title(node.id)),
     node.attempts.length > 1 ? el('span', 'count', '×' + node.attempts.length) : null,
-    el('span', 'stage-status ' + place + ' ' + node.status + (stopped ? ' stopped' : ''), stopped ? icon('alert') : null, label),
+    el('span', 'stage-status ' + place + (dotStatus === place ? '' : ' ' + dotStatus) + (stopped ? ' stopped' : ''), stopped ? icon('alert') : null, label),
     icon(open ? 'down' : 'arrow')), open)
   const explain = ['skipped', 'out_of_scope', 'pending', 'failed'].includes(place) || node.status === 'paused'
   const note = explain && reason ? el('p', 'reason', reason) : null

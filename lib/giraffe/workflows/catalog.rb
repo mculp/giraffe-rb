@@ -77,9 +77,12 @@ module Giraffe
 
       def stage_reason(run, before:)
         return "The workflow ends before #{label(before)}, so there is nothing to put a gate in front of." unless Array(run["snapshot"]["steps"]).include?(before)
+        return "#{label(before)} is skipped by this workflow, so a gate cannot be placed before it." if skipped?(run, before: before)
         return "#{label(before)} has already started or finished, so it is too late to add a gate." if started?(run, before: before)
         "#{label(before)} has already published, so it is too late to add a gate." if published?(run)
       end
+
+      def skipped?(run, before:) = Array(run["snapshot"]["skips"]).any? { |entry| entry.is_a?(Hash) && entry["node"] == before }
 
       def started?(run, before:)
         Contract::STAGES.drop(Contract::STAGES.index(before)).any? { |stage| attempted?(run, stage: stage) }
