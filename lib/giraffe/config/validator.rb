@@ -22,6 +22,7 @@ module Giraffe
       BOOLEANS = %w[dry_run sandbox_checks].freeze
 
       def self.validate!(data:, resolved:) = new(data: data, resolved: resolved).validate!
+      def self.allowed_keys = Config::DEFAULTS.keys + EXTRA_KEYS + PostPublicationConfig::KEYS + Workflows::Settings::KEYS + ClientParity::KEYS
 
       def initialize(data:, resolved:)
         @data, @resolved = data, resolved
@@ -52,7 +53,7 @@ module Giraffe
         ClientParity.validate!(data)
       end
 
-      def allowed_keys = Config::DEFAULTS.keys + EXTRA_KEYS + PostPublicationConfig::KEYS + Workflows::Settings::KEYS + ClientParity::KEYS
+      def allowed_keys = self.class.allowed_keys
 
       def validate_storage!
         backend = data.fetch("backend", Backends::DEFAULT)

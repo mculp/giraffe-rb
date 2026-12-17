@@ -16,7 +16,7 @@ module Giraffe
         end
 
         def pinned_config
-          Config.new(config.data.merge("base" => sha), resolved: true).pinned(workflow)
+          Config.new(config.data.merge("base" => sha), resolved: true, workflow_dirs: config.workflow_dirs).pinned(workflow)
         end
 
         def validate_launch!(input)

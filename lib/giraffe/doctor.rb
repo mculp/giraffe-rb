@@ -10,8 +10,8 @@ module Giraffe
   class Doctor
     LABELS = {"pass" => "PASS", "warn" => "WARN", "fail" => "FAIL"}.freeze
 
-    def self.run_cli(options, out: $stdout)
-      report = new(config_path: options[:config]).call
+    def self.run_cli(options, out: $stdout, cwd: Dir.pwd)
+      report = new(config_path: options[:config], cwd: cwd).call
       out.puts(options[:json] ? JSON.pretty_generate(report) : format(report))
       exit(report["ok"] ? 0 : 1)
     end
