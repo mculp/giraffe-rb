@@ -18,6 +18,7 @@ check = <<~'HTML'
     const [example] = samples
     const edge = { e: 'edge', seq: example.cursor + 1, ts: example.events.at(-1).ts, from: 'CI-WATCH', to: 'BUILD',
       reason: 'CI failed on the candidate', finding_id: 'ci-watch:example' }
+    const notApplicable = 'Ticket triage identifies a feature, not a reported defect.'
     const verifyFailure = 'Acceptance audit found a missing outcome'
     const buildLimit = 'BUILD reached its fix-round limit; the writer remains open for inspection'
     const worktree = '/private/local/' + 'long-directory-name-'.repeat(12) + '/worktree'
@@ -25,6 +26,8 @@ check = <<~'HTML'
       artifact_id: 'earlier-build', attempt_id: 'earlier-attempt', candidate_sha: 'a'.repeat(40), status: 'superseded' }
     const run = { ...example, cursor: edge.seq, events: [...example.events, edge],
       nodes: example.nodes.map(n => {
+        if (n.id === 'REPRODUCE') return { ...n, status: 'completed', run_state: 'skipped', reason: notApplicable,
+          skip: { rule: 'not_applicable', reason: notApplicable } }
         if (n.id === 'CI-WATCH') return { ...n, status: 'failed', run_state: 'failed', reason: edge.reason }
         if (n.id === 'VERIFY') return { ...n, attempts: [
           { attempt_id: 'earlier-verify', iteration: 1, state: 'closed', result: 'failed', reason: verifyFailure },
@@ -90,6 +93,8 @@ check = <<~'HTML'
         'no separate post-publication segment or manual start copy')
       assert(document.querySelectorAll('.graph').length === 1 && $('[data-id="DONE"] .out_of_scope'), 'show the whole graph and explain its scope')
       assert($('.group.failed').nextElementSibling.dataset.id === 'CI-WATCH', 'group failed gates under Failed')
+      assert($('[data-id="REPRODUCE"] .stage-status').textContent.trim() === 'Skipped', 'not-applicable Reproduce reads Skipped')
+      assert($('[data-id="REPRODUCE"] .reason').textContent === notApplicable, 'show why Reproduce was skipped')
       click('[data-value="VERIFY"]')
       assert($('.detail .attempt-reason').textContent === verifyFailure, 'show the historical Verify failure')
       click('[data-value="BUILD"]')
