@@ -378,3 +378,51 @@ class HarnessWriterIdentityBillingTest < Minitest::Test
     end
   end
 end
+
+class HarnessUnsandboxedWriterGuardTest < Minitest::Test
+  include HarnessFixture
+  extend HarnessSharding
+
+  def test_build_sandbox_off_still_refuses_writer_commit
+    assert_unsandboxed_refused do |cwd|
+      File.write(File.join(cwd, "app.rb"), "puts 'x'\n")
+      [["add", "-A"], ["-c", "core.hooksPath=/dev/null", "commit", "-qm", "sneaky"]]
+    end
+  end
+
+  def test_build_sandbox_off_still_refuses_writer_push
+    assert_unsandboxed_refused { [["-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD"]] }
+  end
+
+  def test_build_sandbox_off_still_refuses_writer_branch_switch
+    assert_unsandboxed_refused { [["switch", "-qc", "sneaky"]] }
+  end
+
+  def test_build_sandbox_off_still_refuses_writer_git_config_edit
+    assert_unsandboxed_refused { [["config", "core.hooksPath", "/tmp/sneaky"]] }
+  end
+
+  def test_build_sandbox_off_still_refuses_writer_hook_addition
+    assert_unsandboxed_refused do |cwd|
+      File.write(File.join(git.common(cwd), "hooks", "pre-commit"), "#!/bin/sh\n")
+      []
+    end
+  end
+
+  private
+
+  def assert_unsandboxed_refused(&change)
+    run = start(build_sandbox: "off")
+    data = script.merge("build" => [unsandboxed_writer(change)])
+    error = assert_raises(Giraffe::Error) { execute(run, data: data) }
+    assert_match(/writer changed git state outside the harness .+; its batch is refused/, error.message)
+    assert_empty github.calls
+  end
+
+  def unsandboxed_writer(change)
+    lambda do |request|
+      change.call(request[:cwd]).each { |args| git.call(request[:cwd], *args) }
+      {"output" => {"questions" => [], "summary" => "Done"}, "cost_usd" => 0.2}
+    end
+  end
+end

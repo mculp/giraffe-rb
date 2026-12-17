@@ -130,3 +130,85 @@ class ToolProfileTest < Minitest::Test
     assert_equal Profile::NONE, Profile.from({})
   end
 end
+
+class BuildShellProfileTest < Minitest::Test
+  Profile = Giraffe::Runners::ToolProfile
+
+  class StubCommand
+    attr_reader :requests, :response
+
+    def initialize(response)
+      @response, @requests = response, []
+    end
+
+    def run!(*, **) = "2.1.318 (Claude Code)"
+
+    def capture(argv, **options)
+      requests << [argv, options]
+      response
+    end
+  end
+
+  def config = {"claude_bin" => "claude", "max_turns" => 10, "call_timeout" => 60, "model" => "opus"}
+  def task(profile) = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: Dir.pwd, writable: true, budget_usd: 2, profile: profile)
+  def list_after(flag, line:) = line[(line.index(flag) + 1)..].take_while { |part| !part.start_with?("--") }
+
+  def test_unsandboxed_profile_opens_bash_without_settings_and_keeps_other_denies
+    line = Giraffe::Runners::ClaudeArgv.new(config: config, task: task(Profile.unsandboxed)).to_a
+    assert_equal "Read,Grep,Glob,Edit,Write,Bash", line[line.index("--tools") + 1]
+    assert_includes list_after("--allowedTools", line: line), "Bash"
+    refute_includes line, "--settings"
+    assert_equal Giraffe::Runners::ClaudeArgv::DENIED[1..] - ["Bash"], list_after("--disallowedTools", line: line)
+  end
+
+  def test_unsandboxed_shell_inherits_toolchain_env_and_still_blocks_credentials
+    parent = {"GITHUB_TOKEN" => "g", "LINEAR_API_KEY" => "l", "RBENV_ROOT" => "/rbenv", "HTTPS_PROXY" => "http://proxy:8080"}
+    env = with_env(parent) { capture_env(Profile.unsandboxed) }
+    assert_equal ["/rbenv", "http://proxy:8080", "1", ""], env.values_at("RBENV_ROOT", "HTTPS_PROXY", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "GIT_CONFIG_VALUE_0")
+    assert_empty env.keys & %w[GITHUB_TOKEN LINEAR_API_KEY]
+  end
+
+  def test_sandbox_denial_in_error_result_includes_actionable_hint
+    body = JSON.generate({"type" => "result", "subtype" => "error_during_execution", "is_error" => true, "result" => "Operation not permitted writing /gems"})
+    error = assert_raises(Giraffe::Error) { run_claude(sandboxed_profile, status: 1, stdout: body) }
+    assert_includes error.message, "shell_writes"
+    assert_includes error.message, "shell_domains"
+    assert_includes error.message, '"build_sandbox": "off"'
+  end
+
+  def test_sandbox_startup_failure_on_stderr_reports_stderr_and_hint
+    error = assert_raises(Giraffe::Error) { run_claude(sandboxed_profile, status: 1, stdout: "", stderr: "sandbox failed: failIfUnavailable") }
+    assert_includes error.message, "failIfUnavailable"
+    assert_includes error.message, '"build_sandbox": "off"'
+  end
+
+  def test_non_sandbox_failure_adds_no_sandbox_hint
+    body = JSON.generate({"type" => "result", "subtype" => "error_during_execution", "is_error" => true, "result" => "usage limit reached"})
+    error = assert_raises(Giraffe::Error) { run_claude(sandboxed_profile, status: 1, stdout: body) }
+    refute_includes error.message, "build_sandbox"
+  end
+
+  private
+
+  def sandboxed_profile = Profile.sandboxed(writes: ["~/.gem"], domains: ["rubygems.org"], hidden: ["~/.ssh"])
+
+  def capture_env(profile)
+    ok = JSON.generate({"type" => "result", "subtype" => "success", "is_error" => false, "structured_output" => {"output" => {}}, "total_cost_usd" => 0.1, "num_turns" => 1})
+    command = StubCommand.new({"status" => 0, "stdout" => ok, "stderr" => ""})
+    Giraffe::Runners::Claude.new(config, command: command).call(task(profile))
+    command.requests.last.last[:env]
+  end
+
+  def run_claude(profile, status:, stdout:, stderr: "")
+    command = StubCommand.new({"status" => status, "stdout" => stdout, "stderr" => stderr})
+    Giraffe::Runners::Claude.new(config, command: command).call(task(profile))
+  end
+
+  def with_env(values)
+    saved = ENV.to_h.slice(*values.keys)
+    ENV.update(values)
+    yield
+  ensure
+    values.each_key { |key| saved.key?(key) ? ENV[key] = saved[key] : ENV.delete(key) }
+  end
+end

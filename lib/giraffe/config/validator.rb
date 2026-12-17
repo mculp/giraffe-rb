@@ -7,6 +7,7 @@ require_relative "../errors"
 require_relative "../post_publication_config"
 require_relative "../workflows/settings"
 require_relative "check_commands"
+require_relative "shell_settings"
 
 module Giraffe
   class Config
@@ -88,6 +89,7 @@ module Giraffe
       def validate_limits!
         validate_positive_numbers!
         validate_project_limits!
+        ShellSettings.validate!(data)
         raise Error, "runner must be claude or scripted" unless %w[claude scripted].include?(data["runner"])
         BOOLEANS.each { |key| raise Error, "#{key} must be boolean" unless [true, false].include?(data[key]) }
       end

@@ -153,34 +153,42 @@ isolation from hostile source code.
 
 ### BUILD's shell
 
-BUILD's writer has an unrestricted Bash tool, so it can run `bundle install` or `bundle lock`, read installed
-gems, and run the project's specs in its own turn instead of asking a person. Three things contain it:
+BUILD's writer has an unrestricted Bash tool, so it can run `bundle install`, `bundle lock`, `npm install`, migrations,
+read installed packages, and run targeted specs and linters in its own turn instead of asking a person or hand-editing
+lockfiles. Three things contain it:
 
-- **Claude Code's sandbox**, passed with `--settings`. Commands write only in the run's worktree, the temporary
-  directories, `shell_writes` (default `~/.bundle` and `~/.gem`) and the running Ruby's gem directory. They read
-  nothing in the home directory but what a screen check may read (the worktree, git's configuration, the tools on
-  PATH and the `lib` and `libexec` beside them) plus those write paths, and never the credential stores in
-  `lib/giraffe/sandbox/seatbelt.rb`. Shell startup files in home are unreadable, so a token they export does not reach
-  a command. The network reaches only `shell_domains` (default RubyGems and GitHub). A command cannot ask to leave the
-  sandbox, and a machine where the sandbox cannot start refuses the call.
-- **A scrubbed environment.** The call inherits only what a check may inherit, plus the model login, which Claude
-  Code strips from the commands it runs. Git gets no credential helper and never prompts, because the sandbox cannot
-  keep a command from the keychain, where a system git configuration's helper finds a GitHub login.
+- **Claude Code's sandbox** (`build_sandbox`, default `"standard"`), passed with `--settings`. Commands write in the
+  run's worktree, temporary directories, `shell_writes` (default `~/.bundle` and `~/.gem`), and the running Ruby's gem
+  directory. In `"standard"` mode, Giraffe also automatically detects target-repo Ruby and Node package caches and
+  version managers (`GEM_HOME`, `GEM_PATH`, `BUNDLE_PATH`, `.bundle/config`, `mise`, `rbenv`, `asdf`, `chruby`, `rvm`,
+  Homebrew Ruby gems, and `npm`/`pnpm`/`yarn`/`corepack`/`nvm`/`nodenv`/`volta`/`fnm`), while keeping `$HOME` and all
+  credential stores in `lib/giraffe/sandbox/seatbelt.rb` unreadable. In `"strict"` mode, auto-detection is skipped and
+  writes are restricted to the worktree, temporary directories, `shell_writes`, and Giraffe's `Gem.dir`. Shell startup
+  files in home remain unreadable, so tokens they export do not reach a command. The network reaches only
+  `shell_domains` (default RubyGems, GitHub, and npm; supports exact hosts, `*.subdomain` wildcards, or `"*"` when you
+  explicitly opt in for corporate proxies or multiple private registries). Setting `"build_sandbox": "off"` runs BUILD's
+  Bash unsandboxed while still scrubbing credentials, disabling Git credential helpers, and checking Git state after
+  every writer turn.
+- **A scrubbed environment.** The call inherits only safe project, toolchain, and proxy variables (never controller,
+  GitHub, Linear, or Temper tokens), plus the model login, which Claude Code strips from the commands it runs. Git gets
+  no credential helper and never prompts in all `build_sandbox` modes (`"standard"`, `"strict"`, and `"off"`), because
+  macOS's keychain can otherwise supply a GitHub login.
 - **A git-state check after every writer call.** The branch, HEAD, origin, every ref this run could make or move,
-  git's configuration and its hooks must be as they were before the call. Only the engine commits. Any difference
-  refuses the batch and stops the run, naming what changed. Refs belonging to another run's worktree are left out, so
-  runs on one repository do not trip each other.
+  git's configuration and its hooks must be as they were before the call — including when `"build_sandbox": "off"`. Only
+  the engine commits. Any difference refuses the batch and stops the run, naming what changed. Refs belonging to another
+  run's worktree are left out, so runs on one repository do not trip each other.
 
 ```json
+"build_sandbox": "standard",
 "shell_roles": ["build"],
 "shell_writes": ["~/.bundle", "~/.gem"],
-"shell_domains": ["rubygems.org", "*.rubygems.org", "github.com", "codeload.github.com", "*.githubusercontent.com"]
+"shell_domains": ["rubygems.org", "*.rubygems.org", "github.com", "*.github.com", "*.githubusercontent.com", "registry.npmjs.org", "*.npmjs.org"]
 ```
 
-`shell_roles` names the writer roles that get the shell; any other step keeps read and edit tools only. A project whose
-Ruby is not the one running Giraffe adds its gem directory to `shell_writes`. A host that is not on `shell_domains`
-is refused, so a Gemfile with another source needs that host added. VERIFY is unchanged: it re-runs the specs, the
-mutation checks and the acceptance audit on its own.
+`shell_roles` names the writer roles that get the shell; any other step keeps read and edit tools only. Add extra
+writable cache directories to `shell_writes` and private package registries or proxies to `shell_domains` (for example
+`"gems.example.com"`, `"*.example.com"`, or `"*"`), or set `"build_sandbox": "off"` when an isolated host needs
+unsandboxed commands. VERIFY is unchanged: it re-runs the specs, the mutation checks and the acceptance audit on its own.
 
 ### Screen checks
 

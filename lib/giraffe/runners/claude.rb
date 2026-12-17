@@ -5,6 +5,7 @@ require "rubygems/version"
 require_relative "../command"
 require_relative "../model_usage"
 require_relative "claude_argv"
+require_relative "claude_failure"
 
 module Giraffe
   module Runners
@@ -15,6 +16,18 @@ module Giraffe
       # The sandbox cannot keep a command from the keychain, where a system git configuration's credential helper finds
       # a GitHub login. So git is given no credential helper, and never prompts for one.
       NO_GIT_CREDENTIALS = {"GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "credential.helper", "GIT_CONFIG_VALUE_0" => ""}.freeze
+      # Safe project/toolchain/proxy variables a shell call may inherit; never controller, GitHub, Linear, or Temper credentials.
+      SHELL_ENV = [*Command::PROJECT_ENV,
+                   "RBENV_ROOT", "RBENV_VERSION", "ASDF_DIR", "ASDF_DATA_DIR",
+                   "MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_CONFIG_DIR", "MISE_STATE_DIR",
+                   "BUNDLE_APP_CONFIG", "BUNDLE_USER_HOME", "BUNDLE_USER_CACHE", "BUNDLE_USER_CONFIG", "BUNDLE_USER_PLUGIN",
+                   "BUNDLE_GEMFILE", "RUBYGEMS_HOST",
+                   "NPM_CONFIG_CACHE", "npm_config_cache", "PNPM_HOME", "PNPM_STORE_DIR", "YARN_CACHE_FOLDER", "COREPACK_HOME",
+                   "NVM_DIR", "NODENV_ROOT", "VOLTA_HOME",
+                   "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+                   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+                   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"].freeze
+
       def initialize(config, command: Command.new)
         @config, @command = config, command
         @checked = false
@@ -22,9 +35,10 @@ module Giraffe
 
       def call(task)
         check_version!(task.cwd) unless checked
-        read(step: task.step, result: capture(task))
+        result = capture(task)
+        read(step: task.step, result: result, profile: task.profile)
       rescue JSON::ParserError
-        raise InvalidOutput, "Claude returned malformed JSON"
+        raise ClaudeFailure.malformed(step: task.step, result: result, profile: task.profile)
       end
 
       private
@@ -38,24 +52,23 @@ module Giraffe
       end
 
       # Only model authentication is inherited. A call that may run commands has them run with that authentication
-      # scrubbed, so project code never holds it, and gets what project code may inherit, such as where gems go;
-      # its subagents run on the profile's model.
+      # scrubbed, so project code never holds it, and gets safe toolchain/proxy variables; its subagents run on the profile's model.
       def environment(profile)
         env = ENV.slice(*inherited(profile), "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN").merge("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1")
         env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1" if profile.shell?
-        env.merge!(NO_GIT_CREDENTIALS) if profile.sandboxed?
+        env.merge!(NO_GIT_CREDENTIALS) if profile.unrestricted_shell?
         env["CLAUDE_CODE_SUBAGENT_MODEL"] = profile.subagents if profile.subagents?
         env
       end
 
-      def inherited(profile) = profile.shell? ? Command::PROJECT_ENV : Command::BASE_ENV
+      def inherited(profile) = profile.shell? ? SHELL_ENV : Command::BASE_ENV
 
       # What claude printed: its answer and what it cost, or why it is not an answer.
-      def read(step:, result:)
+      def read(step:, result:, profile:)
         doc = result_event(JSON.parse(result["stdout"]))
         usage = reported_usage(doc)
         return {"output" => doc["structured_output"][ENVELOPE], "usage" => usage} if succeeded?(result: result, doc: doc)
-        raise failure(step: step, result: result, doc: doc).tap { |error| error.usage = usage }
+        raise ClaudeFailure.for_result(step: step, result: result, doc: doc, profile: profile).tap { |error| error.usage = usage }
       end
 
       # With verbose on, which ~/.claude.json can set past --setting-sources, claude prints every event as one array.
@@ -74,14 +87,6 @@ module Giraffe
         billing = {"cost_usd" => doc.fetch("total_cost_usd", 0.0), "turns" => doc.fetch("num_turns", 0)}
         billing.merge(ModelUsage.tokens(doc["usage"]))
       end
-
-      def failure(step:, result:, doc:)
-        reason = failure_reason(result: result, doc: doc)
-        kind = doc["subtype"] == "error_max_turns" ? MaxTurns : Error
-        kind.new("Claude #{step} did not return a successful structured result: #{Command.tail(reason.to_s)}")
-      end
-
-      def failure_reason(result:, doc:) = [doc["result"], doc["subtype"], result["status"]].compact.first
 
       def check_version!(cwd)
         version = command.run!([config["claude_bin"], "--version"], cwd: cwd, timeout: 15)[/\d+\.\d+\.\d+/]

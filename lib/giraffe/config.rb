@@ -15,9 +15,10 @@ module Giraffe
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
       "max_fix_rounds" => 3, "instructions" => [], "skills" => {}, "dry_run" => false,
       "max_active_milestones" => 2, "max_active_issues" => 2, "per_milestone_cap" => nil,
-      # BUILD's sandboxed shell: the roles that get it, where it may write beyond its worktree, and the hosts it may reach.
+      # BUILD's shell: sandbox mode ("standard", "strict", or "off"), roles that get it, extra writable paths, and allowed hosts.
+      "build_sandbox" => "standard",
       "shell_roles" => ["build"], "shell_writes" => ["~/.bundle", "~/.gem"],
-      "shell_domains" => ["rubygems.org", "*.rubygems.org", "github.com", "codeload.github.com", "*.githubusercontent.com"]
+      "shell_domains" => ["rubygems.org", "*.rubygems.org", "github.com", "*.github.com", "*.githubusercontent.com", "registry.npmjs.org", "*.npmjs.org"]
     }.freeze
     attr_reader :data
 
@@ -37,6 +38,7 @@ module Giraffe
     end
 
     def [](key) = data[key]
+    def fetch(key, *default, &block) = data.fetch(key, *default, &block)
 
     def pinned(plan = nil)
       return self if data.key?("workflow_snapshot")

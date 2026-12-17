@@ -13,7 +13,8 @@ module Giraffe
       # The most turns any one call may be given, however many were granted.
       MAX_TURNS = 200
       # No shell, remote connector, subagent or publishing tools in any model call, unless its task's profile names
-      # them. A profile can open the shell, by prefix or inside the sandbox, and subagents, and nothing else on DENIED.
+      # them. A profile can open the shell, by prefix, inside the sandbox, or unsandboxed (build_sandbox="off"), and
+      # subagents, and nothing else on DENIED.
       READING = %w[Read Grep Glob].freeze
       WRITING = %w[Edit Write].freeze
       # Neither the engineer's settings nor any connector reaches a call. A sandboxed profile's settings come with

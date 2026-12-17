@@ -76,7 +76,8 @@ class ModelClaudeRunnerTest < Minitest::Test
   end
 
   private def assert_build_files(files)
-    assert_equal ["~/.bundle", "~/.gem", Gem.dir], files.fetch("allowWrite")
+    writes = files.fetch("allowWrite")
+    ["~/.bundle", "~/.gem", Gem.dir, File.realpath(Gem.bindir)].each { |path| assert_includes writes, path }
     assert_equal ["~/", File.join(File.realpath(Dir.home), ".ssh")], files.fetch("denyRead").first(2)
     assert_includes files.fetch("allowRead"), File.realpath(tmp)
   end
@@ -102,6 +103,111 @@ class ModelClaudeRunnerTest < Minitest::Test
     Giraffe::Model.new(run, runner: Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("review"))
     argv = command.requests.last.first
     assert_equal "opus", argv[argv.index("--model") + 1]
+  end
+end
+
+class BuildSandboxConfigTest < Minitest::Test
+  include CoreModelRunnerFixture
+
+  def test_strict_build_sandbox_limits_writes_to_shell_writes_and_gem_dir
+    argv = build_argv(build_sandbox: "strict")
+    sandbox = JSON.parse(argv[argv.index("--settings") + 1]).fetch("sandbox")
+    assert_equal ["~/.bundle", "~/.gem", Gem.dir], sandbox.dig("filesystem", "allowWrite")
+  end
+
+  def test_off_build_sandbox_enables_bash_without_settings_and_keeps_git_cred_suppression
+    command = run_build(build_sandbox: "off")
+    argv, options = command.requests.last
+    assert_equal "Read,Grep,Glob,Edit,Write,Bash", argv[argv.index("--tools") + 1]
+    refute_includes argv, "--settings"
+    assert_equal ["1", ""], options[:env].values_at("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "GIT_CONFIG_VALUE_0")
+  end
+
+  def test_shell_domains_accepts_wildcards_and_star_opt_in
+    argv = build_argv(shell_domains: ["gems.example.com", "*.rubygems.org", "*.github.com", "*"])
+    sandbox = JSON.parse(argv[argv.index("--settings") + 1]).fetch("sandbox")
+    assert_equal ["gems.example.com", "*.rubygems.org", "*.github.com", "*"], sandbox.dig("network", "allowedDomains")
+  end
+
+  def test_invalid_shell_settings_are_refused_with_clear_messages
+    assert_match(/build_sandbox must be strict, standard, or off/, assert_raises(Giraffe::Error) { start(build_sandbox: "loose") }.message)
+    assert_match(/shell_domains entries must be hostnames/, assert_raises(Giraffe::Error) { start(shell_domains: ["https://gems.example.com"]) }.message)
+    assert_match(/shell_writes must be an array/, assert_raises(Giraffe::Error) { start(shell_writes: "~/.gem") }.message)
+  end
+
+  private
+
+  def build_argv(**overrides) = run_build(**overrides).requests.last.first
+
+  def run_build(**overrides)
+    command = FakeCommand.new(DONE)
+    run = start(**overrides)
+    Giraffe::Model.new(run, runner: Giraffe::Runners::Claude.new(run.config, command: command), git: StillGit.new).call(asked("build", writable: true))
+    command
+  end
+end
+
+class ClaudeShellToolchainTest < Minitest::Test
+  def setup
+    @root = File.realpath(Dir.mktmpdir("giraffe-toolchain-"))
+    @fake_home, @worktree = File.join(root, "home"), File.join(root, "app")
+    FileUtils.mkdir_p([fake_home, worktree])
+  end
+
+  def teardown = FileUtils.remove_entry(root)
+
+  def test_detects_separate_gem_home_bundle_path_and_target_ruby_version
+    paths = create_multi_ruby_layout
+    env = {"GEM_HOME" => paths[:gem_home], "BUNDLE_PATH" => paths[:bundle_path], "RBENV_ROOT" => paths[:rbenv]}
+    profile = shell_profile(env: env)
+    assert_multi_ruby_allowed(profile.sandbox.fetch("filesystem"), paths: paths)
+  end
+
+  def test_detects_node_caches_and_runtimes_for_node_repos
+    nvm_nodes = File.join(fake_home, ".nvm", "versions", "node")
+    FileUtils.mkdir_p(nvm_nodes)
+    File.write(File.join(worktree, "package.json"), "{}\n")
+    files = shell_profile(env: {"NVM_DIR" => File.join(fake_home, ".nvm")}).sandbox.fetch("filesystem")
+    assert_equal [true, true], [files.fetch("allowWrite").include?(File.join(fake_home, ".npm")), files.fetch("allowRead").include?(nvm_nodes)]
+  end
+
+  def test_never_opens_home_credentials_or_credential_ancestors_from_env
+    FileUtils.mkdir_p([File.join(fake_home, ".ssh"), File.join(fake_home, ".local", "share", "temper")])
+    env = {"GEM_HOME" => fake_home, "BUNDLE_PATH" => File.join(fake_home, ".ssh"), "GEM_PATH" => File.join(fake_home, ".local", "share")}
+    files = shell_profile(env: env).sandbox.fetch("filesystem")
+    forbidden = [fake_home, File.join(fake_home, ".ssh"), File.join(fake_home, ".local", "share"), File.join(fake_home, ".local", "share", "temper")]
+    assert_empty (files.fetch("allowWrite") + files.fetch("allowRead")) & forbidden
+  end
+
+  private
+
+  attr_reader :root, :fake_home, :worktree
+
+  def shell_profile(env:)
+    config = Giraffe::Config::DEFAULTS.merge("build_sandbox" => "standard")
+    Giraffe::Sandbox::ClaudeShell.new(config, env: env, home: fake_home).profile(worktree)
+  end
+
+  def create_multi_ruby_layout
+    rbenv = File.join(fake_home, ".rbenv")
+    target = File.join(rbenv, "versions", "3.3.6")
+    other = File.join(rbenv, "versions", "3.2.0")
+    FileUtils.mkdir_p([File.join(target, "lib", "ruby", "gems"), File.join(target, "bin"), File.join(other, "lib", "ruby", "gems"), File.join(rbenv, "shims"), File.join(worktree, ".bundle")])
+    write_ruby_project_files(rbenv: rbenv, target: target, other: other)
+  end
+
+  def write_ruby_project_files(rbenv:, target:, other:)
+    File.write(File.join(worktree, ".ruby-version"), "3.3.6\n")
+    File.write(File.join(worktree, ".bundle", "config"), "---\nBUNDLE_PATH: \"vendor/bundle\"\n")
+    {rbenv: rbenv, target: target, other: other, gem_home: File.join(root, "other-ruby-gems"), bundle_path: File.join(root, "bundle-dir")}
+  end
+
+  def assert_multi_ruby_allowed(files, paths:)
+    writes = files.fetch("allowWrite")
+    [paths[:gem_home], paths[:bundle_path], File.join(worktree, "vendor", "bundle"), File.join(paths[:target], "lib", "ruby", "gems"),
+     File.join(paths[:target], "bin"), File.join(paths[:rbenv], "shims")].each { |path| assert_includes writes, path }
+    refute_includes writes, File.join(paths[:other], "lib", "ruby", "gems")
+    assert_includes files.fetch("allowRead"), paths[:target]
   end
 end
 
