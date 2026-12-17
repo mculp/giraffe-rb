@@ -30,7 +30,7 @@ module Giraffe
 
       def resolve_pack_paths(layer, root:)
         copy = layer.dup
-        copy["instructions"] = rewrite_list(copy["instructions"], root: root) if copy["instructions"].is_a?(Array)
+        copy["instructions"] = anchor_list(copy["instructions"], root: root) if copy["instructions"].is_a?(Array)
         copy["skills"] = rewrite_skills(copy["skills"], root: root) if copy["skills"].is_a?(Hash)
         copy["workflow_tools"] = rewrite_tools(copy["workflow_tools"], root: root) if copy["workflow_tools"].is_a?(Hash)
         copy
@@ -41,7 +41,12 @@ module Giraffe
       end
 
       def rewrite_skills(skills, root:)
-        skills.transform_values { |list| list.is_a?(Array) ? rewrite_list(list, root: root) : list }
+        skills.transform_values { |list| list.is_a?(Array) ? anchor_list(list, root: root) : list }
+      end
+
+      # Profile paths belong to the declaring pack even when missing, so a same-named child file never captures them.
+      def anchor_list(items, root:)
+        items.map { |item| item.is_a?(String) && !item.empty? && !item.start_with?("/", "~") ? File.expand_path(item, root) : item }
       end
 
       def rewrite_tools(tools, root:)
