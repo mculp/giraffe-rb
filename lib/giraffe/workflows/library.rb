@@ -2,6 +2,7 @@
 
 require_relative "store"
 require_relative "compiler"
+require_relative "directory_loader"
 
 module Giraffe
   module Workflows
@@ -13,11 +14,12 @@ module Giraffe
 
       def resolve(id = nil)
         chosen = id || "default"
-        Compiler.new(config: config, templates: Contract::RESERVED.include?(chosen) ? {} : store.read).compile(chosen)
+        Compiler.new(config: config, templates: Contract::RESERVED.include?(chosen) ? {} : all_templates).compile(chosen)
       end
 
       def index(forms = store.read)
-        response = {"catalog" => editor_catalog, "revision" => revision(forms), "entries" => Compiler.new(config: config, templates: forms).entries}
+        templates = forms.merge(file_templates)
+        response = {"catalog" => editor_catalog, "revision" => revision(templates), "entries" => Compiler.new(config: config, templates: templates).entries}
         raise Invalid, "The workflow library is too large for the panel." if JSON.generate(response).bytesize > 900_000
         response
       end
@@ -32,19 +34,22 @@ module Giraffe
       # The editor's check. Returns the compiled draft plus a "preview" of how its prerequisites differ from
       # the saved template (or, for a new one, from its parent), per downstream stage. Nothing is saved.
       def validate(form)
-        forms = store.read
-        plan = admit(form, forms: forms)
-        plan.merge("preview" => {"changes" => prerequisite_changes(form: form, forms: forms, plan: plan)})
+        forms, files = store.read, file_templates
+        plan = admit(form, forms: forms, files: files)
+        plan.merge("preview" => {"changes" => prerequisite_changes(form: form, forms: forms.merge(files), plan: plan)})
       end
 
       def save(form, expected:)
-        forms = store.edit { |old| updated(old: old, form: form, expected: expected) }
+        forms = store.edit { |old| updated(old: old, form: form, expected: expected, files: file_templates) }
         index(forms)
       end
 
       private
 
       attr_reader :config, :store
+
+      def file_templates = DirectoryLoader.load(config.workflow_dirs)
+      def all_templates = store.read.merge(file_templates)
 
       # The panel mirrors the graph rules for instant feedback; these are the limits it mirrors.
       def editor_catalog
@@ -61,16 +66,24 @@ module Giraffe
 
       # The one validation entry point for the editor's check and for save. It reads only the template store
       # and never touches a run's pinned snapshot.
-      def admit(form, forms:)
-        check!(form, forms: forms)
-        build(form, forms: forms).compile(form["id"])
+      def admit(form, forms:, files:)
+        check!(form, forms: forms, files: files)
+        build(form, forms: forms.merge(files)).compile(form["id"])
       end
 
-      def check!(form, forms:)
+      def check!(form, forms:, files:)
         Validation.new(config).template!(form)
-        raise Invalid, "Copy a built-in workflow to edit it." if builtin?(form["id"], forms: forms) || Contract::RESERVED.include?(form["id"])
-        previous = forms[form["id"]]
-        raise Invalid, "Use up to 32 saved workflows per repository." unless previous || forms.size < 32
+        check_editable!(form["id"], forms: forms, files: files)
+        check_version!(form, previous: forms[form["id"]], count: forms.size)
+      end
+
+      def check_editable!(id, forms:, files:)
+        raise Invalid, "Copy a file-backed workflow to edit it." if files.key?(id)
+        raise Invalid, "Copy a built-in workflow to edit it." if builtin?(id, forms: forms) || Contract::RESERVED.include?(id)
+      end
+
+      def check_version!(form, previous:, count:)
+        raise Invalid, "Use up to 32 saved workflows per repository." unless previous || count < 32
         raise Conflict unless form["version"] == (previous ? previous["version"] : 0)
       end
 
@@ -94,9 +107,9 @@ module Giraffe
         id == "default" || ([Compiler::DRAFT_PRESET] + Contract::PROJECT_PRESETS.keys).include?(id) && !forms.key?(id)
       end
 
-      def updated(old:, form:, expected:)
-        raise Conflict unless expected == revision(old)
-        admit(form, forms: old)
+      def updated(old:, form:, expected:, files:)
+        raise Conflict unless expected == revision(old.merge(files))
+        admit(form, forms: old, files: files)
         new_forms = old.merge(form["id"] => form.merge("version" => form["version"] + 1))
         index(new_forms)
         new_forms

@@ -9,7 +9,7 @@ class DoctorChecksTest < Minitest::Test
   def test_valid_config_passes_all_checks_with_structured_shape
     report = doctor(host_os: "darwin24", env: {"PATH" => "#{File.dirname(stub_bin('sandbox-exec'))}:#{ENV.fetch('PATH')}"})
     assert report["ok"]
-    assert_equal %w[config repo runs_dir profiles ruby_version target_ruby binaries check_executables sandbox dependencies],
+    assert_equal %w[config repo runs_dir profiles workflows ruby_version target_ruby binaries check_executables sandbox dependencies],
                  report["checks"].map { |row| row["id"] }
     assert report["checks"].all? { |row| row.keys.sort == %w[detail fix id status summary] }
   end
@@ -88,10 +88,26 @@ class DoctorCliAndControlTest < Minitest::Test
     assert_equal "warn", check(parsed, id: "config")["status"]
   end
 
+  def test_cli_doctor_auto_discovers_dot_giraffe_config_from_repo_and_subdir
+    dot_cfg = write_dot_giraffe_config
+    out, _err, status = Open3.capture3(RbConfig.ruby, BIN, "doctor", "--json", chdir: File.join(repo, "docs"))
+    parsed = JSON.parse(out)
+    assert_equal [true, true, "pass", dot_cfg], [status.success?, parsed["ok"], check(parsed, id: "config")["status"], check(parsed, id: "config")["detail"]]
+  end
+
   def test_gh_missing_warns_when_verify_only_and_fails_when_publishing
     verify_cfg = write_config_as("verify.json", overrides: {"gh_bin" => "/nonexistent/gh", "workflow" => {"finish" => "VERIFY"}})
     publish_cfg = write_config_as("publish.json", overrides: {"gh_bin" => "/nonexistent/gh", "workflow" => {"finish" => "DONE"}})
     assert_equal "warn", check(doctor(path: verify_cfg), id: "binaries")["status"]
     assert_equal "fail", check(doctor(path: publish_cfg), id: "binaries")["status"]
+  end
+
+  private
+
+  def write_dot_giraffe_config
+    dotdir = File.join(repo, ".giraffe").tap { |dir| FileUtils.mkdir_p(dir) }
+    path = File.join(dotdir, "config.json")
+    File.write(path, JSON.pretty_generate(base_config.merge("repo" => "..", "runs_dir" => "runs")))
+    path
   end
 end

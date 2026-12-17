@@ -17,11 +17,12 @@ module Giraffe
     MAX_BYTES = 512 * 1024
     MAX_PROJECT_BYTES = 1_000_000
 
-    def self.read(path, input:)
-      raise Refusal, "configuration" unless path
+    def self.read(path, input:, cwd: Dir.pwd)
+      resolved = path || Config.discover(cwd)
+      raise Refusal, "configuration" unless resolved
       parsed = parse_body(input.read(MAX_PROJECT_BYTES + 1))
-      return doctor_from_path(path, input: parsed) if parsed.is_a?(Hash) && parsed["action"] == "doctor"
-      new(Config.load(path)).call(parsed)
+      return doctor_from_path(resolved, input: parsed) if parsed.is_a?(Hash) && parsed["action"] == "doctor"
+      new(Config.load(resolved)).call(parsed)
     end
 
     def self.doctor_from_path(path, input:)

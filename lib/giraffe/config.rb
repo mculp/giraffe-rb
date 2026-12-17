@@ -3,6 +3,7 @@
 require "json"
 require "yaml"
 require_relative "backends"
+require_relative "config/extends_loader"
 require_relative "config/profile_loader"
 require_relative "config/validator"
 require_relative "errors"
@@ -10,6 +11,7 @@ require_relative "workflows/library"
 
 module Giraffe
   class Config
+    CONFIG_CANDIDATES = %w[.giraffe/config.yml .giraffe/config.yaml .giraffe/config.json giraffe.json config/orca.json].freeze
     DEFAULTS = {
       "store" => "mirrored", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
@@ -22,18 +24,33 @@ module Giraffe
       "shell_roles" => ["build"], "shell_writes" => ["~/.bundle", "~/.gem"],
       "shell_domains" => ["rubygems.org", "*.rubygems.org", "github.com", "*.github.com", "*.githubusercontent.com", "registry.npmjs.org", "*.npmjs.org"]
     }.freeze
-    attr_reader :data
+    attr_reader :data, :workflow_dirs
+
+    def self.discover(start_dir = Dir.pwd)
+      dir = File.expand_path(start_dir)
+      dir = File.dirname(dir) until (found = candidate_in(dir)) || stop_discovery?(dir)
+      found
+    end
+
+    def self.candidate_in(dir) = CONFIG_CANDIDATES.map { |rel| File.join(dir, rel) }.find { |path| File.file?(path) }
+    def self.stop_discovery?(dir) = File.exist?(File.join(dir, ".git")) || dir == File.dirname(dir)
 
     def self.load(path, overrides: {})
-      raw = path ? parse(path) : {}
-      root = path ? File.dirname(File.expand_path(path)) : Dir.pwd
-      new(DEFAULTS.merge(raw).merge(overrides), relative_to: root)
+      return new(DEFAULTS.merge(overrides), relative_to: Dir.pwd) unless path
+      loaded = ExtendsLoader.load(path)
+      new(DEFAULTS.merge(loaded.data).merge(overrides), relative_to: loaded.root, workflow_dirs: loaded.workflow_dirs)
     end
 
     def self.parse(path)
       text = File.read(path, encoding: Encoding::UTF_8)
       return parse_yaml(text) if path.end_with?(".yml", ".yaml")
-      JSON.parse(text)
+      parse_json(text)
+    end
+
+    def self.parse_json(text)
+      parsed = JSON.parse(text)
+      raise Error, "invalid configuration JSON: top-level object required" unless parsed.is_a?(Hash)
+      parsed
     rescue JSON::ParserError => e
       raise Error, "invalid configuration JSON: #{e.message}"
     end
@@ -50,11 +67,10 @@ module Giraffe
       return value.transform_keys(&:to_s).transform_values { |item| stringify_keys(item) } if value.is_a?(Hash)
       value.is_a?(Array) ? value.map { |item| stringify_keys(item) } : value
     end
-    private_class_method :parse_yaml, :stringify_keys
+    private_class_method :candidate_in, :stop_discovery?, :parse_json, :parse_yaml, :stringify_keys
 
-    def initialize(data, relative_to: Dir.pwd, resolved: false)
-      @data = data.dup
-      @resolved = resolved
+    def initialize(data, relative_to: Dir.pwd, resolved: false, workflow_dirs: [])
+      @data, @resolved, @workflow_dirs = data.dup, resolved, Array(workflow_dirs).freeze
       resolve_paths!(relative_to) unless resolved
       Validator.validate!(data: @data, resolved: resolved)
     end
@@ -66,7 +82,7 @@ module Giraffe
       return self if data.key?("workflow_snapshot")
       plan ||= Workflows::Library.new(self).resolve
       # The editor's "preview" describes a draft; it is never part of what a run pins.
-      self.class.new(data.merge("workflow_snapshot" => plan.except("preview")), resolved: true)
+      self.class.new(data.merge("workflow_snapshot" => plan.except("preview")), resolved: true, workflow_dirs: workflow_dirs)
     end
 
     private
