@@ -7,7 +7,7 @@ class DoctorChecksTest < Minitest::Test
   include DoctorFixture
 
   def test_valid_config_passes_all_checks_with_structured_shape
-    report = doctor(host_os: "darwin24")
+    report = doctor(host_os: "darwin24", env: {"PATH" => "#{File.dirname(stub_bin('sandbox-exec'))}:#{ENV.fetch('PATH')}"})
     assert report["ok"]
     assert_equal %w[config repo runs_dir profiles ruby_version target_ruby binaries check_executables sandbox dependencies],
                  report["checks"].map { |row| row["id"] }
@@ -32,6 +32,7 @@ class DoctorChecksTest < Minitest::Test
   def test_sandbox_warnings_and_missing_dependencies_or_executables
     off_report = doctor(path: write_valid_config("build_sandbox" => "off"), host_os: "darwin24")
     linux_report = doctor(host_os: "linux-gnu")
+    assert_equal [true, true], [off_report["ok"], linux_report["ok"]]
     assert_equal %w[warn warn], [check(off_report, id: "sandbox")["status"], check(linux_report, id: "sandbox")["status"]]
     assert_missing_deps_and_bins
   end

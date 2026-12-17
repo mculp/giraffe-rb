@@ -35,7 +35,7 @@ class BuildRoundsTimeoutTest < Minitest::Test
     def runtime = run.state.fetch("runtime")
     def checkpoint(_key, value:) = nil
 
-    def read_only_checks
+    def read_only_checks(_commands = nil)
       @check_runs = check_runs + 1
       check_sequence.shift || [{"command" => ["bin/test"], "exit_code" => 0, "excerpt" => ""}]
     end

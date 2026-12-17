@@ -42,9 +42,16 @@ module OrcaProfileFixture
   def init_repo(path)
     FileUtils.mkdir_p(path)
     run_git(path, "init", "-q", "-b", "main")
-    run_git(path, "remote", "add", "origin", origin)
+    configure_repo(path)
     seed_repo_files(path)
     commit_and_push(path, message: "initial").then { path }
+  end
+
+  def configure_repo(path)
+    run_git(path, "config", "user.name", "Test")
+    run_git(path, "config", "user.email", "test@example.test")
+    run_git(path, "config", "commit.gpgsign", "false")
+    run_git(path, "remote", "add", "origin", origin)
   end
 
   def seed_repo_files(path)

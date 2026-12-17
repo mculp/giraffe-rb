@@ -27,9 +27,15 @@ module DoctorFixture
   def init_repo(path)
     FileUtils.mkdir_p(path)
     run_git(path, "init", "-q", "-b", "main")
-    run_git(path, "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "base")
-    write_repo_files(path)
-    path
+    configure_git_identity(path)
+    run_git(path, "commit", "-q", "--allow-empty", "-m", "base")
+    write_repo_files(path).then { path }
+  end
+
+  def configure_git_identity(path)
+    run_git(path, "config", "user.name", "Test")
+    run_git(path, "config", "user.email", "test@example.test")
+    run_git(path, "config", "commit.gpgsign", "false")
   end
 
   def write_repo_files(path)
