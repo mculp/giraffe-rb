@@ -77,6 +77,11 @@ class ConfigExtendsMergeTest < Minitest::Test
     assert_merged_hashes_and_tools(config, pack: pack)
   end
 
+  def test_parent_profile_paths_stay_anchored_to_declaring_pack_when_missing_or_shadowed
+    assert_missing_profile({"instructions" => ["docs/absent.md"]}, path: "docs/absent.md")
+    assert_missing_profile({"skills" => {"build" => ["skills/absent.md"]}}, path: "skills/absent.md")
+  end
+
   def test_multi_level_and_array_extends_apply_base_to_leaf_order
     left, right = build_diamond_layers
     cfg = write_repo_config({"extends" => [left, right], "ignored_checks" => %w[l1 c1]})
@@ -85,6 +90,14 @@ class ConfigExtendsMergeTest < Minitest::Test
   end
 
   private
+
+  def assert_missing_profile(profile, path:)
+    pack = create_pack("base_pack", config: base_pack_config.merge(profile))
+    child_path = File.join(repo, ".giraffe", path)
+    FileUtils.mkdir_p(File.dirname(child_path))
+    File.write(child_path, "# Child\n")
+    assert_includes assert_raises(Errno::ENOENT) { Giraffe::Config.load(write_repo_config(profile.merge("extends" => pack))) }.message, File.join(pack, path)
+  end
 
   def child_overrides(pack)
     {"extends" => pack, "model" => "opus", "checks" => [["bin/custom-test"]], "instructions" => ["../CLAUDE.md"],
