@@ -11,7 +11,7 @@ require_relative "workflows/library"
 module Giraffe
   class Config
     DEFAULTS = {
-      "store" => "mirrored", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
+      "store" => "mirrored", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
       "max_run_seconds" => 7200, "max_model_calls" => 60, "max_build_attempts" => 5,
@@ -25,12 +25,12 @@ module Giraffe
     attr_reader :data
 
     def self.load(path, overrides: {})
-      raw = path ? parse_file(path) : {}
+      raw = path ? parse(path) : {}
       root = path ? File.dirname(File.expand_path(path)) : Dir.pwd
       new(DEFAULTS.merge(raw).merge(overrides), relative_to: root)
     end
 
-    def self.parse_file(path)
+    def self.parse(path)
       text = File.read(path, encoding: Encoding::UTF_8)
       return parse_yaml(text) if path.end_with?(".yml", ".yaml")
       JSON.parse(text)
@@ -50,7 +50,7 @@ module Giraffe
       return value.transform_keys(&:to_s).transform_values { |item| stringify_keys(item) } if value.is_a?(Hash)
       value.is_a?(Array) ? value.map { |item| stringify_keys(item) } : value
     end
-    private_class_method :parse_file, :parse_yaml, :stringify_keys
+    private_class_method :parse_yaml, :stringify_keys
 
     def initialize(data, relative_to: Dir.pwd, resolved: false)
       @data = data.dup

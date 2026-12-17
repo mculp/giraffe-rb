@@ -24,10 +24,14 @@ module Giraffe
 
       attr_reader :data, :root
 
-      def inputs = {"instructions" => data.fetch("instructions", [])}.merge(data.fetch("skills", {}))
+      def inputs
+        skills = data.fetch("skills", {})
+        raise Error, "skills must map role names to file path arrays" unless skills.is_a?(Hash)
+        {"instructions" => data.fetch("instructions", [])}.merge(skills)
+      end
 
       def load_group(paths)
-        raise Error, "profile inputs must be file path arrays" unless paths.is_a?(Array)
+        raise Error, "profile inputs must be file path arrays" unless paths.is_a?(Array) && paths.all? { |item| item.is_a?(String) && !item.strip.empty? }
         paths.map { |path| read_entry(path) }
       end
 

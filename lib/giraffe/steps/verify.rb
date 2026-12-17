@@ -30,7 +30,7 @@ module Giraffe
       def verify_candidate(candidate)
         @screen_result = nil
         audit = AcceptanceAudit.new(context)
-        checks = ChecksCache.new(run).fetch_or_run(candidate) { context.read_only_checks(run.config["checks"] + run.config["lint"]) }
+        checks = ChecksCache.new(run).fetch_or_run(candidate) { context.read_only_checks(run.config["checks"] + run.config["lint"] + run.config["verify_checks"].to_a) }
         content = {"candidate_sha" => candidate, "checks" => checks}
         save_verification(content, reason: rejection(content, audit: audit), covered: audit.required_outcomes)
       end

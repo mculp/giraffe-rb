@@ -7,6 +7,7 @@ require_relative "../errors"
 require_relative "../post_publication_config"
 require_relative "../workflows/settings"
 require_relative "check_commands"
+require_relative "client_parity"
 require_relative "run_limits"
 require_relative "shell_settings"
 
@@ -48,9 +49,10 @@ module Giraffe
         raise Error, "checkout_hooks must be refuse" if data.key?("checkout_hooks") && data["checkout_hooks"] != "refuse"
         Workflows::Settings.validate!(data)
         PostPublicationConfig.validate!(data)
+        ClientParity.validate!(data)
       end
 
-      def allowed_keys = Config::DEFAULTS.keys + EXTRA_KEYS + PostPublicationConfig::KEYS + Workflows::Settings::KEYS
+      def allowed_keys = Config::DEFAULTS.keys + EXTRA_KEYS + PostPublicationConfig::KEYS + Workflows::Settings::KEYS + ClientParity::KEYS
 
       def validate_storage!
         backend = data.fetch("backend", Backends::DEFAULT)
@@ -86,6 +88,7 @@ module Giraffe
       end
 
       def validate_refs!
+        raise Error, "model must be a non-empty string" unless nonempty_string?(data["model"])
         raise Error, "models must map role names to model names" unless valid_models?(data["models"])
         raise Error, "github_repo must be OWNER/NAME" unless data["github_repo"].to_s.match?(PrGraph::PrCiContract::REPOSITORY_NAME)
         raise Error, "base must be a Git ref" unless valid_git_ref?(data["base"])

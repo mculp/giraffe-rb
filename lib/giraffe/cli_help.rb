@@ -20,6 +20,7 @@ module Giraffe
              giraffe observe [RUN_ID] --runs-dir DIR [--after SEQ]
              giraffe artifact RUN_ID ARTIFACT_ID --runs-dir DIR
              giraffe control --config FILE < request.json
+             giraffe doctor [--config FILE] [--json]
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
       Use --request-id ID on start, resume, promote, harness, answer, approve, cancel or sync for safe retries.

@@ -23,7 +23,7 @@ module Giraffe
       end
 
       def for_result(doc)
-        reason = [doc["result"], doc["subtype"], result["status"]].compact.first
+        reason = [doc["result"], result["stderr"], doc["subtype"], result["status"]].find { |value| !value.to_s.strip.empty? }
         kind = doc["subtype"] == "error_max_turns" ? MaxTurns : Error
         hint = sandbox_hint(reason.to_s, result["stderr"].to_s)
         kind.new("Claude #{step} did not return a successful structured result: #{Command.tail(reason.to_s)}#{hint}")
@@ -32,6 +32,7 @@ module Giraffe
       def malformed
         stderr = result["stderr"].to_s
         return Error.new("Claude #{step} sandbox failed: #{Command.tail(stderr)}#{SANDBOX_HINT}") if profile.sandboxed? && denial?(stderr)
+        return Error.new("Claude #{step} failed (exit #{result['status']}): #{Command.tail(stderr)}") if !result["status"].to_i.zero? && !stderr.strip.empty?
         InvalidOutput.new("Claude returned malformed JSON")
       end
 

@@ -9,8 +9,8 @@ module Giraffe
   module MirrorScrub
     HOST_CONFIG_KEYS = %w[repo runs_dir script].freeze
     FINGERPRINT_KEYS = %w[fingerprint initial_fingerprint final_fingerprint].freeze
-    ARGV_KEYS = %w[spec_command proof_command review_app_command].freeze
-    COMMAND_LIST_KEYS = %w[checks lint screen_checks unsandboxed_checks].freeze
+    ARGV_KEYS = %w[spec_command spec_batch_command notify_command proof_command review_app_command].freeze
+    COMMAND_LIST_KEYS = %w[checks lint build_commands verify_checks validate_commands screen_checks unsandboxed_checks].freeze
     ABS_PATH = %r{\A(?:/|~/|[A-Za-z]:[\\/])}
     FLAG_ABS_PATH = %r{\A(--?[A-Za-z0-9_.-]+=|-[A-Za-z])((?:/|~/|[A-Za-z]:[\\/])\S+)\z}
 
@@ -69,7 +69,7 @@ module Giraffe
 
     def scrub_config(config)
       out = config.except(*HOST_CONFIG_KEYS)
-      out["claude_bin"] = File.basename(out["claude_bin"]) if out["claude_bin"].is_a?(String) && out["claude_bin"].include?("/")
+      %w[claude_bin gh_bin].each { |key| out[key] = File.basename(out[key]) if out[key].is_a?(String) && out[key].include?("/") }
       scrub_commands!(out)
       scrub_inputs!(out)
       out

@@ -11,6 +11,7 @@ require_relative "controller"
 require_relative "completion"
 require_relative "tickets"
 require_relative "control"
+require_relative "doctor"
 require_relative "project/cli"
 require_relative "proof_preview"
 
@@ -26,7 +27,8 @@ module Giraffe
     end
 
     def call
-      puts JSON.pretty_generate(Completion.finish(command, run: active_run, result: execute))
+      @request = parser.parse
+      command == "doctor" ? Doctor.run_cli(options) : puts(JSON.pretty_generate(Completion.finish(command, run: active_run, result: execute)))
     rescue StandardError => error
       warn JSON.generate(failure(error))
       exit 1
@@ -42,7 +44,6 @@ module Giraffe
     def options = request.options
 
     def execute
-      @request = parser.parse
       @controller = Controller.new(options)
       dispatch
     end

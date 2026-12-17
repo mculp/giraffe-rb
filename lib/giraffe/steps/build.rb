@@ -2,6 +2,7 @@
 
 require_relative "build/batches"
 require_relative "build/recovery"
+require_relative "build/repo_checks"
 require_relative "build/rounds"
 require_relative "../workflows/skipped_inputs"
 
@@ -68,7 +69,7 @@ module Giraffe
       def examine_candidate(plan, index:)
         head = git.head(worktree)
         checkpoint_final_review(plan, index: index, head: head)
-        checks = context.read_only_checks
+        checks = context.read_only_checks(RepoChecks.commands(context.run.config))
         result = ask_final_review(plan, index: index, checks: checks)
         Reviewed.new(head, checks, completed_reviews(result))
       end
@@ -121,7 +122,7 @@ module Giraffe
       end
 
       def put_missing_manifest(candidate)
-        checks = context.read_only_checks
+        checks = context.read_only_checks(RepoChecks.commands(context.run.config))
         raise Error, "saved BUILD candidate no longer passes checks" unless checks.all? { |check| check["exit_code"].zero? }
         put_manifest(candidate, units: Workflows::SkippedInputs.build_plan(context).fetch("steps"), checks: checks)
       end

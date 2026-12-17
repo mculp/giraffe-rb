@@ -79,7 +79,7 @@ module Giraffe
     end
 
     def project_env(cwd)
-      base = ENV.slice(*Command::PROJECT_ENV).merge("CI" => "1")
+      base = ENV.slice(*Command::PROJECT_ENV).merge(config.fetch("check_env", {})).merge("CI" => "1")
       Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(base)
     end
 

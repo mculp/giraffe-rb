@@ -63,7 +63,8 @@ module Giraffe
       end
 
       def gh(*args)
-        JSON.parse(command.run!(["gh", *args], cwd: config["repo"], timeout: 30))
+        bin = config.fetch("gh_bin", "gh")
+        JSON.parse(command.run!([bin, *args], cwd: config["repo"], timeout: 30))
       rescue Error, JSON::ParserError, SystemCallError
         raise Refusal, "pull_request"
       end

@@ -20,7 +20,11 @@ class RuntimeContractTest < Minitest::Test
   RUBY
   SCREEN_SCRIPT = <<~RUBY
     params = Giraffe::ScreenChecks.instance_method(:initialize).parameters
-    puts JSON.generate("params" => params.map { |kind, name| [kind.to_s, name.to_s] })
+    ui = Giraffe::ScreenChecks.ui_diff?(%w[app/views/home.html.erb])
+    non_ui = Giraffe::ScreenChecks.ui_diff?(%w[lib/model.rb spec/views/home_spec.rb])
+    custom = Giraffe::ScreenChecks.view_path?("custom/banner.rb", patterns: ["custom/"])
+    puts JSON.generate("params" => params.map { |kind, name| [kind.to_s, name.to_s] },
+                       "ui" => ui, "non_ui" => non_ui, "custom" => custom)
   RUBY
   COMMAND_SCRIPT = <<~RUBY
     puts JSON.generate("secret_env" => Giraffe::Command.const_defined?(:SECRET_ENV, false),
@@ -43,6 +47,7 @@ class RuntimeContractTest < Minitest::Test
   def test_screen_checks_loads_standalone_with_exact_initialize_keywords
     data = run_ruby("-r", "json", "-r", "giraffe/screen_checks", "-e", SCREEN_SCRIPT)
     assert_equal [%w[keyreq git], %w[keyreq checks], %w[keyreq worktree], %w[keyreq commands]], data["params"]
+    assert_equal [true, false, true], data.values_at("ui", "non_ui", "custom")
   end
 
   def test_command_does_not_define_secret_env_or_without_secrets

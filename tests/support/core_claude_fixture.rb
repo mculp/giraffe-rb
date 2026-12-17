@@ -4,11 +4,11 @@ module CoreClaudeFixture
   private attr_reader :command
 
   class FakeCommand
-    private attr_reader :document, :status, :version
+    private attr_reader :document, :status, :version, :stderr
 
     attr_reader :requests, :versions
-    def initialize(document, status: 0, version: "2.1.312 (Claude Code)")
-      @document, @status, @version, @requests, @versions = document, status, version, [], []
+    def initialize(document, status: 0, version: "2.1.312 (Claude Code)", stderr: "")
+      @document, @status, @version, @stderr, @requests, @versions = document, status, version, stderr, [], []
     end
     def run!(argv, **options)
       versions << [argv, options]
@@ -16,7 +16,7 @@ module CoreClaudeFixture
     end
     def capture(argv, **options)
       requests << [argv, options]
-      {"status" => status, "stdout" => document.is_a?(String) ? document : JSON.generate(document), "stderr" => ""}
+      {"status" => status, "stdout" => document.is_a?(String) ? document : JSON.generate(document), "stderr" => stderr}
     end
   end
 
@@ -51,8 +51,8 @@ module CoreClaudeFixture
   # Hands a runner a request the way Model does.
   def ask(runner, **request) = runner.call(Giraffe::Runners::Task.new(**request))
   def call(document, status: 0, settings: config, **request)
-    @command = FakeCommand.new(document, status: status)
-    ask(Giraffe::Runners::Claude.new(settings, command: command), **call_request(request))
+    @command = FakeCommand.new(document, status: status, stderr: request.fetch(:stderr, ""))
+    ask(Giraffe::Runners::Claude.new(settings, command: command), **call_request(request.except(:stderr)))
   end
   def call_request(request)
     {step: "review", prompt: "private prompt", schema: schema, cwd: Dir.pwd, writable: false,

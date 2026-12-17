@@ -36,8 +36,8 @@ module Giraffe
 
       def observe(wake)
         @started_at = Time.now.utc
-        MAX_POLLS.times { |index| (manifest = settled(wake, poll_number: index + 1)) and return manifest }
-        raise Error, "CI was still pending after #{MAX_POLLS} checks; resume the run to keep waiting"
+        poll_limit.times { |index| (manifest = settled(wake, poll_number: index + 1)) and return manifest }
+        raise Error, "CI was still pending after #{poll_limit} checks; resume the run to keep waiting"
       end
 
       # The result once it is no longer pending; otherwise emits a heartbeat, waits, and answers nil.
@@ -45,7 +45,7 @@ module Giraffe
         manifest = poll(wake)
         return manifest unless manifest["overall"] == "pending"
         heartbeat(manifest, poll_number: poll_number)
-        sleeper.call(INTERVAL)
+        sleeper.call(poll_interval)
         nil
       end
 
@@ -59,7 +59,7 @@ module Giraffe
         counts = check_counts(manifest)
         elapsed = [(Time.now.utc - started_at).round, 0].max
         observed = manifest["observed_at"]
-        counts.merge("polls" => poll_number, "max_polls" => MAX_POLLS, "elapsed_seconds" => elapsed,
+        counts.merge("polls" => poll_number, "max_polls" => poll_limit, "elapsed_seconds" => elapsed,
                      "observed_at" => observed || Time.now.utc.iso8601)
       end
 
@@ -85,7 +85,10 @@ module Giraffe
         PrGraph::GitHub::IgnoredChecks.filter_manifest(manifest, patterns: ignored_checks)
       end
 
-      def ignored_checks = context.run.respond_to?(:config) ? context.run.config["ignored_checks"].to_a : []
+      def ignored_checks = config_value("ignored_checks").to_a
+      def poll_interval = config_value("poll_seconds") || INTERVAL
+      def poll_limit = config_value("wait_timeout") ? [(config_value("wait_timeout") / poll_interval.to_f).ceil, 1].max : MAX_POLLS
+      def config_value(key) = context.run.respond_to?(:config) ? context.run.config[key] : nil
 
       def conclude(manifest)
         context.fire_wake(manifest.fetch("wake_id"), kind: "ci")

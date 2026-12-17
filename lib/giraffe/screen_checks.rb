@@ -2,12 +2,21 @@
 
 require "digest"
 require "fileutils"
+require_relative "screen_checks/view_diff"
 
 module Giraffe
   # Runs what a repository declares to look at its screens, in a checkout of its own, and keeps what they draw.
   # A browser suite needs the network, so these alone get it. They are still the candidate's code, so the rest of
   # the sandbox holds.
   class ScreenChecks
+    def self.ui_diff?(paths, patterns: [], mode: "screen_checks")
+      ViewDiff.new(patterns: patterns, mode: mode).any_path?(paths)
+    end
+
+    def self.view_path?(path, patterns: [])
+      ViewDiff.new(patterns: patterns).view_file?(path)
+    end
+
     def initialize(git:, checks:, worktree:, commands:)
       @git, @checks, @worktree, @commands = git, checks, worktree, commands
     end
@@ -15,6 +24,11 @@ module Giraffe
     # What each command did, and the pictures they left, copied under `keep_in` by the names they gave them.
     def run(candidate, keep_in:)
       git.at_commit(worktree, sha: candidate) { |tree| run_in_checkout(tree: tree, keep_in: keep_in) }
+    end
+
+    # Whether any changed file between two commits touches UI/view code (reusing the core view-diff classifier).
+    def ui_diff?(from:, to:, patterns: [], mode: "screen_checks")
+      ViewDiff.new(patterns: patterns, mode: mode).any_changed?(git: git, worktree: worktree, from: from, to: to)
     end
 
     private

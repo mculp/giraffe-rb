@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "batch"
+require_relative "repo_checks"
 require_relative "reviewed"
 require_relative "round_progress"
 
@@ -68,7 +69,7 @@ module Giraffe
 
         def examine(head, round:)
           progress.reviewing(unit: offset + round, head: head, fixes: recorded_fixes + round, limit: recorded_fixes + rounds + 1)
-          checks = context.read_only_checks
+          checks = context.read_only_checks(RepoChecks.commands(context.run.config))
           inputs = {"plan" => plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
           result = context.ask("review", inputs: inputs, unit: "review-#{offset + round}")
           Reviewed.new(head, checks, review_history(result))

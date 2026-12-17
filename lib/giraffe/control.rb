@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "controller"
+require_relative "doctor"
 require_relative "observer"
 require_relative "control/review"
 require_relative "control/project_review"
@@ -19,7 +20,13 @@ module Giraffe
     def self.read(path, input:)
       raise Refusal, "configuration" unless path
       parsed = parse_body(input.read(MAX_PROJECT_BYTES + 1))
+      return doctor_from_path(path, input: parsed) if parsed.is_a?(Hash) && parsed["action"] == "doctor"
       new(Config.load(path)).call(parsed)
+    end
+
+    def self.doctor_from_path(path, input:)
+      raise Refusal, "invalid" unless input.keys == ["action"]
+      Doctor.new(config_path: path).call
     end
 
     def self.parse_body(body)
@@ -39,7 +46,7 @@ module Giraffe
     def call(input)
       raise Refusal, "invalid" unless input.is_a?(Hash)
       return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
-      return inspect_run(input) if %w[observe artifact restore].include?(input["action"])
+      return inspect_run(input) if %w[observe artifact restore doctor].include?(input["action"])
       return project_action(input) if %w[review start project_tick].include?(input["action"])
       RunCommands.new(config).change(input)
     end
@@ -47,6 +54,11 @@ module Giraffe
     private
 
     attr_reader :config
+
+    def doctor(input)
+      raise Refusal, "invalid" unless input.keys == ["action"]
+      Doctor.new(config: config).call
+    end
 
     def project_action(input)
       return project_tick(input) if input["action"] == "project_tick"
@@ -60,6 +72,7 @@ module Giraffe
     end
 
     def inspect_run(input)
+      return doctor(input) if input["action"] == "doctor"
       return Restore.new(config).call(input) if input["action"] == "restore"
       return observe(input) if input["action"] == "observe"
       raise Refusal, "invalid" unless input.keys.sort == %w[action artifact_id id]

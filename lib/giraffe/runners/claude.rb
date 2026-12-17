@@ -71,15 +71,30 @@ module Giraffe
 
       # What claude printed: its answer and what it cost, or why it is not an answer.
       def read(step:, result:, profile:)
-        doc = result_event(JSON.parse(result["stdout"]))
+        doc = result_event(parse_stdout(result["stdout"]))
         usage = reported_usage(doc)
         return {"output" => doc["structured_output"][ENVELOPE], "usage" => usage} if succeeded?(result: result, doc: doc)
         raise ClaudeFailure.for_result(step: step, result: result, doc: doc, profile: profile).tap { |error| error.usage = usage }
       end
 
+      def parse_stdout(raw)
+        JSON.parse(raw)
+      rescue JSON::ParserError
+        parse_ndjson(raw) || raise
+      end
+
+      def parse_ndjson(raw)
+        lines = raw.to_s.lines.map(&:strip).reject(&:empty?)
+        events = lines.size > 1 ? lines.map { |line| JSON.parse(line) } : nil
+        events if events&.all?(Hash)
+      rescue JSON::ParserError
+        nil
+      end
+
       # With verbose on, which ~/.claude.json can set past --setting-sources, claude prints every event as one array.
       def result_event(parsed)
-        return parsed unless parsed.is_a?(Array)
+        return parsed if parsed.is_a?(Hash)
+        raise InvalidOutput, "Claude returned malformed JSON" unless parsed.is_a?(Array)
         # No result event reports no cost, so the call's reservation stays, as it does for malformed JSON.
         parsed.reverse.find { |event| event.is_a?(Hash) && event["type"] == "result" } || raise(InvalidOutput, "Claude returned no result")
       end
@@ -90,8 +105,9 @@ module Giraffe
       end
 
       def reported_usage(doc)
-        billing = {"cost_usd" => doc.fetch("total_cost_usd", 0.0), "turns" => doc.fetch("num_turns", 0)}
-        billing.merge(ModelUsage.tokens(doc["usage"]))
+        cost = doc.fetch("total_cost_usd", nil)
+        turns = doc.fetch("num_turns", nil)
+        {"cost_usd" => cost.nil? ? 0.0 : cost, "turns" => turns.nil? ? 0 : turns}.merge(ModelUsage.tokens(doc["usage"]))
       end
 
       def check_version!(cwd)

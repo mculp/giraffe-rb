@@ -297,3 +297,38 @@ class ClaudeFailureTest < Minitest::Test
     end
   end
 end
+
+class ClaudeHardeningTest < Minitest::Test
+  include CoreClaudeFixture
+
+  def test_ndjson_verbose_stream_extracts_final_result_event
+    stream = [JSON.generate("type" => "system", "subtype" => "init"), JSON.generate(success)].join("\n")
+    assert_equal call(success), call(stream)
+  end
+
+  def test_non_hash_json_scalars_are_refused_as_malformed_json
+    %w[null 123 "ok" true].each do |scalar|
+      assert_equal "Claude returned malformed JSON", assert_raises(Giraffe::InvalidOutput) { call(scalar) }.message
+    end
+  end
+
+  def test_nonzero_exit_with_rate_limit_stderr_raises_error_instead_of_invalid_output
+    error = assert_raises(Giraffe::Error) { call("", status: 1, stderr: "HTTP 429: rate limit exceeded") }
+    assert_equal Giraffe::Error, error.class
+    assert_includes error.message, "rate limit exceeded"
+  end
+
+  def test_blank_result_falls_back_to_stderr_and_null_usage_defaults_to_zero
+    doc = {"type" => "result", "subtype" => "error_during_execution", "is_error" => true, "result" => "  ", "total_cost_usd" => nil, "num_turns" => nil}
+    error = assert_raises(Giraffe::Error) { call(doc, status: 1, stderr: "5-hour usage limit reached") }
+    assert_includes error.message, "5-hour usage limit reached"
+    assert_equal({"cost_usd" => 0.0, "turns" => 0}, error.usage)
+  end
+
+  def test_verbose_array_rate_limit_failure_preserves_message_and_usage
+    events = [{"type" => "system"}, success.merge("is_error" => true, "result" => "Rate limit reached")]
+    error = assert_raises(Giraffe::Error) { call(events, status: 1) }
+    assert_includes error.message, "Rate limit reached"
+    assert_equal({"cost_usd" => 0.12, "turns" => 2}, error.usage)
+  end
+end

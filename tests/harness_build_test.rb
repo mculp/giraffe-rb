@@ -202,7 +202,7 @@ class HarnessPlanCommitsTest < Minitest::Test
     assert_equal "puts 'fixed'\n# autocorrected", git.call(tree, "show", "#{commits[0]}:app.rb"), "what autocorrect changed is in the commit"
     writes = calls_to("build").map { |call| build_inputs(call) }
     assert_equal %w[greeting second third], writes.map { |inputs| inputs.dig("assignment", "id") }
-    assert_equal %w[ticket assignment test_plan reproduction], writes.first.keys
+    assert_equal %w[ticket assignment test_plan reproduction repo_checks], writes.first.keys
     writes
   end
 
@@ -494,7 +494,7 @@ class HarnessRepairEvidenceTest < Minitest::Test
   end
 
   private def assert_failed_checks(fixes:, blocking:, reviews:, run:)
-    assert_equal %w[ticket findings failed_checks test_plan reproduction], fixes.first.keys
+    assert_equal %w[ticket findings failed_checks test_plan reproduction repo_checks], fixes.first.keys
     assert_equal [[], [blocking]], fixes.map { |inputs| inputs["findings"] }, "a nit does not hold a candidate back, and a finding does"
     assert_equal [reviews[0]["checks"], []], fixes.map { |inputs| inputs["failed_checks"] }, "a review with nothing to say does not excuse failing checks"
     candidate = git.head(build_worktree(run))
@@ -1056,7 +1056,7 @@ class HarnessBuildRedQuestionsTest < Minitest::Test
   end
 
   private def assert_verification_feedback(fix:, run:)
-    assert_equal %w[ticket plan verification_feedback test_plan reproduction], fix.keys
+    assert_equal %w[ticket plan verification_feedback test_plan reproduction repo_checks], fix.keys
     assert_equal build_content(run, family: "implementation_plan"), fix["plan"]
     assert_equal run.state.dig("runtime", "verification_feedback"), fix["verification_feedback"]
   end

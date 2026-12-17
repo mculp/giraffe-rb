@@ -11,7 +11,7 @@ module Giraffe
   class CliOptions
     Request = Data.define(:command, :args, :options)
     VALUE_FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor].freeze
-    TOGGLES = %w[dry-run background keep-edits discard-edits].freeze
+    TOGGLES = %w[dry-run background keep-edits discard-edits json].freeze
     INTEGER_FLAGS = %w[after expected-revision extra-turns].freeze
     INSPECTIONS = %w[observe artifact].freeze
     MUTATIONS = %w[resume promote harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
@@ -54,6 +54,7 @@ module Giraffe
 
     def validate
       start_flags
+      raise Error, "--json requires doctor" if options[:json] && command != "doctor"
       raise Error, "--runs-dir requires observe or artifact" if options[:runs_dir] && !INSPECTIONS.include?(command)
       return if MUTATIONS.include?(command) || START_COMMANDS.include?(command) || command == "project_tick"
       raise Error, "request flags require a write command" if options.values_at(:request_id, :expected_revision).any?
