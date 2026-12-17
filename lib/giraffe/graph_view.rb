@@ -9,6 +9,7 @@ require_relative "requirements"
 require_relative "graph_rollup"
 require_relative "run_history"
 require_relative "skipped_gate"
+require_relative "not_applicable_step"
 require_relative "workflows/projection"
 require_relative "workflows/contract"
 
@@ -48,7 +49,7 @@ module Giraffe
 
     def scoped_nodes(rows)
       scope = NodeScope.new(run)
-      rows.map { |row| scope.apply(annotate_attempts(row)) }
+      rows.map { |row| NotApplicableStep.mark(run, row: scope.apply(annotate_attempts(row))) }
     end
 
     # An attempt can have closed even if the event and the current candidate
