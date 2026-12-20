@@ -9,7 +9,8 @@ module Giraffe
       SDK = %r{(?:from|import)\s*['"]orca(?:/[^'"]*)?['"]|(?:import|require)\(\s*['"]orca(?:/[^'"]*)?['"]\s*\)}
       LOCAL = %r{(?:from|import)\s*['"](\.{1,2}/[^'"]*)['"]|(?:import|require)\(\s*['"](\.{1,2}/[^'"]*)['"]\s*\)}
       EXTENSIONS = %w[js mjs cjs ts mts cts].freeze
-      COMMENTS = %r{/\*.*?\*/|(?<![:'"\w])//[^\n]*}m
+      STRINGS = %r{('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|/\*.*?\*/|(?<![:\w])//[^\n]*}m
+      TYPE_ONLY = /\b(?:import|export)\s+type\b[^;'"`]*?from\s*['"][^'"]*['"]/
       SKIPPED = %w[node_modules .git].freeze
 
       def initialize(dir) = @dir = dir
@@ -40,7 +41,7 @@ module Giraffe
       def imports_sdk?(rel) = SDK.match?(source(rel))
 
       def source(rel)
-        File.read(File.join(dir, rel), encoding: Encoding::UTF_8).scrub.gsub(COMMENTS, "")
+        File.read(File.join(dir, rel), encoding: Encoding::UTF_8).scrub.gsub(STRINGS) { Regexp.last_match(1) || "" }.gsub(TYPE_ONLY, "")
       rescue SystemCallError, ArgumentError
         ""
       end
@@ -58,7 +59,10 @@ module Giraffe
         source(rel).scan(LOCAL).flatten.compact.filter_map { |spec| resolve(spec, from: from) }
       end
 
-      def script?(file) = File.file?(file) && EXTENSIONS.include?(File.extname(file).delete("."))
+      def script?(file)
+        ext = File.extname(file).delete(".")
+        File.file?(file) && (ext.empty? || EXTENSIONS.include?(ext))
+      end
 
       def resolve(spec, from:)
         path = File.expand_path(spec, from)

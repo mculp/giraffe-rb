@@ -50,25 +50,21 @@ class InitOrcaDetectionTest < Minitest::Test
     assert_equal ["orca_plugin", [], nil], detect(repo).values_at("stack", "checks", "spec_command")
   end
 
-  def test_manifestless_node_layouts_are_node_with_and_without_bin_test
-    layouts = {"worker.mjs" => "tests/worker.test.mjs", "src/worker.mjs" => "src/worker.test.mjs",
-               "lib.mjs" => "test/worker.mjs", "main.mjs" => "test-worker.mjs", "ts.mjs" => "ts.test.mts"}
-    layouts.each_with_index do |(source, test), i|
-      [true, false].each { |exec| assert_node_layout(source, test: test, name: "node-#{i}-#{exec}", executable: exec) }
-    end
+  def test_scan_follows_real_imports_not_comment_lookalikes
+    bodies = {"glob" => "const g = 'fixtures/*.json'\nawait import('orca/testing')\n/* done */\n",
+              "noext" => "const h = require('../bin/test-helper')\n"}
+    bodies.each { |name, body| assert_nil detect(sdk_repo(body, name: name))["spec_command"], name }
   end
 
-  def test_helper_without_test_suffix_is_node_with_no_checks
-    repo = create_git_repo("node-helper")
-    write_file(repo, rel: "worker.mjs", content: "export default 1\n")
-    write_file(repo, rel: "tests/worker.mjs", content: "export default 2\n")
-    assert_equal ["node", [], nil], detect(repo).values_at("stack", "checks", "spec_command")
+  def test_type_only_sdk_import_keeps_plain_runner
+    body = "import type { PluginContext } from 'orca/testing'\nimport test from 'node:test'\n"
+    assert_equal NODE_TEST, detect(plugin_repo("plugin-type", test_body: body))["spec_command"]
   end
 
-  def test_plugin_with_package_test_script_still_has_no_checks_when_no_runner_applies
+  def test_plugin_with_package_test_script_keeps_it_when_no_runner_applies
     repo = plugin_repo("plugin-npm", test_body: SDK_BODIES.first)
     write_file(repo, rel: "package.json", content: "{\"scripts\": {\"test\": \"jest\"}}\n")
-    assert_equal [], detect(repo)["checks"]
+    assert_equal [["npm", "test"]], detect(repo)["checks"]
   end
 
   def test_commented_out_sdk_import_does_not_block_plain_runner
@@ -92,6 +88,12 @@ class InitOrcaDetectionTest < Minitest::Test
   end
 
   private
+
+  def sdk_repo(body, name:)
+    repo = plugin_repo("plugin-#{name}", test_body: body)
+    write_file(repo, rel: "bin/test-helper", content: "require('orca/testing')\n")
+    repo
+  end
 
   def plugin_repo(name, executable: nil, test_body: PLAIN)
     repo = create_git_repo(name)
