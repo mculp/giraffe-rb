@@ -21,9 +21,12 @@ module PrGraph
     ).freeze
 
     PERMANENT = Regexp.union(
-      /\b(401|403|404|422)\b/, /authentication failed/i, /permission denied/i,
-      /non-fast-forward/i, /rejected/i, /fetch first/i, /hook declined/i,
-      /JSON::ParserError/, /unexpected token|invalid json/i, /merge conflict/i,
+      /HTTP 4(01|03|04|22)\b/i, /returned error: 4(01|03|04|22)\b/i,
+      /authentication failed/i, /permission denied/i,
+      /non-fast-forward/i, /\[(remote )?rejected\]/i, /updates were rejected/i,
+      /remote rejected/i, /fetch first/i, /hook declined/i,
+      /JSON::ParserError/, /unexpected token|invalid json/i,
+      /automatic merge failed|CONFLICT \(/,
       /couldn't find remote ref/i, /does not appear to be a git repository/i
     ).freeze
 

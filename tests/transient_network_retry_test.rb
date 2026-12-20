@@ -70,6 +70,12 @@ class TransientNetworkRetryTest < Minitest::Test
     end
   end
 
+  def test_numbers_in_urls_and_names_do_not_block_retry
+    text = "Get \"https://api.github.com/repos/rejected-403/r/pulls/404\": TLS handshake timeout"
+    calls, sleeps, = run_capture(argv: %w[api x], results: [error(text), "{}"])
+    assert_equal [2, [1]], [calls, sleeps]
+  end
+
   def test_invalid_json_is_not_retried
     runner = ScriptedRunner.new(["not json", '{"ok":true}'])
     transport = PrGraph::GitHub::Transport.new(runner, sleeper: ->(_) { flunk "slept" })
@@ -137,6 +143,12 @@ class TransientGitRetryTest < Minitest::Test
 
   def test_git_push_retries_recv_failure
     calls, sleeps, = run_git(results: [git_error("Recv failure: Operation timed out"), ""]) { |r| r.push(".", "b") }
+    assert_equal [2, [1]], [calls, sleeps]
+  end
+
+  def test_git_remote_with_status_like_numbers_still_retries
+    text = "unable to access 'https://host:4031/rejected/repo-401.git': Recv failure"
+    calls, sleeps, = run_git(results: [git_error(text), ""]) { |r| r.push(".", "b") }
     assert_equal [2, [1]], [calls, sleeps]
   end
 
