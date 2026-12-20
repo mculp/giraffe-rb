@@ -17,6 +17,8 @@ module Giraffe
       # The sandbox cannot keep a command from the keychain, where a system git configuration's credential helper finds
       # a GitHub login. So git is given no credential helper, and never prompts for one.
       NO_GIT_CREDENTIALS = {"GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "credential.helper", "GIT_CONFIG_VALUE_0" => ""}.freeze
+      # A sandboxed shell cannot read a global hooks directory under the hidden home, so git is given none, after the credential helper.
+      NO_GIT_HOOKS = {"GIT_CONFIG_KEY_1" => "core.hooksPath", "GIT_CONFIG_VALUE_1" => "/dev/null"}.freeze
       # Safe project/toolchain/proxy variables a shell call may inherit; never controller, GitHub, Linear, or Temper credentials.
       SHELL_ENV = [*Command::PROJECT_ENV,
                    "RBENV_ROOT", "RBENV_VERSION", "ASDF_DIR", "ASDF_DATA_DIR",
@@ -67,6 +69,7 @@ module Giraffe
       def apply_shell_env!(env, profile:, cwd:)
         env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
         env.merge!(NO_GIT_CREDENTIALS) if profile.unrestricted_shell?
+        env.merge!(NO_GIT_HOOKS, "GIT_CONFIG_COUNT" => "2") if profile.sandboxed?
         env.replace(Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(env))
       end
 
