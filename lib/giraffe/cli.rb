@@ -13,6 +13,7 @@ require_relative "tickets"
 require_relative "control"
 require_relative "doctor"
 require_relative "init"
+require_relative "runs"
 require_relative "project/cli"
 require_relative "proof_preview"
 
@@ -44,10 +45,10 @@ module Giraffe
     def args = request.args
     def options = request.options
 
-    def standalone? = %w[doctor init].include?(command)
+    def standalone? = %w[doctor init runs].include?(command)
 
     def run_standalone
-      command == "doctor" ? Doctor.run_cli(options) : Init.run_cli(options)
+      {"doctor" => Doctor, "init" => Init, "runs" => Runs}.fetch(command).run_cli(options)
     end
 
     def execute
