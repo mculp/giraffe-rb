@@ -113,6 +113,10 @@ module TurnkeyE2eFixture
     snapshot.fetch("nodes").flat_map { |n| n.fetch("artifacts", []) }.select { |a| a["family"] == family }
   end
 
+  def non_darwin_sandbox_overrides
+    RUBY_PLATFORM.include?("darwin") ? {} : {"sandbox_checks" => false, "build_sandbox" => "off"}
+  end
+
   def git_in(dir, *args)
     out, err, status = Open3.capture3(base_env, "git", "-C", dir, *args)
     raise "git #{args.join(' ')} failed: #{err}" unless status.success?

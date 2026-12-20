@@ -47,7 +47,7 @@ module GiraffeAbBench
     end
 
     def cleanup(root:, path:)
-      exec.capture(["git", "worktree", "remove", "--force", path], cwd: repo_root, env: GIT_ENV, options: {timeout: 30})
+      exec.capture(["git", "worktree", "remove", "--force", path], cwd: repo_root, env: GIT_ENV, options: {timeout: 30}) if path && File.exist?(path)
       FileUtils.rm_rf(root)
     end
 

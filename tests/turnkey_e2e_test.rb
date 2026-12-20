@@ -53,7 +53,7 @@ class TurnkeyRubyE2eTest < Minitest::Test
 
   def ruby_delivery_overrides(script_path)
     {"runner" => "scripted", "script" => script_path, "github_repo" => "example/greeter",
-     "poll_seconds" => 0.05, "wait_timeout" => 5, "workflow" => approval_done_workflow}
+     "poll_seconds" => 0.05, "wait_timeout" => 5, "workflow" => approval_done_workflow}.merge(non_darwin_sandbox_overrides)
   end
 
   def approval_done_workflow
@@ -178,11 +178,16 @@ class TurnkeyNodeAndControlE2eTest < Minitest::Test
   end
 
   def assert_node_verify_only_delivery(cfg, repo:, bare:)
-    script_path = write_repo_file(tmp, rel: "node-script.json", content: JSON.generate(node_verify_script))
-    File.write(cfg, File.read(cfg) + "script: #{JSON.generate(script_path)}\n")
+    append_node_run_config(cfg)
     run_id = start_via_control(cfg, ticket: {"id" => "NODE-1", "title" => "Fix add", "description" => "Return a + b."})
     final = wait_for_run(cfg, run_id: run_id) { |r| r["status"] == "verified" }
     assert_node_verified_without_push(repo: repo, bare: bare, run_id: run_id, final: final)
+  end
+
+  def append_node_run_config(cfg)
+    script_path = write_repo_file(tmp, rel: "node-script.json", content: JSON.generate(node_verify_script))
+    extras = non_darwin_sandbox_overrides.map { |k, v| "#{k}: #{JSON.generate(v)}\n" }.join
+    File.write(cfg, "#{File.read(cfg)}script: #{JSON.generate(script_path)}\n#{extras}")
   end
 
   def assert_node_verified_without_push(repo:, bare:, run_id:, final:)

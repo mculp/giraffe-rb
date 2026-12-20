@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
 require "minitest/autorun"
+require "open3"
 require "stringio"
+require "tmpdir"
 require_relative "../evals/ab_bench/cli"
 
 # Offline schema, privacy, and red-on-base/green-on-solution dry-run tests for the pinned-commit bench.
@@ -17,13 +20,72 @@ class AbBenchDryRunTest < Minitest::Test
   end
 
   def test_cli_dry_run_verifies_fail_on_base_and_pass_on_solution
-    out = StringIO.new
-    code = GiraffeAbBench::Cli.run(["--dry-run", "--tasks", "claude_verbose_output"], repo_root: REPO_ROOT, io: out)
-    row = JSON.parse(out.string).first
-    assert_equal [0, false, true, true], [code, row["base_passed"], row["solution_passed"], row["verified"]]
+    Dir.mktmpdir("ab-bench-dry-") { |tmp| assert_two_commit_dry_run(tmp) }
+  end
+
+  def test_worktree_cleanup_handles_missing_sha_without_nil_type_error
+    Dir.mktmpdir("ab-bench-missing-") do |tmp|
+      repo = init_temp_repo(File.join(tmp, "repo"))
+      err = assert_raises(RuntimeError) { GiraffeAbBench::Worktree.new(repo_root: repo).with_checkout(sha: "0" * 40) { |_| nil } }
+      assert_match(/git worktree add .* failed/, err.message)
+    end
   end
 
   private
+
+  def assert_two_commit_dry_run(tmp)
+    repo, tasks_file = build_two_commit_fixture(tmp)
+    out = StringIO.new
+    code = GiraffeAbBench::Cli.run(["--dry-run", "--tasks-file", tasks_file, "--tasks", "sample_fix"], repo_root: repo, io: out)
+    assert_equal [0, false, true, true], [code, *JSON.parse(out.string).first.values_at("base_passed", "solution_passed", "verified")]
+  end
+
+  def build_two_commit_fixture(tmp)
+    repo = init_temp_repo(File.join(tmp, "repo"))
+    base_sha = commit_file(repo, rel: "lib/demo.rb", content: "module Demo; def self.value = 'broken'; end\n", msg: "base")
+    sol_sha = commit_solution(repo)
+    [repo, write_tasks_file(tmp, base_sha: base_sha, sol_sha: sol_sha)]
+  end
+
+  def init_temp_repo(repo)
+    FileUtils.mkdir_p(repo)
+    git_in(repo, "init", "-q", "-b", "main")
+    [["user.name", "Bench Test"], ["user.email", "bench@example.test"], ["commit.gpgsign", "false"]].each { |k, v| git_in(repo, "config", k, v) }
+    repo
+  end
+
+  def commit_solution(repo)
+    write_in(repo, rel: "lib/demo.rb", content: "module Demo; def self.value = 'fixed'; end\n")
+    test_body = "require 'minitest/autorun'\nrequire 'demo'\nclass DemoTest < Minitest::Test\n  def test_value = assert_equal('fixed', Demo.value)\nend\n"
+    commit_file(repo, rel: "tests/demo_test.rb", content: test_body, msg: "fix")
+  end
+
+  def commit_file(repo, rel:, content:, msg:)
+    write_in(repo, rel: rel, content: content)
+    git_in(repo, "add", ".")
+    git_in(repo, "commit", "-q", "-m", msg)
+    git_in(repo, "rev-parse", "HEAD")
+  end
+
+  def write_in(repo, rel:, content:)
+    full = File.join(repo, rel)
+    FileUtils.mkdir_p(File.dirname(full))
+    File.write(full, content)
+  end
+
+  def write_tasks_file(tmp, base_sha:, sol_sha:)
+    path = File.join(tmp, "tasks.json")
+    row = {"id" => "sample_fix", "title" => "Fix Demo", "subsystem" => "demo", "repo" => "mculp/giraffe-rb",
+           "base_sha" => base_sha, "solution_sha" => sol_sha, "grade_tests" => ["tests/demo_test.rb"], "prompt" => "Fix it."}
+    File.write(path, JSON.generate([row]))
+    path
+  end
+
+  def git_in(repo, *args)
+    out, err, status = Open3.capture3({"GIT_CONFIG_GLOBAL" => "/dev/null", "GIT_CONFIG_NOSYSTEM" => "1"}, "git", "-C", repo, *args)
+    raise "git failed: #{err}" unless status.success?
+    out.strip
+  end
 
   def assert_valid_task(task)
     assert_equal "mculp/giraffe-rb", task["repo"]
