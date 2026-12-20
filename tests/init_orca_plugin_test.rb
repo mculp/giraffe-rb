@@ -48,7 +48,7 @@ class InitOrcaDetectionTest < Minitest::Test
     layouts = {"worker.mjs" => "tests/worker.test.mjs", "src/worker.mjs" => "src/worker.test.mjs",
                "lib.mjs" => "test/worker.mjs", "main.mjs" => "test-worker.mjs"}
     layouts.each_with_index do |(source, test), i|
-      [true, false].each { |exec| assert_node_layout(source, test, "node-#{i}-#{exec}", exec) }
+      [true, false].each { |exec| assert_node_layout(source, test: test, name: "node-#{i}-#{exec}", executable: exec) }
     end
   end
 
@@ -76,7 +76,7 @@ class InitOrcaDetectionTest < Minitest::Test
     repo
   end
 
-  def assert_node_layout(source, test, name, executable)
+  def assert_node_layout(source, test:, name:, executable:)
     repo = create_git_repo(name)
     write_files(repo, files: {source => "export default 1\n", test => PLAIN})
     add_bin_test(repo) if executable
@@ -114,22 +114,22 @@ class InitGitignoreWarningTest < Minitest::Test
 
   def test_ignored_settings_warn_in_preview_and_write_without_touching_gitignore
     WARN_RULES.each do |name, rules|
-      repo = repo_with_ignore(name, rules)
-      assert_warns_and_keeps_ignore(repo, rules.first, name)
+      repo = repo_with_ignore(name, rules: rules)
+      assert_warns_and_keeps_ignore(repo, pattern: rules.first, name: name)
     end
   end
 
   def test_monorepo_ignored_service_directory_warns
-    repo = repo_with_ignore("mono", ["svc/", "svc/.giraffe/", "!svc/.giraffe/"], dir: "svc")
-    assert_actionable(preview(File.join(repo, "svc"))["warnings"], "svc/", "mono")
+    repo = repo_with_ignore("mono", rules: ["svc/", "svc/.giraffe/", "!svc/.giraffe/"], dir: "svc")
+    assert_actionable(preview(File.join(repo, "svc"))["warnings"], pattern: "svc/", label: "mono")
   end
 
   def test_formatted_cli_output_has_warnings_section
-    repo = repo_with_ignore("cli", [".giraffe/"])
+    repo = repo_with_ignore("cli", rules: [".giraffe/"])
     out, = run_cli("init", "--dir", repo)
     assert_match(/^Warnings:/, out)
     assert_includes out, ".giraffe/runs/"
-    assert_clean_output(repo_with_ignore("cli-clean", [".giraffe/runs/"]))
+    assert_clean_output(repo_with_ignore("cli-clean", rules: [".giraffe/runs/"]))
   end
 
   def assert_clean_output(repo)
@@ -138,18 +138,18 @@ class InitGitignoreWarningTest < Minitest::Test
 
   def test_safe_rules_give_empty_warnings
     CLEAN_RULES.each do |name, rules|
-      assert_equal [], preview(repo_with_ignore(name, rules))["warnings"], name
+      assert_equal [], preview(repo_with_ignore(name, rules: rules))["warnings"], name
     end
   end
 
   def test_monorepo_service_reinclude_gives_empty_warnings
-    repo = repo_with_ignore("mono-ok", ["svc/.giraffe/*"], dir: "svc")
+    repo = repo_with_ignore("mono-ok", rules: ["svc/.giraffe/*"], dir: "svc")
     write_file(repo, rel: "svc/.gitignore", content: "!.giraffe/config.yml\n")
     assert_equal [], preview(File.join(repo, "svc"))["warnings"]
   end
 
   def test_tracked_config_gives_empty_warnings
-    repo = repo_with_ignore("tracked", [".giraffe/"])
+    repo = repo_with_ignore("tracked", rules: [".giraffe/"])
     write_file(repo, rel: ".giraffe/config.yml", content: "{}\n")
     git_in(repo, "add", "-f", ".giraffe/config.yml")
     git_in(repo, "commit", "-q", "-m", "track")
@@ -180,21 +180,21 @@ class InitGitignoreWarningTest < Minitest::Test
 
   def preview(dir) = Giraffe::Init.new(dir: dir, env: env).preview
 
-  def repo_with_ignore(name, rules, dir: nil)
+  def repo_with_ignore(name, rules:, dir: nil)
     repo = create_git_repo(name)
     FileUtils.mkdir_p(File.join(repo, dir)) if dir
     write_file(repo, rel: ".gitignore", content: "#{rules.join("\n")}\n")
     repo
   end
 
-  def assert_warns_and_keeps_ignore(repo, pattern, name)
+  def assert_warns_and_keeps_ignore(repo, pattern:, name:)
     before = File.binread(File.join(repo, ".gitignore"))
-    assert_actionable(preview(repo)["warnings"], pattern, name)
-    assert_actionable(Giraffe::Init.new(dir: repo, env: env).write["warnings"], pattern, name)
+    assert_actionable(preview(repo)["warnings"], pattern: pattern, label: name)
+    assert_actionable(Giraffe::Init.new(dir: repo, env: env).write["warnings"], pattern: pattern, label: name)
     assert_equal before, File.binread(File.join(repo, ".gitignore")), name
   end
 
-  def assert_actionable(warnings, pattern, label)
+  def assert_actionable(warnings, pattern:, label:)
     assert_equal 1, warnings.size, label
     assert_includes warnings.first, ".gitignore", label
     assert_includes warnings.first, pattern, label
