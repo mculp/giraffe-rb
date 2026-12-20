@@ -5,6 +5,7 @@ require "tmpdir"
 require_relative "../lib/giraffe/runners/claude"
 require_relative "../lib/giraffe/runners/task"
 require_relative "../lib/giraffe/runners/tool_profile"
+require_relative "../lib/giraffe/sandbox/claude_shell"
 
 # A sandboxed shell cannot touch the home folder, so Bundler, RuboCop and XDG caches move to a temporary directory.
 class SandboxCacheEnvTest < Minitest::Test
@@ -22,6 +23,21 @@ class SandboxCacheEnvTest < Minitest::Test
       @env = options[:env]
       {"status" => 0, "stdout" => OK, "stderr" => ""}
     end
+  end
+
+  def test_shell_profile_allows_cache_dir_in_both_modes_and_keeps_home_hidden
+    %w[standard strict].each { |mode| assert_cache_allowed(shell_filesystem(mode)) }
+  end
+
+  def assert_cache_allowed(fs)
+    cache = File.join(File.realpath(Dir.tmpdir), "giraffe-cache")
+    assert_includes fs["allowWrite"], cache
+    assert_includes fs["allowRead"], cache
+    assert_includes fs["denyRead"], "~/"
+  end
+
+  def shell_filesystem(mode)
+    Giraffe::Sandbox::ClaudeShell.new({"build_sandbox" => mode, "shell_domains" => []}).profile(Dir.pwd).sandbox["filesystem"]
   end
 
   def test_sandboxed_env_redirects_every_cache_variable_and_keeps_app_config
