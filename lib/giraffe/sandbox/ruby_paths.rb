@@ -19,7 +19,7 @@ module Giraffe
       end
 
       def readable
-        [*ruby_installs, *manager_reads, *rvm_dirs("rubies")].uniq
+        [*ruby_installs, *existing_dirs([*install_roots, *rvm_parents]), *manager_reads, *rvm_dirs("rubies")].uniq
       end
 
       def target_bin_dir = target_ruby.bin_dir
@@ -54,10 +54,15 @@ module Giraffe
 
       def ruby_installs
         version = target_version
-        roots = [*mise_roots.map { |r| File.join(r, "installs", "ruby") }, *rbenv_roots.map { |r| File.join(r, "versions") },
-                 *asdf_roots.map { |r| File.join(r, "installs", "ruby") }, File.join(home, ".rubies")]
-        roots.uniq.flat_map { |base| select_versions(base, version: version) }
+        install_roots.uniq.flat_map { |base| select_versions(base, version: version) }
       end
+
+      def install_roots
+        [*mise_roots.map { |r| File.join(r, "installs", "ruby") }, *rbenv_roots.map { |r| File.join(r, "versions") },
+         *asdf_roots.map { |r| File.join(r, "installs", "ruby") }, File.join(home, ".rubies")]
+      end
+
+      def rvm_parents = [present(env["rvm_path"]), File.join(home, ".rvm")].compact.map { |root| File.join(root, "rubies") }
 
       def select_versions(base, version:)
         dirs = child_dirs(base)
@@ -80,7 +85,14 @@ module Giraffe
       def rvm_dirs(subdir) = [present(env["rvm_path"]), File.join(home, ".rvm")].compact.uniq.flat_map { |root| child_dirs(File.join(root, subdir)) }
       def bundler_cache = existing_dirs([xdg_path(key: "XDG_CACHE_HOME", fallback: ".cache", leaf: "bundle")])
       def xdg_path(key:, fallback:, leaf:) = File.join(present(env[key]) || File.join(home, fallback), leaf)
-      def child_dirs(base) = File.directory?(base) ? Dir.children(base).sort.map { |name| File.join(base, name) }.select { |dir| File.directory?(dir) } : []
+      def child_dirs(base) = File.directory?(base) ? listed_dirs(base) : []
+
+      def listed_dirs(base)
+        Dir.children(base).sort.map { |name| File.join(base, name) }.select { |dir| File.directory?(dir) }
+      rescue Errno::EACCES, Errno::EPERM
+        []
+      end
+
       def existing_dirs(paths) = paths.uniq.select { |dir| File.directory?(dir) }
       def present(value) = value && !value.strip.empty? ? value.strip : nil
     end
