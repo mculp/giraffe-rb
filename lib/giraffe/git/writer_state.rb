@@ -14,28 +14,30 @@ module Giraffe
 
       def call(repo)
         branch = identity.fetch("branch")
-        identity.merge("refs" => refs(repo, branch: branch), "config" => digest(config_files(repo)), "hooks" => digest(hook_files(repo)))
+        identity.merge("refs" => refs(repo, branch: branch), "config" => config(repo, branch: branch), "hooks" => digest(hook_files(repo)))
       end
 
       private
 
       attr_reader :git, :identity
 
-      # Every ref but another run's: the branch another worktree has checked out, and what is fetched or pushed for it.
-      # A push of this branch moves its remote-tracking ref, and a new branch or tag appears here.
+      # Only this run's refs: its own branch, that branch's remote-tracking refs, tags and the stash. Other branches
+      # belong to sibling worktrees. A push of this branch moves its remote-tracking ref, and a new tag appears here.
       def refs(repo, branch:)
-        others = other_branches(repo, branch: branch)
-        git.call(repo, "for-each-ref", "--format=%(refname) %(objectname)").lines.map(&:strip).reject do |line|
-          ref = line.split(" ", 2).first
-          others.include?(ref) || (ref.start_with?("refs/remotes/") && !ref.end_with?("/#{branch}"))
+        git.call(repo, "for-each-ref", "--format=%(refname) %(objectname)").lines.map(&:strip).select do |line|
+          own_ref?(line.split(" ", 2).first, branch: branch)
         end
       end
 
-      def other_branches(repo, branch:)
-        git.call(repo, "worktree", "list", "--porcelain").lines.filter_map { |line| line[/\Abranch (\S+)/, 1] } - ["refs/heads/#{branch}"]
+      def own_ref?(ref, branch:)
+        ref == "refs/heads/#{branch}" || ref == "refs/stash" || ref.start_with?("refs/tags/", "refs/replace/") ||
+          (ref.start_with?("refs/remotes/") && ref.end_with?("/#{branch}"))
       end
 
-      def config_files(repo) = %w[config config.worktree].map { |name| git_path(repo, name: name) }
+      # The worktree's own config by file, the shared one by entry so that other branches' tracking settings are ignored.
+      def config(repo, branch:)
+        [digest([git_path(repo, name: "config.worktree")]), ConfigEntries.new(branch: branch).digest(git_path(repo, name: "config"))]
+      end
 
       # The hooks git would run, wherever core.hooksPath points, and the common directory's own. Hooks kept in the
       # worktree are its files, which BUILD's protected-path guard names.
