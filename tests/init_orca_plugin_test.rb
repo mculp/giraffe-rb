@@ -52,7 +52,7 @@ class InitOrcaDetectionTest < Minitest::Test
 
   def test_manifestless_node_layouts_are_node_with_and_without_bin_test
     layouts = {"worker.mjs" => "tests/worker.test.mjs", "src/worker.mjs" => "src/worker.test.mjs",
-               "lib.mjs" => "test/worker.mjs", "main.mjs" => "test-worker.mjs"}
+               "lib.mjs" => "test/worker.mjs", "main.mjs" => "test-worker.mjs", "ts.mjs" => "ts.test.mts"}
     layouts.each_with_index do |(source, test), i|
       [true, false].each { |exec| assert_node_layout(source, test: test, name: "node-#{i}-#{exec}", executable: exec) }
     end
@@ -63,6 +63,24 @@ class InitOrcaDetectionTest < Minitest::Test
     write_file(repo, rel: "worker.mjs", content: "export default 1\n")
     write_file(repo, rel: "tests/worker.mjs", content: "export default 2\n")
     assert_equal ["node", [], nil], detect(repo).values_at("stack", "checks", "spec_command")
+  end
+
+  def test_plugin_with_package_test_script_keeps_it_when_no_orca_runner_applies
+    repo = plugin_repo("plugin-npm", test_body: SDK_BODIES.first)
+    write_file(repo, rel: "package.json", content: "{\"scripts\": {\"test\": \"jest\"}}\n")
+    assert_equal [["npm", "test"]], detect(repo)["checks"]
+  end
+
+  def test_commented_out_sdk_import_does_not_block_plain_runner
+    repo = plugin_repo("plugin-comment", test_body: "// import './helpers.mjs'\n/* import './helpers.mjs' */\n#{PLAIN}")
+    write_file(repo, rel: "tests/helpers.mjs", content: "import 'orca/testing'\n")
+    assert_equal NODE_TEST, detect(repo)["spec_command"]
+  end
+
+  def test_binary_relative_import_does_not_crash_detection
+    repo = plugin_repo("plugin-wasm", test_body: "import './engine.wasm'\n#{PLAIN}")
+    File.binwrite(File.join(repo, "tests", "engine.wasm"), "\xFF\xFE".b)
+    assert_equal NODE_TEST, detect(repo)["spec_command"]
   end
 
   def test_plain_ruby_repo_still_ruby_with_empty_warnings

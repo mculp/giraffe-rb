@@ -4,10 +4,12 @@ module Giraffe
   class Init
     # Finds Node test files using the default patterns of `node --test`.
     class NodeTestFiles
-      EXT = "(?:js|mjs|cjs)"
+      EXT = "(?:js|mjs|cjs|ts|mts|cts)"
       NAME = /(?:\.test|-test|_test)\.#{EXT}\z|\Atest\.#{EXT}\z|\Atest-.*\.#{EXT}\z/
       SDK = %r{(?:from|import)\s*['"]orca(?:/[^'"]*)?['"]|(?:import|require)\(\s*['"]orca(?:/[^'"]*)?['"]\s*\)}
       LOCAL = %r{(?:from|import)\s*['"](\.{1,2}/[^'"]*)['"]|(?:import|require)\(\s*['"](\.{1,2}/[^'"]*)['"]\s*\)}
+      EXTENSIONS = %w[js mjs cjs ts mts cts].freeze
+      COMMENTS = %r{/\*.*?\*/|(?<![:'"\w])//[^\n]*}m
       SKIPPED = %w[node_modules .git].freeze
 
       def initialize(dir) = @dir = dir
@@ -22,7 +24,7 @@ module Giraffe
 
       attr_reader :dir
 
-      def scripts = candidates("{js,mjs,cjs}")
+      def scripts = candidates("{#{EXTENSIONS.join(",")}}")
 
       def candidates(ext)
         Dir.glob("**/*.#{ext}", base: dir).reject { |rel| skipped?(rel) }.sort
@@ -38,7 +40,7 @@ module Giraffe
       def imports_sdk?(rel) = SDK.match?(source(rel))
 
       def source(rel)
-        File.read(File.join(dir, rel), encoding: Encoding::UTF_8)
+        File.read(File.join(dir, rel), encoding: Encoding::UTF_8).scrub.gsub(COMMENTS, "")
       rescue SystemCallError, ArgumentError
         ""
       end
@@ -56,11 +58,13 @@ module Giraffe
         source(rel).scan(LOCAL).flatten.compact.filter_map { |spec| resolve(spec, from: from) }
       end
 
+      def script?(file) = File.file?(file) && EXTENSIONS.include?(File.extname(file).delete("."))
+
       def resolve(spec, from:)
         path = File.expand_path(spec, from)
         base = File.expand_path(dir)
         return unless path.start_with?("#{base}/")
-        found = [path, *%w[js mjs cjs].map { |ext| "#{path}.#{ext}" }].find { |file| File.file?(file) }
+        found = [path, *EXTENSIONS.map { |ext| "#{path}.#{ext}" }].find { |file| script?(file) }
         found&.delete_prefix("#{base}/")
       end
     end
