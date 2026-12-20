@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../content/content_scan"
+require_relative "log_excerpt"
 
 module PrGraph
   module GitHub
@@ -64,11 +65,17 @@ module PrGraph
         return unless raw
         redacted = ContentScan.redact(raw.to_s.scrub).strip
         return if redacted.empty?
-        redacted.bytesize <= max_bytes ? redacted : truncate_tail(redacted)
+        return redacted if redacted.bytesize <= max_bytes
+        excerpt(redacted) || truncate_tail(redacted)
+      end
+
+      def excerpt(text)
+        LogExcerpt.build(text, max_bytes: max_bytes, marker: TRUNCATED)
       end
 
       def truncate_tail(text)
-        budget = [max_bytes - TRUNCATED.bytesize, 1].max
+        return text.byteslice(-max_bytes, max_bytes).scrub("") if max_bytes <= TRUNCATED.bytesize
+        budget = max_bytes - TRUNCATED.bytesize
         "#{TRUNCATED}#{text.byteslice(-budget, budget).scrub('')}"
       end
 
