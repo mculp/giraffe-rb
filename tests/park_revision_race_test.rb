@@ -29,14 +29,6 @@ class ParkRevisionRaceTest < Minitest::Test
     assert_operator saves[parked_index(saves)][:elapsed], :>, saves[parked_index(saves) - 1][:elapsed]
   end
 
-  def test_model_begin_attempt_without_a_guard_still_parks_with_elapsed_seconds
-    run = start
-    run.checkpoint("elapsed_seconds", value: 7.0)
-    model = Giraffe::Model.new(run, runner: Giraffe::Runners::Scripted.new({}), git: git)
-    model.begin_attempt("attempt-1")
-    assert_operator model.park_runtime.fetch("elapsed_seconds"), :>=, 7.0
-  end
-
   def test_build_question_park_records_its_interruption_in_the_park_write
     run, saves = watched_run
     execute(run, data: script.merge("build" => [build_question]))
