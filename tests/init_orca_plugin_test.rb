@@ -241,6 +241,9 @@ class InitGitignoreWarningTest < Minitest::Test
     assert_includes out, "Warnings:"
     section = out.split("Warnings:", 2).last.split("\n\n").first
     assert_includes section, "Narrow .gitignore to '.giraffe/runs/'"
+  end
+
+  def test_formatted_output_has_no_warnings_section_when_quiet
     quiet_out, = run_cli("init", "--dir", ruby_repo("fmt-quiet", rules: ".giraffe/runs/\n"))
     refute_includes quiet_out, "Warnings:"
   end
