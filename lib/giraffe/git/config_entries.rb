@@ -5,14 +5,14 @@ require "open3"
 
 module Giraffe
   class Git
-    # A digest of a shared git config's entries, leaving out only the tracking settings of other branches, which sibling
+    # A digest of a shared git config's entries in git's own order, since the last of a repeated setting wins, leaving out only the tracking settings of other branches, which sibling
     # worktrees edit freely. Included files are not read, only the include directives themselves.
     class ConfigEntries
       def initialize(branch:)
         @branch = branch
       end
 
-      def digest(path) = Digest::SHA256.hexdigest(entries(path).reject { |entry| other_branch?(entry) }.sort.inspect)
+      def digest(path) = Digest::SHA256.hexdigest(entries(path).reject { |entry| other_branch?(entry) }.inspect)
 
       private
 

@@ -30,7 +30,7 @@ module Giraffe
       end
 
       def own_ref?(ref, branch:)
-        ref == "refs/heads/#{branch}" || ref == "refs/stash" || ref.start_with?("refs/tags/") ||
+        ref == "refs/heads/#{branch}" || ref == "refs/stash" || ref.start_with?("refs/tags/", "refs/replace/") ||
           (ref.start_with?("refs/remotes/") && ref.end_with?("/#{branch}"))
       end
 

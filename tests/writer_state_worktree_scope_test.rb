@@ -46,6 +46,12 @@ class ScopeFixture
     File.write(File.join(sh(run_dir, "rev-parse", "--absolute-git-dir").strip, "config.worktree"), "[user]\n\tname = x\n")
   end
 
+  def swap_emails
+    %w[a b].each { |name| sh(main, "config", "--add", "user.email", "#{name}@example.invalid") }
+    path = File.join(File.expand_path(sh(main, "rev-parse", "--git-common-dir").strip, main), "config")
+    snapshot.tap { File.write(path, File.read(path).sub(/(\temail = a@.*\n)(\temail = b@.*\n)/, "\\2\\1")) }
+  end
+
   def add_hook
     dir = File.join(File.expand_path(sh(main, "rev-parse", "--git-common-dir").strip, main), "hooks")
     FileUtils.mkdir_p(dir)
@@ -81,7 +87,7 @@ class WriterStateWorktreeScopeTest < Minitest::Test
 
   KEYS = {"commit" => "refs", "reset" => "refs", "update_ref" => "refs", "tag" => "refs", "stash" => "refs", "push_head" => "refs",
           "hooks_path" => "config", "set_url" => "config", "alias" => "config", "own_tracking" => "config", "user_name" => "config",
-          "config_worktree" => "config", "hook" => "hooks", "switch_c" => "branch"}.freeze
+          "config_worktree" => "config", "replace" => "refs", "hook" => "hooks", "switch_c" => "branch"}.freeze
 
   OUTSIDE = {
     "commit" => ->(fx) { fx.commit("c.txt", dir: fx.run_dir) },
@@ -97,6 +103,7 @@ class WriterStateWorktreeScopeTest < Minitest::Test
     "alias" => ->(fx) { fx.sh(fx.main, "config", "alias.x", "status") },
     "own_tracking" => ->(fx) { fx.sh(fx.main, "config", "branch.#{ScopeFixture::BRANCH}.remote", "origin") },
     "config_worktree" => ->(fx) { fx.write_worktree_config },
+    "replace" => ->(fx) { fx.sh(fx.run_dir, "replace", "HEAD", fx.sh(fx.run_dir, "commit-tree", "HEAD^{tree}", "-m", "x").strip) },
     "hook" => ->(fx) { fx.add_hook }
   }.freeze
 
@@ -109,6 +116,13 @@ class WriterStateWorktreeScopeTest < Minitest::Test
   OUTSIDE.each do |name, action|
     define_method("test_outside_#{name}_changes_snapshot") do
       with_fixture { |fx| assert_includes changed_keys(fx, &action), KEYS.fetch(name) }
+    end
+  end
+
+  def test_reordering_repeated_settings_changes_snapshot
+    with_fixture do |fx|
+      before = fx.swap_emails
+      refute_equal before["config"], fx.snapshot["config"]
     end
   end
 
