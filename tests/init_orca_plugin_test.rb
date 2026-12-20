@@ -226,8 +226,9 @@ class InitGitignoreWarningTest < Minitest::Test
   def test_non_git_directory_writes_without_warning
     dir = File.join(tmp, "plain")
     write_file(dir, rel: ".gitignore", content: ".giraffe/\n")
-    assert_equal [], json_for(dir, "--write")["warnings"]
-    assert File.file?(File.join(dir, ".giraffe", "config.yml"))
+    assert_empty Giraffe::Init::GitignoreWarning.for(dir: dir, config_path: "#{dir}/.giraffe/config.yml", git_root: nil)
+    assert_empty json_for(dir, "--write")["warnings"]
+    assert_path_exists File.join(dir, ".giraffe", "config.yml")
   end
 
   def test_global_excludes_file_does_not_warn
