@@ -30,7 +30,8 @@ bot_review_timeout: 420
 checks:
   - ["bundle", "exec", "rubocop"]
   - ["bundle", "exec", "sandi"]
-spec_command: ["ruby", "-Itests", "{spec}"]
+  - ["ruby", "-e", "changed = `git diff --name-only origin/main...HEAD`.lines.map(&:strip).grep(%r{\\Atests/.*_test\\.rb\\z}).select { |f| File.file?(f) }; changed.each { |f| puts \"== #{f}\"; system(RbConfig.ruby, '-Itests', f) || exit(1) }"]
+spec_command: ["ruby", "scripts/run_minitest.rb", "{spec}:{line}"]
 instructions:
   - "../README.md"
 workflow:
