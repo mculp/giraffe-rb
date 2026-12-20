@@ -2,6 +2,8 @@
 
 require "pathname"
 require_relative "command"
+require_relative "repository/remote_retry"
+require_relative "repository/remote_retry"
 require_relative "repository/working_tree"
 
 module Giraffe
@@ -12,8 +14,8 @@ module Giraffe
     UNSET = Object.new.freeze
     private_constant :UNSET
 
-    def initialize(command: Command.new, **options)
-      @command = command
+    def initialize(command: Command.new, sleeper: Kernel.method(:sleep), **options)
+      @command = RemoteRetry.new(command: command, sleeper: sleeper)
       @tree = WorkingTree.new(self)
       post_initialize(**options)
     end
