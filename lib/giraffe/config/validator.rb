@@ -6,6 +6,7 @@ require_relative "../backends"
 require_relative "../errors"
 require_relative "../post_publication_config"
 require_relative "../workflows/settings"
+require_relative "branch_prefix"
 require_relative "check_commands"
 require_relative "client_parity"
 require_relative "repo_location"
@@ -64,9 +65,7 @@ module Giraffe
         raise Error, "store must be local or mirrored" unless %w[local mirrored].include?(data["store"])
       end
 
-      def validate_backend_keys!(backend)
-        backend == "sqlite" ? validate_sqlite_keys! : validate_temper_keys!(backend)
-      end
+      def validate_backend_keys!(backend) = backend == "sqlite" ? validate_sqlite_keys! : validate_temper_keys!(backend)
 
       def validate_sqlite_keys!
         raise Error, "context is not read by the sqlite backend" if data.key?("context")
@@ -84,6 +83,7 @@ module Giraffe
 
       def validate_commands!
         validate_refs!
+        BranchPrefix.validate!(data)
         CheckCommands.validate!(data)
         validate_spec_command!(data["spec_command"]) unless resolved || (omitted.include?("spec_command") && data["spec_command"] == [])
         raise Error, "at least one executable check is required" if data["checks"].empty? && !omitted.include?("checks")

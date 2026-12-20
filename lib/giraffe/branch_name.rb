@@ -39,7 +39,7 @@ module Giraffe
       return "must not be blank" if prefix.strip.empty?
 
       detail = reason_for_name("#{normalize_prefix(prefix)}run-id")
-      detail ? "is not a valid git branch prefix: #{detail}" : "is valid"
+      detail ? "must be a valid git branch prefix (it #{detail})" : "is valid"
     end
 
     def reason_for_name(name)
