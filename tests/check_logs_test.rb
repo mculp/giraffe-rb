@@ -49,11 +49,15 @@ class CheckLogsTest < Minitest::Test
     end
   end
 
-  def test_log_at_limit_is_unchanged_but_oversized_log_keeps_its_failure
-    head = "1) Failure:\nExpected boom\n"
-    fits = head + ("x" * (200 - head.bytesize))
+  BOOM_HEAD = "1) Failure:\nExpected boom\n"
+
+  def test_log_at_limit_is_unchanged
+    fits = BOOM_HEAD + ("x" * (200 - BOOM_HEAD.bytesize))
     assert_equal fits, fetch(fits, max_bytes: 200)
-    over = fetch("#{head}#{'y' * 50}\n#{'x' * 400}", max_bytes: 200)
+  end
+
+  def test_oversized_small_budget_log_keeps_its_failure
+    over = fetch("#{BOOM_HEAD}#{'y' * 50}\n#{'x' * 400}", max_bytes: 200)
     assert_includes over, "Expected boom"
     assert_bounded over, max: 200
   end
