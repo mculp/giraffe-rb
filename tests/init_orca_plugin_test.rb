@@ -47,6 +47,28 @@ class InitGitignoreWarningTest < Minitest::Test
     assert_equal [], Giraffe::Init.new(dir: sub).preview["warnings"]
   end
 
+  def test_root_rule_with_interior_slash_does_not_hide_subdir_config
+    sub = monorepo_subdir(".giraffe/config.yml")
+    assert_equal [], Giraffe::Init.new(dir: sub).preview["warnings"]
+  end
+
+  def test_deep_root_rule_still_hides_subdir_config
+    sub = monorepo_subdir("**/.giraffe/config.yml")
+    assert_warns(rules: "**/.giraffe/config.yml", result: Giraffe::Init.new(dir: sub).preview)
+  end
+
+  def test_service_negation_overrides_root_file_rule
+    sub = monorepo_subdir("svc/.giraffe/*")
+    File.write(File.join(sub, ".gitignore"), "/.giraffe/*\n!/.giraffe/config.yml\n")
+    assert_equal [], Giraffe::Init.new(dir: sub).preview["warnings"]
+  end
+
+  def test_service_negation_cannot_override_root_directory_rule
+    sub = monorepo_subdir("svc/.giraffe/")
+    File.write(File.join(sub, ".gitignore"), "!/.giraffe/config.yml\n")
+    assert_warns(rules: "root dir rule", result: Giraffe::Init.new(dir: sub).preview)
+  end
+
   private
 
   def monorepo_subdir(rule)
@@ -161,6 +183,22 @@ class InitPackagelessNodeDetectionTest < Minitest::Test
     repo = create_git_repo("colocated", branch: "main")
     write_file(repo, rel: "src/worker.test.mjs", content: PLAIN)
     assert_equal NODE, detect(repo)
+  end
+
+  def test_default_node_runner_names_are_found
+    %w[test/worker.mjs test-worker.mjs worker-test.mjs worker_test.mjs test.mjs].each do |rel|
+      repo = create_git_repo("default-#{rel.hash.abs}", branch: "main")
+      write_file(repo, rel: rel, content: PLAIN)
+      assert_equal NODE, detect(repo), rel
+    end
+  end
+
+  def test_orca_plugin_fallback_finds_default_runner_names_and_sdk_imports
+    repo = create_git_repo("orca-default", branch: "main")
+    write_files(repo, files: {"orca-plugin.json" => "{}\n", "test/worker.mjs" => "import { t } from \"orca/testing\"\n"})
+    assert_equal ["orca_plugin", [], nil], detect(repo)
+    write_file(repo, rel: "test/worker.mjs", content: PLAIN)
+    assert_equal ["orca_plugin", [%w[node --test]], %w[node --test {spec}]], detect(repo)
   end
 
   def test_tests_only_under_node_modules_or_git_do_not_count

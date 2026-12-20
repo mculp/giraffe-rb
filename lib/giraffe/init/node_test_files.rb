@@ -6,7 +6,8 @@ module Giraffe
   class Init
     # Finds Node test files recursively and tells plain node:test files from Orca SDK-backed ones.
     class NodeTestFiles
-      EXTRA_GLOBS = %w[**/*.test.{js,mjs,cjs}].freeze
+      EXTRA_GLOBS = %w[**/*.test.{js,mjs,cjs} **/*-test.{js,mjs,cjs} **/*_test.{js,mjs,cjs}
+        **/test-*.{js,mjs,cjs} **/test.{js,mjs,cjs} **/test/**/*.{js,mjs,cjs}].freeze
       SKIPPED = %w[node_modules .git].freeze
       SDK_IMPORT = %r{(?:\bfrom\s*|\bimport\s*\(?\s*)['"]orca(?:/[^'"]*)?['"]}
 

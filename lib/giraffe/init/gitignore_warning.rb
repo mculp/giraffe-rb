@@ -10,26 +10,32 @@ module Giraffe
 
       # Normalizes one .gitignore line relative to the directory being initialized.
       class Line
-        def initialize(prefix:, text:)
+        attr_reader :file
+
+        def initialize(prefix:, text:, file: nil)
           @text = text.strip
           @prefix = prefix
+          @file = file
         end
 
         def negated? = text.start_with?("!")
 
         def pattern
           return nil if text.empty? || text.start_with?("#")
-          rest = text.delete_prefix("!").delete_prefix("**/")
-          prefix.empty? ? rest.delete_prefix("/") : scoped(rest)
+          body = text.delete_prefix("!")
+          prefix.empty? ? body.delete_prefix("**/").delete_prefix("/") : scoped(body)
         end
 
         private
 
         attr_reader :text, :prefix
 
-        def scoped(rest)
-          return rest.delete_prefix("/").delete_prefix("#{prefix}/") if rest.start_with?("/#{prefix}/")
-          rest.start_with?("/") ? nil : rest.delete_prefix("#{prefix}/")
+        # Git anchors a pattern with a leading or interior slash to the .gitignore's own directory.
+        def scoped(body)
+          return body.delete_prefix("**/") if body.start_with?("**/")
+          return body unless body.start_with?("/") || body.chomp("/").include?("/")
+          rooted = body.delete_prefix("/")
+          rooted.start_with?("#{prefix}/") ? rooted.delete_prefix("#{prefix}/") : nil
         end
       end
 
@@ -42,7 +48,8 @@ module Giraffe
 
       def warnings
         return [] unless relative.start_with?(".giraffe/")
-        sources.select { |file, prefix| hidden?(scope: prefix, file: file) }.map { |file, _| format(MESSAGE, file, relative) }
+        culprit = hiding_file
+        culprit ? [format(MESSAGE, culprit, relative)] : []
       end
 
       private
@@ -51,21 +58,30 @@ module Giraffe
 
       def relative = @relative ||= config_path.delete_prefix("#{dir}/")
 
+      # Files apply root first, so a nearer .gitignore overrides it unless a directory is excluded.
       def sources
-        list = [[File.join(dir, ".gitignore"), ""]]
+        list = []
         list << [File.join(git_root, ".gitignore"), prefix] if git_root && git_root != dir && !prefix.empty?
+        list << [File.join(dir, ".gitignore"), ""]
         list.select { |file, _| File.file?(file) }
       end
 
-      def hidden?(scope:, file:)
-        lines = File.readlines(file, chomp: true).map { |text| Line.new(prefix: scope, text: text) }
-        lines.any? { |line| !line.negated? && DIRECTORY_PATTERNS.include?(line.pattern) } || file_hidden?(lines)
+      def lines
+        sources.flat_map do |file, scope|
+          File.readlines(file, chomp: true).map { |text| Line.new(prefix: scope, text: text, file: file) }
+        end
       end
 
-      def file_hidden?(lines)
-        lines.reduce(false) do |state, line|
-          next state unless [".giraffe/*", relative].include?(line.pattern)
-          !line.negated?
+      def hiding_file
+        all = lines
+        directory = all.find { |line| !line.negated? && DIRECTORY_PATTERNS.include?(line.pattern) }
+        directory ? directory.file : file_hider(all)
+      end
+
+      def file_hider(all)
+        all.reduce(nil) do |hider, line|
+          next hider unless [".giraffe/*", relative].include?(line.pattern)
+          line.negated? ? nil : line.file
         end
       end
     end
