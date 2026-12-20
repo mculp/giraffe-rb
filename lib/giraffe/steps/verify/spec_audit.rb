@@ -55,11 +55,11 @@ module Giraffe
 
         def runner
           target = MutationRunner::Target.new(worktree: context.worktree, candidate: candidate)
-          MutationRunner.new(git: context.git, checks: context.checks, target: target)
+          MutationRunner.new(git: context.git, checks: context.checks, target: target, subdir: context.run.config["repo_subdir"])
         end
 
         # The context has no reader for the configuration, so it comes from the run, as the mixins read it.
-        def spec_command = SpecCommand.new(context.run.config["spec_command"])
+        def spec_command = SpecCommand.new(context.run.config["spec_command"], subdir: context.run.config["repo_subdir"])
       end
     end
   end

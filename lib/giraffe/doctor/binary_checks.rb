@@ -7,7 +7,7 @@ module Giraffe
     # Verifies required host binaries (git, runner, gh) and configured check command executables.
     class BinaryChecks
       PRE_PUBLISH = %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN BUILD VERIFY].freeze
-      CHECK_KEYS = %w[checks lint build_commands screen_checks verify_checks].freeze
+      CHECK_KEYS = %w[checks lint build_commands screen_checks verify_checks setup_commands].freeze
 
       def initialize(state:, path_dirs:)
         @state, @path_dirs = state, path_dirs

@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require_relative "build_interruptions"
 require_relative "call_ledger"
+require_relative "config/repo_location"
 require_relative "schema"
 require_relative "git"
 require_relative "run_guard"
@@ -29,7 +30,7 @@ module Giraffe
     # output that fails validation is refused without paying again.
     def call(request, refuse_questions: nil, &accept)
       @refuse_questions = refuse_questions
-      key = request.key(head: git.head(request.cwd), answers: run.state["answers"], grant: granted_turns(request))
+      key = request.key(head: git.head(Config::RepoLocation.git_root_for(request.cwd, subdir: run.config["repo_subdir"])), answers: run.state["answers"], grant: granted_turns(request))
       kept = ledger.output(key)
       return deliver({"output" => kept, "reservation" => ledger.reservation(key)}, request: request, key: key, &accept) if kept
       deliver_or_retry(paid_call(request, key: key), request: request, key: key, &accept)
@@ -86,8 +87,9 @@ module Giraffe
     def effective_turns(extra) = [Integer(run.config["max_turns"]) + extra, MAX_TURNS].min
 
     def guarded(request)
-      before = request.writable ? git.writer_state(request.cwd) : git.fingerprint(request.cwd)
-      yield.tap { guard_repository!(request, before: before) }
+      repo = Config::RepoLocation.git_root_for(request.cwd, subdir: run.config["repo_subdir"])
+      before = request.writable ? git.writer_state(repo) : git.fingerprint(repo)
+      yield.tap { guard_repository!(request, repo: repo, before: before) }
     end
 
     # Billed before its result is judged: a refused result still cost what it reported.
@@ -104,9 +106,9 @@ module Giraffe
       result.merge("reservation" => reservation)
     end
 
-    def guard_repository!(request, before:)
-      return git.unchanged!(request.cwd, before: before) unless request.writable
-      after = git.writer_state(request.cwd)
+    def guard_repository!(request, repo:, before:)
+      return git.unchanged!(repo, before: before) unless request.writable
+      after = git.writer_state(repo)
       changed = before.keys.reject { |key| before[key] == after[key] }
       raise Error, "writer changed git state outside the harness (#{changed.join(', ')}); its batch is refused" if changed.any?
     end
@@ -128,15 +130,10 @@ module Giraffe
 
     def accept_output(output, request:, key:, reservation:)
       Schema.validate!(output, schema: request.schema)
-      refuse_questions!(output, request: request)
+      raise InvalidOutput, refuse_questions if refuse_questions && output.fetch("questions").any?
       ledger.keep(key, request: request, output: output, reservation: reservation) unless ledger.output(key)
       park_on_questions!(output, request: request, key: key)
       block_given? ? yield(output) : output
-    end
-
-    def refuse_questions!(output, request:)
-      return unless refuse_questions && output.fetch("questions").any?
-      raise InvalidOutput, refuse_questions
     end
 
     def park_on_questions!(output, request:, key:)

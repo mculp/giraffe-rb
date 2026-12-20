@@ -2,6 +2,7 @@
 
 require "digest"
 require "json"
+require_relative "../config/repo_location"
 require_relative "../git"
 
 module Giraffe
@@ -39,8 +40,7 @@ module Giraffe
 
       def resolve_for(plan, sha: nil)
         commit = sha || resolve_commit
-        verify_origin if config["runner"] == "claude"
-        verify_checkout
+        verify_origin if config["runner"] == "claude" && config["github_repo"]
         Resolved.new(config: config, workflow: plan, sha: commit)
       end
 
@@ -48,24 +48,20 @@ module Giraffe
 
       attr_reader :config
 
+      def git_root = Config::RepoLocation.git_root(config)
+
       def resolve_commit
-        git.resolve_commit(config["repo"], ref: config["base"])
+        git.resolve_commit(git_root, ref: config["base"])
       rescue Error
         raise Refusal, "base"
       end
 
       def verify_origin
-        url = git.call(config["repo"], "remote", "get-url", "--push", "--all", "origin")
+        url = git.call(git_root, "remote", "get-url", "--push", "--all", "origin")
         name = url[GITHUB_ORIGIN, 1]
         raise Refusal, "origin" unless name&.delete_suffix(".git")&.casecmp?(config["github_repo"])
       rescue Error
         raise Refusal, "origin"
-      end
-
-      def verify_checkout
-        git.clean_checkout!(config["repo"])
-      rescue Error
-        raise Refusal, "dirty"
       end
     end
   end

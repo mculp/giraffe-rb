@@ -117,7 +117,7 @@ module Giraffe
       def run_tool(inputs)
         ToolStore.with_input_args(inputs) do |args|
           definition = registered.merge("argv" => registered["argv"] + args)
-          note(context.git.read_only(context.worktree) { context.checks.run_tool(context.worktree, tool: definition) })
+          note(context.git.read_only(context.worktree) { context.checks.run_tool(context.workdir, tool: definition) })
         end
       end
 

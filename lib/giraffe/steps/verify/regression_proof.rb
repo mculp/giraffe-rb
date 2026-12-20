@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require_relative "../../config/repo_location"
 require_relative "../../safe_path"
 require_relative "spec_command"
 
@@ -46,10 +47,10 @@ module Giraffe
 
         # Generated files from an earlier run cannot count as a failing regression proof.
         def at_commit(sha, path:, source: nil)
-          command = SpecCommand.new(context.run.config["spec_command"]).for(path)
+          command = SpecCommand.new(context.run.config["spec_command"], subdir: context.run.config["repo_subdir"]).for(path)
           git.at_commit(worktree, sha: sha) do |tree|
             copy_spec(tree, path: path, source: source) if source
-            context.checks.run(tree, commands: [command]).first
+            context.checks.run(Config::RepoLocation.workdir(context.run.config, worktree: tree), commands: [command]).first
           end
         end
 

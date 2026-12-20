@@ -7,10 +7,10 @@ module Giraffe
   # Scrubs host-specific absolute paths from coordinator manifests and harness state before remote mirroring,
   # preserving all identity, checkpoint, and verification fields required by hydrate and read-only inspection.
   module MirrorScrub
-    HOST_CONFIG_KEYS = %w[repo runs_dir script].freeze
+    HOST_CONFIG_KEYS = %w[repo git_root runs_dir script].freeze
     FINGERPRINT_KEYS = %w[fingerprint initial_fingerprint final_fingerprint].freeze
     ARGV_KEYS = %w[spec_command spec_batch_command notify_command proof_command review_app_command].freeze
-    COMMAND_LIST_KEYS = %w[checks lint build_commands verify_checks validate_commands screen_checks unsandboxed_checks].freeze
+    COMMAND_LIST_KEYS = %w[checks lint build_commands setup_commands verify_checks validate_commands screen_checks unsandboxed_checks].freeze
     ABS_PATH = %r{\A(?:/|~/|[A-Za-z]:[\\/])}
     FLAG_ABS_PATH = %r{\A(--?[A-Za-z0-9_.-]+=|-[A-Za-z])((?:/|~/|[A-Za-z]:[\\/])\S+)\z}
 

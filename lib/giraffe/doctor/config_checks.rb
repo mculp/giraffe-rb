@@ -2,6 +2,7 @@
 
 require "open3"
 require_relative "../config"
+require_relative "../config/repo_location"
 require_relative "check"
 require_relative "profile_checks"
 
@@ -76,6 +77,8 @@ module Giraffe
       def resolve_paths!(data, root:)
         in_dotdir = File.basename(root) == ".giraffe"
         data["repo"] = File.expand_path(data.fetch("repo", in_dotdir ? ".." : "."), root)
+        loc = Config::RepoLocation.resolve(data["repo"])
+        data["git_root"], data["repo_subdir"] = loc.git_root, loc.repo_subdir
         data["runs_dir"] = File.expand_path(data.fetch("runs_dir", in_dotdir ? "runs" : ".giraffe/runs"), root)
       end
 
@@ -87,10 +90,15 @@ module Giraffe
       end
 
       def repo_check(path, blocking: true)
-        return Check.pass("repo", summary: "Git repository is ready", detail: path) if git_repo?(path)
+        loc = Config::RepoLocation.resolve(path)
+        return Check.pass("repo", summary: "Git repository is ready", detail: repo_detail(loc)) if File.directory?(path) && git_repo?(loc.git_root)
         detail = File.directory?(path) ? "#{path} is not a Git repository" : "#{path} does not exist"
         fix = "Set repo in config to an existing Git checkout"
         blocking ? Check.fail("repo", summary: "Repository path is not a valid Git repo", detail: detail, fix: fix) : Check.warn("repo", summary: "Current directory is not a Git repo", detail: detail, fix: fix)
+      end
+
+      def repo_detail(loc)
+        loc.monorepo? ? "#{loc.repo} (git root: #{loc.git_root}, subdir: #{loc.repo_subdir})" : loc.repo
       end
 
       def git_repo?(path)

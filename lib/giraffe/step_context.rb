@@ -6,6 +6,7 @@ require_relative "model"
 require_relative "attempt_provenance"
 require_relative "requirements"
 require_relative "checks/sandi_status"
+require_relative "config/repo_location"
 
 module Giraffe
   # What a step is handed: the attempt it is doing, the harness's services, and the helpers that read and write the
@@ -31,11 +32,12 @@ module Giraffe
     def checkpoint(key, value:) = run.checkpoint(key, value: value)
     def record_requirements(rows) = Requirements.record(run, attempt: attempt, rows: rows)
     def worktree = File.join(run.directory, "worktree")
-    def base_sha = runtime.fetch("base_sha") { git.resolve_commit(run.config["repo"], ref: run.config["base"]) }
+    def workdir = Config::RepoLocation.workdir(run.config, worktree: worktree)
+    def base_sha = runtime.fetch("base_sha") { git.resolve_commit(Config::RepoLocation.git_root(run.config), ref: run.config["base"]) }
     def clause_ids = state.dig("outcome_context", "clauses")
 
     def read_only_checks(commands = run.config["checks"])
-      results = git.read_only(worktree) { checks.run(worktree, commands: commands) }
+      results = git.read_only(worktree) { checks.run(workdir, commands: commands) }
       SandiStatus.record(run, attempt: attempt, reports: results.filter_map { |row| row["sandi"] })
       results
     end
@@ -55,10 +57,7 @@ module Giraffe
       record && evidence(record)
     end
 
-    def attempted_artifact(family)
-      record = attempted_record(family)
-      record && evidence(record)
-    end
+    def attempted_artifact(family) = attempted_record(family)&.then { |record| evidence(record) }
 
     def put(family, content:, extra: false, **claim)
       bind_to_candidate!(family, candidate: claim[:candidate]) if extra
@@ -92,7 +91,7 @@ module Giraffe
 
     def ask(role, inputs:, **scope, &accept)
       refuse = scope.delete(:refuse_questions)
-      scope = {cwd: worktree, writable: false, unit: "main"}.merge(scope)
+      scope = {cwd: workdir, writable: false, unit: "main"}.merge(scope)
       request = Model::Request.new(role: role, attempt: attempt, inputs: {"ticket" => run.state["ticket"]}.merge(inputs), **scope)
       services.model.call(request, refuse_questions: refuse, &accept)
     end

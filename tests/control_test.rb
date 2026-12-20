@@ -100,23 +100,17 @@ end
 class ControlStartReviewTest < Minitest::Test
   include ControlCliFixture
 
-  def test_review_refuses_mismatched_origin_and_dirty_checkout
+  def test_review_refuses_mismatched_origin_and_allows_dirty_primary_checkout
     File.write(path, JSON.generate(config.merge("runner" => "claude")))
     rejected(/origin/, action: "review", ticket: ticket)
-    reject_dirty_checkout
-    assert_clean_checkout_is_reviewable
+    assert_dirty_primary_checkout_is_reviewable
   end
 
-  private def assert_clean_checkout_is_reviewable
-    File.delete(File.join(repo, "changes"))
-    assert_equal "claude", review.dig("project", "runner")
-    refute File.exist?(root)
-  end
-
-  private def reject_dirty_checkout
+  private def assert_dirty_primary_checkout_is_reviewable
     git("remote", "set-url", "origin", "git@github.com:example/app.git")
-    File.write(File.join(repo, "changes"), "local")
-    rejected(/dirty/, action: "review", ticket: ticket)
+    scratch = File.join(repo, "changes")
+    File.write(scratch, "local")
+    assert_equal ["claude", false, "local"], [review.dig("project", "runner"), File.exist?(root), File.read(scratch)]
   end
 
   def test_review_checks_the_exact_github_ssh_over_443_destination

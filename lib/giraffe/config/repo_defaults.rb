@@ -3,6 +3,7 @@
 require "open3"
 require_relative "../../../scripts/pr_ci_contract"
 require_relative "../init/stack_detector"
+require_relative "repo_location"
 
 module Giraffe
   class Config
@@ -25,8 +26,10 @@ module Giraffe
       end
 
       def repo_metadata(repo)
-        base, pr_base = infer_bases(repo)
-        {"github_repo" => infer_github_repo(repo), "base" => base, "pr_base" => pr_base}
+        loc = RepoLocation.resolve(repo)
+        base, pr_base = infer_bases(loc.git_root)
+        {"github_repo" => infer_github_repo(loc.git_root), "base" => base, "pr_base" => pr_base,
+         "git_root" => loc.git_root, "repo_subdir" => loc.repo_subdir}.compact
       end
 
       private
@@ -79,7 +82,13 @@ module Giraffe
         return ["origin/#{branch}", branch] if branch && ref_exists?(repo, ref: "refs/remotes/origin/#{branch}")
         return %w[origin/main main] if ref_exists?(repo, ref: "refs/remotes/origin/main")
         return %w[origin/master master] if ref_exists?(repo, ref: "refs/remotes/origin/master")
-        branch ? [branch, branch] : %w[main main]
+        local_branch(repo, branch: branch)
+      end
+
+      def local_branch(repo, branch:)
+        return [branch, branch] if branch
+        found = %w[main master trunk].find { |name| ref_exists?(repo, ref: "refs/heads/#{name}") }
+        found ? [found, found] : %w[main main]
       end
 
       def ref_exists?(repo, ref:)
@@ -93,8 +102,6 @@ module Giraffe
       rescue SystemCallError
         nil
       end
-
-      def present_string?(value) = value.is_a?(String) && !value.empty?
     end
   end
 end

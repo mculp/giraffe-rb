@@ -27,7 +27,7 @@ module Giraffe
     # Checks the main checkout before a worktree exists, tolerating untracked .giraffe/ config and run files.
     def clean_checkout!(repo)
       status = call(repo, "status", "--porcelain=v1", "--untracked-files=all")
-      return if status.lines.all? { |line| line.start_with?("?? .giraffe/") }
+      return if status.lines.all? { |line| line.match?(%r{\A\?\? (?:"?)(?:.+/)?\.giraffe/}) }
       raise Error, "worktree is dirty; inspect or restore interrupted work before resuming: #{repo}"
     end
 
@@ -121,7 +121,13 @@ module Giraffe
     # What a writer may not change, unlike its working tree.
     def identity(repo)
       {"head" => head(repo), "branch" => call(repo, "symbolic-ref", "--quiet", "--short", "HEAD"), "common_git_dir" => common(repo),
-       "origin" => call(repo, "remote", "get-url", "origin"), "push_origin" => call(repo, "remote", "get-url", "--push", "origin")}
+       "origin" => remote_url(repo), "push_origin" => remote_url(repo, push: true)}
+    end
+
+    def remote_url(repo, push: false)
+      args = push ? %w[remote get-url --push origin] : %w[remote get-url origin]
+      result = command.capture(["git", *args], cwd: repo)
+      result["status"].zero? ? result["stdout"].strip : nil
     end
 
     def working_tree(repo) = tree.snapshot(repo)

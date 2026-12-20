@@ -5,6 +5,7 @@ require "yaml"
 require_relative "backends"
 require_relative "config/profile_loader"
 require_relative "config/repo_defaults"
+require_relative "config/repo_location"
 require_relative "config/validator"
 require_relative "errors"
 require_relative "workflows/library"
@@ -12,7 +13,7 @@ require_relative "workflows/library"
 module Giraffe
   class Config
     DEFAULTS = {
-      "store" => "local", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
+      "store" => "local", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "setup_commands" => [], "worktree_hydrate" => "auto", "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
       "max_run_seconds" => 7200, "max_model_calls" => 60, "max_build_attempts" => 5,
@@ -82,6 +83,8 @@ module Giraffe
     def resolve_directories!(root)
       in_dotdir = File.basename(root) == ".giraffe"
       data["repo"] = File.expand_path(data.fetch("repo", in_dotdir ? ".." : "."), root)
+      loc = RepoLocation.resolve(data["repo"])
+      data["git_root"], data["repo_subdir"] = loc.git_root, loc.repo_subdir
       data["runs_dir"] = File.expand_path(data.fetch("runs_dir", in_dotdir ? "runs" : ".giraffe/runs"), root)
     end
 

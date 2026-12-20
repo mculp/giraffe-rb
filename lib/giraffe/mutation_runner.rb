@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "command"
+require_relative "config/repo_location"
 require_relative "errors"
 require_relative "../../scripts/spec_audit_contract"
 
@@ -9,8 +10,10 @@ module Giraffe
   class MutationRunner
     Target = Data.define(:worktree, :candidate)
 
-    def initialize(git:, checks:, target:, production: default_production(target))
-      @git, @checks, @target, @production = git, checks, target, production
+    def initialize(git:, checks:, target:, **options)
+      @git, @checks, @target = git, checks, target
+      @production = options.fetch(:production) { default_production(target) }
+      @subdir = options.fetch(:subdir, nil)
       @baselines = {}
     end
 
@@ -27,7 +30,7 @@ module Giraffe
 
     private
 
-    attr_reader :git, :checks, :target, :production, :baselines
+    attr_reader :git, :checks, :target, :production, :subdir, :baselines
 
     # A new file ignored by Git would not appear in the applied tree's status.
     def refuse_new_files!(patch)
@@ -73,6 +76,6 @@ module Giraffe
 
     def skipped?(check) = check["test_summary"].to_a.any? { |suite| suite["skips"].to_i.positive? }
 
-    def run(tree, command:) = checks.run(tree, commands: [command]).first
+    def run(tree, command:) = checks.run(Config::RepoLocation.workdir_for(tree, subdir: subdir), commands: [command]).first
   end
 end

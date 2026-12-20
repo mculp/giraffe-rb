@@ -8,6 +8,7 @@ require_relative "../post_publication_config"
 require_relative "../workflows/settings"
 require_relative "check_commands"
 require_relative "client_parity"
+require_relative "repo_location"
 require_relative "run_limits"
 require_relative "shell_settings"
 
@@ -15,7 +16,7 @@ module Giraffe
   class Config
     # Validates configuration keys, repository/backend references, command shapes, and numeric bounds.
     class Validator
-      EXTRA_KEYS = %w[repo runs_dir context database github_repo script profiles unsandboxed_checks checkout_hooks].freeze
+      EXTRA_KEYS = %w[repo git_root repo_subdir runs_dir context database github_repo script profiles unsandboxed_checks checkout_hooks].freeze
       POSITIVE_NUMBERS = %w[check_timeout call_timeout call_budget_usd run_budget_usd].freeze
       POSITIVE_INTS = %w[max_turns max_fix_rounds].freeze
       PROJECT_LIMITS = %w[max_active_milestones max_active_issues per_milestone_cap].freeze
@@ -47,6 +48,7 @@ module Giraffe
 
       def validate_policies!
         raise Error, "checkout_hooks must be refuse" if data.key?("checkout_hooks") && data["checkout_hooks"] != "refuse"
+        RepoLocation.validate!(data)
         Workflows::Settings.validate!(data)
         PostPublicationConfig.validate!(data)
         ClientParity.validate!(data)

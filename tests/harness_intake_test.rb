@@ -470,17 +470,11 @@ class HarnessInputSafetyTest < Minitest::Test
   include HarnessFixture
   extend HarnessSharding
 
-  def test_dirty_source_fails_before_any_model
-    assert_dirty_source_fails
-    assert_empty github.calls
-  end
-
-  private def assert_dirty_source_fails
-    File.write(File.join(repo, "unrelated.txt"), "private work")
+  def test_dirty_primary_checkout_does_not_block_isolated_worktree_and_stays_untouched
+    scratch = File.join(repo, "unrelated.txt").tap { |path| File.write(path, "private work") }
     run = start
-    assert_raises(Giraffe::Error) { execute(run) }
-    assert_empty runner.calls
-    assert_equal "paused", run.state["status"]
+    assert_raises(Giraffe::Error) { execute(run, data: script.merge("investigate" => [Giraffe::Error.new("stopped after worktree")])) }
+    assert_equal ["private work", false], [File.read(scratch), File.exist?(File.join(run.directory, "worktree", "unrelated.txt"))]
   end
 
   def test_the_steps_before_build_put_what_the_later_steps_read_and_ask_what_their_prompts_expect

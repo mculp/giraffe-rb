@@ -89,7 +89,7 @@ module Giraffe
         # changed is checked before it runs, and what it changed after.
         def autocorrect
           guard_changed_paths!
-          context.checks.run(worktree, commands: context.run.config["lint"])
+          context.checks.run(context.workdir, commands: context.run.config["lint"])
           guard_changed_paths!
         end
 

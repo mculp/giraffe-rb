@@ -40,7 +40,15 @@ module Giraffe
       def allowed_reads(cwd:, writes:, detected:)
         base = Seatbelt.new.readable_with_the_network(cwd)
         extra = detected ? detected.readable : []
-        [*base, *writes, *extra].reject { |path| overlaps_credential?(path, cwd: cwd) }.uniq
+        root = monorepo_root(cwd)
+        [*base, *writes, *extra, root].compact.reject { |path| overlaps_credential?(path, cwd: cwd) }.uniq
+      end
+
+      def monorepo_root(cwd)
+        subdir = config["repo_subdir"]
+        return if subdir.nil? || subdir.empty?
+        suffix = "/#{subdir}"
+        cwd.delete_suffix(suffix) if cwd.end_with?(suffix)
       end
 
       def normalize_explicit(path, cwd:)

@@ -33,7 +33,7 @@ module Giraffe
 
       def status_without_runs(repo)
         raw = repository.call(repo, "status", "--porcelain=v1", "--untracked-files=all")
-        raw.lines.reject { |line| line.start_with?("?? .giraffe/runs/") }.join
+        raw.lines.reject { |line| line.match?(%r{\A\?\? (?:"?)(?:.+/)?\.giraffe/runs/}) }.join
       end
 
       # Takes the next entry off the list. A rename or copy is followed by an entry of its own for the path it came from.
