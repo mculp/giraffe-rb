@@ -13,6 +13,7 @@ module Giraffe
           @context = context
           @clause_ids = context.clause_ids
           @rulings = investigation_rulings
+          @repro_report = reproduced_report
           @scope = PrGraph::AuditScope.new(@rulings)
         end
 
@@ -34,7 +35,7 @@ module Giraffe
 
         private
 
-        attr_reader :context, :clause_ids, :rulings, :scope
+        attr_reader :context, :clause_ids, :rulings, :scope, :repro_report
 
         def contract = context.ac_audit_contract
 
@@ -55,12 +56,20 @@ module Giraffe
         def inputs(content)
           triage = scope.inputs(context.artifact("triage_brief"))
           diff = context.git.diff(context.worktree, base: context.base_sha)
-          triage.merge("diff" => diff, "checks" => content["checks"], "screenshots" => content["screenshots"].to_a)
+          evidence = { "diff" => diff, "checks" => content["checks"], "screenshots" => content["screenshots"].to_a }
+          triage.merge(evidence, repro_report ? { "repro_report" => repro_report } : {})
         end
 
         def audit_record(output, candidate:)
-          audit = output.slice("clauses", "missed").merge("candidate_sha" => candidate, "inputs" => ["triage_brief"])
-          scope.record(audit)
+          names = repro_report ? %w[triage_brief repro_report] : ["triage_brief"]
+          scope.record(output.slice("clauses", "missed").merge("candidate_sha" => candidate, "inputs" => names))
+        end
+
+        def reproduced_report
+          report = context.artifact("repro_report")
+          report if report["status"] == "reproduced"
+        rescue Error
+          nil
         end
       end
     end
