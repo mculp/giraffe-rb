@@ -14,6 +14,7 @@ module PrGraph
 
     GIT_PATTERNS = Regexp.union(
       /Recv failure/i, /Operation timed out/i, /Connection reset by peer/i,
+      /ssh: connect to host .*: Connection (refused|timed out)/i,
       /Failed to connect/i, /Could not resolve host/i,
       /Temporary failure in name resolution/i, /returned error: 50[234]/i,
       /RPC failed; HTTP 5\d\d/i, /unexpected disconnect/i,

@@ -153,6 +153,14 @@ class TransientGitRetryTest < Minitest::Test
     assert_equal [2, [1]], [calls, sleeps]
   end
 
+  def test_git_retries_ssh_connection_failures
+    ["Connection refused", "Connection timed out"].each do |reason|
+      text = "ssh: connect to host github.com port 22: #{reason}"
+      calls, sleeps, = run_git(results: [git_error(text), ""]) { |r| r.call(".", "fetch", "origin") }
+      assert_equal [2, [1]], [calls, sleeps]
+    end
+  end
+
   def test_git_fetch_retries_host_and_http_503
     ["Could not resolve host: github.com", "RPC failed; HTTP 503 curl 22"].each do |text|
       results = [git_error(text), git_error(text), ""]
