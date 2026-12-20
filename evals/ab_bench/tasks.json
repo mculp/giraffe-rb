@@ -1,0 +1,63 @@
+[
+  {
+    "id": "cancelled_call_interrupted",
+    "title": "Record cancelled in-flight model call as interrupted in ledger and GraphView",
+    "subsystem": "model_ledger",
+    "repo": "mculp/giraffe-rb",
+    "base_sha": "5d533982f307580684b916918e017a12db3ecc5e",
+    "solution_sha": "98449bfefb33e0b9dceebb637f5ca317582d53a1",
+    "grade_tests": [
+      "tests/model_runner_test.rb"
+    ],
+    "prompt": "When an operator cancels a run while a model call is in flight, the runner raises Giraffe::Cancelled (a subclass of Giraffe::Error). Currently, the billing wrapper in Giraffe::Model rescues Giraffe::Error and records the call via CallLedger#failed, so GraphView's attempt model_history reports the cancelled call with state \"failed\" instead of \"interrupted\". Fix Model and CallLedger so that a cancelled in-flight call is marked as \"interrupted\" (not \"failed\"), leaves the attempt inactive with no active_models in GraphView, and keeps its reservation charge and \"started\" state in CallLedger."
+  },
+  {
+    "id": "claude_verbose_output",
+    "title": "Parse claude -p JSON event-array output when verbose mode is enabled",
+    "subsystem": "claude_runner",
+    "repo": "mculp/giraffe-rb",
+    "base_sha": "9ca5636e16de3756768c149fab5c9393694d117d",
+    "solution_sha": "7baa88714d7c830bdcbc7a7a98668ac4880f64b3",
+    "grade_tests": [
+      "tests/runner_test.rb"
+    ],
+    "prompt": "When \"verbose\": true is enabled in a user's ~/.claude.json (which --setting-sources \"\" does not suppress), claude -p --output-format json prints a JSON array of event objects instead of a single result object. Update Giraffe::Runners::Claude so that array output is handled by selecting the last event hash with \"type\" => \"result\", producing the same structured output and usage accounting as the single-object form. If stdout is malformed JSON or an event array contains no result event, raise Giraffe::InvalidOutput without setting usage so the call's budget reservation stays charged."
+  },
+  {
+    "id": "restored_run_readonly_guard",
+    "title": "Reject direct CLI mutations on restored runs before side effects",
+    "subsystem": "controller_cli",
+    "repo": "mculp/giraffe-rb",
+    "base_sha": "07db53e7a74941586f526e1c8f5684a78e5edb17",
+    "solution_sha": "28db238398e1ff73b8aa26bac1b8e406c1fcb55a",
+    "grade_tests": [
+      "tests/controller_test.rb"
+    ],
+    "prompt": "Restored runs (where Giraffe::Run.inspected?(path) is true) are read-only, yet direct CLI mutations (bin/giraffe cancel, answer, resume, sync) currently acquire writer locks, write receipts or cancellation markers, or run controller/sync side effects before failing. Ensure all direct CLI mutations against a restored run fail with a read-only error before creating any files (locks, receipts, cancellation markers) or changing observed run state, while keeping already-cancelled runs handled cleanly."
+  },
+  {
+    "id": "project_scheduler_cancelled_milestones",
+    "title": "Skip cancelled milestones in scheduler and allow bounded large project payloads",
+    "subsystem": "project_scheduler",
+    "repo": "mculp/giraffe-rb",
+    "base_sha": "17f04848f05e9c68386cdf28b680956c6f4d31a8",
+    "solution_sha": "88ca4d29d72463ed1377e7ddc475fef6d1dd7388",
+    "grade_tests": [
+      "tests/project_driver_and_control_test.rb"
+    ],
+    "prompt": "Fix two project orchestration issues: (1) In Giraffe::Project::Scheduler, when a milestone run is cancelled while one of its issues is running, once that issue completes the scheduler should skip remaining unstarted issues in the cancelled milestone — recording [\"milestone <id> is cancelled\"] in waiting_on for each skipped issue — so independent milestones and issues can launch instead of stalling. (2) In Giraffe::Control, project review/start payloads with large issue descriptions can exceed Control::MAX_BYTES (512 KiB). Allow bounded project review/start payloads larger than MAX_BYTES (with an upper byte bound and issue-count cap) while keeping non-project payloads over MAX_BYTES refused with Giraffe::Control::Refusal, and ensure returned project_graph issues do not carry raw description fields."
+  },
+  {
+    "id": "plan_headings_and_pr_summary",
+    "title": "Preserve Markdown fences, head annotations, and symbol-only required plan headings",
+    "subsystem": "workflow_plan_delivery",
+    "repo": "mculp/giraffe-rb",
+    "base_sha": "8e4a5edd5396589cf3e3c29987c092d5fb4d4033",
+    "solution_sha": "6f87c0101a6b2bfb8c0cce3b1695072e09c4ffa1",
+    "grade_tests": [
+      "tests/plan_required_sections_test.rb",
+      "tests/pull_request_summary_test.rb"
+    ],
+    "prompt": "Fix two Markdown/heading handling edge cases: (1) In Giraffe::Steps::Plan, required section headings consisting solely of symbols or emoji (for example \"💡\") currently normalize to an empty string and fail to match exact symbol-only headings; preserve symbol-only heading content after stripping Markdown heading/emphasis punctuation so symbol-only required sections match exact symbol-only headings and still reject mismatched symbols. (2) In Giraffe::PullRequestSummary, when replacing a summary for a new head commit, stop deduplicating lines from preserved body content so closing Markdown code fences (```) are preserved, and archive human edits on the \"head\" item line using the same archived note format (> Previous note (head `<8-char-sha>`): ...) used for other edited items."
+  }
+]
