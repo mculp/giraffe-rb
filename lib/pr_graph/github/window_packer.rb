@@ -24,12 +24,12 @@ module PrGraph
 
       attr_reader :budget, :lines, :separator
 
+      # Single pass: sums line sizes against the budget and joins only the lines that fit.
       def fit(window, left:)
-        window.each_index.reverse_each do |count|
-          text = window[0..count].join("\n")
-          return text if text.bytesize + separator.bytesize <= left
-        end
-        ""
+        room = left - separator.bytesize
+        used = -1
+        kept = window.take_while { |line| (used += line.bytesize + 1) <= room }
+        kept.join("\n")
       end
     end
   end

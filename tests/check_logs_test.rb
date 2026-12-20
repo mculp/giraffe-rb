@@ -79,4 +79,12 @@ class CheckLogsTest < Minitest::Test
     log = (["1) Failure:"] + Array.new(300) { line }).join("\n")
     [200, 50, 30, 10, 1].each { |max| assert_bounded fetch(log, max_bytes: max), max: max }
   end
+
+  def test_huge_run_of_marker_lines_is_bounded_and_fast
+    log = (["Offenses:"] + Array.new(20_000) { |i| "lib/a.rb:#{i}:1: C: Style/Foo: bad" }).join("\n")
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = fetch(log)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+    assert_bounded result, max: 12_000
+  end
 end
