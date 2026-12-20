@@ -1,108 +1,198 @@
 # frozen_string_literal: true
 
-require "minitest/autorun"
-require "tmpdir"
 require "fileutils"
-require_relative "../lib/giraffe/sandbox/ruby_paths"
+require "json"
+require "minitest/autorun"
+require "open3"
+require "tmpdir"
 require_relative "../lib/giraffe/runners/claude"
-require_relative "../lib/giraffe/runners/tool_profile"
 require_relative "../lib/giraffe/runners/task"
+require_relative "../lib/giraffe/sandbox/claude_shell"
+require_relative "../lib/giraffe/sandbox/ruby_paths"
+require_relative "../lib/giraffe/sandbox/target_ruby"
 
-class RubyPathsParentsTest < Minitest::Test
-  PARENTS = %w[.local/share/mise/installs/ruby .rbenv/versions .asdf/installs/ruby .rvm/rubies .rubies].freeze
-  ANCESTORS = [".local", ".local/share", ".config", "."].freeze
+# A sandboxed build must be able to read the directories that hold Ruby installs, without the home directory or any
+# credential store opening with them, and git must not trip over a global hooks directory it cannot read.
+module RubyParentsFixture
+  PARENTS = {
+    mise: ".local/share/mise/installs/ruby", rbenv: ".rbenv/versions", asdf: ".asdf/installs/ruby",
+    rvm: ".rvm/rubies", rubies: ".rubies"
+  }.freeze
+  VERSIONS = {mise: "3.4.2", rbenv: "3.4.2", asdf: "3.4.2", rvm: "ruby-3.4.2", rubies: "ruby-3.4.2"}.freeze
+  FORBIDDEN = [".", ".local", ".local/share", ".config"].freeze
+  CREDENTIALS = %w[.ssh .aws .config/gh .claude .git-credentials .netrc .npmrc .docker .gnupg].freeze
 
-  def test_readable_includes_manager_parents
-    with_home { |home, paths| PARENTS.each { |rel| assert_includes paths.readable, File.join(home, rel) } }
+  def setup
+    tmp = File.realpath(Dir.mktmpdir("giraffe-parents"))
+    home = File.join(tmp, "home")
+    install_all(home)
+    {tmp: tmp, home: home, cwd: File.join(home, "work").tap { |dir| FileUtils.mkdir_p(dir) }}.each { |name, value| define_singleton_method(name) { value } }
   end
 
-  def test_readable_excludes_ancestors_and_opt_rubies
-    with_home do |home, paths|
-      ANCESTORS.each { |rel| refute_includes paths.readable, File.expand_path(rel, home) }
-      refute_includes paths.readable, "/opt/rubies"
-    end
-  end
-
-  def test_unreadable_manager_dir_does_not_raise
-    skip "root ignores modes" if Process.uid.zero?
-    with_home do |home, paths|
-      with_locked(File.join(home, ".rbenv/versions")) { assert_includes paths.readable, File.join(home, ".asdf/installs/ruby/3.4.2") }
-    end
-  end
-
-  def test_target_ruby_skips_unreadable_manager_dir
-    skip "root ignores modes" if Process.uid.zero?
-    with_home do |home, _paths|
-      bin = install_ruby(home)
-      with_locked(File.join(home, ".rbenv/versions")) { assert_equal bin, target_bin(home) }
-    end
+  def teardown
+    chmod_tree(tmp)
+    FileUtils.remove_entry(tmp)
   end
 
   private
 
-  def target_bin(home) = Giraffe::Sandbox::TargetRuby.new(cwd: home, env: {}, home: home).bin_dir
+  def install_all(home) = PARENTS.each { |manager, rel| install_fake_ruby(File.join(home, rel, VERSIONS.fetch(manager))) }
 
-  def install_ruby(home)
-    File.write(File.join(home, ".ruby-version"), "3.4.2\n")
-    bin = File.join(home, ".asdf/installs/ruby/3.4.2/bin")
+  def install_fake_ruby(dir)
+    bin = File.join(dir, "bin")
     FileUtils.mkdir_p(bin)
-    FileUtils.touch(File.join(bin, "ruby"))
+    File.write(File.join(bin, "ruby"), "#!/bin/sh\necho fake\n")
+    File.chmod(0o755, File.join(bin, "ruby"))
     bin
   end
 
-  def with_locked(dir)
-    File.chmod(0o000, dir)
-    yield
-  ensure
-    File.chmod(0o755, dir)
+  def chmod_tree(root)
+    Dir.glob(File.join(root, "**", "*"), File::FNM_DOTMATCH).each { |path| File.chmod(0o755, path) if File.directory?(path) && !File.symlink?(path) }
   end
 
-  def with_home
-    Dir.mktmpdir("giraffe-parents") do |tmp|
-      home = File.realpath(tmp)
-      PARENTS.each { |rel| FileUtils.mkdir_p(File.join(home, rel, "3.4.2")) }
-      yield home, Giraffe::Sandbox::RubyPaths.new(cwd: home, env: {}, home: home)
-    end
+  def parent_paths = PARENTS.values.map { |rel| File.join(home, rel) }
+  def forbidden_paths = [*FORBIDDEN, *CREDENTIALS].map { |rel| File.expand_path(rel, home) }
+  def ruby_paths(env: {}) = Giraffe::Sandbox::RubyPaths.new(cwd: cwd, env: env, home: home)
+end
+
+class RubyPathsParentsTest < Minitest::Test
+  include RubyParentsFixture
+
+  def test_readable_includes_each_existing_manager_parent
+    assert_empty parent_paths - ruby_paths.readable
+  end
+
+  def test_readable_and_writable_never_include_home_ancestors_or_credentials
+    paths = ruby_paths
+    assert_empty forbidden_paths & paths.readable
+    assert_empty forbidden_paths & paths.writable
+  end
+
+  def test_writable_does_not_gain_the_manager_parents
+    assert_empty parent_paths & ruby_paths.writable
+  end
+
+  def test_a_parent_that_does_not_exist_is_not_listed
+    FileUtils.rm_rf(File.join(home, ".rbenv"))
+    readable = ruby_paths.readable
+    refute_includes readable, File.join(home, ".rbenv/versions")
+    assert_includes readable, File.join(home, ".rubies")
   end
 end
 
-class SandboxedGitHooksEnvTest < Minitest::Test
-  def test_sandboxed_profile_neutralizes_hooks_after_credential_helper
-    env = environment(profile(sandbox: {"enabled" => true}))
-    assert_equal "2", env["GIT_CONFIG_COUNT"]
-    assert_equal ["credential.helper", ""], [env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]]
-    assert_equal ["core.hooksPath", "/dev/null"], [env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]]
+class ClaudeShellParentsTest < Minitest::Test
+  include RubyParentsFixture
+
+  def test_profile_keeps_the_parents_readable_and_never_opens_home_or_credentials
+    allowed = filesystem.fetch("allowRead")
+    assert_empty parent_paths - allowed
+    assert_empty forbidden_paths & allowed
+    assert_empty forbidden_paths & filesystem.fetch("allowWrite")
   end
 
-  def test_unsandboxed_profile_keeps_todays_env
-    env = environment(profile(sandbox: :off))
-    assert_equal "1", env["GIT_CONFIG_COUNT"]
-    refute env.key?("GIT_CONFIG_KEY_1")
+  def test_profile_still_hides_the_home_directory
+    assert_includes filesystem.fetch("denyRead"), "~/"
   end
 
   private
 
-  def profile(sandbox:) = Giraffe::Runners::ToolProfile.new(bash: [], subagents: nil, effort: nil, sandbox: sandbox)
-
-  def task(profile)
-    Giraffe::Runners::Task.new(step: "BUILD", prompt: "p", schema: {}, cwd: Dir.pwd, writable: true, budget_usd: 1, profile: profile, model: nil, max_turns: nil)
-  end
-
-  # Runs a call through a fake command and returns the environment claude was started with.
-  def environment(profile)
-    command = FakeCommand.new
-    Giraffe::Runners::Claude.new({"claude_bin" => "claude", "call_timeout" => 1, "model" => "m", "max_turns" => 1}, command: command).call(task(profile))
-    command.env
+  def filesystem
+    Giraffe::Sandbox::ClaudeShell.new({"build_sandbox" => "standard", "shell_domains" => []}, env: {}, home: home).profile(cwd).sandbox.fetch("filesystem")
   end
 end
 
-class FakeCommand
-  attr_reader :env
+class UnreadableManagerDirTest < Minitest::Test
+  include RubyParentsFixture
 
-  def run!(*_args, **_opts) = "2.1.400"
+  def test_an_unreadable_manager_directory_does_not_raise_and_other_installs_are_found
+    skip "root ignores file modes" if Process.uid.zero?
+    lock(".rbenv/versions")
+    assert_includes ruby_paths.readable, File.join(home, ".asdf/installs/ruby/3.4.2")
+    assert_equal mise_bin, target_bin
+  end
 
-  def capture(_argv, **opts)
-    @env = opts[:env]
-    {"status" => 0, "stdout" => JSON.generate("type" => "result", "subtype" => "success", "structured_output" => {"output" => {}})}
+  def test_target_ruby_survives_an_unreadable_manager_directory
+    skip "root ignores file modes" if Process.uid.zero?
+    lock(".local/share/mise/installs/ruby", ".rbenv/versions")
+    assert_equal File.join(home, ".asdf/installs/ruby/3.4.2/bin"), target_bin
+  end
+
+  private
+
+  def mise_bin = File.join(home, ".local/share/mise/installs/ruby/3.4.2/bin")
+
+  def target_bin
+    File.write(File.join(cwd, ".ruby-version"), "3.4.2\n")
+    Giraffe::Sandbox::TargetRuby.new(cwd: cwd, env: {}, home: home).bin_dir
+  end
+
+  def lock(*rels) = rels.each { |rel| File.chmod(0o000, File.join(home, rel)) }
+end
+
+class SandboxedGitHooksEnvTest < Minitest::Test
+  include RubyParentsFixture
+
+  OK = JSON.generate({"type" => "result", "subtype" => "success", "is_error" => false, "structured_output" => {"output" => {}}, "total_cost_usd" => 0.1, "num_turns" => 1})
+
+  class Recorder
+    attr_reader :env
+
+    def run!(*, **) = "2.1.318 (Claude Code)"
+
+    def capture(_argv, **options)
+      @env = options[:env]
+      {"status" => 0, "stdout" => OK, "stderr" => ""}
+    end
+  end
+
+  def config = {"claude_bin" => "claude", "max_turns" => 10, "call_timeout" => 60, "model" => "opus"}
+
+  def test_sandboxed_env_keeps_the_credential_helper_and_adds_a_null_hooks_path
+    env = build_env("standard")
+    assert_equal ["2", "credential.helper", "", "core.hooksPath", "/dev/null"],
+      env.values_at("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1")
+  end
+
+  def test_an_inherited_global_hooks_path_under_a_hidden_config_dir_is_overridden
+    hooks = File.join(home, ".config", "some-tool", "git-hooks")
+    global = write_global_hooks(hooks)
+    assert_equal hooks, git_hooks_path(global_env(global))
+    assert_equal "/dev/null", git_hooks_path(git_config_env.merge(global_env(global)))
+    refute_includes shell_filesystem.fetch("allowRead"), File.join(home, ".config")
+  end
+
+  def test_build_sandbox_off_adds_no_hooks_path
+    env = build_env("off")
+    assert_equal "1", env["GIT_CONFIG_COUNT"]
+    assert_nil env["GIT_CONFIG_KEY_1"]
+    assert_nil env["GIT_CONFIG_VALUE_1"]
+  end
+
+  private
+
+  def build_env(mode)
+    profile = Giraffe::Sandbox::ClaudeShell.new({"build_sandbox" => mode, "shell_domains" => []}, env: {}, home: home).profile(cwd)
+    command = Recorder.new
+    task = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: cwd, writable: true, budget_usd: 2, profile: profile)
+    Giraffe::Runners::Claude.new(config, command: command).call(task)
+    command.env
+  end
+
+  def write_global_hooks(hooks)
+    FileUtils.mkdir_p(hooks)
+    File.join(tmp, "gitconfig").tap { |path| File.write(path, "[core]\n\thooksPath = #{hooks}\n") }
+  end
+
+  def git_config_env = build_env("standard").select { |key, _| key.start_with?("GIT_CONFIG_") }
+
+  def global_env(global) = {"GIT_CONFIG_GLOBAL" => global, "GIT_CONFIG_NOSYSTEM" => "1"}
+
+  def shell_filesystem
+    Giraffe::Sandbox::ClaudeShell.new({"shell_domains" => []}, env: {}, home: home).profile(cwd).sandbox.fetch("filesystem")
+  end
+
+  def git_hooks_path(env)
+    out, _status = Open3.capture2(env, "git", "config", "--get", "core.hooksPath", chdir: tmp)
+    out.strip
   end
 end
