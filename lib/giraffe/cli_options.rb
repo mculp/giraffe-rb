@@ -12,7 +12,7 @@ module Giraffe
     Request = Data.define(:command, :args, :options)
     VALUE_FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor dir output].freeze
     TOGGLES = %w[dry-run background keep-edits discard-edits json write force].freeze
-    INTEGER_FLAGS = %w[after expected-revision extra-turns].freeze
+    INTEGER_FLAGS = %w[after expected-revision extra-turns limit].freeze
     INSPECTIONS = %w[observe artifact].freeze
     MUTATIONS = %w[resume promote harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
     START_COMMANDS = %w[start project_start].freeze
@@ -55,13 +55,20 @@ module Giraffe
     def validate
       start_flags
       init_flags
-      raise Error, "--runs-dir requires observe or artifact" if options[:runs_dir] && !INSPECTIONS.include?(command)
+      limit_flag
       return if MUTATIONS.include?(command) || START_COMMANDS.include?(command) || command == "project_tick"
       raise Error, "request flags require a write command" if options.values_at(:request_id, :expected_revision).any?
     end
 
+    def limit_flag
+      raise Error, "--runs-dir requires observe, artifact or runs" if options[:runs_dir] && !(INSPECTIONS + %w[runs]).include?(command)
+      return unless options.key?(:limit)
+      raise Error, "--limit requires runs" if command != "runs"
+      raise Error, "--limit must be a positive integer" unless options[:limit].positive?
+    end
+
     def init_flags
-      raise Error, "--json requires doctor or init" if options[:json] && !%w[doctor init].include?(command)
+      raise Error, "--json requires doctor, init or runs" if options[:json] && !%w[doctor init runs].include?(command)
       raise Error, "--dir requires init or control" if options[:dir] && !%w[init control].include?(command)
       raise Error, "--output, --write and --force require init" if options.values_at(:output, :write, :force).any? && command != "init"
     end

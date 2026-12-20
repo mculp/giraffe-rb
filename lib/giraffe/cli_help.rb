@@ -22,8 +22,10 @@ module Giraffe
              giraffe control [--config FILE | --dir DIR] < request.json
              giraffe init [--dir PATH] [--output PATH] [--write] [--force] [--json]
              giraffe doctor [--config FILE] [--json]
+             giraffe runs [--config FILE] [--runs-dir DIR] [--limit N] [--json]
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
+      giraffe runs lists the newest local runs first; --limit N defaults to 20.
       Use --request-id ID on start, resume, promote, harness, answer, approve, cancel or sync for safe retries.
       Use --actor NAME to record who approved, requested changes, promoted or confirmed an edit (default: local).
       A BUILD batch paused with edits keeps them on resume (--keep-edits, the default); --discard-edits removes them.
