@@ -11,7 +11,7 @@ module Giraffe
       def initialize(result) = @result = result
 
       def format
-        sections = [summary_block, yaml_block, doctor_block, footer_note].compact
+        sections = [summary_block, yaml_block, doctor_block, warnings_block, footer_note].compact
         sections.join("\n\n")
       end
 
@@ -49,6 +49,11 @@ module Giraffe
       def doctor_block
         report = result.fetch("doctor") { result["doctor_preview"] }
         report ? Doctor.format(report) : nil
+      end
+
+      def warnings_block
+        list = Array(result["warnings"])
+        list.empty? ? nil : (["Warnings:"] + list.map { |warning| "  - #{warning}" }).join("\n")
       end
 
       def footer_note
