@@ -69,6 +69,16 @@ class InitGitignoreWarningTest < Minitest::Test
     assert_equal [], Giraffe::Init.new(dir: sub).preview["warnings"]
   end
 
+  def test_later_directory_negation_reincludes_service_config
+    sub = monorepo_subdir("**/svc/.giraffe/\n!/svc/.giraffe/")
+    assert_equal [], Giraffe::Init.new(dir: sub).preview["warnings"]
+  end
+
+  def test_config_negation_after_directory_exclusion_still_warns
+    sub = monorepo_subdir("**/svc/.giraffe/\n!/svc/.giraffe/config.yml")
+    assert_warns(rules: "dir then file negation", result: Giraffe::Init.new(dir: sub).preview)
+  end
+
   def test_service_negation_overrides_root_file_rule
     sub = monorepo_subdir("svc/.giraffe/*")
     File.write(File.join(sub, ".gitignore"), "/.giraffe/*\n!/.giraffe/config.yml\n")

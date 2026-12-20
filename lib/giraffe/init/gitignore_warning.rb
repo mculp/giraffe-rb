@@ -81,8 +81,14 @@ module Giraffe
 
       def hiding_file
         all = lines
-        directory = all.find { |line| !line.negated? && DIRECTORY_PATTERNS.include?(line.pattern) }
+        directory = excluding_directory(all)
         directory ? directory.file : file_hider(all)
+      end
+
+      # Directory rules apply in order, so a later directory negation re-includes the directory.
+      def excluding_directory(all)
+        all.select { |line| DIRECTORY_PATTERNS.include?(line.pattern) }
+           .reduce(nil) { |hider, line| line.negated? ? nil : line }
       end
 
       def file_hider(all)
