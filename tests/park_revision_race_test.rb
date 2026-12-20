@@ -22,11 +22,11 @@ class ParkRevisionRaceTest < Minitest::Test
     assert_answer_accepted(run)
   end
 
-  def test_approval_gate_park_is_the_last_write_and_keeps_elapsed_seconds_without_a_guard
+  def test_approval_gate_park_is_the_last_write_and_carries_the_time_spent_up_to_the_park
     run, saves = spent_run(12.5, workflow: approval_workflow)
-    execute(run)
+    execute(run, run_guard: Giraffe::RunGuard.new(run, clock: advancing_clock))
     assert_parked_last(saves)
-    assert_operator saves[parked_index(saves)][:elapsed], :>=, 12.5
+    assert_operator saves[parked_index(saves)][:elapsed], :>, saves[parked_index(saves) - 1][:elapsed]
   end
 
   def test_model_begin_attempt_without_a_guard_still_parks_with_elapsed_seconds
@@ -109,6 +109,12 @@ class ParkRevisionRaceTest < Minitest::Test
       lock.flock(File::LOCK_EX)
       yield
     end
+  end
+
+  # Each reading is a minute later than the last, so a park that omits the time spent shows an older figure.
+  def advancing_clock
+    now = 0.0
+    -> { now += 60.0 }
   end
 
   def build_question
