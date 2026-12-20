@@ -14,7 +14,7 @@ module Giraffe
       DOC_CANDIDATES = %w[AGENTS.md CLAUDE.md README.md CONTRIBUTING.md].freeze
       MAX_DOC_BYTES = 64 * 1024
 
-      def self.detect_commands(dir) = new(dir).commands
+      def self.detect_commands(dir, env: ENV) = new(dir, env: env).commands
 
       def initialize(dir, env: ENV)
         @dir, @env = File.expand_path(dir), env
@@ -22,8 +22,7 @@ module Giraffe
 
       def commands
         return {"stack" => "unknown", "checks" => [], "lint" => []} unless File.directory?(dir)
-        OrcaPluginDetector.detect(dir, env: env) || NodeEsmDetector.detect(dir) || RubyDetector.detect(dir) || NodeDetector.detect(dir) || OtherDetectors.detect(dir) ||
-          {"stack" => "unknown", "checks" => [], "lint" => []}
+        detected || {"stack" => "unknown", "checks" => [], "lint" => []}
       end
 
       def instructions(relative_to:)
@@ -40,6 +39,11 @@ module Giraffe
       private
 
       attr_reader :dir, :env
+
+      def detected
+        OrcaPluginDetector.detect(dir, env: env) || NodeEsmDetector.detect(dir, env: env) ||
+          RubyDetector.detect(dir) || NodeDetector.detect(dir) || OtherDetectors.detect(dir)
+      end
 
       def relative_doc(name, base:)
         full = File.join(dir, name)
