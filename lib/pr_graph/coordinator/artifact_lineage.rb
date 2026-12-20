@@ -45,10 +45,18 @@ module PrGraph
       def invalidation(target, build_review:, outputs:, candidate:)
         return unless runtime.lineage_contract.candidate_dependent?(target["family"])
         return link("invalidates", source: build_review, target: target, reason: "BUILD supplies current review evidence") if replaced_review?(target, build_review: build_review)
-        return if target["candidate_sha"] == candidate
+        reason = build_reason(target, candidate: candidate)
+        reason && link("invalidates", source: build_source(outputs), target: target, reason: reason)
+      end
 
-        source = runtime.artifact_index.output_by_family!(outputs, family: runtime.lineage_contract.source_family)
-        link("invalidates", source: source, target: target, reason: "BUILD changed candidate SHA")
+      def build_source(outputs)
+        runtime.artifact_index.output_by_family!(outputs, family: runtime.lineage_contract.source_family)
+      end
+
+      def build_reason(target, candidate:)
+        return "BUILD changed candidate SHA" unless target["candidate_sha"] == candidate
+
+        "BUILD completed a new attempt" if runtime.run_policy.added_node_policy(target["node"])
       end
 
       def replaced_review?(target, build_review:)
