@@ -4,6 +4,7 @@ require "minitest/autorun"
 require "tmpdir"
 require "fileutils"
 require_relative "../lib/giraffe/init/orca_plugin_detector"
+require_relative "../lib/giraffe/init/node_esm_detector"
 
 class InitOrcaPluginDetectorTest < Minitest::Test
   PLAIN = "import test from 'node:test'\n"
@@ -72,5 +73,51 @@ class InitOrcaPluginDetectorTest < Minitest::Test
     got = detect
     assert_equal [], got["checks"]
     refute got.key?("spec_command")
+  end
+end
+
+class InitNodeEsmDetectorTest < Minitest::Test
+  attr_accessor :dir
+
+  def setup = self.dir = Dir.mktmpdir("node-esm")
+  def teardown = FileUtils.remove_entry(dir)
+
+  def put(rel, exec: false)
+    full = File.join(dir, rel)
+    FileUtils.mkdir_p(File.dirname(full))
+    File.write(full, "")
+    File.chmod(0o755, full) if exec
+  end
+
+  def detect = Giraffe::Init::NodeEsmDetector.detect(dir)
+
+  def test_tests_and_bin_test
+    put("worker.mjs")
+    put("tests/worker.test.mjs")
+    put("bin/test", exec: true)
+    assert_equal ["node", [["bin/test"]], %w[node --test {spec}]], detect.values_at("stack", "checks", "spec_command")
+  end
+
+  def test_tests_only_and_mjs_only
+    put("src/a.mjs")
+    assert_equal({"stack" => "node", "checks" => [], "lint" => []}, detect)
+    put("test-a.mjs")
+    assert_equal [%w[node --test]], detect["checks"]
+  end
+
+  def test_node_modules_mjs_ignored
+    put("node_modules/x/a.mjs")
+    assert_nil detect
+  end
+
+  def test_blockers
+    put("a.mjs")
+    %w[package.json orca-plugin.json go.mod tests/helper_test.rb tests/x.py].each { |rel| assert_blocked(rel) }
+  end
+
+  def assert_blocked(rel)
+    put(rel)
+    assert_nil detect, rel
+    FileUtils.rm_f(File.join(dir, rel))
   end
 end
