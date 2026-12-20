@@ -113,7 +113,8 @@ class BuildSandboxConfigTest < Minitest::Test
   def test_strict_build_sandbox_limits_writes_to_shell_writes_and_gem_dir
     argv = build_argv(build_sandbox: "strict")
     sandbox = JSON.parse(argv[argv.index("--settings") + 1]).fetch("sandbox")
-    assert_equal ["~/.bundle", "~/.gem", Gem.dir], sandbox.dig("filesystem", "allowWrite")
+    cache = File.join(File.realpath(Dir.tmpdir), "giraffe-cache")
+    assert_equal ["~/.bundle", "~/.gem", Gem.dir, cache], sandbox.dig("filesystem", "allowWrite")
   end
 
   def test_off_build_sandbox_enables_bash_without_settings_and_keeps_git_cred_suppression

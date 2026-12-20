@@ -4,6 +4,7 @@ require "json"
 require "rubygems/version"
 require_relative "../command"
 require_relative "../model_usage"
+require_relative "../sandbox/cache_env"
 require_relative "../sandbox/ruby_paths"
 require_relative "claude_argv"
 require_relative "claude_failure"
@@ -69,8 +70,14 @@ module Giraffe
       def apply_shell_env!(env, profile:, cwd:)
         env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
         env.merge!(NO_GIT_CREDENTIALS) if profile.unrestricted_shell?
-        env.merge!(NO_GIT_HOOKS, "GIT_CONFIG_COUNT" => "2") if profile.sandboxed?
+        apply_sandbox_env!(env) if profile.sandboxed?
         env.replace(Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(env))
+      end
+
+      # Hooks are disabled and user caches move to a writable temporary directory, replacing inherited home-folder values.
+      def apply_sandbox_env!(env)
+        env.merge!(NO_GIT_HOOKS, "GIT_CONFIG_COUNT" => "2")
+        env.merge!(Sandbox::CacheEnv.new.defaults)
       end
 
       def inherited(profile) = profile.shell? ? SHELL_ENV : Command::BASE_ENV

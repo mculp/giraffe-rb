@@ -19,7 +19,32 @@ class ChecksCacheEnvTest < Minitest::Test
     end
   end
 
+  def test_checks_direct_bundler_user_state_into_the_tmpdir_cache
+    Dir.mktmpdir do |dir|
+      bundle = File.join(File.realpath(Dir.tmpdir), "giraffe-cache", "bundle")
+      expected = [bundle, *%w[config cache plugin].map { |name| File.join(bundle, name) }]
+      assert_equal expected, capture_env(dir, check_env: {}).values_at(*BUNDLER_VARS)
+    end
+  end
+
+  def test_custom_bundle_user_home_keeps_the_other_tmpdir_defaults
+    Dir.mktmpdir do |dir|
+      bundle = File.join(File.realpath(Dir.tmpdir), "giraffe-cache", "bundle")
+      seen = capture_env(dir, check_env: {"BUNDLE_USER_HOME" => "/opt/bundle-home"})
+      assert_equal ["/opt/bundle-home", *%w[config cache plugin].map { |name| File.join(bundle, name) }], seen.values_at(*BUNDLER_VARS)
+    end
+  end
+
+  def test_explicit_bundle_user_config_overrides_its_default
+    Dir.mktmpdir do |dir|
+      seen = capture_env(dir, check_env: {"BUNDLE_USER_HOME" => "/opt/h", "BUNDLE_USER_CONFIG" => "/opt/c"})
+      assert_equal ["/opt/h", "/opt/c"], seen.values_at(*BUNDLER_VARS.first(2))
+    end
+  end
+
   private
+
+  BUNDLER_VARS = %w[BUNDLE_USER_HOME BUNDLE_USER_CONFIG BUNDLE_USER_CACHE BUNDLE_USER_PLUGIN].freeze
 
   def capture_env(dir, check_env:)
     seen = nil

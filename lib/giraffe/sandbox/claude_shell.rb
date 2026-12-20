@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../runners/tool_profile"
+require_relative "cache_env"
 require_relative "seatbelt"
 require_relative "toolchain_paths"
 
@@ -34,7 +35,7 @@ module Giraffe
       def allowed_writes(cwd:, detected:)
         explicit = Array(config["shell_writes"]).map { |path| normalize_explicit(path, cwd: cwd) }
         extra = detected ? detected.writable.reject { |path| overlaps_credential?(path, cwd: cwd) } : []
-        [*explicit, Gem.dir, *extra].uniq
+        [*explicit, Gem.dir, CacheEnv.new.cache, *extra].uniq
       end
 
       def allowed_reads(cwd:, writes:, detected:)
