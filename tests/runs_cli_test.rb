@@ -10,7 +10,7 @@ require_relative "../lib/giraffe/run"
 require_relative "../lib/giraffe/runs"
 require_relative "support/observer_run_fixture"
 
-class RunsCliTest < Minitest::Test
+module RunsCliHelper
   include ObserverRunFixture
 
   BIN = File.expand_path("../bin/giraffe", __dir__)
@@ -18,6 +18,63 @@ class RunsCliTest < Minitest::Test
   def giraffe(*args, chdir: dir)
     Open3.capture3(RbConfig.ruby, BIN, "runs", *args, chdir: chdir)
   end
+
+  def json(*args) = JSON.parse(giraffe(*args, "--json").first)
+end
+
+class RunsCliSelectionTest < Minitest::Test
+  include RunsCliHelper
+
+  def test_config_runs_dir_is_used_and_runs_dir_flag_overrides_it
+    run = start_in(custom)
+    start
+    body = json("--config", config_file)
+    assert_equal [custom, [run.id]], [body["runs_dir"], body["runs"].map { |r| r["run_id"] }]
+    assert_equal root, json("--config", config_file, "--runs-dir", root)["runs_dir"]
+  end
+
+  def test_default_and_explicit_limit
+    22.times { start }
+    assert_equal 20, json("--runs-dir", root)["runs"].size
+    assert_equal 3, json("--runs-dir", root, "--limit", "3")["runs"].size
+  end
+
+  def test_restored_run_is_marked_in_both_outputs
+    File.write(Giraffe::LocalStore.sibling(start.path, ".inspected.json"), JSON.generate("read_only" => true))
+    start
+    assert_equal({true => 1, false => 1}, json("--runs-dir", root)["runs"].map { |r| r["restored"] }.tally)
+    assert_match(/\(restored\)/, giraffe("--runs-dir", root).first)
+  end
+
+  def test_unreadable_run_does_not_hide_others
+    File.write(File.join(start.directory, "run.state.jsonl"), "not JSON")
+    good = start
+    body = json("--runs-dir", root)
+    assert_equal [1, [good.id]], [body["skipped"], body["runs"].map { |r| r["run_id"] }]
+  end
+
+  def test_adopted_pr_ticket_without_publication_shows_no_pr
+    Giraffe::Run.start(config, ticket: {"id" => "A-1", "title" => "adopt", "adopt_pr" => 42})
+    assert_nil json("--runs-dir", root)["runs"].first["pr"]
+    assert_match(/\s-\s+\d+s\s*$/, giraffe("--runs-dir", root).first.lines.last)
+  end
+
+  private
+
+  def custom = File.join(dir, "custom-store")
+
+  def start_in(path)
+    settings = config.data.merge("runs_dir" => path)
+    Giraffe::Run.start(Giraffe::Config.new(settings), ticket: {"id" => "C-1", "title" => "t"})
+  end
+
+  def config_file
+    File.join(dir, "g.json").tap { |path| File.write(path, JSON.generate("repo" => dir, "runs_dir" => custom, "checks" => [["true"]])) }
+  end
+end
+
+class RunsCliTest < Minitest::Test
+  include RunsCliHelper
 
   def test_lists_runs_newest_first_in_json_shape
     ids = Array.new(3) { start.id }
@@ -49,14 +106,6 @@ class RunsCliTest < Minitest::Test
     assert_includes out, run.id[0, 8]
     assert_includes out, "DEMO-1: A greeting"
     assert_match(/\s-\s+\d+s\s*$/, out.lines.last)
-  end
-
-  def test_config_runs_dir_is_used
-    start
-    path = File.join(dir, "g.json")
-    File.write(path, JSON.generate("repo" => dir, "runs_dir" => root, "checks" => [["true"]]))
-    assert_equal [root, 1], [json("--config", path)["runs_dir"], json("--config", path)["runs"].size]
-    assert_equal dir, json("--config", path, "--runs-dir", dir)["runs_dir"]
   end
 
   def test_default_dir_is_pwd_giraffe_runs_and_missing_dir_is_empty_and_not_created
@@ -93,8 +142,6 @@ class RunsCliTest < Minitest::Test
   end
 
   private
-
-  def json(*args) = JSON.parse(giraffe(*args, "--json").first)
 
   def newest_first(ids)
     created = Giraffe::Observer.new(root).read["runs"].to_h { |r| [r["run_id"], r["created_at"]] }
