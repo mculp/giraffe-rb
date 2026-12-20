@@ -6,6 +6,7 @@ require_relative "config"
 require_relative "doctor"
 require_relative "errors"
 require_relative "init/formatter"
+require_relative "init/gitignore_warning"
 require_relative "init/stack_detector"
 require_relative "init/yaml_renderer"
 
