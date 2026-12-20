@@ -8,6 +8,8 @@ module Giraffe
     class NodeEsmDetector
       RUBY_FILES = %w[Gemfile *.gemspec bin/rails].freeze
       RUBY_GLOBS = %w[spec/**/*_spec.rb test/**/*_test.rb tests/**/*_test.rb].freeze
+      OTHER_FILES = %w[go.mod Cargo.toml pyproject.toml pytest.ini setup.py requirements.txt].freeze
+      OTHER_GLOBS = %w[tests/**/*.py].freeze
       EXCLUDED = %w[package.json orca-plugin.json].freeze
 
       def self.detect(dir) = new(dir).detect
@@ -25,12 +27,16 @@ module Giraffe
       attr_reader :dir
 
       def candidate?
-        EXCLUDED.none? { |rel| File.file?(File.join(dir, rel)) } && !ruby_markers? &&
+        EXCLUDED.none? { |rel| File.file?(File.join(dir, rel)) } && !ruby_markers? && !other_markers? &&
           (glob?("**/*.mjs", skip_modules: true) || node_test_files?)
       end
 
       def ruby_markers?
         (RUBY_FILES + RUBY_GLOBS).any? { |pat| glob?(pat) }
+      end
+
+      def other_markers?
+        (OTHER_FILES + OTHER_GLOBS).any? { |pat| glob?(pat) }
       end
 
       def checks

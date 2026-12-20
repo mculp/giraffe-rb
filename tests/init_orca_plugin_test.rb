@@ -74,6 +74,14 @@ class InitOrcaPluginDetectionTest < Minitest::Test
     assert_equal ["node", [["bin/test"]], [], NODE_SPEC], with.values_at("stack", "checks", "lint", "spec_command")
     assert_equal ["node", [%w[node --test]], [], NODE_SPEC], without.values_at("stack", "checks", "lint", "spec_command")
   end
+
+  def test_other_language_markers_keep_their_stack_despite_node_files
+    {"go.mod" => "go", "Cargo.toml" => "rust", "pyproject.toml" => "python"}.each do |marker, stack|
+      repo = esm_repo("other-#{stack}")
+      write_file(repo, rel: marker, content: "x\n")
+      assert_equal stack, detect(repo)["stack"]
+    end
+  end
 end
 
 class InitStackPreservationTest < Minitest::Test
