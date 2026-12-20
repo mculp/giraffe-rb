@@ -22,7 +22,22 @@ class PostPublicationConfigReadinessTest < Minitest::Test
     end
   end
 
+  def test_config_accepts_timeout_action_pause_continue_and_absent
+    refute Giraffe::Config::DEFAULTS.key?("bot_review_timeout_action")
+    ["pause", "continue", nil].each { |a| assert_equal a, timeout_action_config(a).data["bot_review_timeout_action"] }
+  end
+
+  def test_config_rejects_invalid_timeout_action
+    ["skip", "", 1, true, ["pause"]].each do |a|
+      assert_includes assert_raises(Giraffe::Error) { timeout_action_config(a) }.message, "bot_review_timeout_action"
+    end
+  end
+
   private
+
+  def timeout_action_config(action)
+    Dir.mktmpdir { |dir| load_config(dir, extra: {"bot_review_timeout_action" => action}) }
+  end
 
   def load_config(dir, extra:)
     Giraffe::Config.new(Giraffe::Config::DEFAULTS.merge("repo" => dir, "checks" => [["true"]], "spec_command" => ["true", "{spec}"]).merge(extra))
