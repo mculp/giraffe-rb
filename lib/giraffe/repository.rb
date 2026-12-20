@@ -3,7 +3,6 @@
 require "pathname"
 require_relative "command"
 require_relative "repository/remote_retry"
-require_relative "repository/remote_retry"
 require_relative "repository/working_tree"
 
 module Giraffe

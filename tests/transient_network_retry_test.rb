@@ -4,6 +4,7 @@ require "minitest/autorun"
 require_relative "../lib/pr_graph/logs/errors"
 require_relative "../lib/pr_graph/github/command_runner"
 require_relative "../lib/pr_graph/github/transport"
+require_relative "../lib/giraffe"
 
 class TransientNetworkRetryTest < Minitest::Test
   class ScriptedRunner
@@ -97,5 +98,80 @@ class TransientNetworkRetryTest < Minitest::Test
   def test_default_constructor_still_works
     runner = ScriptedRunner.new(["{}"])
     assert_equal({}, PrGraph::GitHub::Transport.new(runner).get("x"))
+  end
+end
+
+class TransientGitRetryTest < Minitest::Test
+  class ScriptedCommand
+    attr_accessor :calls
+    attr_reader :results
+
+    def initialize(results)
+      @results = results
+      self.calls = 0
+    end
+
+    def run!(*_args, **_options)
+      self.calls += 1
+      result = results.shift
+      raise result if result.is_a?(Exception)
+
+      result
+    end
+  end
+
+  def git_error(text) = Giraffe::Error.new("git failed (128): #{text}")
+
+  def run_git(results:)
+    command = ScriptedCommand.new(results)
+    sleeps = []
+    repo = Giraffe::Repository.new(command: command, sleeper: sleeps.method(:push))
+    [command.calls, sleeps, capture_error { yield repo }].tap { |out| out[0] = command.calls }
+  end
+
+  def capture_error
+    yield
+  rescue Giraffe::Error => e
+    e
+  end
+
+  def test_git_push_retries_recv_failure
+    calls, sleeps, = run_git(results: [git_error("Recv failure: Operation timed out"), ""]) { |r| r.push(".", "b") }
+    assert_equal [2, [1]], [calls, sleeps]
+  end
+
+  def test_git_fetch_retries_host_and_http_503
+    ["Could not resolve host: github.com", "RPC failed; HTTP 503 curl 22"].each do |text|
+      results = [git_error(text), git_error(text), ""]
+      calls, sleeps, = run_git(results: results) { |r| r.call(".", "fetch", "origin") }
+      assert_equal [3, [1, 2]], [calls, sleeps]
+    end
+  end
+
+  def test_git_permanent_failures_are_attempted_once
+    ["! [rejected] non-fast-forward", "Authentication failed", "fetch first",
+     "Recv failure: Operation timed out; Permission denied"].each do |text|
+      calls, sleeps, outcome = run_git(results: [git_error(text), ""]) { |r| r.push(".", "b") }
+      assert_equal [1, [], true], [calls, sleeps, outcome.is_a?(Giraffe::Error)]
+    end
+  end
+
+  def test_local_git_command_is_not_retried
+    calls, sleeps, outcome = run_git(results: [git_error("Operation timed out"), ""]) { |r| r.call(".", "status") }
+    assert_equal [1, []], [calls, sleeps]
+    assert_kind_of Giraffe::Error, outcome
+  end
+
+  def test_git_exhaustion_raises_the_last_error_object
+    errors = Array.new(3) { git_error("Recv failure: Connection reset by peer") }
+    calls, sleeps, outcome = run_git(results: errors.dup) { |r| r.push(".", "b") }
+    assert_same errors.last, outcome
+    assert_equal [3, [1, 2]], [calls, sleeps]
+  end
+
+  def test_repository_default_sleeper_still_works
+    command = ScriptedCommand.new([""])
+    Giraffe::Repository.new(command: command).push(".", "b")
+    assert_equal 1, command.calls
   end
 end
