@@ -20,7 +20,7 @@ module ParkRaceSaves
     run.define_singleton_method(:save!) { |*args| original.call(*args).tap { |saved| saves << ParkRaceSaves.row(saved) } }
   end
 
-  def parked_index(saves) = saves.rindex { |row| row[:status] == "waiting_for_answers" } || flunk("the run never parked")
+  def parked_index(saves) = saves.index { |row| row[:status] == "waiting_for_answers" } || flunk("the run never parked")
 
   def assert_parked_last(saves)
     assert_equal saves.size - 1, parked_index(saves), "no write may follow the park: #{saves.map { |row| row.values_at(:status, :revision) }}"
