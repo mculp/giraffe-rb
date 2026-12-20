@@ -1,73 +1,116 @@
 # frozen_string_literal: true
 
+require "fileutils"
+require "json"
 require "minitest/autorun"
 require "tmpdir"
+require_relative "../lib/giraffe/config"
 require_relative "../lib/giraffe/runners/claude"
 require_relative "../lib/giraffe/runners/task"
-require_relative "../lib/giraffe/runners/tool_profile"
 require_relative "../lib/giraffe/sandbox/claude_shell"
 
-# A sandboxed shell cannot touch the home folder, so Bundler, RuboCop and XDG caches move to a temporary directory.
-class SandboxCacheEnvTest < Minitest::Test
-  KEYS = %w[XDG_CACHE_HOME RUBOCOP_CACHE_ROOT BUNDLE_USER_HOME BUNDLE_USER_CONFIG BUNDLE_USER_CACHE BUNDLE_USER_PLUGIN].freeze
-  OK = JSON.generate("type" => "result", "subtype" => "success", "is_error" => false, "structured_output" => {"output" => {}})
+# A sandboxed shell cannot touch the home folder, so Bundler, RuboCop and XDG user state must be steered into one
+# writable temporary directory, and that directory must be the only thing the sandbox opens up for it.
+module CacheEnvFixture
+  CACHE_VARS = %w[XDG_CACHE_HOME RUBOCOP_CACHE_ROOT BUNDLE_USER_HOME BUNDLE_USER_CONFIG BUNDLE_USER_CACHE BUNDLE_USER_PLUGIN].freeze
 
-  CONFIG = {"claude_bin" => "claude", "max_turns" => 10, "call_timeout" => 60, "model" => "opus"}.freeze
+  # Records the environment each call to claude is given, and answers as a finished call would.
+  class RecordingCommand
+    attr_reader :envs
 
-  class Recorder
-    attr_reader :env
+    def initialize = @envs = []
+    def run!(*, **) = "2.1.312 (Claude Code)"
 
-    def run!(*, **) = "2.1.318 (Claude Code)"
-
-    def capture(_argv, **options)
-      @env = options[:env]
-      {"status" => 0, "stdout" => OK, "stderr" => ""}
+    def capture(_argv, env:, **)
+      envs << env
+      {"status" => 0, "stderr" => "", "stdout" => JSON.generate("type" => "result", "subtype" => "success", "is_error" => false, "structured_output" => {"output" => {}})}
     end
   end
 
-  def test_shell_profile_allows_cache_dir_in_both_modes_and_keeps_home_hidden
-    %w[standard strict].each { |mode| assert_cache_allowed(shell_filesystem(mode)) }
+  def setup
+    saved = ENV.to_h
+    tmp = File.realpath(Dir.mktmpdir("giraffe-envtest"))
+    FileUtils.mkdir_p(File.join(tmp, "fake-home", ".bundle"))
+    {tmp: tmp, home: File.join(tmp, "fake-home"), saved: saved}.each { |name, value| define_singleton_method(name) { value } }
+    seed_host_env
   end
 
-  def assert_cache_allowed(fs)
-    cache = File.join(File.realpath(Dir.tmpdir), "giraffe-cache")
-    assert_includes fs["allowWrite"], cache
-    assert_includes fs["allowRead"], cache
-    assert_includes fs["denyRead"], "~/"
-  end
-
-  def shell_filesystem(mode)
-    Giraffe::Sandbox::ClaudeShell.new({"build_sandbox" => mode, "shell_domains" => []}).profile(Dir.pwd).sandbox["filesystem"]
-  end
-
-  def test_sandboxed_env_redirects_every_cache_variable_and_keeps_app_config
-    env = with_host_env { shell_env(sandboxed) }
-    cache = File.join(File.realpath(Dir.tmpdir), "giraffe-cache")
-    KEYS.each { |key| assert env[key].start_with?(cache), "#{key}=#{env[key]}" }
-    assert_equal "/repo/.bundle", env["BUNDLE_APP_CONFIG"]
-  end
-
-  def test_unsandboxed_shell_keeps_inherited_values
-    env = with_host_env { shell_env(Giraffe::Runners::ToolProfile.unsandboxed) }
-    (KEYS - ["RUBOCOP_CACHE_ROOT"]).each { |key| assert_equal File.join(Dir.home, ".host", key), env[key] }
-    assert_nil env["RUBOCOP_CACHE_ROOT"]
+  def teardown
+    ENV.replace(saved)
+    FileUtils.remove_entry(tmp)
   end
 
   private
 
-  def sandboxed = Giraffe::Runners::ToolProfile.sandboxed(writes: [Dir.pwd], domains: [], hidden: ["~/"], readable: [Dir.pwd])
-
-  def shell_env(profile)
-    Recorder.new.tap { |recorder| Giraffe::Runners::Claude.new(CONFIG, command: recorder).call(task(profile)) }.env
+  def seed_host_env
+    bundle = File.join(home, ".bundle")
+    ENV.update("BUNDLE_USER_HOME" => bundle, "BUNDLE_USER_CONFIG" => "#{bundle}/config", "BUNDLE_USER_CACHE" => "#{bundle}/cache",
+               "BUNDLE_USER_PLUGIN" => "#{bundle}/plugin", "XDG_CACHE_HOME" => "#{home}/.cache", "BUNDLE_APP_CONFIG" => "#{tmp}/repo/.bundle")
   end
 
-  def task(profile) = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: Dir.pwd, writable: true, budget_usd: 2, profile: profile)
+  def expected
+    cache = File.join(File.realpath(Dir.tmpdir), "giraffe-cache")
+    bundle = File.join(cache, "bundle")
+    {"XDG_CACHE_HOME" => cache, "RUBOCOP_CACHE_ROOT" => File.join(cache, "rubocop"), "BUNDLE_USER_HOME" => bundle,
+     "BUNDLE_USER_CONFIG" => File.join(bundle, "config"), "BUNDLE_USER_CACHE" => File.join(bundle, "cache"),
+     "BUNDLE_USER_PLUGIN" => File.join(bundle, "plugin")}
+  end
 
-  def with_host_env
-    saved = ENV.to_h
-    ENV.update(KEYS.to_h { |key| [key, File.join(Dir.home, ".host", key)] }.merge("BUNDLE_APP_CONFIG" => "/repo/.bundle"))
-    yield
-  ensure
-    ENV.replace(saved)
+  def sandboxed = Giraffe::Runners::ToolProfile.sandboxed(writes: [tmp], domains: [], hidden: ["~/"], readable: [tmp])
+
+  def env_for(profile)
+    command = RecordingCommand.new
+    task = Giraffe::Runners::Task.new(step: "build", prompt: "go", schema: {"type" => "object"}, cwd: tmp, budget_usd: 1.0, profile: profile)
+    Giraffe::Runners::Claude.new(Giraffe::Config.new(Giraffe::Config::DEFAULTS.merge("repo" => tmp, "checks" => [["true"]], "spec_command" => ["true", "{spec}"])), command: command).call(task)
+    command.envs.last
+  end
+end
+
+class SandboxCacheEnvTest < Minitest::Test
+  include CacheEnvFixture
+
+  def test_a_sandboxed_shell_gets_all_six_variables_under_the_temporary_cache
+    assert_equal expected, env_for(sandboxed).slice(*CACHE_VARS)
+  end
+
+  def test_inherited_host_values_are_overridden
+    env_for(sandboxed).slice(*CACHE_VARS).each { |name, value| refute_includes value, home, name }
+  end
+
+  def test_the_project_bundler_config_is_left_alone
+    assert_equal "#{tmp}/repo/.bundle", env_for(sandboxed)["BUNDLE_APP_CONFIG"]
+  end
+
+  def test_an_unsandboxed_shell_keeps_inherited_values
+    env = env_for(Giraffe::Runners::ToolProfile.unsandboxed)
+    assert_equal ENV.to_h.slice("XDG_CACHE_HOME", "BUNDLE_USER_HOME", "BUNDLE_USER_CONFIG"), env.slice("XDG_CACHE_HOME", "BUNDLE_USER_HOME", "BUNDLE_USER_CONFIG")
+    refute env.values.any? { |value| value.include?("giraffe-cache") }
+  end
+
+  def test_a_profile_without_a_shell_gets_no_cache_values
+    env = env_for(Giraffe::Runners::ToolProfile.new)
+    assert_empty env.keys & CACHE_VARS
+    refute env.values.any? { |value| value.include?("giraffe-cache") }
+  end
+end
+
+class ClaudeShellCacheTest < Minitest::Test
+  include CacheEnvFixture
+
+  def test_standard_profile_opens_only_the_cache_and_keeps_the_home_hidden = assert_cache_open_and_home_hidden("standard")
+  def test_strict_profile_opens_only_the_cache_and_keeps_the_home_hidden = assert_cache_open_and_home_hidden("strict")
+
+  private
+
+  def assert_cache_open_and_home_hidden(mode)
+    fs = filesystem(mode)
+    assert_includes fs["allowWrite"], expected["XDG_CACHE_HOME"]
+    assert_includes fs["allowRead"], expected["XDG_CACHE_HOME"]
+    assert_includes fs["denyRead"], "~/"
+    assert_includes fs["denyRead"], File.join(home, ".ssh")
+  end
+
+  def filesystem(mode)
+    Giraffe::Sandbox::ClaudeShell.new({"build_sandbox" => mode, "shell_domains" => []}, env: {}, home: home).profile(tmp).sandbox["filesystem"]
   end
 end
