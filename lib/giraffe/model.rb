@@ -4,7 +4,7 @@ require "digest"
 require "json"
 require_relative "build_interruptions"
 require_relative "call_ledger"
-require_relative "park_runtime"
+require_relative "model/parking"
 require_relative "config/repo_location"
 require_relative "schema"
 require_relative "git"
@@ -21,8 +21,10 @@ module Giraffe
     ROOT = File.expand_path("../..", __dir__)
     MAX_TURNS = 200
 
-    def initialize(run, runner:, git: Git.new, ledger: CallLedger.new(run), guard: nil)
-      @run, @runner, @git, @ledger, @run_guard = run, runner, git, ledger, guard
+    include Parking
+
+    def initialize(run, runner:, git: Git.new, guard: nil)
+      @run, @runner, @git, @ledger, @run_guard = run, runner, git, CallLedger.new(run), guard
       @options, @refuse_questions, @park_note = nil, nil, nil
     end
 
@@ -45,20 +47,9 @@ module Giraffe
 
     def finish_attempt(node, extra: {}) = ledger.finish_attempt(node, extra: extra)
 
-    # The runtime to save in the write that parks the run, so a pause is one revision and not two.
-    def park_runtime = ParkRuntime.new(runtime: run.state.fetch("runtime"), guard: active_guard, note: @park_note).call
-
-    # While the block runs, a park also saves what the note returns for the runtime it is handed.
-    def noting_park(note)
-      @park_note = note
-      yield
-    ensure
-      @park_note = nil
-    end
-
     private
 
-    attr_reader :run, :runner, :git, :ledger, :options, :run_guard, :refuse_questions
+    attr_reader :run, :runner, :git, :ledger, :options, :run_guard, :refuse_questions, :park_note
 
     def prompt(request, refusal:)
       profiles = run.config["profiles"].fetch("instructions", []) + run.config["profiles"].fetch(request.role, [])
@@ -146,12 +137,6 @@ module Giraffe
       ledger.keep(key, request: request, output: output, reservation: reservation) unless ledger.output(key)
       park_on_questions!(output, request: request, key: key)
       block_given? ? yield(output) : output
-    end
-
-    def park_on_questions!(output, request:, key:)
-      return if output.fetch("questions").empty?
-      run.update(status: "waiting_for_answers", questions: request.questions(output: output, key: key), runtime: park_runtime)
-      raise Parked, "waiting for a person's answer"
     end
   end
 end
