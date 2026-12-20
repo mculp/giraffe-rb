@@ -57,6 +57,18 @@ class InitGitignoreWarningTest < Minitest::Test
     assert_warns(rules: "**/.giraffe/config.yml", result: Giraffe::Init.new(dir: sub).preview)
   end
 
+  def test_recursive_rule_naming_the_service_path_hides_subdir_config
+    ["**/svc/.giraffe/", "**/svc/.giraffe/*"].each do |rule|
+      sub = monorepo_subdir(rule)
+      assert_warns(rules: rule, result: Giraffe::Init.new(dir: sub).preview)
+    end
+  end
+
+  def test_recursive_rule_naming_another_service_path_is_quiet
+    sub = monorepo_subdir("**/other/.giraffe/")
+    assert_equal [], Giraffe::Init.new(dir: sub).preview["warnings"]
+  end
+
   def test_service_negation_overrides_root_file_rule
     sub = monorepo_subdir("svc/.giraffe/*")
     File.write(File.join(sub, ".gitignore"), "/.giraffe/*\n!/.giraffe/config.yml\n")

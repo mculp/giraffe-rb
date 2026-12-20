@@ -32,10 +32,17 @@ module Giraffe
 
         # Git anchors a pattern with a leading or interior slash to the .gitignore's own directory.
         def scoped(body)
-          return body.delete_prefix("**/") if body.start_with?("**/")
+          return recursive(body.delete_prefix("**/")) if body.start_with?("**/")
           return body unless body.start_with?("/") || body.chomp("/").include?("/")
           rooted = body.delete_prefix("/")
           rooted.start_with?("#{prefix}/") ? rooted.delete_prefix("#{prefix}/") : nil
+        end
+
+        # A leading **/ may spell out a directory path that ends the target's root-relative path.
+        def recursive(rest)
+          parts = prefix.split("/")
+          suffix = parts.each_index.map { |i| parts.drop(i).join("/") }.find { |s| rest.start_with?("#{s}/") }
+          suffix ? rest.delete_prefix("#{suffix}/") : rest
         end
       end
 
