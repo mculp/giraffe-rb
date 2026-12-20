@@ -32,8 +32,8 @@ module Giraffe
       ensure_directory!
       detected = detect
       yaml = YamlRenderer.render(detected)
-      {"ok" => true, "dir" => dir, "config_path" => config_path, "exists" => File.exist?(config_path),
-       "detected" => detected, "yaml" => yaml, "doctor_preview" => preview_doctor(yaml)}
+      {"ok" => true, "dir" => dir, "config_path" => config_path, "exists" => File.exist?(config_path), "detected" => detected,
+       "yaml" => yaml, "doctor_preview" => preview_doctor(yaml), "warnings" => warnings(detected)}
     end
 
     def write(force: false)
@@ -41,7 +41,7 @@ module Giraffe
       detected = detect
       yaml = persist_yaml(detected)
       {"ok" => true, "dir" => dir, "config_path" => config_path, "written" => true,
-       "detected" => detected, "yaml" => yaml, "doctor" => live_doctor}
+       "detected" => detected, "yaml" => yaml, "doctor" => live_doctor, "warnings" => warnings(detected)}
     end
 
     def config_path
@@ -66,6 +66,10 @@ module Giraffe
       repo_meta = Config::RepoDefaults.inspect_repo(dir)
       docs = detector.instructions(relative_to: File.dirname(config_path))
       detector.commands.merge(repo_meta).merge(detector.runner_info).merge("instructions" => docs)
+    end
+
+    def warnings(detected)
+      GitignoreWarning.new(dir: dir, config_path: config_path, git_root: detected["git_root"]).warnings
     end
 
     def persist_yaml(detected)
