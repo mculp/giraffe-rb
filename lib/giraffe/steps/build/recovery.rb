@@ -26,9 +26,10 @@ module Giraffe
 
         # A pause with edits in the tree is noted in run state, so that a resume can tell it from an unexpected dirty tree.
         # Nothing is committed or stashed, and the error goes on its way unchanged.
-        def capture(key, assignment: nil)
-          yield
-        rescue Parked, MaxTurns => e
+        # A pause on questions is noted in the very write that parks the run; a stop on max_turns is noted here.
+        def capture(key, assignment: nil, &block)
+          context.services.model.noting_park(parked_note(key, assignment: assignment), &block)
+        rescue MaxTurns => e
           note_interruption(key, error: e, assignment: assignment)
           raise
         end
@@ -61,6 +62,15 @@ module Giraffe
         def mode = context.runtime.dig("build_recovery", "mode") || "keep"
         # The resume that made the choice, as ResumeRecovery recorded it.
         def resume = context.runtime.dig("build_recovery", "resume")
+
+        def parked_note(key, assignment:) = ->(runtime) { park_runtime(runtime, key: key, assignment: assignment) }
+
+        def park_runtime(runtime, key:, assignment:)
+          paths = git.changed_paths(worktree)
+          return runtime if paths.empty?
+          entry = log.entry(key, head: git.head(worktree), reason: "questions", edits: edits(paths, assignment: assignment))
+          log.opened(runtime, key: key, entry: entry)
+        end
 
         # A stop on max_turns is noted even with a clean tree, since a grant of turns keys off the stop itself.
         def note_interruption(key, error:, assignment:)

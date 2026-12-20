@@ -27,10 +27,19 @@ module Giraffe
 
     # edits names the "modified" and "untracked" paths the pause left in the tree; a stop with a clean tree has none.
     def open!(key, head:, reason:, edits: {})
+      write(INTERRUPTIONS, key: key, entry: entry(key, head: head, reason: reason, edits: edits))
+    end
+
+    def entry(key, head:, reason:, edits: {})
       raise Error, "unknown interruption reason: #{reason}" unless REASONS.include?(reason)
       entry = {"unit_key" => key, "head" => head, "reason" => reason,
                "modified" => Array(edits["modified"]), "untracked" => Array(edits["untracked"]), "status" => "open"}
-      write(INTERRUPTIONS, key: key, entry: edits["assignment"] ? entry.merge("assignment" => edits["assignment"]) : entry)
+      edits["assignment"] ? entry.merge("assignment" => edits["assignment"]) : entry
+    end
+
+    # The given runtime with the entry recorded, for a write that carries it along with something else.
+    def opened(runtime, key:, entry:)
+      runtime.merge(INTERRUPTIONS => runtime.fetch(INTERRUPTIONS, {}).merge(key => entry))
     end
 
     # action is "kept" or "discarded"; the open entry is replaced by a resolved one under the same key.

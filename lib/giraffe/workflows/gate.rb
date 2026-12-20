@@ -47,7 +47,7 @@ module Giraffe
       def park_for_person(extra: {})
         id = "workflow-#{record['attempt_id']}"
         save(record.merge("status" => "waiting_for_answers", "approval_id" => id))
-        run.update(status: "waiting_for_answers", questions: [question(id, extra: extra)])
+        run.update(status: "waiting_for_answers", questions: [question(id, extra: extra)], runtime: services.model.park_runtime)
         raise Parked, "A workflow decision is pending."
       end
 

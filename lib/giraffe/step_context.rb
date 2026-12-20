@@ -97,7 +97,8 @@ module Giraffe
     end
 
     def ask_a_person(id, text:)
-      run.update(status: "waiting_for_answers", questions: [{"id" => id, "text" => text, "role" => node.downcase, "attempt_id" => attempt}])
+      question = {"id" => id, "text" => text, "role" => node.downcase, "attempt_id" => attempt}
+      run.update(status: "waiting_for_answers", questions: [question], runtime: services.model.park_runtime)
       raise Parked, "waiting for a person's answer"
     end
 

@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require_relative "build_interruptions"
 require_relative "call_ledger"
+require_relative "model/parking"
 require_relative "config/repo_location"
 require_relative "schema"
 require_relative "git"
@@ -20,9 +21,11 @@ module Giraffe
     ROOT = File.expand_path("../..", __dir__)
     MAX_TURNS = 200
 
-    def initialize(run, runner:, git: Git.new, ledger: CallLedger.new(run))
-      @run, @runner, @git, @ledger = run, runner, git, ledger
-      @options, @run_guard, @refuse_questions = nil, nil, nil
+    include Parking
+
+    def initialize(run, runner:, git: Git.new, guard: nil)
+      @run, @runner, @git, @ledger, @run_guard = run, runner, git, CallLedger.new(run), guard
+      @options, @refuse_questions, @park_note = nil, nil, nil
     end
 
     # Returns the output, or with a block, what the block returns after saving or refusing it. A refused
@@ -37,7 +40,7 @@ module Giraffe
     end
 
     def begin_attempt(attempt, options: {}, guard: nil)
-      @options, @run_guard = options, guard
+      @options, @run_guard = options, guard || run_guard || RunGuard.new(run, ledger: ledger)
       ledger.retire_outcomes(attempt)
       ledger.interrupt_unsettled(attempt)
     end
@@ -46,7 +49,7 @@ module Giraffe
 
     private
 
-    attr_reader :run, :runner, :git, :ledger, :options, :run_guard, :refuse_questions
+    attr_reader :run, :runner, :git, :ledger, :options, :run_guard, :refuse_questions, :park_note
 
     def prompt(request, refusal:)
       profiles = run.config["profiles"].fetch("instructions", []) + run.config["profiles"].fetch(request.role, [])
@@ -134,12 +137,6 @@ module Giraffe
       ledger.keep(key, request: request, output: output, reservation: reservation) unless ledger.output(key)
       park_on_questions!(output, request: request, key: key)
       block_given? ? yield(output) : output
-    end
-
-    def park_on_questions!(output, request:, key:)
-      return if output.fetch("questions").empty?
-      run.update(status: "waiting_for_answers", questions: request.questions(output: output, key: key))
-      raise Parked, "waiting for a person's answer"
     end
   end
 end
