@@ -13,7 +13,7 @@ module PrGraph
       include ContentError
     end
 
-    ALLOWED_INPUTS = %w[triage_brief investigation_report].freeze
+    ALLOWED_INPUTS = %w[triage_brief investigation_report repro_report].freeze
     CLAUSE_FIELDS = {
       "met" => %w[clause_id verdict evidence],
       "unmet" => %w[clause_id verdict reason],
