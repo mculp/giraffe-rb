@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "tmpdir"
 require_relative "command"
 require_relative "checks/excerpt"
 require_relative "checks/sandi_status"
@@ -79,7 +80,9 @@ module Giraffe
     end
 
     def project_env(cwd)
-      base = ENV.slice(*Command::PROJECT_ENV).merge(config.fetch("check_env", {})).merge("CI" => "1")
+      cache = File.join(File.realpath(Dir.tmpdir), "giraffe-cache")
+      defaults = {"XDG_CACHE_HOME" => cache, "RUBOCOP_CACHE_ROOT" => File.join(cache, "rubocop")}
+      base = ENV.slice(*Command::PROJECT_ENV).merge(defaults).merge(config.fetch("check_env", {})).merge("CI" => "1")
       Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(base)
     end
 
