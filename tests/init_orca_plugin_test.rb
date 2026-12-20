@@ -132,10 +132,11 @@ class InitGitignoreWarningTest < Minitest::Test
   end
 
   def test_terminal_control_characters_in_patterns_are_neutralized
-    repo = repo_with_ignore("ctrl", rules: [".giraffe/\e[2J"])
-    write_file(repo, rel: ".gitignore", content: ".giraffe/\e[2J\n")
-    out, = run_cli("init", "--dir", repo)
-    refute_includes out, "\e"
+    repo = repo_with_ignore("ctrl", rules: ["[.\e]giraffe/"])
+    warnings = preview(repo)["warnings"]
+    assert_equal 1, warnings.size
+    refute_match(/[[:cntrl:]]/, warnings.first)
+    assert_includes warnings.first, "[.?]giraffe/"
   end
 
   def test_monorepo_ignored_service_directory_warns
