@@ -89,7 +89,7 @@ class WriterStateWorktreeScopeTest < Minitest::Test
     "switch_c" => ->(fx) { fx.sh(fx.run_dir, "switch", "-c", "elsewhere") },
     "update_ref" => ->(fx) { fx.commit("b.txt") && fx.sh(fx.run_dir, "update-ref", "refs/heads/#{ScopeFixture::BRANCH}", "main") },
     "tag" => ->(fx) { fx.sh(fx.run_dir, "tag", "t1") },
-    "stash" => ->(fx) { fx.commit("s.txt", dir: fx.run_dir) && File.write(File.join(fx.run_dir, "s.txt"), "y\n") && fx.sh(fx.run_dir, "stash") },
+    "stash" => ->(fx) { File.write(File.join(fx.run_dir, "a.txt"), "changed\n") && fx.sh(fx.run_dir, "stash") },
     "user_name" => ->(fx) { fx.sh(fx.main, "config", "user.name", "someone") },
     "push_head" => ->(fx) { fx.sh(fx.run_dir, "push", "origin", "HEAD") },
     "hooks_path" => ->(fx) { fx.sh(fx.main, "config", "core.hooksPath", "/elsewhere") },
