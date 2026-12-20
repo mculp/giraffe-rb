@@ -7,7 +7,7 @@ module Giraffe
     class Triage
       def call(context)
         repo = context.run.config["repo"]
-        context.git.clean!(repo)
+        context.git.clean_checkout!(repo)
         context.ask("triage", inputs: {}, cwd: repo) { |output| context.put("triage_brief", content: output.merge("ticket" => context.run.state["ticket"])) }
         context.finish
       end

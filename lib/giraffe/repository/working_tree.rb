@@ -11,7 +11,7 @@ module Giraffe
       end
 
       def snapshot(repo)
-        {"status" => repository.call(repo, "status", "--porcelain=v1", "--untracked-files=all"),
+        {"status" => status_without_runs(repo),
          "diff" => Digest::SHA256.hexdigest(repository.call(repo, "diff", "--binary", "HEAD", "--")),
          "index" => Digest::SHA256.hexdigest(repository.call(repo, "ls-files", "--stage"))}
       end
@@ -30,6 +30,11 @@ module Giraffe
       private
 
       attr_reader :repository
+
+      def status_without_runs(repo)
+        raw = repository.call(repo, "status", "--porcelain=v1", "--untracked-files=all")
+        raw.lines.reject { |line| line.start_with?("?? .giraffe/runs/") }.join
+      end
 
       # Takes the next entry off the list. A rename or copy is followed by an entry of its own for the path it came from.
       def take_paths(entries)

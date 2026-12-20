@@ -12,6 +12,7 @@ require_relative "completion"
 require_relative "tickets"
 require_relative "control"
 require_relative "doctor"
+require_relative "init"
 require_relative "project/cli"
 require_relative "proof_preview"
 
@@ -28,7 +29,7 @@ module Giraffe
 
     def call
       @request = parser.parse
-      command == "doctor" ? Doctor.run_cli(options) : puts(JSON.pretty_generate(Completion.finish(command, run: active_run, result: execute)))
+      standalone? ? run_standalone : puts(JSON.pretty_generate(Completion.finish(command, run: active_run, result: execute)))
     rescue StandardError => error
       warn JSON.generate(failure(error))
       exit 1
@@ -42,6 +43,12 @@ module Giraffe
     def active_run = run || controller&.run
     def args = request.args
     def options = request.options
+
+    def standalone? = %w[doctor init].include?(command)
+
+    def run_standalone
+      command == "doctor" ? Doctor.run_cli(options) : Init.run_cli(options)
+    end
 
     def execute
       @controller = Controller.new(options)
@@ -61,7 +68,7 @@ module Giraffe
     end
 
     def dispatch
-      return Control.read(options[:config], input: $stdin) if command == "control"
+      return Control.read(options[:config], input: $stdin, dir: options[:dir]) if command == "control"
       return Project::Cli.new(command: command, args: args, options: options).call if Project::Cli::COMMANDS.include?(command)
       return CliInspection.new(request).call if INSPECTIONS.include?(command)
       return start if command == "start"

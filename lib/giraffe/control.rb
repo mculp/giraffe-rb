@@ -3,6 +3,7 @@
 require_relative "controller"
 require_relative "doctor"
 require_relative "observer"
+require_relative "control/init_actions"
 require_relative "control/review"
 require_relative "control/project_review"
 require_relative "control/restore"
@@ -17,9 +18,10 @@ module Giraffe
     MAX_BYTES = 512 * 1024
     MAX_PROJECT_BYTES = 1_000_000
 
-    def self.read(path, input:)
-      raise Refusal, "configuration" unless path
+    def self.read(path, input:, dir: nil)
       parsed = parse_body(input.read(MAX_PROJECT_BYTES + 1))
+      return InitActions.call(parsed, dir: dir, config_path: path) if InitActions.handles?(parsed)
+      raise Refusal, "configuration" unless path
       return doctor_from_path(path, input: parsed) if parsed.is_a?(Hash) && parsed["action"] == "doctor"
       new(Config.load(path)).call(parsed)
     end
@@ -45,15 +47,20 @@ module Giraffe
 
     def call(input)
       raise Refusal, "invalid" unless input.is_a?(Hash)
-      return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
-      return inspect_run(input) if %w[observe artifact restore doctor].include?(input["action"])
-      return project_action(input) if %w[review start project_tick].include?(input["action"])
-      RunCommands.new(config).change(input)
+      return InitActions.call(input, dir: config["repo"]) if InitActions.handles?(input)
+      dispatch_configured(input)
     end
 
     private
 
     attr_reader :config
+
+    def dispatch_configured(input)
+      return workflows(input) if %w[workflows validate_workflow save_workflow].include?(input["action"])
+      return inspect_run(input) if %w[observe artifact restore doctor].include?(input["action"])
+      return project_action(input) if %w[review start project_tick].include?(input["action"])
+      RunCommands.new(config).change(input)
+    end
 
     def doctor(input)
       raise Refusal, "invalid" unless input.keys == ["action"]

@@ -63,7 +63,7 @@ module Giraffe
       end
 
       def verify_checkout
-        git.clean!(config["repo"])
+        git.clean_checkout!(config["repo"])
       rescue Error
         raise Refusal, "dirty"
       end

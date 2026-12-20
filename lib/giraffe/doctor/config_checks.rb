@@ -61,13 +61,13 @@ module Giraffe
       def evaluate_raw(raw, full:)
         root = File.dirname(full)
         data = resolved_data(raw, root: root)
-        checks = [validate_check(data, full: full), repo_check(data["repo"]),
+        checks = [validate_check(data, full: full, omitted: %w[checks spec_command] - raw.keys), repo_check(data["repo"]),
                   runs_dir_check(data["runs_dir"]), ProfileChecks.new(data: data, root: root).call]
         [checks, State.new(config_data: data, root: root, repo: data["repo"])]
       end
 
       def resolved_data(raw, root:)
-        data = Config::DEFAULTS.merge(raw)
+        data = Config::DEFAULTS.merge(Config::RepoDefaults.apply(raw, root: root))
         resolve_paths!(data, root: root)
         data["database"] = File.expand_path(data.fetch("database", File.join(data["runs_dir"], "giraffe.sqlite3")), root) if data["backend"] == "sqlite"
         data
@@ -79,8 +79,8 @@ module Giraffe
         data["runs_dir"] = File.expand_path(data.fetch("runs_dir", in_dotdir ? "runs" : ".giraffe/runs"), root)
       end
 
-      def validate_check(data, full:)
-        Config::Validator.validate!(data: data, resolved: false)
+      def validate_check(data, full:, omitted: [])
+        Config::Validator.validate!(data: data, resolved: false, omitted: omitted)
         Check.pass("config", summary: "Configuration is valid", detail: full)
       rescue Error, Workflows::Invalid => error
         Check.fail("config", summary: "Configuration validation failed", detail: error.message, fix: "Fix invalid keys or values in #{full}")

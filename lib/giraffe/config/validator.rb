@@ -21,10 +21,10 @@ module Giraffe
       PROJECT_LIMITS = %w[max_active_milestones max_active_issues per_milestone_cap].freeze
       BOOLEANS = %w[dry_run sandbox_checks].freeze
 
-      def self.validate!(data:, resolved:) = new(data: data, resolved: resolved).validate!
+      def self.validate!(data:, resolved:, omitted: []) = new(data: data, resolved: resolved, omitted: omitted).validate!
 
-      def initialize(data:, resolved:)
-        @data, @resolved = data, resolved
+      def initialize(data:, resolved:, omitted: [])
+        @data, @resolved, @omitted = data, resolved, Array(omitted)
       end
 
       def validate!
@@ -36,7 +36,7 @@ module Giraffe
 
       private
 
-      attr_reader :data, :resolved
+      attr_reader :data, :resolved, :omitted
 
       def validate_keys!
         unknown = data.keys - allowed_keys
@@ -83,14 +83,14 @@ module Giraffe
       def validate_commands!
         validate_refs!
         CheckCommands.validate!(data)
-        validate_spec_command!(data["spec_command"]) unless resolved
-        raise Error, "at least one executable check is required" if data["checks"].empty?
+        validate_spec_command!(data["spec_command"]) unless resolved || (omitted.include?("spec_command") && data["spec_command"] == [])
+        raise Error, "at least one executable check is required" if data["checks"].empty? && !omitted.include?("checks")
       end
 
       def validate_refs!
         raise Error, "model must be a non-empty string" unless nonempty_string?(data["model"])
         raise Error, "models must map role names to model names" unless valid_models?(data["models"])
-        raise Error, "github_repo must be OWNER/NAME" unless data["github_repo"].to_s.match?(PrGraph::PrCiContract::REPOSITORY_NAME)
+        raise Error, "github_repo must be OWNER/NAME" unless data["github_repo"].nil? || data["github_repo"].to_s.match?(PrGraph::PrCiContract::REPOSITORY_NAME)
         raise Error, "base must be a Git ref" unless valid_git_ref?(data["base"])
         raise Error, "pr_base must be a ref name" unless valid_pr_base?(data["pr_base"])
       end

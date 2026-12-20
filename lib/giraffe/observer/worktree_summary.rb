@@ -80,7 +80,7 @@ module Giraffe
       def valid_sha?(value) = value.is_a?(String) && PrGraph::EventLog::GIT_SHA.match?(value)
 
       def git(*args)
-        out, _err, status = Open3.capture3("git", "-C", worktree, *args)
+        out, _err, status = Open3.capture3("git", "--no-optional-locks", "-C", worktree, *args)
         status.success? ? out.force_encoding(Encoding::UTF_8).strip : nil
       end
     end

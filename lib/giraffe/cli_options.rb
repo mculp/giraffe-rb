@@ -10,8 +10,8 @@ require_relative "workflows/contract"
 module Giraffe
   class CliOptions
     Request = Data.define(:command, :args, :options)
-    VALUE_FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor].freeze
-    TOGGLES = %w[dry-run background keep-edits discard-edits json].freeze
+    VALUE_FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor dir output].freeze
+    TOGGLES = %w[dry-run background keep-edits discard-edits json write force].freeze
     INTEGER_FLAGS = %w[after expected-revision extra-turns].freeze
     INSPECTIONS = %w[observe artifact].freeze
     MUTATIONS = %w[resume promote harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
@@ -54,10 +54,16 @@ module Giraffe
 
     def validate
       start_flags
-      raise Error, "--json requires doctor" if options[:json] && command != "doctor"
+      init_flags
       raise Error, "--runs-dir requires observe or artifact" if options[:runs_dir] && !INSPECTIONS.include?(command)
       return if MUTATIONS.include?(command) || START_COMMANDS.include?(command) || command == "project_tick"
       raise Error, "request flags require a write command" if options.values_at(:request_id, :expected_revision).any?
+    end
+
+    def init_flags
+      raise Error, "--json requires doctor or init" if options[:json] && !%w[doctor init].include?(command)
+      raise Error, "--dir requires init or control" if options[:dir] && !%w[init control].include?(command)
+      raise Error, "--output, --write and --force require init" if options.values_at(:output, :write, :force).any? && command != "init"
     end
 
     def start_flags

@@ -73,6 +73,7 @@ module Giraffe
       # Publication is a harness capability. A retried publish reuses a matching open PR and
       # validates GitHub's actual head SHA and draft state before recording success.
       def open_draft(draft)
+        raise Error, "github_repo is required to publish a pull request" unless repo
         branch = context.artifact("worktree_manifest").fetch("branch")
         git.push(worktree, branch: branch)
         manifest = context.github.publish(repo: repo, worktree: worktree, base: context.run.config["pr_base"], head: branch, title: draft.title, body_file: draft.file)

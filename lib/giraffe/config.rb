@@ -4,6 +4,7 @@ require "json"
 require "yaml"
 require_relative "backends"
 require_relative "config/profile_loader"
+require_relative "config/repo_defaults"
 require_relative "config/validator"
 require_relative "errors"
 require_relative "workflows/library"
@@ -11,7 +12,7 @@ require_relative "workflows/library"
 module Giraffe
   class Config
     DEFAULTS = {
-      "store" => "mirrored", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
+      "store" => "local", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
       "max_run_seconds" => 7200, "max_model_calls" => 60, "max_build_attempts" => 5,
@@ -27,7 +28,8 @@ module Giraffe
     def self.load(path, overrides: {})
       raw = path ? parse(path) : {}
       root = path ? File.dirname(File.expand_path(path)) : Dir.pwd
-      new(DEFAULTS.merge(raw).merge(overrides), relative_to: root)
+      merged = raw.merge(overrides)
+      new(DEFAULTS.merge(RepoDefaults.apply(merged, root: root)), relative_to: root, omitted: %w[checks spec_command] - merged.keys)
     end
 
     def self.parse(path)
@@ -52,11 +54,10 @@ module Giraffe
     end
     private_class_method :parse_yaml, :stringify_keys
 
-    def initialize(data, relative_to: Dir.pwd, resolved: false)
-      @data = data.dup
-      @resolved = resolved
+    def initialize(data, relative_to: Dir.pwd, resolved: false, omitted: [])
+      @data, @resolved = data.dup, resolved
       resolve_paths!(relative_to) unless resolved
-      Validator.validate!(data: @data, resolved: resolved)
+      Validator.validate!(data: @data, resolved: resolved, omitted: omitted)
     end
 
     def [](key) = data[key]

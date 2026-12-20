@@ -24,6 +24,13 @@ module Giraffe
       raise Error, "worktree is dirty; inspect or restore interrupted work before resuming: #{repo}" unless call(repo, "status", "--porcelain=v1", "--untracked-files=all").empty?
     end
 
+    # Checks the main checkout before a worktree exists, tolerating untracked .giraffe/ config and run files.
+    def clean_checkout!(repo)
+      status = call(repo, "status", "--porcelain=v1", "--untracked-files=all")
+      return if status.lines.all? { |line| line.start_with?("?? .giraffe/") }
+      raise Error, "worktree is dirty; inspect or restore interrupted work before resuming: #{repo}"
+    end
+
     def head(repo) = call(repo, "rev-parse", "HEAD")
 
     def resolve_commit(repo, *extra, ref: UNSET)
