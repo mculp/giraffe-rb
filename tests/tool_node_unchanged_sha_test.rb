@@ -23,9 +23,15 @@ class ToolNodeUnchangedShaTest < Minitest::Test
   def test_repeated_failures_on_unchanged_sha_stay_bounded
     run = start_flaky_run(fail_times: 1000)
     outcome = run_until_stopped(run)
-    refute_equal "verified", outcome
+    assert_match(/exhausted its retry budget|reached max_build_attempts limit/, outcome)
     refute_match(/run is stalled/, outcome)
-    assert_operator tool_attempts, :<=, 9
+    assert_bounded_without_duplicates(run)
+  end
+
+  def test_changed_sha_invalidates_earlier_verification_and_reruns_checks
+    run = start_flaky_run(fail_times: 1)
+    assert_equal "verified", run_with_changed_sha(run)["status"]
+    assert_changed_sha_rechecked(run)
   end
 
   def test_passed_tool_is_not_rerun_without_newer_upstream_attempt
@@ -42,11 +48,40 @@ class ToolNodeUnchangedShaTest < Minitest::Test
     run_harness(run, builds: [no_edit_build])
   end
 
+  def answer_and_resume(run, state, builds)
+    run.answer(state.fetch("questions").first.fetch("id"), text: "Environmental failure; recheck.")
+    run_harness(run, builds: builds)
+  end
+
+  def run_with_changed_sha(run)
+    fixed = report_build("Fixed", title: "better")
+    state = run_harness(run, builds: [report_build("Draft", title: "ok"), fixed])
+    state["status"] == "waiting_for_answers" ? answer_and_resume(run, state, [fixed]) : state
+  end
+
   def run_until_stopped(run)
-    builds = [report_build("Draft", title: "ok")] + Array.new(8) { no_edit_build }
-    run_harness(run, builds: builds)["status"]
+    state = run_harness(run, builds: [report_build("Draft", title: "ok"), no_edit_build])
+    state = answer_and_resume(run, state, [no_edit_build]) while state["status"] == "waiting_for_answers"
+    state["status"]
   rescue Giraffe::Error => error
     error.message
+  end
+
+  def assert_bounded_without_duplicates(run)
+    assert_operator tool_attempts, :<=, 9
+    assert_no_duplicate_failures(run)
+  end
+
+  def assert_changed_sha_rechecked(run)
+    assert_equal ["VERIFY"], current_verification_nodes(run)
+    assert_equal 2, tool_attempts
+    shas = run.coordinator.snapshot.fetch("artifacts").select { |a| a["family"] == "build_manifest" }.map { |a| a["candidate_sha"] }
+    assert_equal 2, shas.uniq.size
+  end
+
+  def assert_no_duplicate_failures(run)
+    keys = verifications(run).map { |a| [a["node"], a["artifact_id"]] }
+    assert_equal keys.uniq, keys
   end
 
   def assert_settled_after_unchanged_repair(run)
