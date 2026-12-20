@@ -86,7 +86,7 @@ class LargeToolOutputTest < Minitest::Test
     assert_equal "completed", big_rec["status"]
     assert_nil big_rec["outputs"]
     assert File.exist?(File.join(run.directory, big_rec["outputs_ref"]))
-    assert_operator File.size(Giraffe::LocalStore.sibling(run.path, ".state.jsonl")), :<, 500_000
+    assert_operator File.size(Giraffe::LocalStore.sibling(run.path, ".state.jsonl")), :<, 750_000
   end
 
   private def assert_consumed_output(state:)

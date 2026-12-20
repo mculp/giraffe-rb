@@ -3,6 +3,7 @@
 require "json"
 require "yaml"
 require_relative "backends"
+require_relative "branch_name"
 require_relative "config/profile_loader"
 require_relative "config/repo_defaults"
 require_relative "config/repo_location"
@@ -13,7 +14,7 @@ require_relative "workflows/library"
 module Giraffe
   class Config
     DEFAULTS = {
-      "store" => "local", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "pr_draft" => true, "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "setup_commands" => [], "worktree_hydrate" => "auto", "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
+      "store" => "local", "branch_prefix" => "giraffe/", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "pr_draft" => true, "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "setup_commands" => [], "worktree_hydrate" => "auto", "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
       "max_turns" => 30, "call_budget_usd" => 3.0, "run_budget_usd" => 25.0, "call_timeout" => 900,
       "max_run_seconds" => 7200, "max_model_calls" => 60, "max_build_attempts" => 5,
@@ -59,6 +60,7 @@ module Giraffe
       @data, @resolved = data.dup, resolved
       resolve_paths!(relative_to) unless resolved
       Validator.validate!(data: @data, resolved: resolved, omitted: omitted)
+      @data["branch_prefix"] = BranchName.normalize_prefix(@data["branch_prefix"])
     end
 
     def [](key) = data[key]

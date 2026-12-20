@@ -26,7 +26,11 @@ module Giraffe
 
       def create_worktree(context)
         run = context.run
-        context.git.worktree(repo: Config::RepoLocation.git_root(run.config), path: context.worktree, branch: "codex/giraffe-#{run.id}", base: run.config["base"])
+        context.git.worktree(repo: Config::RepoLocation.git_root(run.config), path: context.worktree, branch: branch_for(run), base: run.config["base"])
+      end
+
+      def branch_for(run)
+        BranchName.resolve(run.id, prefix: run.config["branch_prefix"], ticket_branch: run.state.dig("ticket", "branchName"))
       end
 
       def hydrate_worktree(context)

@@ -94,7 +94,7 @@ class HarnessPublishRequestTest < Minitest::Test
   end
 
   private def publish_request_assert_body(tree:, run:, body:)
-    assert_equal [{repo: "example/app", worktree: tree, base: "develop", head: "codex/giraffe-#{run.id}", title: body["title"],
+    assert_equal [{repo: "example/app", worktree: tree, base: "develop", head: "giraffe/#{run.id}", title: body["title"],
                    body_file: File.join(run.directory, "pr-body.md")}], github.calls
     assert_equal "<!-- giraffe:summary:start -->\n#{body['body']}\n<!-- giraffe:summary:end -->", File.read(github.calls[0][:body_file])
     assert_equal 0o600, File.stat(github.calls[0][:body_file]).mode & 0o777

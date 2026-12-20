@@ -44,7 +44,7 @@ class HarnessDraftPathTest < Minitest::Test
   private def assert_terminal(snapshot:, run:)
     refute snapshot["terminal"], "publishing a draft cannot finish CI and bot gates"
     candidate = snapshot["published"]["candidate_sha"]
-    assert_equal candidate, git.call(repo, "rev-parse", "refs/remotes/origin/codex/giraffe-#{run.id}")
+    assert_equal candidate, git.call(repo, "rev-parse", "refs/remotes/origin/giraffe/#{run.id}")
     assert_equal 1, github.calls.length
     candidate
   end
@@ -524,7 +524,7 @@ class HarnessInputSafetyTest < Minitest::Test
 
   private def assert_investigate(brief:, run:, base:, data:)
     assert_equal brief, kept_artifact(run, family: "triage_brief")
-    assert_equal({"branch" => "codex/giraffe-#{run.id}", "base_sha" => base}, kept_artifact(run, family: "worktree_manifest"))
+    assert_equal({"branch" => "giraffe/#{run.id}", "base_sha" => base}, kept_artifact(run, family: "worktree_manifest"))
     assert_equal base, run.state.dig("runtime", "base_sha"), "the base the worktree was cut from is kept for the steps after it"
     assert_equal({"reports" => %w[ticket prior_art codebase].zip(data["investigate"]).to_h}, kept_artifact(run, family: "investigation_report"))
   end

@@ -29,8 +29,11 @@ module ProjectPresetsHelpers
     path
   end
 
+  # Config keys a test class adds to the default repo config.
+  def extra_base = {}
+
   def default_base
-    Giraffe::Config::DEFAULTS.merge(
+    Giraffe::Config::DEFAULTS.merge(extra_base).merge(
       "store" => "local", "repo" => repo, "runs_dir" => runs_dir, "base" => "main", "pr_base" => "main",
       "github_repo" => "example/app", "runner" => "scripted",
       "checks" => [[RbConfig.ruby, "-e", "exit 0"]], "spec_command" => [RbConfig.ruby, "{spec}"]
@@ -83,8 +86,8 @@ module ProjectPresetsHelpers
 
   def child_run(id) = Giraffe::Run.load(File.join(runs_dir, id, "run.jsonl"))
 
-  def deliver_branch!(child)
-    git("checkout", "-q", "-b", "codex/giraffe-#{child.id}")
+  def deliver_branch!(child, prefix: "giraffe/")
+    git("checkout", "-q", "-b", "#{prefix}#{child.id}")
     git("-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "work")
     head = git("rev-parse", "HEAD").strip
     git("checkout", "-q", "main")
