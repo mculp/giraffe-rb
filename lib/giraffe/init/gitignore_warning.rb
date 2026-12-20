@@ -68,7 +68,7 @@ module Giraffe
       end
 
       def message(entry)
-        source, pattern = entry
+        source, pattern = entry.map { |text| text.gsub(/[[:cntrl:]]/, "?") }
         "#{source} ignores .giraffe/config.yml (matching pattern: #{pattern}), so git will not track it. " \
           "Narrow the rule to .giraffe/runs/ so .giraffe/config.yml can be committed."
       end

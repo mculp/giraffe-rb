@@ -44,6 +44,18 @@ class InitOrcaDetectionTest < Minitest::Test
     end
   end
 
+  def test_sdk_imported_only_by_local_helper_has_no_plain_runner
+    repo = plugin_repo("plugin-helper", test_body: "import { h } from './helpers.mjs'\n")
+    write_file(repo, rel: "tests/helpers.mjs", content: "import { t } from 'orca/testing'\nexport const h = t\n")
+    assert_equal ["orca_plugin", [], nil], detect(repo).values_at("stack", "checks", "spec_command")
+  end
+
+  def test_plugin_keeps_package_test_script_when_no_orca_check_is_safe
+    repo = plugin_repo("plugin-pkg", test_body: SDK_BODIES.first)
+    write_file(repo, rel: "package.json", content: "{\"scripts\":{\"test\":\"jest\"}}\n")
+    assert_equal [["npm", "test"]], detect(repo)["checks"]
+  end
+
   def test_manifestless_node_layouts_are_node_with_and_without_bin_test
     layouts = {"worker.mjs" => "tests/worker.test.mjs", "src/worker.mjs" => "src/worker.test.mjs",
                "lib.mjs" => "test/worker.mjs", "main.mjs" => "test-worker.mjs"}
@@ -117,6 +129,13 @@ class InitGitignoreWarningTest < Minitest::Test
       repo = repo_with_ignore(name, rules: rules)
       assert_warns_and_keeps_ignore(repo, pattern: rules.first, name: name)
     end
+  end
+
+  def test_terminal_control_characters_in_patterns_are_neutralized
+    repo = repo_with_ignore("ctrl", rules: [".giraffe/\e[2J"])
+    write_file(repo, rel: ".gitignore", content: ".giraffe/\e[2J\n")
+    out, = run_cli("init", "--dir", repo)
+    refute_includes out, "\e"
   end
 
   def test_monorepo_ignored_service_directory_warns
