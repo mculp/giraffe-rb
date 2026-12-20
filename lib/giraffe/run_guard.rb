@@ -10,6 +10,7 @@ module Giraffe
   class RunGuard
     MAX_LOOP_TICKS = 200
     ELAPSED_KEY = "elapsed_seconds"
+    RESUME_FLAGS = {"max_model_calls" => "--max-model-calls", "max_build_attempts" => "--max-build-attempts"}.freeze
 
     def initialize(run, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, ledger: CallLedger.new(run))
       @run, @clock, @ledger = run, clock, ledger
@@ -73,14 +74,22 @@ module Giraffe
     end
 
     def max_run_seconds = run.config.fetch("max_run_seconds", Config::DEFAULTS["max_run_seconds"])
-    def max_model_calls = run.config.fetch("max_model_calls", Config::DEFAULTS["max_model_calls"])
-    def max_build_attempts
-      pinned = run.config.fetch("max_build_attempts", Config::DEFAULTS["max_build_attempts"])
-      [Integer(pinned), run.state.dig("runtime", "max_build_attempts").to_i].max
+    def max_model_calls = raised_cap("max_model_calls")
+    def max_build_attempts = raised_cap("max_build_attempts")
+
+    def raised_cap(key)
+      pinned = run.config.fetch(key, Config::DEFAULTS[key])
+      [Integer(pinned), run.state.dig("runtime", key).to_i].max
     end
 
     def breach!(cap:, observed:, limit:, step:)
-      raise RunLimitExceeded, "run stopped at #{step}: reached #{cap} limit (#{observed}/#{limit}); inspect or raise #{cap} before resuming"
+      raise RunLimitExceeded, "run stopped at #{step}: reached #{cap} limit (#{observed}/#{limit}); #{hint(cap)}"
+    end
+
+    def hint(cap)
+      flag = RESUME_FLAGS[cap]
+      return "inspect or raise #{cap} before resuming" unless flag
+      "inspect or raise #{cap} before resuming (bin/giraffe resume #{flag} N <run.jsonl>)"
     end
   end
 end

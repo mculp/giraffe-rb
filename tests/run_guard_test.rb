@@ -59,6 +59,7 @@ class RunGuardUnitTest < Minitest::Test
     assert_in_delta 0.0, Giraffe::CallLedger.new(run).spent, 0.0001
     error = assert_raises(Giraffe::RunLimitExceeded) { model.call(asked("review", unit: "u2")) }
     assert_match(/reached max_model_calls limit \(2\/2\)/, error.message)
+    assert_includes error.message, "bin/giraffe resume --max-model-calls N <run.jsonl>"
   end
 
   def assert_elapsed_trips_on_resume(run:)
