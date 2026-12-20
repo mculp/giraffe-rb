@@ -27,6 +27,20 @@ class ChecksCacheEnvTest < Minitest::Test
     end
   end
 
+  def test_custom_bundle_user_home_lets_bundler_derive_its_other_paths
+    Dir.mktmpdir do |dir|
+      seen = capture_env(dir, check_env: {"BUNDLE_USER_HOME" => "/opt/bundle-home"})
+      assert_equal ["/opt/bundle-home", nil, nil, nil], seen.values_at(*BUNDLER_VARS)
+    end
+  end
+
+  def test_explicit_bundle_user_config_is_kept_beside_a_custom_home
+    Dir.mktmpdir do |dir|
+      seen = capture_env(dir, check_env: {"BUNDLE_USER_HOME" => "/opt/h", "BUNDLE_USER_CONFIG" => "/opt/c"})
+      assert_equal ["/opt/h", "/opt/c", nil], seen.values_at(*BUNDLER_VARS.first(2), "BUNDLE_USER_CACHE")
+    end
+  end
+
   private
 
   BUNDLER_VARS = %w[BUNDLE_USER_HOME BUNDLE_USER_CONFIG BUNDLE_USER_CACHE BUNDLE_USER_PLUGIN].freeze

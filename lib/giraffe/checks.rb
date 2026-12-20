@@ -81,8 +81,8 @@ module Giraffe
     end
 
     def project_env(cwd)
-      defaults = Sandbox::CacheEnv.new.defaults
-      base = ENV.slice(*Command::PROJECT_ENV).merge(defaults).merge(config.fetch("check_env", {})).merge("CI" => "1")
+      overrides = config.fetch("check_env", {})
+      base = ENV.slice(*Command::PROJECT_ENV).merge(Sandbox::CacheEnv.new.defaults(overrides)).merge(overrides).merge("CI" => "1")
       Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(base)
     end
 
