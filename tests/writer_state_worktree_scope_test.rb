@@ -79,12 +79,18 @@ class WriterStateWorktreeScopeTest < Minitest::Test
     "push_and_fetch" => ->(fx) { fx.commit("b.txt") && fx.sh(fx.main, "push", "origin", "main") && fx.sh(fx.main, "fetch", "origin") }
   }.freeze
 
+  KEYS = {"commit" => "refs", "reset" => "refs", "update_ref" => "refs", "tag" => "refs", "stash" => "refs", "push_head" => "refs",
+          "hooks_path" => "config", "set_url" => "config", "alias" => "config", "own_tracking" => "config", "user_name" => "config",
+          "config_worktree" => "config", "hook" => "hooks", "switch_c" => "branch"}.freeze
+
   OUTSIDE = {
     "commit" => ->(fx) { fx.commit("c.txt", dir: fx.run_dir) },
     "reset" => ->(fx) { fx.sh(fx.run_dir, "reset", "--hard", fx.sh(fx.run_dir, "commit-tree", "HEAD^{tree}", "-m", "x").strip) },
     "switch_c" => ->(fx) { fx.sh(fx.run_dir, "switch", "-c", "elsewhere") },
     "update_ref" => ->(fx) { fx.commit("b.txt") && fx.sh(fx.run_dir, "update-ref", "refs/heads/#{ScopeFixture::BRANCH}", "main") },
     "tag" => ->(fx) { fx.sh(fx.run_dir, "tag", "t1") },
+    "stash" => ->(fx) { fx.commit("s.txt", dir: fx.run_dir) && File.write(File.join(fx.run_dir, "s.txt"), "y\n") && fx.sh(fx.run_dir, "stash") },
+    "user_name" => ->(fx) { fx.sh(fx.main, "config", "user.name", "someone") },
     "push_head" => ->(fx) { fx.sh(fx.run_dir, "push", "origin", "HEAD") },
     "hooks_path" => ->(fx) { fx.sh(fx.main, "config", "core.hooksPath", "/elsewhere") },
     "set_url" => ->(fx) { fx.sh(fx.main, "remote", "set-url", "origin", "/other") },
@@ -102,8 +108,14 @@ class WriterStateWorktreeScopeTest < Minitest::Test
 
   OUTSIDE.each do |name, action|
     define_method("test_outside_#{name}_changes_snapshot") do
-      with_fixture { |fx| refute_equal(fx.snapshot, action.call(fx) && fx.snapshot) }
+      with_fixture { |fx| assert_includes changed_keys(fx, &action), KEYS.fetch(name) }
     end
+  end
+
+  def changed_keys(fixture)
+    before = fixture.snapshot
+    after = yield(fixture) && fixture.snapshot
+    (before.keys | after.keys).reject { |key| before[key] == after[key] }
   end
 
   def with_fixture
