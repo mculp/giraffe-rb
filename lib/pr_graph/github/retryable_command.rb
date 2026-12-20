@@ -4,7 +4,7 @@ module PrGraph
   module GitHub
     # Decides from argv alone whether a gh command is safe to repeat.
     class RetryableCommand
-      SUBCOMMANDS = [%w[pr view], %w[pr list], %w[run view], %w[pr edit]].freeze
+      SUBCOMMANDS = [%w[pr view], %w[pr list], %w[run view]].freeze
       WRITE_METHODS = %w[POST PUT PATCH DELETE].freeze
       FIELD_FLAGS = %w[-f -F --field --raw-field --input].freeze
       FIELD_ATTACHED = /\A(?:--(?:field|raw-field|input)=|-[fF].)/

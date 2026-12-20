@@ -48,11 +48,17 @@ class TransientNetworkRetryTest < Minitest::Test
     assert_equal [2, [1], "ok"], [calls, sleeps, outcome]
   end
 
-  def test_pr_view_run_view_and_pr_edit_retry
-    [%w[pr view 1], %w[run view 2], %w[pr edit 1]].each do |argv|
+  def test_pr_view_and_run_view_retry
+    [%w[pr view 1], %w[run view 2]].each do |argv|
       calls, sleeps, outcome = run_capture(argv: argv, results: [error("HTTP 502 Bad Gateway"), error("i/o timeout"), "ok"])
       assert_equal [3, [1, 2], "ok"], [calls, sleeps, outcome]
     end
+  end
+
+  def test_pr_edit_is_not_retried_so_stale_bodies_are_never_resent
+    calls, sleeps, outcome = run_capture(argv: %w[pr edit 1 --body-file f], results: [error("i/o timeout"), "ok"])
+    assert_equal [1, []], [calls, sleeps]
+    assert_kind_of CommandError, outcome
   end
 
   def test_exhausted_retries_raise_the_last_error_object
