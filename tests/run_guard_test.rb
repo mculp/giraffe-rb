@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require_relative "../lib/giraffe/cli_options"
 require_relative "../lib/giraffe/harness"
 require_relative "support/core_model_runner_fixture"
 require_relative "support/harness_fixture"
@@ -44,6 +45,14 @@ class RunGuardUnitTest < Minitest::Test
     assert_equal first, second
   end
 
+  def test_resume_recovery_validates_max_build_attempts_flag
+    parsed = Giraffe::CliOptions.new(["resume", "--max-build-attempts", "6", "run.jsonl"]).parse
+    assert_equal 6, parsed.options[:max_build_attempts]
+    assert_match(/requires resume/, assert_raises(Giraffe::Error) { Giraffe::CliOptions.new(["status", "--max-build-attempts", "6", "r"]).parse }.message)
+    assert_match(/positive integer/, assert_raises(Giraffe::Error) { Giraffe::CliOptions.new(["resume", "--max-build-attempts", "0", "r"]).parse }.message)
+    assert_match(/cannot exceed/, assert_raises(Giraffe::Error) { Giraffe::CliOptions.new(["resume", "--max-build-attempts", "21", "r"]).parse }.message)
+  end
+
   private
 
   def assert_zero_cost_limit_tripped(run:, model:)
@@ -69,6 +78,7 @@ class RunGuardHarnessTest < Minitest::Test
     error = assert_raises(Giraffe::RunLimitExceeded) { execute(run, data: oscillating_script) }
     assert_match(/run stopped at BUILD: reached max_build_attempts limit \(2\/2\)/, error.message)
     assert_paused_in_ledger(run)
+    assert_raised_build_attempts_unblocks(run)
   end
 
   def test_harness_pauses_cleanly_when_wall_clock_limit_trips
@@ -99,6 +109,14 @@ class RunGuardHarnessTest < Minitest::Test
     assert_equal "paused", reloaded.state["status"]
     assert_match(/max_build_attempts limit \(2\/2\)/, reloaded.state["error"])
     assert_equal 2, reloaded.events.count { |event| event["e"] == "node" && event["node"] == "BUILD" && event["phase"] == "start" }
+  end
+
+  def assert_raised_build_attempts_unblocks(run)
+    reloaded = Giraffe::Run.load(run.path)
+    Giraffe::ResumeRecovery.new(reloaded, options: {max_build_attempts: 5}).call
+    raised = Giraffe::Run.load(run.path)
+    assert_equal 5, raised.state.dig("runtime", "max_build_attempts")
+    assert_nil Giraffe::RunGuard.new(raised).check_advance!(projection: {"open_attempts" => [], "runnable" => ["BUILD"]})
   end
 
   def run_with_guard(run, guard:)

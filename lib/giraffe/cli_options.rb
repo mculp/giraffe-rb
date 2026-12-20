@@ -12,7 +12,7 @@ module Giraffe
     Request = Data.define(:command, :args, :options)
     VALUE_FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor dir output].freeze
     TOGGLES = %w[dry-run background keep-edits discard-edits json write force].freeze
-    INTEGER_FLAGS = %w[after expected-revision extra-turns limit].freeze
+    INTEGER_FLAGS = %w[after expected-revision extra-turns limit max-build-attempts].freeze
     INSPECTIONS = %w[observe artifact].freeze
     MUTATIONS = %w[resume promote harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
     START_COMMANDS = %w[start project_start].freeze

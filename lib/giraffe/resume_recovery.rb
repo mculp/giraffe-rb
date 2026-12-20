@@ -9,9 +9,10 @@ module Giraffe
   # entries before the harness runs. Pinned config and the call ledger are never touched.
   class ResumeRecovery
     MAX_TURNS = 200
+    MAX_BUILD_ATTEMPTS = 20
     SECTION = "build_recovery"
 
-    FLAGS = %i[keep_edits discard_edits extra_turns].freeze
+    FLAGS = %i[keep_edits discard_edits extra_turns max_build_attempts].freeze
 
     def self.options(raw) = raw.slice(*FLAGS).compact
 
@@ -20,7 +21,18 @@ module Giraffe
       given = options(raw)
       given.each_key { |key| raise Error, "--#{key.to_s.tr('_', '-')} requires resume" unless command == "resume" }
       raise Error, "--keep-edits and --discard-edits cannot be used together" if given.key?(:keep_edits) && given.key?(:discard_edits)
+      check_limits!(given)
+    end
+
+    def self.check_limits!(given)
       check_amount!(given[:extra_turns])
+      check_build_attempts!(given[:max_build_attempts])
+    end
+
+    def self.check_build_attempts!(limit)
+      return unless limit
+      raise Error, "--max-build-attempts must be a positive integer" unless limit.is_a?(Integer) && limit.positive?
+      raise Error, "--max-build-attempts cannot exceed #{MAX_BUILD_ATTEMPTS}" if limit > MAX_BUILD_ATTEMPTS
     end
 
     def self.check_amount!(amount)
@@ -48,6 +60,7 @@ module Giraffe
       resume = run.state.fetch("revision") + 1
       record_mode(resume)
       grant(resume) if options[:extra_turns]
+      raise_build_attempts! if options[:max_build_attempts]
     end
 
     private
@@ -78,6 +91,11 @@ module Giraffe
       return unless explicit? || current["mode"] == "discard" || log.open_entries.any?
       history = current.fetch("history", []) + [{"mode" => mode, "resume" => resume}]
       run.checkpoint(SECTION, value: {"mode" => mode, "resume" => resume, "history" => history})
+    end
+
+    def raise_build_attempts!
+      next_limit = [run.state.dig("runtime", "max_build_attempts").to_i, run.config["max_build_attempts"].to_i, options[:max_build_attempts]].max
+      run.checkpoint("max_build_attempts", value: next_limit)
     end
 
     def explicit? = options.values_at(:keep_edits, :discard_edits).any?

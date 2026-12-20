@@ -74,7 +74,10 @@ module Giraffe
 
     def max_run_seconds = run.config.fetch("max_run_seconds", Config::DEFAULTS["max_run_seconds"])
     def max_model_calls = run.config.fetch("max_model_calls", Config::DEFAULTS["max_model_calls"])
-    def max_build_attempts = run.config.fetch("max_build_attempts", Config::DEFAULTS["max_build_attempts"])
+    def max_build_attempts
+      pinned = run.config.fetch("max_build_attempts", Config::DEFAULTS["max_build_attempts"])
+      [Integer(pinned), run.state.dig("runtime", "max_build_attempts").to_i].max
+    end
 
     def breach!(cap:, observed:, limit:, step:)
       raise RunLimitExceeded, "run stopped at #{step}: reached #{cap} limit (#{observed}/#{limit}); inspect or raise #{cap} before resuming"
