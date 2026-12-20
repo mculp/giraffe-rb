@@ -1,0 +1,38 @@
+# Giraffe configuration for mculp/giraffe-rb (bootstrapped via `bin/giraffe init`)
+# Defaults: repo=.., runs_dir=.giraffe/runs, store=local
+github_repo: mculp/giraffe-rb
+base: origin/main
+pr_base: main
+pr_draft: false
+runner: claude
+model: sonnet
+models:
+  triage: haiku
+  investigate: sonnet
+  reproduce: sonnet
+  plan: sonnet
+  build: sonnet
+  review: sonnet
+  audit: sonnet
+  spec_audit: sonnet
+  pr_body: haiku
+  bot_feedback: sonnet
+call_budget_usd: 2.0
+run_budget_usd: 10.0
+max_turns: 35
+max_build_attempts: 4
+check_timeout: 180
+poll_seconds: 15
+wait_timeout: 900
+bot_reviewers:
+  - devin-ai-integration[bot]
+bot_review_timeout: 420
+checks:
+  - ["bundle", "exec", "rubocop"]
+  - ["bundle", "exec", "sandi"]
+spec_command: ["ruby", "-Itests", "{spec}"]
+instructions:
+  - "../README.md"
+workflow:
+  name: Giraffe CLI Delivery
+  finish: DONE

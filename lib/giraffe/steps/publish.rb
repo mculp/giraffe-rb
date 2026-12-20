@@ -32,7 +32,7 @@ module Giraffe
       end
 
       def build_recovery
-        Recovery.new(github: context.github, repo: repo)
+        Recovery.new(github: context.github, repo: repo, expected_draft: draft_pr?)
       end
 
       def verified_candidate
@@ -76,15 +76,27 @@ module Giraffe
         raise Error, "github_repo is required to publish a pull request" unless repo
         branch = context.artifact("worktree_manifest").fetch("branch")
         git.push(worktree, branch: branch)
-        manifest = context.github.publish(repo: repo, worktree: worktree, base: context.run.config["pr_base"], head: branch, title: draft.title, body_file: draft.file)
+        manifest = context.github.publish(**publish_arguments(draft, branch: branch))
         confirm_draft!(manifest)
       end
 
+      def publish_arguments(draft, branch:)
+        args = {repo: repo, worktree: worktree, base: context.run.config["pr_base"], head: branch, title: draft.title, body_file: draft.file}
+        draft_pr? ? args : args.merge(draft: false)
+      end
+
       def confirm_draft!(manifest)
-        raise Error, "publication did not produce a draft PR" unless manifest.fetch("pull_request")["is_draft"]
+        actual_draft = manifest.fetch("pull_request")["is_draft"]
+        raise Error, draft_mismatch_message unless actual_draft == draft_pr?
         raise Error, "publication returned a different repository" unless manifest.dig("repository", "name_with_owner").casecmp?(repo)
         manifest
       end
+
+      def draft_mismatch_message
+        draft_pr? ? "publication did not produce a draft PR" : "publication produced a draft PR when pr_draft is false"
+      end
+
+      def draft_pr? = context.run.config.fetch("pr_draft", true)
 
       def git = context.git
       def worktree = context.worktree

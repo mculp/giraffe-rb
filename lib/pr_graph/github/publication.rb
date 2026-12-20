@@ -31,7 +31,7 @@ module PrGraph
     end
 
     class Publication
-      Request = Data.define(:repo, :worktree, :base, :head, :title, :body_file, :pr_number)
+      Request = Data.define(:repo, :worktree, :base, :head, :title, :body_file, :pr_number, :draft)
       Selection = Data.define(:pull, :action)
 
       def initialize(transport, clock:, contract:)
@@ -45,7 +45,7 @@ module PrGraph
       end
 
       def publish_fields(**fields)
-        publish(Request.new(**{pr_number: nil}.merge(fields)))
+        publish(Request.new(**{pr_number: nil, draft: true}.merge(fields)))
       end
 
       def reconcile(pull)
@@ -101,11 +101,16 @@ module PrGraph
       end
 
       def create(request)
-        created = transport.capture("gh", "pr", "create", "--repo", request.repo, "--draft", "--base", request.base,
-                                    "--head", request.head, "--title", request.title, "--body-file", File.expand_path(request.body_file)).strip
+        created = transport.capture(*create_argv(request)).strip
         number = Integer(created[%r{/pull/(\d+)(?:\z|[?#])}, 1], exception: false)
         fail!("could not identify the created pull request") unless number&.positive?
         number
+      end
+
+      def create_argv(request)
+        flags = request.draft ? ["--draft"] : []
+        ["gh", "pr", "create", "--repo", request.repo, *flags, "--base", request.base,
+         "--head", request.head, "--title", request.title, "--body-file", File.expand_path(request.body_file)]
       end
 
       def validate_result(result, request:, candidate:)

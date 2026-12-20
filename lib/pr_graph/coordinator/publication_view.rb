@@ -28,7 +28,6 @@ module PrGraph
         manifest = runtime.artifact_index.read_structured_artifact!(artifact)
         runtime.pr_ci_contract.validate_publish!(manifest, artifact: artifact, pr: event["pr"], candidate_sha: event["candidate_sha"])
         pr = manifest.fetch("pull_request")
-        return unless pr["is_draft"]
         publication_reference(manifest.dig("repository", "name_with_owner"), pr: pr)
       end
 

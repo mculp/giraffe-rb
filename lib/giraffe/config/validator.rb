@@ -20,7 +20,7 @@ module Giraffe
       POSITIVE_NUMBERS = %w[check_timeout call_timeout call_budget_usd run_budget_usd].freeze
       POSITIVE_INTS = %w[max_turns max_fix_rounds].freeze
       PROJECT_LIMITS = %w[max_active_milestones max_active_issues per_milestone_cap].freeze
-      BOOLEANS = %w[dry_run sandbox_checks].freeze
+      BOOLEANS = %w[dry_run sandbox_checks pr_draft].freeze
 
       def self.validate!(data:, resolved:, omitted: []) = new(data: data, resolved: resolved, omitted: omitted).validate!
 

@@ -6,7 +6,13 @@ module Giraffe
   module Steps
     # Reconciles automated PR feedback and routes open findings back to Build. A verified fix earns one reply.
     class BotFeedback < PostPublication
+      def initialize(sleeper: Kernel.method(:sleep))
+        @sleeper = sleeper
+      end
+
       private
+
+      attr_reader :sleeper
 
       Observation = Data.define(:wake_id, :baseline_at, :previous)
       private_constant :Observation
@@ -41,10 +47,15 @@ module Giraffe
 
       def decide(observation)
         arguments = reconcile_arguments(observation)
-        manifest = context.feedback.reconcile(**arguments)
+        manifest = wait_for_reviewers(arguments)
         decisions = build_judgment(manifest, previous: observation.previous).decide
         return manifest if decisions.empty?
         context.feedback.reconcile(**arguments.merge(previous: manifest, decisions: {"decisions" => decisions}))
+      end
+
+      def wait_for_reviewers(arguments)
+        waiter = ReviewerWait.new(context, candidate: candidate, since_at: published.fetch("observed_at"), sleeper: sleeper)
+        waiter.wait { context.feedback.reconcile(**arguments) }
       end
 
       def reconcile_arguments(observation)
@@ -84,3 +95,4 @@ module Giraffe
 end
 
 require_relative "bot_feedback/judgment"
+require_relative "bot_feedback/reviewer_wait"
