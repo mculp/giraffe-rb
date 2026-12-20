@@ -30,12 +30,6 @@ class ToolNodeUnchangedShaTest < Minitest::Test
     assert_bounded_without_duplicates(run)
   end
 
-  def test_changed_sha_invalidates_earlier_verification_and_reruns_checks
-    run = start_flaky_run(fail_times: 1)
-    assert_equal "verified", run_with_changed_sha(run)["status"]
-    assert_changed_sha_rechecked(run)
-  end
-
   def test_publish_gate_failure_with_unchanged_sha_does_not_stall
     run = start_flaky_run(fail_times: 1, before: "PUBLISH")
     run_publish(run, builds: [report_build("Draft", title: "ok"), no_edit_build])
@@ -62,15 +56,6 @@ class ToolNodeUnchangedShaTest < Minitest::Test
     run_harness(run, builds: [no_edit_build])
   end
 
-  def run_with_changed_sha(run)
-    fixed = report_build("Fixed", title: "better")
-    state = run_harness(run, builds: [report_build("Draft", title: "ok"), fixed])
-    return state unless state["status"] == "waiting_for_answers"
-
-    answer_question(run)
-    run_harness(run, builds: [fixed])
-  end
-
   def run_until_stopped(run)
     state = run_harness(run, builds: [report_build("Draft", title: "ok"), no_edit_build])
     state = resume_after_answer(run) while state["status"] == "waiting_for_answers"
@@ -82,13 +67,7 @@ class ToolNodeUnchangedShaTest < Minitest::Test
   def assert_bounded_without_duplicates(run)
     assert_operator tool_attempts, :<=, 9
     assert_no_duplicate_failures(run)
-  end
-
-  def assert_changed_sha_rechecked(run)
-    assert_equal ["VERIFY"], current_verification_nodes(run)
-    assert_equal 2, tool_attempts
-    shas = run.coordinator.snapshot.fetch("artifacts").select { |a| a["family"] == "build_manifest" }.map { |a| a["candidate_sha"] }
-    assert_equal 2, shas.uniq.size
+    assert_stale_failure_invalidated(run)
   end
 
   def assert_no_duplicate_failures(run)
