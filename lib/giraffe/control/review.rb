@@ -16,8 +16,10 @@ module Giraffe
       START_KEYS = (REVIEW_KEYS + %w[request_id fingerprint]).freeze
 
       def self.project(config)
-        config.data.slice(*FIELDS).merge("checks" => config["checks"].length,
-                                         "backend" => backend(config), "destination" => destination(config))
+        base = config.data.slice(*FIELDS).merge("checks" => config["checks"].length,
+                                                "backend" => backend(config), "destination" => destination(config))
+        subdir = config["repo_subdir"]
+        subdir && !subdir.empty? ? base.merge("repo_subdir" => subdir) : base
       end
 
       def self.backend(config)

@@ -120,7 +120,15 @@ class MessyMonorepoSubdirE2eTest < Minitest::Test
     runs_dir = File.join(billing, ".giraffe", "runs")
     tree = File.join(runs_dir, run_id, "worktree")
     assert_equal File.realpath(monorepo), Giraffe::Config.load(File.join(billing, ".giraffe", "config.yml"))["git_root"]
+    assert_monorepo_subdir_visibility(billing: billing, runs_dir: runs_dir, run_id: run_id, final: final)
     assert_monorepo_tree_and_check(tree: tree, runs_dir: runs_dir, run_id: run_id, final: final)
+  end
+
+  def assert_monorepo_subdir_visibility(billing:, runs_dir:, run_id:, final:)
+    obs = control_call(File.join(billing, ".giraffe", "config.yml"), payload: {"action" => "observe", "id" => run_id})
+    wm_id = node_artifacts(final, family: "worktree_manifest").find { |a| a["status"] == "current" }.fetch("artifact_id")
+    wm = giraffe_json("artifact", run_id, wm_id, "--runs-dir", runs_dir).fetch("content")
+    assert_equal %w[apps/billing apps/billing], [obs.dig("project", "repo_subdir"), wm["repo_subdir"]]
   end
 
   def assert_monorepo_tree_and_check(tree:, runs_dir:, run_id:, final:)

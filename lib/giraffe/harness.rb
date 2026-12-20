@@ -16,6 +16,7 @@ require_relative "harness_recovery"
 require_relative "attempt_provenance"
 require_relative "steps"
 require_relative "workflows/schedule"
+require_relative "worktree/hydrator"
 
 module Giraffe
   # The graph owns transitions from intake through delivery. The harness executes each admitted step.
@@ -27,7 +28,7 @@ module Giraffe
     def initialize(run, runner: nil, **given)
       @run, @current_run, @runner, @custom_guard = run, run, runner, given[:run_guard]
       @command = Command.new(cancelled: -> { run.cancel_requested? })
-      @git = Git.new(command: command, checkout_hooks: run.config["checkout_hooks"])
+      @git = Git.new(command: command, checkout_hooks: run.config["checkout_hooks"], on_proof_checkout: Worktree::Hydrator.for_proof(config: run.config, command: command))
       @checks, @github, @feedback, @review_app = adapters(given)
       run.adapters = {pr_ci_adapter: github, feedback_adapter: feedback}
     end

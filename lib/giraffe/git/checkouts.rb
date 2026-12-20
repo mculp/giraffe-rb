@@ -15,8 +15,8 @@ module Giraffe
 
       # The Git this belongs to answers questions about the repository. The command is the one that Git runs git with,
       # so a checkout stays inside the same limits, and is cancelled with the run.
-      def initialize(git:, command:, checkout_hooks: nil)
-        @git, @command, @checkout_hooks = git, command, checkout_hooks
+      def initialize(git:, command:, checkout_hooks: nil, on_proof_checkout: nil)
+        @git, @command, @checkout_hooks, @on_proof_checkout = git, command, checkout_hooks, on_proof_checkout
       end
 
       def worktree(repo:, path:, branch:, base:)
@@ -33,7 +33,7 @@ module Giraffe
 
       private
 
-      attr_reader :git, :command, :checkout_hooks
+      attr_reader :git, :command, :checkout_hooks, :on_proof_checkout
 
       # Never adopt an unrelated pre-existing branch implicitly.
       def create(repo:, path:, branch:, base_sha:)
@@ -45,6 +45,7 @@ module Giraffe
       # Whatever the block or the checkout's hook did, nothing stays registered with the repository.
       def checked_out(repo:, target:, sha:)
         add(repo, target: target, sha: sha, options: ["--detach"])
+        on_proof_checkout&.call(target, git: git)
         yield target
       ensure
         remove(repo: repo, path: target) if File.exist?(target)

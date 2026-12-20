@@ -13,6 +13,12 @@ module Giraffe
     class Hydrator
       ALLOWLIST = %w[node_modules .venv venv vendor/bundle].freeze
 
+      # Hydrates only allowlisted gitignored dependency dirs in disposable proof checkouts (never runs setup_commands on candidate code).
+      def self.for_proof(config:, command: Command.new)
+        return unless config.fetch("worktree_hydrate", "auto") == "auto"
+        ->(tree, git:) { new(config: config, git: git, worktree: tree, options: {command: command}).hydrate_dependencies }
+      end
+
       def initialize(config:, git:, worktree:, options: {})
         @config, @git, @worktree = config, git, worktree
         @git_root = options.fetch(:git_root) { Config::RepoLocation.git_root(config) }
@@ -22,9 +28,13 @@ module Giraffe
       end
 
       def call
-        hydrated = auto_hydrate? ? candidate_paths.filter_map { |rel| hydrate_one(rel) } : []
+        hydrated = hydrate_dependencies
         ran = SetupRunner.new(config: config, workdir: workdir, worktree: worktree, options: {command: command}).call
         {"hydrated" => hydrated, "setup_commands" => ran}.reject { |_key, list| list.empty? }
+      end
+
+      def hydrate_dependencies
+        auto_hydrate? ? candidate_paths.filter_map { |rel| hydrate_one(rel) } : []
       end
 
       private
