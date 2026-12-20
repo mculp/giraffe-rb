@@ -76,6 +76,7 @@ class ToolNodeUnchangedShaTest < Minitest::Test
     assert_operator tool_attempts, :<=, 9
     assert_no_duplicate_failures(run)
     assert_stale_failure_invalidated(run)
+    assert_includes invalidation_reasons(run), "BUILD completed a new attempt"
   end
 
   def assert_no_duplicate_failures(run)
