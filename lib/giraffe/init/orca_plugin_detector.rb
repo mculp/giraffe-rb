@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require_relative "node_test_files"
-require_relative "node_detector"
 
 module Giraffe
   class Init
@@ -29,13 +28,7 @@ module Giraffe
       def checks
         return [["bin/test"]] if executable?(File.join(dir, "bin/test"))
         return ORCA_CHECKS.map(&:dup) if orca_on_path?
-        tests.plain? ? [["node", "--test"]] : package_checks
-      end
-
-      # Keep the package.json test script when no Orca-specific check is safe.
-      def package_checks
-        found = NodeDetector.detect(dir)&.fetch("checks", nil) || []
-        found == [["node", "--test"]] ? [] : found
+        tests.plain? ? [["node", "--test"]] : []
       end
 
       def orca_on_path?
