@@ -65,10 +65,10 @@ class InitOrcaDetectionTest < Minitest::Test
     assert_equal ["node", [], nil], detect(repo).values_at("stack", "checks", "spec_command")
   end
 
-  def test_plugin_with_package_test_script_keeps_it_when_no_orca_runner_applies
+  def test_plugin_with_package_test_script_still_has_no_checks_when_no_runner_applies
     repo = plugin_repo("plugin-npm", test_body: SDK_BODIES.first)
     write_file(repo, rel: "package.json", content: "{\"scripts\": {\"test\": \"jest\"}}\n")
-    assert_equal [["npm", "test"]], detect(repo)["checks"]
+    assert_equal [], detect(repo)["checks"]
   end
 
   def test_commented_out_sdk_import_does_not_block_plain_runner
