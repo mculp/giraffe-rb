@@ -26,4 +26,5 @@ module Giraffe
 end
 
 require_relative "git/checkouts"
+require_relative "git/config_entries"
 require_relative "git/writer_state"

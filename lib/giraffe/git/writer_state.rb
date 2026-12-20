@@ -14,7 +14,7 @@ module Giraffe
 
       def call(repo)
         branch = identity.fetch("branch")
-        identity.merge("refs" => refs(repo, branch: branch), "config" => digest(config_files(repo)), "hooks" => digest(hook_files(repo)))
+        identity.merge("refs" => refs(repo, branch: branch), "config" => config(repo, branch: branch), "hooks" => digest(hook_files(repo)))
       end
 
       private
@@ -34,7 +34,10 @@ module Giraffe
           (ref.start_with?("refs/remotes/") && ref.end_with?("/#{branch}"))
       end
 
-      def config_files(repo) = %w[config config.worktree].map { |name| git_path(repo, name: name) }
+      # The worktree's own config by file, the shared one by entry so that other branches' tracking settings are ignored.
+      def config(repo, branch:)
+        [digest([git_path(repo, name: "config.worktree")]), ConfigEntries.new(branch: branch).digest(git_path(repo, name: "config"))]
+      end
 
       # The hooks git would run, wherever core.hooksPath points, and the common directory's own. Hooks kept in the
       # worktree are its files, which BUILD's protected-path guard names.
