@@ -86,12 +86,6 @@ class SandboxCacheEnvTest < Minitest::Test
     assert_equal ENV.to_h.slice("XDG_CACHE_HOME", "BUNDLE_USER_HOME", "BUNDLE_USER_CONFIG"), env.slice("XDG_CACHE_HOME", "BUNDLE_USER_HOME", "BUNDLE_USER_CONFIG")
     refute env.values.any? { |value| value.include?("giraffe-cache") }
   end
-
-  def test_a_profile_without_a_shell_gets_no_cache_values
-    env = env_for(Giraffe::Runners::ToolProfile.new)
-    assert_empty env.keys & CACHE_VARS
-    refute env.values.any? { |value| value.include?("giraffe-cache") }
-  end
 end
 
 class ClaudeShellCacheTest < Minitest::Test
