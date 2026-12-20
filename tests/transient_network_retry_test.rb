@@ -84,7 +84,8 @@ class TransientNetworkRetryTest < Minitest::Test
   end
 
   WRITES = [%w[pr create], %w[api -X POST repos/o/r/issues/1/comments], %w[api repos/o/r/x -f body=hi],
-            %w[api --method=PATCH x], %w[api graphql -f query=mutation{x}]].freeze
+            %w[api --method=PATCH x], %w[api graphql -f query=mutation{x}],
+            %w[api -XPOST x], %w[api -XPATCH x], %w[api x -fbody=hi], %w[api x -Ffoo=bar]].freeze
 
   def test_writes_are_attempted_once
     WRITES.each do |argv|
@@ -95,7 +96,7 @@ class TransientNetworkRetryTest < Minitest::Test
   end
 
   def test_graphql_read_and_explicit_get_with_fields_retry
-    [%w[api graphql -f query=query{viewer{id}}], %w[api -X GET x -f per_page=1]].each do |argv|
+    [%w[api graphql -f query=query{viewer{id}}], %w[api -X GET x -f per_page=1], %w[api -XGET x -fper_page=1]].each do |argv|
       calls, _sleeps, outcome = run_capture(argv: argv, results: [error("connection reset by peer"), "ok"])
       assert_equal [2, "ok"], [calls, outcome]
     end

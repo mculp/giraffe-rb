@@ -7,6 +7,7 @@ module PrGraph
       SUBCOMMANDS = [%w[pr view], %w[pr list], %w[run view], %w[pr edit]].freeze
       WRITE_METHODS = %w[POST PUT PATCH DELETE].freeze
       FIELD_FLAGS = %w[-f -F --field --raw-field --input].freeze
+      FIELD_ATTACHED = /\A(?:--(?:field|raw-field|input)=|-[fF].)/
 
       def initialize(argv) = @argv = argv.map(&:to_s)
 
@@ -29,11 +30,12 @@ module PrGraph
 
       def write_method? = verbs.any? { |name| WRITE_METHODS.include?(name) }
       def explicit_get? = verbs.include?("GET")
-      def fields? = argv.any? { |arg| FIELD_FLAGS.include?(arg) || arg.start_with?("--field=", "--raw-field=", "--input=") }
+      def fields? = argv.any? { |arg| FIELD_FLAGS.include?(arg) || arg.match?(FIELD_ATTACHED) }
 
       def verbs
         argv.each_cons(2).filter_map { |flag, value| value.upcase if %w[-X --method].include?(flag) } +
-          argv.filter_map { |arg| arg.split("=", 2).last.upcase if arg.start_with?("--method=") }
+          argv.filter_map { |arg| arg.split("=", 2).last.upcase if arg.start_with?("--method=") } +
+          argv.filter_map { |arg| arg[2..].upcase if arg.match?(/\A-X./) }
       end
     end
   end
