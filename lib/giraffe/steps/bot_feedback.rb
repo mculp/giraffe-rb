@@ -95,4 +95,6 @@ module Giraffe
 end
 
 require_relative "bot_feedback/judgment"
+require_relative "bot_feedback/error_notice"
+require_relative "bot_feedback/reviewer_warning"
 require_relative "bot_feedback/reviewer_wait"
