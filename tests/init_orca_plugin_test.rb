@@ -52,7 +52,9 @@ class InitOrcaDetectionTest < Minitest::Test
 
   def test_scan_follows_real_imports_not_comment_lookalikes
     bodies = {"glob" => "const g = 'fixtures/*.json'\nawait import('orca/testing')\n/* done */\n",
-              "noext" => "const h = require('../bin/test-helper')\n"}
+              "noext" => "const h = require('../bin/test-helper')\n",
+              "alias" => "export type Fixture = { id: string }\nexport { mockHost } from 'orca/testing'\n",
+              "default-type" => "import type from './type.mjs'\n"}
     bodies.each { |name, body| assert_nil detect(sdk_repo(body, name: name))["spec_command"], name }
   end
 
@@ -85,7 +87,7 @@ class InitOrcaDetectionTest < Minitest::Test
 
   def sdk_repo(body, name:)
     repo = plugin_repo("plugin-#{name}", test_body: body)
-    write_file(repo, rel: "bin/test-helper", content: "require('orca/testing')\n")
+    write_files(repo, files: {"bin/test-helper" => "require('orca/testing')\n", "tests/type.mjs" => "import 'orca/testing'\nexport default 1\n"})
     repo
   end
 

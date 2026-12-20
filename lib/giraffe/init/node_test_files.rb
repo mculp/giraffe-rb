@@ -10,7 +10,8 @@ module Giraffe
       LOCAL = %r{(?:from|import)\s*['"](\.{1,2}/[^'"]*)['"]|(?:import|require)\(\s*['"](\.{1,2}/[^'"]*)['"]\s*\)}
       EXTENSIONS = %w[js mjs cjs ts mts cts].freeze
       STRINGS = %r{('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|/\*.*?\*/|(?<![:\w])//[^\n]*}m
-      TYPE_ONLY = /\b(?:import|export)\s+type\b[^;'"`]*?from\s*['"][^'"]*['"]/
+      TYPE_CLAUSE = /(?:\{[^}]*\}|\*(?:\s+as\s+[$\w]+)?|(?!from\b)[$\w]+(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+[$\w]+))?)/
+      TYPE_ONLY = /\b(?:import|export)\s+type\s+#{TYPE_CLAUSE}\s+from\s*['"][^'"]*['"]/
       SKIPPED = %w[node_modules .git].freeze
 
       def initialize(dir) = @dir = dir
