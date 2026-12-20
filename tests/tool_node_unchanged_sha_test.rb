@@ -9,10 +9,12 @@ require_relative "../lib/giraffe/harness"
 require_relative "../lib/giraffe/runners/scripted"
 require_relative "support/core_tool_repair_fixture"
 require_relative "support/publish_gate_fixture"
+require_relative "support/unchanged_sha_assertions"
 
 class ToolNodeUnchangedShaTest < Minitest::Test
   include CoreToolRepairFixture
   include PublishGateFixture
+  include UnchangedShaAssertions
 
   def test_repairable_failure_with_unchanged_sha_leaves_one_current_verification
     run = start_flaky_run(fail_times: 1)
@@ -36,6 +38,12 @@ class ToolNodeUnchangedShaTest < Minitest::Test
     answer_question(run)
     assert_equal "draft_pr", run_publish(run, builds: [no_edit_build])["status"]
     assert_equal [["VERIFY"], 2], [current_verification_nodes(run), tool_attempts]
+  end
+
+  def test_build_changing_sha_invalidates_failed_check_with_sha_reason
+    run = start_flaky_run(fail_times: 1)
+    run_harness(run, builds: [report_build("Draft", title: "ok"), report_build("Changed", title: "changed")])
+    assert_includes invalidation_reasons(run), "BUILD changed candidate SHA"
   end
 
   def test_passed_tool_is_not_rerun_on_resume_without_newer_upstream_attempt
@@ -73,6 +81,8 @@ class ToolNodeUnchangedShaTest < Minitest::Test
   def assert_no_duplicate_failures(run)
     keys = verifications(run).map { |a| [a["node"], a["artifact_id"]] }
     assert_equal keys.uniq, keys
+    assert_operator verifications(run).count { |a| a["node"] == "w-flaky" && a["status"] == "current" }, :<=, 1
+    assert_unique_findings(run)
   end
 
   def assert_settled_after_unchanged_repair(run)
