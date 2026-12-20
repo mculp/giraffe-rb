@@ -2,6 +2,7 @@
 
 require_relative "errors"
 require_relative "build_interruptions"
+require_relative "config"
 
 module Giraffe
   # What a person asked for when resuming a run that a BUILD batch paused with edits in the tree: keep or discard them,
@@ -64,7 +65,7 @@ module Giraffe
       resume = run.state.fetch("revision") + 1
       record_mode(resume)
       grant(resume) if options[:extra_turns]
-      raise_build_attempts! if options[:max_build_attempts]
+      raise_caps!
     end
 
     private
@@ -97,9 +98,17 @@ module Giraffe
       run.checkpoint(SECTION, value: {"mode" => mode, "resume" => resume, "history" => history})
     end
 
-    def raise_build_attempts!
-      next_limit = [run.state.dig("runtime", "max_build_attempts").to_i, run.config["max_build_attempts"].to_i, options[:max_build_attempts]].max
-      run.checkpoint("max_build_attempts", value: next_limit)
+    def raise_caps!
+      raise_cap!("max_build_attempts", configured: run.config["max_build_attempts"].to_i) if options[:max_build_attempts]
+      raise_cap!("max_model_calls", configured: configured_model_calls) if options[:max_model_calls]
+    end
+
+    def configured_model_calls
+      run.config.fetch("max_model_calls", Config::DEFAULTS["max_model_calls"]).to_i
+    end
+
+    def raise_cap!(key, configured:)
+      run.checkpoint(key, value: [run.state.dig("runtime", key).to_i, configured, options[key.to_sym]].max)
     end
 
     def explicit? = options.values_at(:keep_edits, :discard_edits).any?
