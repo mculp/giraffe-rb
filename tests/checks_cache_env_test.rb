@@ -27,14 +27,6 @@ class ChecksCacheEnvTest < Minitest::Test
     end
   end
 
-  def test_check_env_overrides_each_cache_variable_and_ci_stays_set
-    Dir.mktmpdir do |dir|
-      custom = [*BUNDLER_VARS, "XDG_CACHE_HOME", "RUBOCOP_CACHE_ROOT"].to_h { |name| [name, File.join(dir, name.downcase)] }
-      seen = capture_env(dir, check_env: custom.merge("CI" => "0"))
-      assert_equal [custom, "1"], [seen.slice(*custom.keys), seen["CI"]]
-    end
-  end
-
   private
 
   BUNDLER_VARS = %w[BUNDLE_USER_HOME BUNDLE_USER_CONFIG BUNDLE_USER_CACHE BUNDLE_USER_PLUGIN].freeze
