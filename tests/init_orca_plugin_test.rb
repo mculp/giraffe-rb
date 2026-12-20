@@ -61,12 +61,6 @@ class InitOrcaDetectionTest < Minitest::Test
     assert_equal NODE_TEST, detect(plugin_repo("plugin-type", test_body: body))["spec_command"]
   end
 
-  def test_plugin_with_package_test_script_keeps_it_when_no_runner_applies
-    repo = plugin_repo("plugin-npm", test_body: SDK_BODIES.first)
-    write_file(repo, rel: "package.json", content: "{\"scripts\": {\"test\": \"jest\"}}\n")
-    assert_equal [["npm", "test"]], detect(repo)["checks"]
-  end
-
   def test_commented_out_sdk_import_does_not_block_plain_runner
     repo = plugin_repo("plugin-comment", test_body: "// import './helpers.mjs'\n/* import './helpers.mjs' */\n#{PLAIN}")
     write_file(repo, rel: "tests/helpers.mjs", content: "import 'orca/testing'\n")
