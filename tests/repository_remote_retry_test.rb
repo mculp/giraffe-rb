@@ -33,7 +33,8 @@ class RepositoryRemoteRetryTest < Minitest::Test
 
   def test_permanent_push_failure_is_not_retried
     sleeps = []
-    command = flaky(message: "git failed (1): ! [rejected] non-fast-forward", failures: 9)
+    message = "git failed (1): ! [rejected] non-fast-forward (Recv failure: Operation timed out)"
+    command = flaky(message: message, failures: 9)
     assert_raises(Giraffe::Error) { repo(command: command, sleeps: sleeps).push(".", "b") }
     assert_equal [1, []], [command.calls, sleeps]
   end
