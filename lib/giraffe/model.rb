@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require_relative "build_interruptions"
 require_relative "call_ledger"
+require_relative "park_runtime"
 require_relative "config/repo_location"
 require_relative "schema"
 require_relative "git"
@@ -22,7 +23,7 @@ module Giraffe
 
     def initialize(run, runner:, git: Git.new, ledger: CallLedger.new(run))
       @run, @runner, @git, @ledger = run, runner, git, ledger
-      @options, @run_guard, @refuse_questions = nil, nil, nil
+      @options, @run_guard, @refuse_questions, @park_note = nil, nil, nil, nil
     end
 
     # Returns the output, or with a block, what the block returns after saving or refusing it. A refused
@@ -37,12 +38,23 @@ module Giraffe
     end
 
     def begin_attempt(attempt, options: {}, guard: nil)
-      @options, @run_guard = options, guard
+      @options, @run_guard = options, guard || run_guard || RunGuard.new(run, ledger: ledger)
       ledger.retire_outcomes(attempt)
       ledger.interrupt_unsettled(attempt)
     end
 
     def finish_attempt(node, extra: {}) = ledger.finish_attempt(node, extra: extra)
+
+    # The runtime to save in the write that parks the run, so a pause is one revision and not two.
+    def park_runtime = ParkRuntime.new(runtime: run.state.fetch("runtime"), guard: active_guard, note: @park_note).call
+
+    # While the block runs, a park also saves what the note returns for the runtime it is handed.
+    def noting_park(note)
+      @park_note = note
+      yield
+    ensure
+      @park_note = nil
+    end
 
     private
 
@@ -138,7 +150,7 @@ module Giraffe
 
     def park_on_questions!(output, request:, key:)
       return if output.fetch("questions").empty?
-      run.update(status: "waiting_for_answers", questions: request.questions(output: output, key: key))
+      run.update(status: "waiting_for_answers", questions: request.questions(output: output, key: key), runtime: park_runtime)
       raise Parked, "waiting for a person's answer"
     end
   end

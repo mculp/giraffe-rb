@@ -77,7 +77,7 @@ module Giraffe
       begin_run
       run_workflow
     rescue StandardError => error
-      error.is_a?(Parked) ? run_guard&.record_elapsed! : record_stop(error)
+      record_stop(error) unless error.is_a?(Parked)
     end
 
     def record_stop(error)
