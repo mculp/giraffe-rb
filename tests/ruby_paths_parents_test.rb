@@ -27,7 +27,25 @@ class RubyPathsParentsTest < Minitest::Test
     end
   end
 
+  def test_target_ruby_skips_unreadable_manager_dir
+    skip "root ignores modes" if Process.uid.zero?
+    with_home do |home, _paths|
+      bin = install_ruby(home)
+      with_locked(File.join(home, ".rbenv/versions")) { assert_equal bin, target_bin(home) }
+    end
+  end
+
   private
+
+  def target_bin(home) = Giraffe::Sandbox::TargetRuby.new(cwd: home, env: {}, home: home).bin_dir
+
+  def install_ruby(home)
+    File.write(File.join(home, ".ruby-version"), "3.4.2\n")
+    bin = File.join(home, ".asdf/installs/ruby/3.4.2/bin")
+    FileUtils.mkdir_p(bin)
+    FileUtils.touch(File.join(bin, "ruby"))
+    bin
+  end
 
   def with_locked(dir)
     File.chmod(0o000, dir)

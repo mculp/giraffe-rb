@@ -80,7 +80,14 @@ module Giraffe
       end
 
       def xdg_path(key, fallback:, leaf:) = File.join(present(env[key]) || File.join(home, fallback), leaf)
-      def child_dirs(base) = File.directory?(base) ? Dir.children(base).sort.map { |name| File.join(base, name) }.select { |dir| File.directory?(dir) } : []
+      def child_dirs(base) = File.directory?(base) ? listed_dirs(base) : []
+
+      def listed_dirs(base)
+        Dir.children(base).sort.map { |name| File.join(base, name) }.select { |dir| File.directory?(dir) }
+      rescue Errno::EACCES, Errno::EPERM
+        []
+      end
+
       def present(value) = value && !value.strip.empty? ? value.strip : nil
     end
   end
