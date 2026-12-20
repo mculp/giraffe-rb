@@ -84,7 +84,7 @@ module ProjectPresetsHelpers
   def child_run(id) = Giraffe::Run.load(File.join(runs_dir, id, "run.jsonl"))
 
   def deliver_branch!(child)
-    git("checkout", "-q", "-b", "codex/giraffe-#{child.id}")
+    git("checkout", "-q", "-b", "giraffe/#{child.id}")
     git("-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "work")
     head = git("rev-parse", "HEAD").strip
     git("checkout", "-q", "main")

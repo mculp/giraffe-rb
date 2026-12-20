@@ -16,8 +16,12 @@ module Giraffe
       end
 
       def self.stack_sibling?(config, run:, saved:, record:)
-        return false if record["child_run_id"] == run.id || saved["pr_base"] != "codex/giraffe-#{record['child_run_id']}"
+        return false if record["child_run_id"] == run.id || !sibling_base?(config, saved["pr_base"], record["child_run_id"])
         load_run(config, id: record["child_run_id"])&.state&.dig("status") == "delivered"
+      end
+
+      def self.sibling_base?(config, base, child_run_id)
+        [BranchName.for_run(child_run_id, prefix: config["branch_prefix"]), BranchName.legacy_for(child_run_id)].include?(base)
       end
 
       def self.load_run(config, id:)

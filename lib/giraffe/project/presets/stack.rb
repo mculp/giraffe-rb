@@ -58,7 +58,7 @@ module Giraffe
         {"id" => issue["id"], "title" => issue["title"], "description" => issue["description"].to_s, "url" => issue["url"]}.compact
       end
 
-      def branch_for(child_run_id) = "codex/giraffe-#{child_run_id}"
+      def branch_for(child_run_id) = BranchName.for_run(child_run_id, prefix: project.config["branch_prefix"])
 
       # Stable topological order: blockers precede the issues they block; otherwise Linear's order is kept.
       def ordered_issues(preview)

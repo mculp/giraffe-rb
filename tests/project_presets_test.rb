@@ -66,7 +66,7 @@ class ProjectPresetsTest < Minitest::Test
   def assert_stack_second(config, project:, first_sha:)
     Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick
     second = spawned.last
-    assert_equal ["ISS-2", project.id, first_sha, "codex/giraffe-#{spawned.first.last}"], second.first(4)
+    assert_equal ["ISS-2", project.id, first_sha, "giraffe/#{spawned.first.last}"], second.first(4)
     assert_includes Giraffe::Control.new(config).call("action" => "observe", "id" => second.last).dig("run", "actions"), "cancel"
     second.last
   end
