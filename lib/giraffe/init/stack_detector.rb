@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "pathname"
+require_relative "orca_plugin_detector"
+require_relative "node_esm_detector"
 require_relative "ruby_detector"
 require_relative "node_detector"
 require_relative "other_detectors"
@@ -20,7 +22,7 @@ module Giraffe
 
       def commands
         return {"stack" => "unknown", "checks" => [], "lint" => []} unless File.directory?(dir)
-        RubyDetector.detect(dir) || NodeDetector.detect(dir) || OtherDetectors.detect(dir) ||
+        OrcaPluginDetector.detect(dir, env: env) || NodeEsmDetector.detect(dir) || RubyDetector.detect(dir) || NodeDetector.detect(dir) || OtherDetectors.detect(dir) ||
           {"stack" => "unknown", "checks" => [], "lint" => []}
       end
 
