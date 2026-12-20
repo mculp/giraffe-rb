@@ -2,6 +2,7 @@
 
 require_relative "errors"
 require_relative "build_interruptions"
+require_relative "config"
 
 module Giraffe
   # What a person asked for when resuming a run that a BUILD batch paused with edits in the tree: keep or discard them,
@@ -10,9 +11,11 @@ module Giraffe
   class ResumeRecovery
     MAX_TURNS = 200
     MAX_BUILD_ATTEMPTS = 20
+    MAX_MODEL_CALLS = 500
+    CEILINGS = {max_build_attempts: MAX_BUILD_ATTEMPTS, max_model_calls: MAX_MODEL_CALLS}.freeze
     SECTION = "build_recovery"
 
-    FLAGS = %i[keep_edits discard_edits extra_turns max_build_attempts].freeze
+    FLAGS = %i[keep_edits discard_edits extra_turns max_build_attempts max_model_calls].freeze
 
     def self.options(raw) = raw.slice(*FLAGS).compact
 
@@ -26,13 +29,15 @@ module Giraffe
 
     def self.check_limits!(given)
       check_amount!(given[:extra_turns])
-      check_build_attempts!(given[:max_build_attempts])
+      check_ceiling!(given: given, key: :max_build_attempts)
+      check_ceiling!(given: given, key: :max_model_calls)
     end
 
-    def self.check_build_attempts!(limit)
+    def self.check_ceiling!(given:, key:)
+      limit, flag, maximum = given[key], key.to_s.tr("_", "-"), CEILINGS.fetch(key)
       return unless limit
-      raise Error, "--max-build-attempts must be a positive integer" unless limit.is_a?(Integer) && limit.positive?
-      raise Error, "--max-build-attempts cannot exceed #{MAX_BUILD_ATTEMPTS}" if limit > MAX_BUILD_ATTEMPTS
+      raise Error, "--#{flag} must be a positive integer" unless limit.is_a?(Integer) && limit.positive?
+      raise Error, "--#{flag} cannot exceed #{maximum}" if limit > maximum
     end
 
     def self.check_amount!(amount)
@@ -60,7 +65,7 @@ module Giraffe
       resume = run.state.fetch("revision") + 1
       record_mode(resume)
       grant(resume) if options[:extra_turns]
-      raise_build_attempts! if options[:max_build_attempts]
+      raise_caps!
     end
 
     private
@@ -93,9 +98,17 @@ module Giraffe
       run.checkpoint(SECTION, value: {"mode" => mode, "resume" => resume, "history" => history})
     end
 
-    def raise_build_attempts!
-      next_limit = [run.state.dig("runtime", "max_build_attempts").to_i, run.config["max_build_attempts"].to_i, options[:max_build_attempts]].max
-      run.checkpoint("max_build_attempts", value: next_limit)
+    def raise_caps!
+      raise_cap!("max_build_attempts", configured: run.config["max_build_attempts"].to_i) if options[:max_build_attempts]
+      raise_cap!("max_model_calls", configured: configured_model_calls) if options[:max_model_calls]
+    end
+
+    def configured_model_calls
+      run.config.fetch("max_model_calls", Config::DEFAULTS["max_model_calls"]).to_i
+    end
+
+    def raise_cap!(key, configured:)
+      run.checkpoint(key, value: [run.state.dig("runtime", key).to_i, configured, options[key.to_sym]].max)
     end
 
     def explicit? = options.values_at(:keep_edits, :discard_edits).any?

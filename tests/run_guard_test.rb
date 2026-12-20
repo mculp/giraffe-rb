@@ -53,12 +53,53 @@ class RunGuardUnitTest < Minitest::Test
     assert_match(/cannot exceed/, assert_raises(Giraffe::Error) { Giraffe::CliOptions.new(["resume", "--max-build-attempts", "21", "r"]).parse }.message)
   end
 
+  def test_resume_with_raised_max_model_calls_unblocks_and_persists
+    run = paused_at_two_calls
+    resume_with(run, max_model_calls: 5)
+    assert_nil Giraffe::RunGuard.new(Giraffe::Run.load(run.path)).check_call!(role: "review")
+    resume_with(run, max_model_calls: 3)
+    assert_equal [5, 2], [runtime_cap(run), Giraffe::Run.load(run.path).config["max_model_calls"]]
+  end
+
+  def test_max_model_calls_flag_never_lowers_configured_or_default_cap
+    configured = start(max_model_calls: 90)
+    resume_with(configured, max_model_calls: 10)
+    defaulted = start
+    resume_with(defaulted, max_model_calls: 10)
+    assert_equal [90, 60], [runtime_cap(configured), runtime_cap(defaulted)]
+  end
+
+  def test_resume_without_max_model_calls_writes_no_runtime_key
+    run = start
+    Giraffe::ResumeRecovery.new(Giraffe::Run.load(run.path), options: {max_build_attempts: 6}).call
+    refute Giraffe::Run.load(run.path).state.fetch("runtime", {}).key?("max_model_calls")
+  end
+
+  def test_help_lists_max_model_calls_flag
+    assert_includes Giraffe::CliHelp::USAGE, "[--max-model-calls N]"
+    assert_match(/--max-model-calls N raises.*1\.\.500.*never lowers/, Giraffe::CliHelp::USAGE)
+  end
+
   private
+
+  def resume_with(run, **options)
+    Giraffe::ResumeRecovery.new(Giraffe::Run.load(run.path), options: options).call
+  end
+
+  def runtime_cap(run) = Giraffe::Run.load(run.path).state.dig("runtime", "max_model_calls")
+
+  def paused_at_two_calls
+    run = start(max_model_calls: 2)
+    model = Giraffe::Model.new(run, runner: Giraffe::Runners::Scripted.new({"review" => Array.new(3) { {"output" => REVIEW, "cost_usd" => 0.0} }}), git: StillGit.new)
+    3.times { |i| model.call(asked("review", unit: "u#{i}")) } rescue nil
+    run
+  end
 
   def assert_zero_cost_limit_tripped(run:, model:)
     assert_in_delta 0.0, Giraffe::CallLedger.new(run).spent, 0.0001
     error = assert_raises(Giraffe::RunLimitExceeded) { model.call(asked("review", unit: "u2")) }
     assert_match(/reached max_model_calls limit \(2\/2\)/, error.message)
+    assert_includes error.message, "bin/giraffe resume --max-model-calls N <run.jsonl>"
   end
 
   def assert_elapsed_trips_on_resume(run:)
