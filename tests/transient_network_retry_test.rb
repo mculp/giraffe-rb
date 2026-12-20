@@ -55,10 +55,10 @@ class TransientNetworkRetryTest < Minitest::Test
     end
   end
 
-  def test_pr_edit_is_not_retried_so_stale_bodies_are_never_resent
+  def test_pr_edit_retries_a_transient_timeout_and_succeeds
     calls, sleeps, outcome = run_capture(argv: %w[pr edit 1 --body-file f], results: [error("i/o timeout"), "ok"])
-    assert_equal [1, []], [calls, sleeps]
-    assert_kind_of CommandError, outcome
+    assert_equal [2, [1]], [calls, sleeps]
+    assert_equal "ok", outcome
   end
 
   def test_exhausted_retries_raise_the_last_error_object
