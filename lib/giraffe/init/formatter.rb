@@ -11,7 +11,7 @@ module Giraffe
       def initialize(result) = @result = result
 
       def format
-        sections = [summary_block, yaml_block, doctor_block, footer_note].compact
+        sections = [summary_block, warnings_block, yaml_block, doctor_block, footer_note].compact
         sections.join("\n\n")
       end
 
@@ -40,6 +40,11 @@ module Giraffe
 
       def header_line
         result["written"] ? "Giraffe initialized." : "Giraffe init preview (read-only; pass --write to save):"
+      end
+
+      def warnings_block
+        list = Array(result["warnings"])
+        list.empty? ? nil : (["Warnings:"] + list.map { |warning| "  - #{warning}" }).join("\n")
       end
 
       def yaml_block
