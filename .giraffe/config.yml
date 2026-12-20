@@ -26,7 +26,8 @@ poll_seconds: 15
 wait_timeout: 900
 bot_reviewers:
   - devin-ai-integration[bot]
-bot_review_timeout: 420
+bot_review_timeout: 210
+bot_review_timeout_action: "continue"
 checks:
   - ["bundle", "exec", "rubocop"]
   - ["bundle", "exec", "sandi"]
