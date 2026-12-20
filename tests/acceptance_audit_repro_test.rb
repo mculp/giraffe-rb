@@ -9,20 +9,12 @@ require_relative "../lib/giraffe/steps/verify/acceptance_audit"
 class AcceptanceAuditReproTest < Minitest::Test
   CANDIDATE = "abc123"
   REPORT = {
-    "status" => "reproduced", "base_sha" => "base", "steps" => ["run it"], "expected" => "passes",
-    "observed" => "fails", "code_path" => ["a.rb:1"], "clause_ids" => ["P1"], "rerun" => "ruby a.rb",
-    "evidence" => { "command" => "ruby a.rb", "excerpt" => "boom" }
+    "status" => "reproduced", "base_sha" => "base", "steps" => ["run it"], "expected" => "passes", "observed" => "fails",
+    "code_path" => ["a.rb:1"], "clause_ids" => ["P1"], "rerun" => "ruby a.rb", "evidence" => { "command" => "ruby a.rb" }
   }.freeze
-  RULING = {
-    "action" => "choose", "clause_id" => "P1", "alternative_id" => "A", "question_id" => "q1", "attempt_id" => "i1"
-  }.freeze
-  BRIEF = {
-    "ticket" => "T",
-    "outcome_register" => {
-      "positive_postconditions" => [{ "id" => "P1", "alternatives" => [{ "id" => "A" }, { "id" => "B" }] }],
-      "negative_face" => []
-    }
-  }.freeze
+  RULING = { "action" => "choose", "clause_id" => "P1", "alternative_id" => "A", "question_id" => "q1", "attempt_id" => "i1" }.freeze
+  POSITIVE = [{ "id" => "P1", "alternatives" => [{ "id" => "A" }, { "id" => "B" }] }].freeze
+  BRIEF = { "ticket" => "T", "outcome_register" => { "positive_postconditions" => POSITIVE, "negative_face" => [] } }.freeze
 
   class FakeGit
     def diff(_worktree, base:) = "diff against #{base}"
@@ -52,6 +44,7 @@ class AcceptanceAuditReproTest < Minitest::Test
     assert_equal REPORT, inputs["repro_report"]
     assert_equal %w[triage_brief repro_report], content.dig("ac_audit", "inputs")
     validate(content)
+    assert_every_input_rule
   end
 
   def test_not_applicable_report_is_omitted
@@ -59,14 +52,14 @@ class AcceptanceAuditReproTest < Minitest::Test
     refute inputs.key?("repro_report")
     assert_equal ["triage_brief"], content.dig("ac_audit", "inputs")
     validate(content)
+    assert_every_input_rule
   end
 
   def test_missing_artifact_is_omitted_without_raising
-    missing = Giraffe::Error.new("skipped")
-    inputs, content = audit("triage_brief" => BRIEF, "repro_report" => missing)
-    refute inputs.key?("repro_report")
-    assert_equal ["triage_brief"], content.dig("ac_audit", "inputs")
-    validate(content)
+    result = audit("triage_brief" => BRIEF, "repro_report" => Giraffe::Error.new("skipped"))
+    assert_omitted(result)
+    validate(result.last)
+    assert_every_input_rule
   end
 
   def test_reproduced_report_with_rulings_records_all_inputs
@@ -81,16 +74,38 @@ class AcceptanceAuditReproTest < Minitest::Test
     [%w[triage_brief repro_report], %w[triage_brief], %w[triage_brief investigation_report]].each do |names|
       assert validate(content_with(names))
     end
+    assert_every_input_rule
   end
 
-  def test_contract_rejects_plan_and_build_inputs
+  private
+
+  # Pins the whole input rule so each scenario fails if any part of it regresses.
+  def assert_every_input_rule
+    inputs, content = audit("triage_brief" => BRIEF, "repro_report" => REPORT)
+    assert_equal REPORT, inputs["repro_report"]
+    assert_equal %w[triage_brief repro_report], content.dig("ac_audit", "inputs")
+    assert_omitted_and_rejected
+  end
+
+  def assert_omitted_and_rejected
+    [{ "status" => "not_applicable" }, Giraffe::Error.new("skipped")].each do |report|
+      assert_omitted(audit("triage_brief" => BRIEF, "repro_report" => report))
+    end
+    assert_foreign_inputs_rejected
+  end
+
+  def assert_foreign_inputs_rejected
     %w[implementation_plan build_manifest].each do |foreign|
       error = assert_raises(PrGraph::ContractError) { validate(content_with(["triage_brief", foreign])) }
       assert_includes error.message, "must not read #{foreign}"
     end
   end
 
-  private
+  def assert_omitted(result)
+    inputs, content = result
+    refute inputs.key?("repro_report")
+    assert_equal ["triage_brief"], content.dig("ac_audit", "inputs")
+  end
 
   def audit(artifacts)
     context = FakeContext.new(artifacts)
