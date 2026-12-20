@@ -112,7 +112,10 @@ class ParkRevisionRaceTest < Minitest::Test
   end
 
   def build_question
-    {"output" => {"questions" => ["Which file?"], "summary" => "Started"}, "writes" => {"app.rb" => "puts 'half'\n"}}
+    lambda do |request|
+      File.write(File.join(request[:cwd], "app.rb"), "puts 'half'\n")
+      {"output" => {"questions" => ["Which file?"]}}
+    end
   end
 
   def approval_workflow = {"nodes" => [workflow_node("approval", before: "BUILD", prompt: "Review the plan")], "finish" => "VERIFY"}
