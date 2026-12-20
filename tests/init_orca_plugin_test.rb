@@ -102,14 +102,6 @@ class InitOrcaDetectionTest < Minitest::Test
     repo
   end
 
-  def assert_node_layout(source, test:, name:, executable:)
-    repo = create_git_repo(name)
-    write_files(repo, files: {source => "export default 1\n", test => PLAIN})
-    add_bin_test(repo) if executable
-    expected = executable ? [["bin/test"]] : [["node", "--test"]]
-    assert_equal ["node", expected, NODE_TEST], detect(repo).values_at("stack", "checks", "spec_command"), name
-  end
-
   def assert_cli_succeeds(*args)
     _out, err, status = run_cli(*args)
     assert status.success?, err
@@ -121,6 +113,47 @@ class InitOrcaDetectionTest < Minitest::Test
 
   def detect(repo, path: File.join(tmp, "no-such-bin"))
     Giraffe::Init::StackDetector.new(repo, env: {"PATH" => path}).commands
+  end
+end
+
+# Node ESM repositories without a package.json.
+class InitNodeEsmDetectionTest < Minitest::Test
+  include InitFixture
+
+  PLAIN = InitOrcaDetectionTest::PLAIN
+  NODE_TEST = InitOrcaDetectionTest::NODE_TEST
+  NODE_LAYOUTS = [["root", "worker.mjs", "tests/worker.test.mjs"],
+    ["colocated", "src/worker.mjs", "src/worker.test.mjs"],
+    ["singular", "worker.mjs", "test/worker.mjs"], ["dashed", "worker.mjs", "test-worker.mjs"]].freeze
+
+  def test_manifest_less_node_esm_layouts_are_node_with_and_without_bin_test
+    NODE_LAYOUTS.product([true, false]).each do |(name, source, test), exec|
+      assert_node_layout(source, test: test, name: "#{name}-#{exec}", executable: exec)
+    end
+  end
+
+  def test_helper_in_plural_tests_directory_without_suffix_is_not_a_test
+    repo = create_git_repo("node-helper")
+    write_files(repo, files: {"tests/worker.mjs" => "export default 1\n"})
+    assert_equal ["node", [], nil], detect(repo).values_at("stack", "checks", "spec_command")
+  end
+
+  private
+
+  def assert_node_layout(source, test:, name:, executable:)
+    repo = create_git_repo(name)
+    write_files(repo, files: {source => "export default 1\n", test => PLAIN})
+    add_bin_test(repo) if executable
+    expected = executable ? [["bin/test"]] : [["node", "--test"]]
+    assert_equal ["node", expected, NODE_TEST], detect(repo).values_at("stack", "checks", "spec_command"), name
+  end
+
+  def add_bin_test(repo)
+    write_file(repo, rel: "bin/test", content: "#!/bin/sh\nexit 0\n", executable: true)
+  end
+
+  def detect(repo)
+    Giraffe::Init::StackDetector.new(repo, env: {"PATH" => File.join(tmp, "no-such-bin")}).commands
   end
 end
 
