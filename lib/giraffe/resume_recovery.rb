@@ -10,9 +10,11 @@ module Giraffe
   class ResumeRecovery
     MAX_TURNS = 200
     MAX_BUILD_ATTEMPTS = 20
+    MAX_MODEL_CALLS = 500
+    CEILINGS = {max_build_attempts: MAX_BUILD_ATTEMPTS, max_model_calls: MAX_MODEL_CALLS}.freeze
     SECTION = "build_recovery"
 
-    FLAGS = %i[keep_edits discard_edits extra_turns max_build_attempts].freeze
+    FLAGS = %i[keep_edits discard_edits extra_turns max_build_attempts max_model_calls].freeze
 
     def self.options(raw) = raw.slice(*FLAGS).compact
 
@@ -26,13 +28,15 @@ module Giraffe
 
     def self.check_limits!(given)
       check_amount!(given[:extra_turns])
-      check_build_attempts!(given[:max_build_attempts])
+      check_ceiling!(given: given, key: :max_build_attempts)
+      check_ceiling!(given: given, key: :max_model_calls)
     end
 
-    def self.check_build_attempts!(limit)
+    def self.check_ceiling!(given:, key:)
+      limit, flag, maximum = given[key], key.to_s.tr("_", "-"), CEILINGS.fetch(key)
       return unless limit
-      raise Error, "--max-build-attempts must be a positive integer" unless limit.is_a?(Integer) && limit.positive?
-      raise Error, "--max-build-attempts cannot exceed #{MAX_BUILD_ATTEMPTS}" if limit > MAX_BUILD_ATTEMPTS
+      raise Error, "--#{flag} must be a positive integer" unless limit.is_a?(Integer) && limit.positive?
+      raise Error, "--#{flag} cannot exceed #{maximum}" if limit > maximum
     end
 
     def self.check_amount!(amount)
