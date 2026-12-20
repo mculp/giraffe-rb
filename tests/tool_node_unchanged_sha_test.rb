@@ -8,15 +8,17 @@ require "tmpdir"
 require_relative "../lib/giraffe/harness"
 require_relative "../lib/giraffe/runners/scripted"
 require_relative "support/core_tool_repair_fixture"
+require_relative "support/publish_gate_fixture"
 
 class ToolNodeUnchangedShaTest < Minitest::Test
   include CoreToolRepairFixture
+  include PublishGateFixture
 
   def test_repairable_failure_with_unchanged_sha_leaves_one_current_verification
     run = start_flaky_run(fail_times: 1)
     state = run_harness(run, builds: [report_build("Draft", title: "ok"), no_edit_build])
     assert_equal "waiting_for_answers", state["status"]
-    assert_equal "verified", resume_after_answer(run: run, state: state)["status"]
+    assert_equal "verified", resume_after_answer(run)["status"]
     assert_settled_after_unchanged_repair(run)
   end
 
@@ -34,34 +36,44 @@ class ToolNodeUnchangedShaTest < Minitest::Test
     assert_changed_sha_rechecked(run)
   end
 
-  def test_passed_tool_is_not_rerun_without_newer_upstream_attempt
+  def test_publish_gate_failure_with_unchanged_sha_does_not_stall
+    run = start_flaky_run(fail_times: 1, before: "PUBLISH")
+    run_publish(run, builds: [report_build("Draft", title: "ok"), no_edit_build])
+    answer_question(run)
+    assert_equal "draft_pr", run_publish(run, builds: [no_edit_build])["status"]
+    assert_equal [["VERIFY"], 2], [current_verification_nodes(run), tool_attempts]
+  end
+
+  def test_passed_tool_is_not_rerun_on_resume_without_newer_upstream_attempt
     run = start_flaky_run(fail_times: 0)
-    state = run_harness(run, builds: [report_build("Draft", title: "ok")])
-    assert_equal "verified", state["status"]
+    assert_equal "verified", run_harness(run, builds: [report_build("Draft", title: "ok")])["status"]
+    assert_equal "verified", run_harness(Giraffe::Run.load(run.path), builds: [])["status"]
     assert_equal 1, tool_attempts
   end
 
   private
 
-  def resume_after_answer(run:, state:)
-    run.answer(state.fetch("questions").first.fetch("id"), text: "Environmental failure outside the diff; recheck.")
-    run_harness(run, builds: [no_edit_build])
+  def answer_question(run)
+    run.answer(run.state.fetch("questions").first.fetch("id"), text: "Environmental failure; recheck.")
   end
 
-  def answer_and_resume(run, state, builds)
-    run.answer(state.fetch("questions").first.fetch("id"), text: "Environmental failure; recheck.")
-    run_harness(run, builds: builds)
+  def resume_after_answer(run)
+    answer_question(run)
+    run_harness(run, builds: [no_edit_build])
   end
 
   def run_with_changed_sha(run)
     fixed = report_build("Fixed", title: "better")
     state = run_harness(run, builds: [report_build("Draft", title: "ok"), fixed])
-    state["status"] == "waiting_for_answers" ? answer_and_resume(run, state, [fixed]) : state
+    return state unless state["status"] == "waiting_for_answers"
+
+    answer_question(run)
+    run_harness(run, builds: [fixed])
   end
 
   def run_until_stopped(run)
     state = run_harness(run, builds: [report_build("Draft", title: "ok"), no_edit_build])
-    state = answer_and_resume(run, state, [no_edit_build]) while state["status"] == "waiting_for_answers"
+    state = resume_after_answer(run) while state["status"] == "waiting_for_answers"
     state["status"]
   rescue Giraffe::Error => error
     error.message
@@ -104,9 +116,9 @@ class ToolNodeUnchangedShaTest < Minitest::Test
                  "limits" => {"timeout_seconds" => 60, "max_output_bytes" => 20_000}}}
   end
 
-  def start_flaky_run(fail_times:)
-    node = {"id" => "w-flaky", "name" => "Flaky", "kind" => "tool", "tool" => "Flaky", "inputs" => {}, "after" => [], "before" => "VERIFY"}
-    config = config_for(fixture_repo, tools: flaky_tool(fail_times), nodes: [node])
+  def start_flaky_run(fail_times:, before: "VERIFY")
+    node = {"id" => "w-flaky", "name" => "Flaky", "kind" => "tool", "tool" => "Flaky", "inputs" => {}, "after" => [], "before" => before}
+    config = config_for(fixture_repo, tools: flaky_tool(fail_times), nodes: [node], finish: before == "PUBLISH" ? "PUBLISH" : "VERIFY")
     Giraffe::Run.start(config, ticket: TICKET)
   end
 

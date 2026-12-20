@@ -30,8 +30,8 @@ module CoreToolRepairFixture
     git.call(repo, "push", "-u", "origin", "HEAD:refs/heads/main")
   end
 
-  def config_for(repo, tools:, nodes:)
-    workflow = {"name" => "Tool gate", "finish" => "VERIFY", "nodes" => nodes}
+  def config_for(repo, tools:, nodes:, finish: "VERIFY")
+    workflow = {"name" => "Tool gate", "finish" => finish, "nodes" => nodes}
     settings = repo_settings(repo).merge("workflow_tools" => tools, "workflow" => workflow)
     Giraffe::Config.new(Giraffe::Config::DEFAULTS.merge(settings))
   end
