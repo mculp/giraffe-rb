@@ -63,7 +63,7 @@ module Giraffe
 
     def prepare_services
       @run_guard = custom_guard.nil? ? RunGuard.new(current_run) : custom_guard
-      @model = Model.new(current_run, runner: runner || Runners.for(current_run, command: command), git: git)
+      @model = Model.new(current_run, runner: runner || Runners.for(current_run, command: command), git: git, guard: run_guard)
       @services = Services.new(git: git, checks: checks, github: github, model: model, feedback: feedback, review_app: review_app)
       @schedule = Workflows::Schedule.new(run: current_run, services: services)
     end

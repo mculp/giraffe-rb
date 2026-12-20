@@ -21,9 +21,9 @@ module Giraffe
     ROOT = File.expand_path("../..", __dir__)
     MAX_TURNS = 200
 
-    def initialize(run, runner:, git: Git.new, ledger: CallLedger.new(run))
-      @run, @runner, @git, @ledger = run, runner, git, ledger
-      @options, @run_guard, @refuse_questions, @park_note = nil, nil, nil, nil
+    def initialize(run, runner:, git: Git.new, ledger: CallLedger.new(run), guard: nil)
+      @run, @runner, @git, @ledger, @run_guard = run, runner, git, ledger, guard
+      @options, @refuse_questions, @park_note = nil, nil, nil
     end
 
     # Returns the output, or with a block, what the block returns after saving or refusing it. A refused
