@@ -121,6 +121,21 @@ class InitGitignoreWarningTest < Minitest::Test
     QUIET.each_with_index { |content, index| assert_pattern_quiet(name: "quiet-#{index}", content: content) }
   end
 
+  def test_git_root_gitignore_is_inspected_for_a_subdirectory
+    repo = ignored_repo(name: "monorepo-warn", content: "/app/.giraffe/\n")
+    sub = File.join(repo, "app")
+    FileUtils.mkdir_p(sub)
+    assert_warns(Giraffe::Init.new(dir: sub).preview)
+    assert_equal "/app/.giraffe/\n", File.read(File.join(repo, ".gitignore"))
+  end
+
+  def test_git_root_gitignore_for_another_subdirectory_is_quiet
+    repo = ignored_repo(name: "monorepo-quiet", content: "/other/.giraffe/\n")
+    sub = File.join(repo, "app")
+    FileUtils.mkdir_p(sub)
+    assert_quiet(Giraffe::Init.new(dir: sub).preview)
+  end
+
   private
 
   def ignored_repo(name:, content:)
