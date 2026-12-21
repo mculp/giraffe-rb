@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "minitest/mock"
 require "tmpdir"
 require_relative "../lib/giraffe/control"
 require_relative "../lib/giraffe/project/child_launcher"
+require_relative "../lib/giraffe/controller/background"
 
 module ProjectChildLauncherFixtures
   Launcher = Giraffe::Project::ChildLauncher
@@ -44,6 +46,22 @@ class ProjectChildLauncherTest < Minitest::Test
     record = assert_started_parent_record(result)
     child = Giraffe::Run.load(File.join(dir, "runs", record["child_run_id"], "run.jsonl"))
     assert_equal [["issue", parent.id], [[record["child_run_id"], nil, true]]], [child.state.values_at("kind", "parent_run_id"), spawned]
+  end
+
+  def test_default_launcher_dispatches_initial_launch_to_background
+    calls = []
+    Giraffe::Background.stub(:launch_initial, ->(_run, revision:) { calls << revision }) do
+      assert Launcher.new(Giraffe::Run.load(parent.path)).launch(node: "GIR-2", ticket: ticket)["launched"]
+    end
+    assert_equal [[nil], "started"], [calls, reloaded_parent.state["child_launches"]["GIR-2"]]
+  end
+
+  def test_default_launcher_dispatches_non_initial_launch_with_revision
+    calls = []
+    Giraffe::Background.stub(:launch, ->(_run, revision:) { calls << [:launch, revision] }) do
+      Launcher::BACKGROUND_LAUNCH.call(parent, 7, initial: false)
+    end
+    assert_equal [[:launch, 7]], calls
   end
 
   def test_repeated_tick_launches_one_child

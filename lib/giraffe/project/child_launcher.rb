@@ -12,6 +12,10 @@ module Giraffe
     # Under the parent's writer lock the launch intent (a pre-assigned child_run_id and a request_id) is recorded
     # first, then the child run is created and handed to Background, then the handoff result is recorded.
     class ChildLauncher
+      BACKGROUND_LAUNCH = lambda do |child, revision, initial:|
+        initial ? Background.launch_initial(child, revision: revision) : Background.launch(child, revision: revision)
+      end
+
       CHILD_KIND = {"project" => "milestone", "milestone" => "issue"}.freeze
       ALLOWED_KINDS = {"project" => %w[milestone issue], "milestone" => %w[issue]}.freeze
       RECORDABLE = (Scheduler::OUTCOMES + %w[parked failed]).freeze
@@ -117,7 +121,7 @@ module Giraffe
       def launcher
         @launcher ||= begin
           require_relative "../controller/background"
-          Background.method(:launch)
+          BACKGROUND_LAUNCH
         end
       end
     end
