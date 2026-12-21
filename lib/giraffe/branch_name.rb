@@ -46,6 +46,7 @@ module Giraffe
       return "must not start with '-' or '/'" if name.start_with?("-", "/")
       return "must not end with '/' or '.'" if name.end_with?("/", ".")
       return "contains a forbidden character" if name.match?(FORBIDDEN)
+      return "must not be HEAD" if name == "HEAD"
 
       sequence_reason(name)
     end
