@@ -14,7 +14,7 @@ module Giraffe
       def snapshot(after:)
         view, checks = verified_view
         graph = graph_from(view, checks: checks)
-        selected(graph).merge(EventPage.new(view.fetch("state")).after(after))
+        selected(graph).merge(bot_warnings(view)).merge(EventPage.new(view.fetch("state")).after(after))
                        .merge(details, "publication" => view["publication"]).merge(Observer::Completion.read(run))
       end
 
@@ -25,8 +25,12 @@ module Giraffe
       def graph_from(view, checks:)
         graph = GraphView.new(run, child_loader: ->(_parent, id) { open_child(id) }).snapshot(view)
         Evidence.new(run, state: view.fetch("state"), checks: checks).annotate(graph.fetch("nodes"))
-        Diagnostics.new(run, state: view.fetch("state")).annotate(graph)
+        Diagnostics.new(run, state: view.fetch("state"), current_candidate: view.dig("projection", "current_candidate")).annotate(graph)
         graph
+      end
+
+      def bot_warnings(view)
+        BotFeedbackWarnings.project(run, state: view.fetch("state"), current_candidate: view.dig("projection", "current_candidate"))
       end
 
       def open_child(id)
