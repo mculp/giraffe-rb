@@ -68,21 +68,20 @@ module Giraffe
     end
 
     def paid_call(request, key:)
-      admit!(request)
-      limit = budget
-      task = request.for_runner(prompt: prompt(request, refusal: ledger.refusal(key)), budget: limit).with(model: options&.dig("model"), profile: tool_profile(request))
+      active_guard.check_call!(role: request.role)
+      task = request.for_runner(prompt: prompt(request, refusal: ledger.refusal(key)), budget: budget).with(model: options&.dig("model"), profile: tool_profile(request))
       task = task.with(max_turns: effective_turns(granted_turns(request))) if granted_turns(request)
-      guarded(request) { billed(key, request: request, limit: limit, model: runner.model_for(task)) { runner.call(task) } }
+      selection = runner.respond_to?(:selection_for) ? runner.selection_for(task) : {model: runner.model_for(task)}
+      guarded(request) { billed(key, request: request, limit: task.budget_usd, selection: selection) { runner.call(task) } }
     end
-
-    def admit!(request) = active_guard.check_call!(role: request.role).tap { @paid_calls = paid_calls + 1 }
 
     def active_guard = run_guard.nil? ? RunGuard.new(run, ledger: ledger) : run_guard
 
     # A writer in one of config["shell_roles"] gets a shell, in Claude Code's sandbox.
     def tool_profile(request)
-      return Runners::ToolProfile::NONE unless request.writable && Array(run.config["shell_roles"]).include?(request.role)
-      Sandbox::ClaudeShell.new(run.config).profile(request.cwd)
+      shell = request.writable && Array(run.config["shell_roles"]).include?(request.role)
+      profile = shell ? Sandbox::ClaudeShell.new(run.config).profile(request.cwd) : Runners::ToolProfile::NONE
+      options&.key?("effort") ? Runners::ToolProfile.new(**profile.to_h, effort: options["effort"]) : profile
     end
 
     # Extra turns recorded for this writable unit, read from run state; the pinned config and earlier calls stay as they were.
@@ -101,8 +100,8 @@ module Giraffe
     end
 
     # Billed before its result is judged: a refused result still cost what it reported.
-    def billed(key, request:, limit:, model:)
-      reservation = ledger.reserve(key, request: request, limit: limit, model: model)
+    def billed(key, request:, limit:, selection:)
+      reservation = ledger.reserve(key, **selection, request: request, limit: limit).tap { @paid_calls = paid_calls + 1 }
       bill_result(reservation, result: yield)
     rescue Error => error
       ledger.stopped(reservation, error: error) if reservation
