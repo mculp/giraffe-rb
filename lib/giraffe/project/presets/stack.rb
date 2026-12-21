@@ -30,7 +30,13 @@ module Giraffe
 
       def wait_for_issue(issue, record:)
         return :continue if delivered?(record)
-        result(waiting_on: {issue["id"] => ["stack issue is #{child_status(record) || 'not started'}"]})
+        result(waiting_on: {issue["id"] => [stack_wait_message(issue, record: record)]})
+      end
+
+      def stack_wait_message(issue, record:)
+        return "stack issue is #{child_status(record) || 'not started'}" unless project.state.dig("child_launches", issue["id"]) == "failed"
+        error = project.state.dig("child_launch_errors", issue["id"])
+        error.is_a?(String) && !error.empty? ? "stack issue launch failed: #{error}" : "stack issue launch failed"
       end
 
       def wait_for_previous(issue, previous:)
