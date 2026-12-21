@@ -420,9 +420,34 @@ class GitFingerprintTest < Minitest::Test
     refute_equal Digest::SHA256.hexdigest(""), fingerprint["diff"]
   end
 
-  def test_fingerprint_needs_a_branch_to_name
+  def test_fingerprint_names_the_short_branch_on_a_normal_branch
+    assert_equal sh(repo, "symbolic-ref", "--short", "HEAD").strip, git.fingerprint(repo)["branch"]
+  end
+
+  def test_fingerprint_of_a_detached_head_has_a_nil_branch
+    expected = expected_fingerprint.merge("branch" => nil).tap { sh(repo, "checkout", "-q", "--detach") }
+    assert_equal expected, git.fingerprint(repo)
+  end
+
+  def test_a_detached_head_still_guards_the_working_tree_and_head
     sh(repo, "checkout", "-q", "--detach")
+    assert_read_only_refuses { write("app.rb", content: "puts 'changed'\n") }
+    sh(repo, "checkout", "-q", "--detach")
+    assert_read_only_refuses { sh(repo, "commit", "-q", "--allow-empty", "-m", "moved") }
+  end
+
+  private def assert_read_only_refuses(&)
+    error = assert_raises(Giraffe::Error) { git.read_only(repo, &) }
+    assert_equal "read-only step changed the candidate or working tree", error.message
+  end
+
+  def test_fingerprint_of_a_corrupt_repository_still_raises_a_clear_error
+    File.write(File.join(repo, ".git", "HEAD"), "garbage\n")
     assert_raises(Giraffe::Error) { git.fingerprint(repo) }
+  end
+
+  def test_fingerprint_of_something_that_is_not_a_repository_still_fails_clearly
+    Dir.mktmpdir { |dir| assert_raises(Giraffe::Error) { git.fingerprint(dir) } }
   end
 
   def test_fingerprint_moves_with_every_part_of_what_a_read_only_step_must_not_change
@@ -657,5 +682,23 @@ class GitChangedPathsTest < Minitest::Test
     nested = File.join(repo, "nested")
     write("inside.txt", content: "inside\n", directory: nested)
     sh(nested, "init", "-q")
+  end
+end
+
+# Ensures git stderr diagnostics do not break branch lookups on attached HEADs.
+class GitFingerprintDiagnosticsTest < Minitest::Test
+  include CoreGitRepository
+
+  def test_fingerprint_keeps_branch_when_git_writes_diagnostics_to_stderr
+    expected = sh(repo, "symbolic-ref", "--short", "HEAD").strip
+    assert_equal expected, Giraffe::Repository.new(command: tracing_command).fingerprint(repo)["branch"]
+  end
+
+  private def tracing_command
+    real = Giraffe::Command.new
+    Object.new.tap do |cmd|
+      cmd.define_singleton_method(:run!) { |argv, **opts| real.run!(argv, **opts) }
+      cmd.define_singleton_method(:capture) { |argv, **opts| real.capture(argv, **opts).then { |res| argv.include?("symbolic-ref") ? res.merge("stderr" => "trace\n") : res } }
+    end
   end
 end

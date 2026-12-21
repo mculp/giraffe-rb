@@ -18,12 +18,11 @@ class ProofCheckoutHydrationUnitTest < Minitest::Test
     "apps/ledger/package.json" => JSON.generate("name" => "ledger", "scripts" => {"test" => "node --test"}),
     "apps/ledger/src/ledger.js" => "const { sub } = require('@demo/money');\nmodule.exports = { net: (a, b) => sub(a, b) };\n"
   }.freeze
-  PROBE_SOURCE = <<~RUBY
-    require "open3"
-    out, err, st = Open3.capture3("node", "-e", "console.log(require('./src/ledger').net(10, 3))")
-    abort(err) unless st.success?
-    puts out
-  RUBY
+  PROBE_SOURCE = <<~JS
+    import { createRequire } from "node:module";
+    const require = createRequire(import.meta.url);
+    console.log(require(`${process.cwd()}/src/ledger`).net(10, 3));
+  JS
 
   def test_proof_checkouts_hydrate_monorepo_deps_without_setup_commands_or_secret_leaks
     repo, cfg = create_monorepo_with_deps_and_secret
@@ -71,7 +70,7 @@ class ProofCheckoutHydrationUnitTest < Minitest::Test
     probe = Giraffe::Steps::Reproduce::Probe.new(git: git, checks: Giraffe::Checks.new(cfg),
                                                  directory: File.join(tmp, "probe"), subdir: "apps/ledger")
     result = probe.run(PROBE_SOURCE, repo: repo, sha: git.head(repo))
-    assert_equal [0, "7"], [result["exit_code"], result["excerpt"].strip]
+    assert_equal [0, "7", "node stored-probe.mjs"], [result["exit_code"], result["excerpt"].strip, result["command"]]
   end
 end
 
@@ -94,12 +93,14 @@ class ProofCheckoutHydrationE2eTest < Minitest::Test
     test('zero debit', () => assert.equal(debit(5, 0), 5));
     test('subtracts debit', () => assert.equal(debit(10, 3), 7));
   JS
-  REPRO_PROBE = <<~RUBY
-    require "open3"
-    out, err, st = Open3.capture3("node", "-e", "process.exit(require('./src/ledger').debit(10, 3) === 7 ? 0 : 1)")
-    puts "DEFECT_REPRODUCED" unless st.success?
-    exit st.exitstatus
-  RUBY
+  REPRO_PROBE = <<~JS
+    import { createRequire } from "node:module";
+    const require = createRequire(import.meta.url);
+    const { debit } = require(`${process.cwd()}/src/ledger`);
+    if (debit(10, 3) === 7) process.exit(0);
+    console.log("DEFECT_REPRODUCED");
+    process.exit(1);
+  JS
   MUTATION_PATCH = <<~DIFF
     --- a/apps/ledger/src/ledger.js
     +++ b/apps/ledger/src/ledger.js

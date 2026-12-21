@@ -14,20 +14,36 @@ module Giraffe
           @git, @checks, @directory, @subdir = git, checks, directory, subdir
         end
 
+        # Which interpreter a probe needs, chosen from the checked-out workdir: Node only for a package.json
+        # with no Gemfile or gemspec beside it.
+        Stack = Struct.new(:file, :program, :label)
+        RUBY = Stack.new("probe.rb", RbConfig.ruby, "ruby stored-probe.rb").freeze
+        NODE = Stack.new("probe.mjs", "node", "node stored-probe.mjs").freeze
+
+        def self.for_dir(dir)
+          node = File.file?(File.join(dir, "package.json")) && Dir.glob("{Gemfile,*.gemspec}", base: dir).empty?
+          node ? NODE : RUBY
+        end
+
         # Runs the source in a disposable checkout of `sha`, taken from `repo`, and returns the check's result: its command,
-        # exit code and excerpt.
+        # exit code and excerpt, with "command" set to the stored probe's label.
         def run(source, repo:, sha:)
-          path = store(source)
-          git.at_commit(repo, sha: sha) { |tree| checks.run(Config::RepoLocation.workdir_for(tree, subdir: subdir), commands: [[RbConfig.ruby, path]]).first }
+          git.at_commit(repo, sha: sha) { |tree| execute(workdir: Config::RepoLocation.workdir_for(tree, subdir: subdir), source: source) }
         end
 
         private
 
         attr_reader :git, :checks, :directory, :subdir
 
-        def store(source)
+        def execute(workdir:, source:)
+          stack = self.class.for_dir(workdir)
+          result = checks.run(workdir, commands: [[stack.program, store(file: stack.file, source: source)]]).first
+          result.merge("command" => stack.label)
+        end
+
+        def store(file:, source:)
           FileUtils.mkdir_p(directory, mode: 0o700)
-          File.join(directory, "probe.rb").tap { |path| File.write(path, source, mode: "w", perm: 0o600) }
+          File.join(directory, file).tap { |path| File.write(path, source, mode: "w", perm: 0o600) }
         end
       end
     end
