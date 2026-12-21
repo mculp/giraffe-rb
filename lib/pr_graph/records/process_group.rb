@@ -6,72 +6,121 @@ module PrGraph
   # Stops a process started with `pgroup: true` and everything it spawned, including descendants that
   # moved to their own session or process group: TERM, a moment to exit, then KILL.
   module ProcessGroup
+    SNAPSHOT_ARGS = %w[ps -eo pid=,ppid=,pgid=,lstart=].freeze
+    private_constant :SNAPSHOT_ARGS
+
     module_function
 
-    def terminate(pid)
+    def terminate(pid, reaped: false)
       return unless pid.is_a?(Integer) && pid > 1 && pid != Process.pid
 
-      reaper = Reaper.new(pid, table: snapshot)
+      reaper = Reaper.new(pid, table: reaped ? [] : snapshot)
       reaper.signal("TERM")
       sleep 0.05
-      reaper.signal("KILL")
+      reaper.signal("KILL", check: reaped ? nil : snapshot)
     end
 
-    # Rows of [pid, ppid, pgid] from `ps`; empty when `ps` is missing, denied or fails.
+    # Rows of [pid, ppid, pgid, lstart] from `ps`; empty when `ps` is missing, denied or fails.
     def snapshot
-      out, status = Open3.capture2("ps", "-eo", "pid=,ppid=,pgid=", err: File::NULL)
+      out, status = Open3.capture2(*SNAPSHOT_ARGS, err: File::NULL)
       status.success? ? out.lines.filter_map { |line| parse(line) } : []
     rescue StandardError
       []
     end
 
     def parse(line)
-      row = line.split
-      row.map(&:to_i) if row.size == 3 && row.all?(/\A\d+\z/)
+      parts = line.strip.split(/\s+/, 4)
+      return unless parts.size >= 3 && parts[0, 3].all?(/\A\d+\z/)
+
+      [parts[0].to_i, parts[1].to_i, parts[2].to_i, parts[3]]
     end
 
-    # Works out which pids and process groups belong to a root pid by walking a process table.
+    # Works out which pids and process groups belong to a live root pid by walking a process table,
+    # keeping start-time identities so recycled PIDs are not signaled on the follow-up KILL pass.
     class Reaper
       def initialize(root, table:)
-        @table = table
         @root = root
+        @table = table
       end
 
       def targets
-        @targets ||= (candidates + [root]).uniq.select { |t| safe?(t) }
+        @targets ||= candidates.uniq.select { |target| safe?(target) }
       end
 
-      def signal(name)
-        targets.each do |target|
-          Process.kill(name, target)
-        rescue Errno::ESRCH, Errno::EPERM
-          nil
-        end
+      def signal(name, check: nil)
+        active_targets(check).each { |target| send_signal(name: name, target: target) }
       end
 
       private
 
       attr_reader :root, :table
 
+      def root_row
+        @root_row ||= table.find { |row| row[0] == root }
+      end
+
       def queue = @queue ||= [root]
 
       def candidates
-        [-root] + descendants.flat_map { |row| [-row[2], row[0]] }
-      end
+        return [-root] unless root_row
 
-      def safe?(target)
-        target.abs > 1 && target != Process.pid && target.abs != Process.getpgrp
+        [-root, *descendants.flat_map { |row| [-row[2], row[0]] }, root]
       end
 
       def descendants
-        children = table.group_by { |row| row[1] }
-        queue.flat_map { |parent| fresh(children[parent]) }
+        @descendants ||= begin
+          children = table.group_by { |row| row[1] }
+          queue.flat_map { |parent| fresh(children[parent]) }
+        end
       end
 
       def fresh(rows)
         found = (rows || []).reject { |row| queue.include?(row[0]) }
         queue.concat(found.map(&:first))
         found
+      end
+
+      def identities
+        @identities ||= begin
+          rows = root_row ? [root_row, *descendants] : []
+          rows.to_h { |row| [row[0], row[3]] }
+        end
+      end
+
+      def active_targets(check)
+        return targets if check.nil? || check.empty? || identities.empty?
+
+        live = check.to_h { |row| [row[0], row[3]] }
+        targets.select { |target| still_same_process?(target: target, live: live) }
+      end
+
+      def still_same_process?(target:, live:)
+        return true if target == -root
+        return matching_group?(pgid: target.abs, live: live) if target.negative?
+
+        matching_pid?(pid: target, live: live)
+      end
+
+      def matching_group?(pgid:, live:)
+        rows = root_row ? [root_row, *descendants] : []
+        rows.any? { |row| row[2] == pgid && matching_pid?(pid: row[0], live: live) }
+      end
+
+      def matching_pid?(pid:, live:)
+        expected = identities[pid]
+        return false unless live.key?(pid)
+
+        expected.nil? || live[pid] == expected
+      end
+
+      def safe?(target)
+        target.abs > 1 && target != Process.pid && target.abs != Process.getpgrp
+      end
+
+      def send_signal(name:, target:)
+        Process.kill(name, target)
+      rescue Errno::ESRCH, Errno::EPERM
+        nil
       end
     end
   end

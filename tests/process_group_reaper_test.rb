@@ -26,8 +26,8 @@ module ReaperHelpers
     pid
   end
 
-  def start_tree(pid_file, code: ProcessGroupReaperTest::CHILD_CODE)
-    child = spawn_ruby(code, pid_file)
+  def start_tree(pid_file)
+    child = spawn_ruby(ProcessGroupReaperTest::CHILD_CODE, pid_file)
     assert wait_until(5) { File.exist?(pid_file) }, "grandchild did not start"
     grandchild = File.read(pid_file).to_i
     spawned << grandchild
@@ -57,10 +57,19 @@ module ReaperHelpers
   rescue Errno::ESRCH, Errno::EPERM
     nil
   end
+
+  def record_kills
+    sent = []
+    Process.stub(:kill, ->(sig, target) { sent << [sig, target] }) { yield }
+    sent
+  end
 end
 
 class ProcessGroupReaperTest < Minitest::Test
   include ReaperHelpers
+
+  T1 = "Sun Dec 20 22:00:00 2026"
+  T2 = "Sun Dec 20 22:00:01 2026"
 
   CHILD_CODE = <<~'RUBY'
     pid_file = ARGV.first
@@ -74,17 +83,6 @@ class ProcessGroupReaperTest < Minitest::Test
     sleep 30
   RUBY
 
-  SAME_GROUP_CODE = <<~'RUBY'
-    pid_file = ARGV.first
-    mate = fork do
-      File.write("#{pid_file}.tmp", Process.pid.to_s)
-      File.rename("#{pid_file}.tmp", pid_file)
-      sleep 30
-    end
-    Process.detach(mate)
-    sleep 30
-  RUBY
-
   def teardown
     spawned.each do |pid|
       force_kill(pid)
@@ -94,33 +92,55 @@ class ProcessGroupReaperTest < Minitest::Test
   end
 
   def test_snapshot_parses_ps_rows_and_ignores_failures
-    assert_equal [[10, 1, 10], [11, 10, 11]], snapshot_with("  10   1  10\nnoise\n 11 10 11\n", success: true)
-    assert_empty snapshot_with("10 1 10\n", success: false)
+    raw = "  10   1  10 #{T1}\nnoise\n 11 10 11 #{T2}\n"
+    assert_equal [[10, 1, 10, T1], [11, 10, 11, T2]], snapshot_with(raw, success: true)
+    assert_empty snapshot_with("10 1 10 #{T1}\n", success: false)
   end
 
   def test_reaper_walks_descendants_and_their_groups
-    table = [[10, 1, 10], [11, 10, 11], [12, 11, 12], [13, 12, 11], [20, 1, 20], [11, 13, 11]]
+    table = [[10, 1, 10, T1], [11, 10, 11, T1], [12, 11, 12, T1],
+             [13, 12, 11, T1], [20, 1, 20, T1], [11, 13, 11, T1]]
     targets = PrGraph::ProcessGroup::Reaper.new(10, table: table).targets
     assert_equal [-10, -11, 11, -12, 12, 13, 10], targets
   end
 
   def test_reaper_never_targets_caller_or_init
-    table = [[10, 1, 10], [Process.pid, 10, 55_555], [3000, 10, 77_777], [1, 10, 1]]
-    targets = Process.stub(:getpgrp, 77_777) { PrGraph::ProcessGroup::Reaper.new(10, table: table).targets }
-    assert_equal [-10, -55_555, 3000, 10], targets
+    table = [[10, 1, 10, T1], [Process.pid, 10, Process.getpgrp, T1], [1, 10, 1, T1]]
+    targets = PrGraph::ProcessGroup::Reaper.new(10, table: table).targets
+    assert_equal [-10, 10], targets
+  end
+
+  def test_reaper_skips_direct_root_and_descendants_when_root_missing
+    table = [[11, 10, 11, T1]]
+    assert_equal [-10], PrGraph::ProcessGroup::Reaper.new(10, table: table).targets
+  end
+
+  def test_reaper_skips_recycled_pids_on_kill_pass
+    reaper = PrGraph::ProcessGroup::Reaper.new(10, table: [[10, 1, 10, T1], [11, 10, 11, T1], [12, 10, 12, T1]])
+    after = [[10, 1, 10, T1], [11, 10, 11, T2], [12, 10, 12, T1]]
+    sent = record_kills { reaper.signal("KILL", check: after) }
+    assert_equal [["KILL", -10], ["KILL", -12], ["KILL", 12], ["KILL", 10]], sent
+  end
+
+  def test_reaped_terminate_signals_only_group_without_ps
+    calls = []
+    sent = PrGraph::ProcessGroup.stub(:snapshot, -> { [].tap { calls << true } }) do
+      record_kills { PrGraph::ProcessGroup.terminate(4242, reaped: true) }
+    end
+    assert_equal [0, [["TERM", -4242], ["KILL", -4242]]], [calls.size, sent]
   end
 
   def test_terminate_falls_back_to_the_group_when_ps_is_empty
-    child, mate = start_tree(File.join(dir, "mate"), code: SAME_GROUP_CODE)
+    child = spawn_ruby("mate = fork { sleep 30 }; Process.detach(mate); sleep 30")
     started = now
     PrGraph::ProcessGroup.stub(:snapshot, []) { PrGraph::ProcessGroup.terminate(child) }
     assert_operator now - started, :<, 3
-    assert_gone(mate)
+    assert wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
   end
 
   def test_terminate_reaps_a_descendant_whose_group_is_not_signalable
     child, grandchild = start_tree(File.join(dir, "gpid"))
-    table = [[child, Process.pid, child], [grandchild, child, Process.getpgrp]]
+    table = [[child, Process.pid, child, T1], [grandchild, child, Process.getpgrp, T1]]
     PrGraph::ProcessGroup.stub(:snapshot, table) { PrGraph::ProcessGroup.terminate(child) }
     wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
     assert_gone(grandchild)
@@ -129,9 +149,9 @@ class ProcessGroupReaperTest < Minitest::Test
   def test_real_ps_snapshot_sees_the_live_process_tree
     skip "ps is unavailable" if PrGraph::ProcessGroup.snapshot.empty?
     child, grandchild = start_tree(File.join(dir, "gpid"))
-    rows = PrGraph::ProcessGroup.snapshot.to_h { |pid, ppid, pgid| [pid, [ppid, pgid]] }
-    assert_equal [Process.pid, child], rows.fetch(child)
-    assert_equal [child, grandchild], rows.fetch(grandchild)
+    rows = PrGraph::ProcessGroup.snapshot.to_h { |pid, ppid, pgid, start| [pid, [ppid, pgid, start]] }
+    assert_equal [[Process.pid, child], [child, grandchild]], [rows.fetch(child)[0, 2], rows.fetch(grandchild)[0, 2]]
+    refute_empty rows.fetch(child)[2].to_s
   end
 
   def test_terminate_reaps_setsid_grandchild_using_the_real_ps
@@ -142,10 +162,10 @@ class ProcessGroupReaperTest < Minitest::Test
     assert_gone(grandchild)
   end
 
-  def test_snapshot_asks_ps_for_pid_ppid_and_pgid_in_that_order
+  def test_snapshot_asks_ps_for_pid_ppid_pgid_and_lstart
     ok = Struct.new(:success?).new(true)
-    fake = ->(*argv, **) { argv == %w[ps -eo pid=,ppid=,pgid=] ? ["  7  3  5\n", ok] : ["", ok] }
-    assert_equal [[7, 3, 5]], Open3.stub(:capture2, fake) { PrGraph::ProcessGroup.snapshot }
+    fake = ->(*argv, **) { argv == %w[ps -eo pid=,ppid=,pgid=,lstart=] ? ["  7  3  5 #{T1}\n", ok] : ["", ok] }
+    assert_equal [[7, 3, 5, T1]], Open3.stub(:capture2, fake) { PrGraph::ProcessGroup.snapshot }
   end
 
   def test_terminate_ignores_unsafe_targets

@@ -35,7 +35,7 @@ module Giraffe
         await(waiter: waiter, pipes: pipes, started: started)
         outcome(waiter: waiter, pipes: pipes)
       ensure
-        PrGraph::ProcessGroup.terminate(waiter.pid)
+        PrGraph::ProcessGroup.terminate(waiter.pid, reaped: !waiter.alive?)
         pipes.close
       end
 
