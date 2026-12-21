@@ -163,3 +163,50 @@ class CrossCloneWorktreeFetchTest < Minitest::Test
     end
   end
 end
+
+# TRIAGE records the base commit before WORKTREE exists, so the harness has to fetch it there first.
+class CrossCloneTriageBeforeWorktreeTest < Minitest::Test
+  include CrossCloneFixtures
+
+  TRIAGE = {"questions" => [], "summary" => "A greeting change", "ui" => false, "bug" => false, "outcome_register" => {
+    "why" => "People need the greeting.", "actors" => [{"id" => "actor:user", "situation" => "A person reading a greeting."}],
+    "positive_postconditions" => [{"id" => "outcome:greeting", "statement" => "People see the greeting."}],
+    "negative_face" => [{"id" => "constraint:input", "statement" => "Existing input remains readable."}], "declared_gaps" => []}}.freeze
+
+  def test_stacked_child_passes_triage_and_cuts_its_worktree_at_the_parent_commit
+    Dir.mktmpdir("giraffe-cross-clone-") { |root| verify_triage_before_worktree(World.build(root)) }
+  end
+
+  private
+
+  def verify_triage_before_worktree(world)
+    record = start(world)
+    error = assert_raises(Giraffe::Error) { harness(record).run }
+    assert_cut_from_parent(world, run: record, error: error)
+  end
+
+  def assert_cut_from_parent(world, run:, error:)
+    worktree = File.join(run.directory, "worktree")
+    assert File.directory?(worktree), error.message
+    assert_equal world.delivered, world.head(worktree)
+    assert_equal world.delivered, triage_input_sha(run)
+  end
+
+  def triage_input_sha(run)
+    run.coordinator.snapshot["artifacts"].find { |row| row["family"] == "triage_brief" }.fetch("input_sha")
+  end
+
+  # Only TRIAGE is scripted, so the run stops at the first model call after WORKTREE.
+  def harness(run)
+    runner = Giraffe::Runners::Scripted.new({"triage" => [TRIAGE]})
+    Giraffe::Harness.new(run, runner: runner, github: Object.new, feedback: Object.new)
+  end
+
+  def start(world)
+    settings = {"store" => "local", "repo" => world.b, "runs_dir" => File.join(world.root, "runs"), "github_repo" => "example/app",
+                "base" => world.delivered, "pr_base" => "giraffe/run_1", "runner" => "scripted", "sandbox_checks" => false,
+                "checks" => [["true"]], "spec_command" => ["true", "{spec}"]}
+    ticket = {"id" => "DEMO-1", "title" => "Stacked child", "description" => "Follow up on the parent."}
+    Giraffe::Run.start(Giraffe::Config.new(Giraffe::Config::DEFAULTS.merge(settings)), ticket: ticket)
+  end
+end

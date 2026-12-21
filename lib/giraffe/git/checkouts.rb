@@ -3,6 +3,7 @@
 require "fileutils"
 require "tmpdir"
 require_relative "../command"
+require_relative "../config/repo_location"
 
 module Giraffe
   class Git
@@ -11,6 +12,11 @@ module Giraffe
     class Checkouts
       # Resolves a worktree's base commit. Only when it is missing locally is the stacked parent branch fetched.
       class BaseResolver
+        def self.for_run(git:, config:)
+          resolver = new(git: git, command: Command.new)
+          resolver.resolve(Config::RepoLocation.git_root(config), base: config["base"], fetch_ref: config["pr_base"])
+        end
+
         def initialize(git:, command:)
           @git, @command = git, command
         end

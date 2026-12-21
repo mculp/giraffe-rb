@@ -2,6 +2,8 @@
 
 require "json"
 require_relative "errors"
+require_relative "command"
+require_relative "git"
 require_relative "model"
 require_relative "attempt_provenance"
 require_relative "requirements"
@@ -33,7 +35,8 @@ module Giraffe
     def record_requirements(rows) = Requirements.record(run, attempt: attempt, rows: rows)
     def worktree = File.join(run.directory, "worktree")
     def workdir = Config::RepoLocation.workdir(run.config, worktree: worktree)
-    def base_sha = runtime.fetch("base_sha") { git.resolve_commit(Config::RepoLocation.git_root(run.config), ref: run.config["base"]) }
+    # Asked before WORKTREE has saved it, so a stacked parent's commit may still have to be fetched.
+    def base_sha = runtime.fetch("base_sha") { Git::Checkouts::BaseResolver.for_run(git: git, config: run.config) }
     def clause_ids = state.dig("outcome_context", "clauses")
 
     def read_only_checks(commands = run.config["checks"])
