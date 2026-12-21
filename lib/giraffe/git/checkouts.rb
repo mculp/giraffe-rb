@@ -2,6 +2,7 @@
 
 require "fileutils"
 require "tmpdir"
+require_relative "../branch_name"
 require_relative "../command"
 require_relative "../config/repo_location"
 
