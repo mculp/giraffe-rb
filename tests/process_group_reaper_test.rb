@@ -4,6 +4,7 @@ require "minitest/autorun"
 require "minitest/mock"
 require "tmpdir"
 require "fileutils"
+require "open3"
 require "rbconfig"
 require_relative "../lib/pr_graph/records/process_group"
 
@@ -28,9 +29,9 @@ class ProcessGroupReaperTest < Minitest::Test
     FileUtils.remove_entry(dir)
   end
 
-  def test_snapshot_parses_real_ps_rows
-    skip "ps unavailable" if PrGraph::ProcessGroup.snapshot.empty?
-    assert_includes PrGraph::ProcessGroup.snapshot.map(&:first), Process.pid
+  def test_snapshot_parses_ps_rows_and_ignores_failures
+    assert_equal [[10, 1, 10], [11, 10, 11]], snapshot_with("  10   1  10\nnoise\n 11 10 11\n", success: true)
+    assert_empty snapshot_with("10 1 10\n", success: false)
   end
 
   def test_reaper_walks_descendants_and_their_groups
@@ -52,9 +53,9 @@ class ProcessGroupReaperTest < Minitest::Test
   end
 
   def test_terminate_reaps_grandchild_in_new_session
-    skip "ps unavailable" if PrGraph::ProcessGroup.snapshot.empty?
     child, grandchild = start_tree(File.join(dir, "gpid"))
-    PrGraph::ProcessGroup.terminate(child)
+    table = [[child, Process.pid, child], [grandchild, child, grandchild]]
+    PrGraph::ProcessGroup.stub(:snapshot, table) { PrGraph::ProcessGroup.terminate(child) }
     wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
     assert_gone(grandchild)
   end
@@ -76,6 +77,11 @@ class ProcessGroupReaperTest < Minitest::Test
   private
 
   def dir = @dir ||= Dir.mktmpdir("reaper")
+
+  def snapshot_with(out, success:)
+    status = Struct.new(:success?).new(success)
+    Open3.stub(:capture2, [out, status]) { PrGraph::ProcessGroup.snapshot }
+  end
 
   def spawned = @spawned ||= []
 
