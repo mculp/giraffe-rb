@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "bot_feedback_warnings"
+
 module Giraffe
   class Observer
     class RunSnapshot
