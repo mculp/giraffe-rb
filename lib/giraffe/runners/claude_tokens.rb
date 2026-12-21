@@ -20,11 +20,11 @@ module Giraffe
       def to_h = ModelUsage.tokens(counts)
       def hour_writes = writes.last
 
-      def estimate(model)
+      def estimate(model, requests:)
         return unless counts.any? && counts == to_h && writes.all? { |n| valid?(n) }
         total = counts.fetch("cache_creation_input_tokens", 0)
         return if writes.sum > total
-        PrGraph::ClaudeModel.new(model).cost(buckets(total))
+        PrGraph::ClaudeModel.new(model).cost(buckets(total), requests: requests)
       end
 
       private

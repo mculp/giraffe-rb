@@ -47,7 +47,7 @@ module PrGraph
         def cost
           charged = event["charged_cents"]
           return charged.to_f / 100.0 unless charged.nil?
-          ClaudeModel.new(model).cost(tokens)
+          ClaudeModel.new(model).cost(tokens, requests: calls)
         end
       end
     end

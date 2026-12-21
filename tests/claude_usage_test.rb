@@ -84,6 +84,28 @@ class ClaudeUsageTest < Minitest::Test
     assert_nil call(unbilled.merge("modelUsage" => rows, "usage" => usage))["usage"]["cost_usd"]
   end
 
+  def test_priced_rows_must_still_account_for_all_work_without_a_result_total
+    rows = {SONNET => {"inputTokens" => 3, "costUSD" => 0.03}, OPUS => {"inputTokens" => 7, "costUSD" => 0.02}}
+    doc = unbilled.merge("modelUsage" => rows, "usage" => {"input_tokens" => 10, "output_tokens" => 30_000})
+    assert_nil call(doc)["usage"]["cost_usd"]
+    assert_nil call(doc.merge("modelUsage" => {SONNET => {"inputTokens" => 10, "costUSD" => 0.03}}))["usage"]["cost_usd"]
+    assert_equal 0.6, call(doc.merge("total_cost_usd" => 0.6))["usage"]["cost_usd"]
+  end
+
+  def test_cache_lifetimes_are_not_needed_for_complete_reported_prices
+    rows = {SONNET => {"cacheCreationInputTokens" => 3, "costUSD" => 0.03}, OPUS => {"cacheCreationInputTokens" => 7, "costUSD" => 0.02}}
+    usage = {"cache_creation" => {"ephemeral_1h_input_tokens" => 10}}
+    assert_in_delta 0.05, call(unbilled.merge("modelUsage" => rows, "usage" => usage))["usage"]["cost_usd"], 1e-10
+  end
+
+  def test_haiku_threshold_is_per_request_and_a_multi_turn_aggregate_cannot_establish_the_price
+    doc = unbilled.merge("usage" => {"input_tokens" => 120_000})
+    assert_nil call(doc, model: "haiku")["usage"]["cost_usd"]
+    assert_nil bill("claude-haiku-5-5" => {"inputTokens" => 120_000})["cost_usd"]
+    assert_in_delta 0.06, call(doc.merge("num_turns" => 1), model: "haiku")["usage"]["cost_usd"], 1e-10
+    assert_equal 0.012, bill("haiku" => {"inputTokens" => 120_000, "costUSD" => 0.012})["cost_usd"]
+  end
+
   private
 
   def unbilled = success.except("total_cost_usd")

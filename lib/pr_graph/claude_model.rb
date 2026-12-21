@@ -22,8 +22,8 @@ module PrGraph
       major == 4 && minor == 6 && level != "xhigh"
     end
 
-    def cost(tokens)
-      rates = pricing(tokens)
+    def cost(tokens, requests:)
+      rates = pricing(tokens, requests: requests)
       return unless rates
       input, output, read = rates
       writes = tokens[:cache_w5] * 1.25 + tokens[:cache_w1] * 2
@@ -42,10 +42,11 @@ module PrGraph
 
     # Standard USD per million input, output and cache-read tokens, respectively.
     # https://platform.claude.com/docs/en/about-claude/pricing
-    def pricing(tokens)
+    def pricing(tokens, requests:)
       return opus if tier == "opus"
       return sonnet if tier == "sonnet"
-      return haiku(tokens) if tier == "haiku"
+      return haiku_prompt_rate(tokens, requests: requests) if tier == "haiku" && major == 5
+      return haiku if tier == "haiku"
       premium if %w[fable mythos].include?(tier)
     end
 
@@ -61,16 +62,17 @@ module PrGraph
       [3, 15, 0.3] if [3, 4].include?(major)
     end
 
-    def haiku(tokens)
-      return haiku_prompt_rate(tokens) if major == 5
+    def haiku
       return [1, 5, 0.1] if major == 4
       return [0.8, 4, 0.08] if major == 3 && minor == 5
       [0.25, 1.25, 0.025] if major == 3
     end
 
-    def haiku_prompt_rate(tokens)
+    # The cutoff applies to a single prompt. A larger aggregate might consist entirely of short prompts.
+    def haiku_prompt_rate(tokens, requests:)
       prompt = tokens.values_at(:input, :cache_w5, :cache_w1, :cache_read).sum
-      prompt > 100_000 ? [0.5, 2.5, 0.05] : [0.1, 0.5, 0.01]
+      return [0.1, 0.5, 0.01] if prompt <= 100_000
+      [0.5, 2.5, 0.05] if requests == 1
     end
 
     def premium

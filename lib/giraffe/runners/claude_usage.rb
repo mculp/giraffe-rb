@@ -25,20 +25,20 @@ module Giraffe
       def cost
         return doc["total_cost_usd"] unless doc["total_cost_usd"].nil?
         return model_total unless models.empty?
-        return aggregate.estimate(model) if doc.values_at("usage", "modelUsage").any?
+        return aggregate.estimate(model, requests: doc["num_turns"]) if doc.values_at("usage", "modelUsage").any?
         0.0 unless doc["subtype"] == "success"
       end
 
       def model_total
         costs = models.values.map { |row| row["cost_usd"] }
         return unless costs.all? { |amount| ModelUsage.valid_cost?(amount) }
-        return if estimated? && incomplete?
+        return if incomplete?
         costs.sum
       end
 
       def incomplete?
         return true if aggregate.to_h.any? { |field, count| combined.fetch(field, 0) < count }
-        return false if models.one?
+        return false if models.one? || !estimated?
         hours = breakdown.values.map { |row| row.fetch("cacheCreationEphemeral1hInputTokens", 0) }
         !hours.all?(Integer) || !aggregate.hour_writes.is_a?(Integer) || hours.sum < aggregate.hour_writes
       end
@@ -63,9 +63,9 @@ module Giraffe
 
       def model_usage(name, row:)
         return {} unless row.is_a?(Hash)
-        counts = ClaudeTokens.new((doc["usage"] if breakdown.one?), row: row)
         amount = row["costUSD"]
-        amount = counts.estimate(row.fetch("canonicalModel", name)) if amount.nil?
+        counts = ClaudeTokens.new((doc["usage"] if breakdown.one? && amount.nil?), row: row)
+        amount = counts.estimate(row.fetch("canonicalModel", name), requests: (doc["num_turns"] if breakdown.one?)) if amount.nil?
         ModelUsage.valid_cost?(amount) ? counts.to_h.merge("cost_usd" => amount) : counts.to_h
       end
     end

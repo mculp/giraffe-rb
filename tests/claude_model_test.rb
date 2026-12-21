@@ -38,6 +38,13 @@ class ClaudeModelTest < Minitest::Test
     assert_in_delta 0.05000005, report("haiku", "input" => 100_000, "cache_read" => 1)[:cost], 1e-8
   end
 
+  def test_haiku_metrics_use_individual_request_boundaries
+    event = {"e" => "usage", "model" => "haiku", "calls" => 1, "input" => 60_000}
+    assert_in_delta 0.012, PrGraph::Metrics::Usage.new([event, event]).by_node.first[:cost], 1e-8
+    combined = event.merge("calls" => 2, "input" => 120_000)
+    assert_equal ["haiku"], PrGraph::Metrics::Usage.new([combined]).by_node.first[:unpriced]
+  end
+
   def test_metrics_flag_unknown_models_but_honor_charged_cents
     assert_equal ["custom-sonnet"], report("custom-sonnet", "input" => 40)[:unpriced]
     charged = report("custom-sonnet", "input" => 40, "charged_cents" => 12)
