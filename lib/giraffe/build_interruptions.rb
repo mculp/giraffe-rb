@@ -9,7 +9,7 @@ module Giraffe
   class BuildInterruptions
     INTERRUPTIONS = "interruptions"
     TURN_GRANTS = "turn_grants"
-    REASONS = %w[questions max_turns].freeze
+    REASONS = %w[questions max_turns timeout].freeze
 
     def initialize(run)
       @run = run
