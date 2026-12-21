@@ -16,7 +16,13 @@ module Giraffe
       def wait_for_prototype(record)
         status = child_status(record)
         return finish_project if status == "delivered"
-        result(waiting_on: {"project" => ["project pull request is #{status || 'not started'}"]})
+        result(waiting_on: {"project" => [prototype_wait_message(status)]})
+      end
+
+      def prototype_wait_message(status)
+        return "project pull request is #{status || 'not started'}" unless project.state.dig("child_launches", "project") == "failed"
+        error = project.state.dig("child_launch_errors", "project")
+        error.is_a?(String) && !error.empty? ? "project pull request launch failed: #{error}" : "project pull request launch failed"
       end
 
       def launch_prototype(preview)
