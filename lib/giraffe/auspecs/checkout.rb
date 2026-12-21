@@ -26,13 +26,22 @@ module Giraffe
         rev_parse("--verify", "--end-of-options", "#{ref}^{commit}", problem: "#{ref} is not a commit here")
       end
 
+      # What a commit holds at a path below the root, or nil when it holds nothing there.
+      def content(path, commit:)
+        result = git("show", "#{commit}:#{path}")
+        result["stdout"].b if result["status"].zero?
+      end
+
       private
 
       attr_reader :directory, :command
 
+      def git(*args)
+        command.capture(["git", *args], cwd: directory, env: ENV.slice(*Command::PROJECT_ENV), clean_env: true, timeout: TIMEOUT)
+      end
+
       def rev_parse(*args, problem:)
-        result = command.capture(["git", "rev-parse", *args], cwd: directory, env: ENV.slice(*Command::PROJECT_ENV),
-                                                              clean_env: true, timeout: TIMEOUT)
+        result = git("rev-parse", *args)
         raise Fallback.build("refs_unresolved", detail: problem) unless result["status"].zero?
         result["stdout"].chomp
       end

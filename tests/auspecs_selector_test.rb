@@ -146,6 +146,52 @@ class AuspecsPlannerFallbackTest < Minitest::Test
   end
 end
 
+class AuspecsAuditTrustTest < Minitest::Test
+  include AuspecsSelection
+
+  INSIDE = "auspex.json"
+
+  def test_an_audit_the_candidate_left_alone
+    commit_audit(AUDIT)
+    commit("candidate")
+    assert_equal TESTS.first(2), choose_inside.paths
+  end
+
+  def test_an_audit_the_candidate_changed
+    commit_audit(AUDIT)
+    commit_audit("checks" => AUDIT["checks"].map { |check| check.except("always") })
+    assert_full("audit_changed", result: choose_inside)
+  end
+
+  def test_an_audit_the_base_does_not_hold
+    File.write(File.join(tree, INSIDE), JSON.generate(AUDIT))
+    assert_full("audit_changed", result: choose_inside)
+  end
+
+  def test_a_link_in_the_checkout_to_an_audit_elsewhere
+    File.symlink(audit, File.join(tree, INSIDE))
+    assert_full("audit_changed", result: choose_inside)
+  end
+
+  def test_a_link_from_elsewhere_to_an_audit_in_the_checkout
+    File.write(File.join(tree, INSIDE), JSON.generate(AUDIT))
+    link = File.join(home, "link.json").tap { |path| File.symlink(File.join(tree, INSIDE), path) }
+    assert_full("audit_changed", result: choose_inside(config: link))
+  end
+
+  private
+
+  def commit_audit(document)
+    File.write(File.join(tree, INSIDE), JSON.generate(document))
+    commit("audit")
+  end
+
+  def choose_inside(config: INSIDE)
+    install_plan(plan)
+    choose(config: config)
+  end
+end
+
 class AuspecsPlanFallbackTest < Minitest::Test
   include AuspecsSelection
 
