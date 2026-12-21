@@ -86,10 +86,10 @@ class CrossCloneWorktreeFetchTest < Minitest::Test
 
   def with_world(&block) = Dir.mktmpdir("giraffe-cross-clone-") { |root| block.call(World.build(root)) }
 
-  def spied(failures: 0, origin: nil)
+  def spied(failures: 0, origin: nil, sleeps: [])
     Sh.git(origin, "remote", "remove", "origin") if origin
     spy = Spy.new(Giraffe::Command.new, [], failures)
-    [Giraffe::Git.new(command: spy, sleeper: ->(_) {}), spy]
+    [Giraffe::Git.new(command: spy, sleeper: sleeps.method(:push)), spy]
   end
 
   def worktree(world, git:, base: world.delivered, fetch_ref: "giraffe/run_1")
@@ -149,9 +149,17 @@ class CrossCloneWorktreeFetchTest < Minitest::Test
 
   def test_transient_fetch_failure_is_retried
     with_world do |world|
-      git, spy = spied(failures: 1)
-      result = worktree(world, git: git)
-      assert_equal [2, world.delivered], [spy.fetches.size, world.head(result["path"])]
+      git, spy = spied(failures: 1, sleeps: (sleeps = []))
+      head = world.head(worktree(world, git: git)["path"])
+      assert_equal [2, world.delivered, [1]], [spy.fetches.size, head, sleeps]
+    end
+  end
+
+  def test_resolvable_default_base_creates_worktree_without_fetch
+    with_world do |world|
+      git, spy = spied
+      worktree(world, git: git, base: "origin/main", fetch_ref: "main")
+      assert_equal [[], true], [spy.fetches, File.directory?(world.path)]
     end
   end
 end
