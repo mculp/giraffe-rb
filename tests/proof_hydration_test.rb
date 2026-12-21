@@ -15,6 +15,7 @@ class ProofCheckoutHydrationUnitTest < Minitest::Test
 
   REPO_FILES = {
     ".gitignore" => "node_modules/\n.env\n",
+    "apps/ledger/Gemfile" => "",
     "apps/ledger/package.json" => JSON.generate("name" => "ledger", "scripts" => {"test" => "node --test"}),
     "apps/ledger/src/ledger.js" => "const { sub } = require('@demo/money');\nmodule.exports = { net: (a, b) => sub(a, b) };\n"
   }.freeze
@@ -82,6 +83,7 @@ class ProofCheckoutHydrationE2eTest < Minitest::Test
 
   BUGGY_FILES = {
     ".gitignore" => "node_modules/\n.env\n",
+    "apps/ledger/Gemfile" => "",
     "apps/ledger/package.json" => JSON.generate("name" => "ledger", "scripts" => {"test" => "node --test"}),
     "apps/ledger/src/ledger.js" => "const { sub } = require('@demo/money');\nmodule.exports = { debit: (a, b) => a + b };\n",
     "apps/ledger/test/ledger.test.js" => "const test = require('node:test');\nconst assert = require('node:assert/strict');\nconst { debit } = require('../src/ledger');\ntest('zero debit', () => assert.equal(debit(5, 0), 5));\n"
