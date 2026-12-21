@@ -14,8 +14,8 @@ module Giraffe
     class Driver
       DEFAULT_MILESTONE_LAUNCHER = ->(child, _rev, initial:) { child.activate_queued! if initial }
 
-      def initialize(project, launcher: nil, pr_adapter: nil)
-        @project, @launcher = project, launcher
+      def initialize(project, launcher: nil, pr_adapter: nil, pr_client: nil)
+        @project, @launcher, @pr_client = project, launcher, pr_client
         @milestone_launcher = [launcher, DEFAULT_MILESTONE_LAUNCHER].compact.first
         @outcomes = Outcomes.new(project, **({launcher: launcher, pr_adapter: pr_adapter}.compact))
       end
@@ -23,12 +23,14 @@ module Giraffe
       def tick
         preview = Preview.build(read_pinned!["graph"])
         project.activate_queued!
-        preset_mode ? Presets.new(project, launcher: launcher, outcomes: outcomes).tick(preview) : scheduled_tick(preview)
+        preset_mode ? presets.tick(preview) : scheduled_tick(preview)
       end
 
       private
 
-      attr_reader :project, :launcher, :milestone_launcher, :outcomes
+      attr_reader :project, :launcher, :milestone_launcher, :outcomes, :pr_client
+
+      def presets = Presets.new(project, launcher: launcher, outcomes: outcomes, pr_client: pr_client)
 
       def scheduled_tick(preview)
         plan = Scheduler.decide(preview: preview, records: outcomes.collect(preview), limits: limits)

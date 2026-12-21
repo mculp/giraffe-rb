@@ -9,18 +9,18 @@ module Giraffe
   module Project
     # Project-scoped presets reuse ordinary issue runs and their delivery gates.
     class Presets
-      def initialize(project, launcher: nil, outcomes: nil)
-        @project, @launcher, @outcomes = project, launcher, outcomes
+      def initialize(project, launcher: nil, outcomes: nil, pr_client: nil)
+        @project, @launcher, @outcomes, @pr_client = project, launcher, outcomes, pr_client
       end
 
       def tick(preview)
         preset = Workflows::Contract.project_mode(project.workflow) == "prototype" ? Prototype : Stack
-        preset.new(project, launcher: launcher, outcomes: outcomes).tick(preview)
+        preset.new(project, launcher: launcher, outcomes: outcomes, pr_client: pr_client).tick(preview)
       end
 
       private
 
-      attr_reader :project, :launcher, :outcomes
+      attr_reader :project, :launcher, :outcomes, :pr_client
     end
   end
 end

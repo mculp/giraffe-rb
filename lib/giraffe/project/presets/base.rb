@@ -4,13 +4,13 @@ module Giraffe
   module Project
     # Shared recorded-child access and result shape for project presets.
     class PresetBase
-      def initialize(project, launcher:, outcomes:)
-        @project, @launcher, @outcomes = project, launcher, outcomes
+      def initialize(project, launcher:, outcomes:, pr_client: nil)
+        @project, @launcher, @outcomes, @pr_client = project, launcher, outcomes, pr_client
       end
 
       private
 
-      attr_reader :project, :launcher, :outcomes
+      attr_reader :project, :launcher, :outcomes, :pr_client
 
       def result(decisions: [], launched: [], waiting_on: {})
         {"run_id" => project.id, "decisions" => decisions, "launched" => launched, "waiting_on" => waiting_on, "refused" => nil}

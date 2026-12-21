@@ -1,0 +1,181 @@
+# frozen_string_literal: true
+
+require "json"
+require_relative "../branch_name"
+require_relative "../run"
+require_relative "../workflows/promotion"
+require_relative "../../pr_graph/content/content_scan"
+require_relative "stack_pr_client"
+
+module Giraffe
+  module Project
+    # Stacked child with its recorded publication; branches are the names a downstream PR may target.
+    StackEntry = Data.define(:node, :run_id, :config, :pub, :branches, :status, :promotable) do
+      # An unfinished or promotable run checks its pull request against the published base, so moving it would pause that run.
+      def finished? = %w[delivered draft_pr cancelled].include?(status) && !promotable
+    end
+
+    # Loads stack entries for ordered issues from recorded child runs.
+    class StackEntries
+      def initialize(project)
+        @project = project
+      end
+
+      def build(issues)
+        recorded = project.reload!.state.fetch("children", {})
+        issues.filter_map { |issue| entry(issue["id"], record: recorded[issue["id"]]) }
+      end
+
+      private
+
+      attr_reader :project
+
+      def repo = project.config["github_repo"]
+
+      def entry(node, record:)
+        run_id = record && record["child_run_id"]
+        child = run_id && load_child(run_id)
+        child && stack_entry(node, child: child)
+      end
+
+      def stack_entry(node, child:)
+        pub = publication(child)
+        promotable = Workflows::Promotion.eligible?(child, view: {"publication" => pub})
+        StackEntry.new(node, child.id, child.config, pub, branches(child.id), child.state["status"], promotable)
+      end
+
+      def branches(run_id)
+        [BranchName.for_run(run_id, prefix: project.config["branch_prefix"]), BranchName.legacy_for(run_id)]
+      end
+
+      def load_child(run_id)
+        path = File.join(project.config["runs_dir"], run_id, "run.jsonl")
+        File.file?(path) ? Run.load(path) : nil
+      rescue StandardError
+        nil
+      end
+
+      def publication(child)
+        pub = child.coordinator.recorded_view(verify_blobs: false)["publication"]
+        pub if pub.is_a?(Hash) && pub["number"] && (pub["repository"].nil? || pub["repository"].casecmp?(repo))
+      rescue StandardError
+        nil
+      end
+    end
+
+    # Finds the base an open stacked PR should now target, given which upstream sibling PRs merged.
+    class StackRetargetPlan
+      def initialize(project:, entries:, pr_client:)
+        @project, @entries, @pr_client, @views = project, entries, pr_client, {}
+      end
+
+      def base_of(entry)
+        recorded = project.state.dig("runtime", "stack_retargets", entry.node, "to")
+        recorded || entry.config.fetch("pr_base") { entry.pub&.dig("base_ref") }
+      end
+
+      def target(entry)
+        route(entry)&.first
+      end
+
+      def route(entry)
+        base = base_of(entry)
+        up = upstream(entry, base: base)
+        return nil unless up
+        walk(base: base, up: up, seen: [entry.node], path: [base])
+      end
+
+      def view(entry) = views[entry.pub["number"]] ||= pr_client.view(project.config["github_repo"], entry.pub["number"])
+
+      private
+
+      attr_reader :project, :entries, :pr_client, :views
+
+      def walk(base:, up:, seen:, path:)
+        return [base, path.uniq] unless up && !seen.include?(up.node) && merged?(up)
+        nxt = merged_base(up)
+        walk(base: nxt, up: upstream(up, base: nxt), seen: seen + [up.node], path: path + [nxt])
+      end
+
+      def merged_base(entry)
+        live_base = view(entry)["baseRefName"]
+        live_base && !live_base.empty? ? live_base : (base_of(entry) || default_base)
+      end
+
+      def upstream(entry, base:)
+        earlier = entries.take_while { |other| other.node != entry.node }
+        earlier.find { |other| other.branches.include?(base) }
+      end
+
+      def merged?(entry) = entry.pub && view(entry)["state"] == "MERGED"
+
+      def default_base = project.config.fetch("pr_base", "main")
+    end
+
+    # Moves open stacked PRs off merged upstream sibling branches, recording each move durably.
+    class StackRetargeter
+      ERRORS = [Giraffe::Error, PrGraph::ContractError, JSON::ParserError, SystemCallError].freeze
+
+      def initialize(project, pr_client: nil)
+        @project, @pr_client = project, pr_client || StackPrClient.new
+      end
+
+      def call(issues)
+        entries = StackEntries.new(project).build(issues)
+        return {"retargeted" => []} if repo.to_s.empty? || entries.none?(&:pub)
+        run(entries.select(&:pub), plan: StackRetargetPlan.new(project: project, entries: entries, pr_client: pr_client))
+      end
+
+      private
+
+      attr_reader :project, :pr_client
+
+      def repo = project.config["github_repo"]
+
+      def run(candidates, plan:)
+        outcomes = candidates.map { |entry| attempt(entry, plan: plan) }
+        errors = outcomes.filter_map { |outcome| outcome["error"] }
+        {"retargeted" => outcomes.filter_map { |outcome| outcome["moved"] }}.merge(errors.empty? ? {} : {"retarget_errors" => errors})
+      end
+
+      def attempt(entry, plan:)
+        target, expected = plan.route(entry)
+        target && target != expected.first ? retarget(entry, live: plan.view(entry), expected: expected, target: target) : {}
+      rescue *ERRORS => e
+        {"error" => error_record(entry, from: expected&.first || plan.base_of(entry), target: target, error: e)}
+      end
+
+      def retarget(entry, live:, expected:, target:)
+        return {} unless live["state"] == "OPEN"
+        from = live["baseRefName"]
+        return {} unless from == target || expected.include?(from)
+        return skip(entry, from: from, target: target) unless entry.finished? || from == target
+        {"moved" => move(entry, from: from, target: target)}
+      end
+
+      def skip(entry, from:, target:)
+        reason = Giraffe::Error.new("skipped: child run is #{entry.status} and may still check its pull request against the published base")
+        {"error" => error_record(entry, from: from, target: target, error: reason)}
+      end
+
+      def move(entry, from:, target:)
+        number = entry.pub["number"]
+        pr_client.edit_base(repo, number, base: target) unless from == target
+        checkpoint(entry.node, record: {"pr" => number, "from" => from, "to" => target})
+        from == target ? nil : report(entry, from: from, target: target)
+      end
+
+      def report(entry, from:, target:)
+        {"issue" => entry.node, "child_run_id" => entry.run_id, "pr" => entry.pub["number"], "from" => from, "to" => target}
+      end
+
+      def checkpoint(node, record:)
+        project.lock { project.reload!.checkpoint_entry("stack_retargets", key: node, value: record) }
+      end
+
+      def error_record(entry, from:, target:, error:)
+        {"issue" => entry.node, "pr" => entry.pub["number"], "from" => from, "to" => target, "error" => PrGraph::ContentScan.redact(error.message)}
+      end
+    end
+  end
+end

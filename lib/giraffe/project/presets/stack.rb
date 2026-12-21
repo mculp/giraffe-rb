@@ -2,17 +2,25 @@
 
 require_relative "../../git"
 require_relative "../child_launcher"
+require_relative "../stack_retargeter"
 
 module Giraffe
   module Project
     # One issue run per ticket, in blocker order, each based on the previous delivered PR branch.
     class Stack < PresetBase
       def tick(preview)
-        state = stack_run(ordered_issues(preview))
-        state == :continue ? finish_project : state
+        issues = ordered_issues(preview)
+        state = stack_run(issues)
+        with_retargets(issues, result: state == :continue ? finish_project : state)
       end
 
       private
+
+      def with_retargets(issues, result:)
+        out = StackRetargeter.new(project, pr_client: pr_client).call(issues)
+        errors = out["retarget_errors"]
+        result.merge("retargeted" => out["retargeted"]).merge(errors.to_a.empty? ? {} : {"retarget_errors" => errors})
+      end
 
       def stack_run(issues, previous: nil)
         issue, *rest = issues
