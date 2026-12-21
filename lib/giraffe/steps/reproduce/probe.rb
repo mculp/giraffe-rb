@@ -21,7 +21,7 @@ module Giraffe
         NODE = Stack.new("probe.mjs", "node", "node stored-probe.mjs").freeze
 
         def self.for_dir(dir)
-          node = File.file?(File.join(dir, "package.json")) && Dir.glob(File.join(dir, "{Gemfile,*.gemspec}")).empty?
+          node = File.file?(File.join(dir, "package.json")) && Dir.glob("{Gemfile,*.gemspec}", base: dir).empty?
           node ? NODE : RUBY
         end
 

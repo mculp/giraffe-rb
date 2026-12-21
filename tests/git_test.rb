@@ -684,3 +684,21 @@ class GitChangedPathsTest < Minitest::Test
     sh(nested, "init", "-q")
   end
 end
+
+# Ensures git stderr diagnostics do not break branch lookups on attached HEADs.
+class GitFingerprintDiagnosticsTest < Minitest::Test
+  include CoreGitRepository
+
+  def test_fingerprint_keeps_branch_when_git_writes_diagnostics_to_stderr
+    expected = sh(repo, "symbolic-ref", "--short", "HEAD").strip
+    assert_equal expected, Giraffe::Repository.new(command: tracing_command).fingerprint(repo)["branch"]
+  end
+
+  private def tracing_command
+    real = Giraffe::Command.new
+    Object.new.tap do |cmd|
+      cmd.define_singleton_method(:run!) { |argv, **opts| real.run!(argv, **opts) }
+      cmd.define_singleton_method(:capture) { |argv, **opts| real.capture(argv, **opts).then { |res| argv.include?("symbolic-ref") ? res.merge("stderr" => "trace\n") : res } }
+    end
+  end
+end

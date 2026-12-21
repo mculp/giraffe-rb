@@ -54,6 +54,11 @@ class ReproduceProbeTest < Minitest::Test
     assert_equal "node stored-probe.mjs", result["command"]
   end
 
+  def test_a_bracketed_package_path_still_detects_gemfile_beside_manifest
+    stored, command, result = Dir.mktmpdir { |base| bracketed_ruby_probe(base) }
+    assert_equal [["probe.rb"], RbConfig.ruby, "ruby stored-probe.rb"], [stored, command.first, result["command"]]
+  end
+
   def test_probe_files_keep_their_private_modes
     Dir.mktmpdir do |base|
       probe_in(["package.json"], base: base)
@@ -66,6 +71,12 @@ class ReproduceProbeTest < Minitest::Test
     FileUtils.mkdir_p(File.join(base, "tree", "web"))
     FileUtils.touch([File.join(base, "tree", "Gemfile"), File.join(base, "tree", "web", "package.json")])
     run_probe(files: [], base: base, subdir: "web")
+  end
+
+  private def bracketed_ruby_probe(base)
+    FileUtils.mkdir_p(File.join(base, "tree", "app[web]"))
+    FileUtils.touch([File.join(base, "tree", "app[web]", "package.json"), File.join(base, "tree", "app[web]", "Gemfile")])
+    run_probe(files: [], base: base, subdir: "app[web]")
   end
 
   private def probe_in(files, base: nil)

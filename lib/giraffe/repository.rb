@@ -124,7 +124,7 @@ module Giraffe
     end
 
     # A detached HEAD makes git exit 1 with nothing on stderr, and has no branch to name.
-    def current_branch(repo) = command.capture(%w[git symbolic-ref --quiet --short HEAD], cwd: repo).then { |r| r["stderr"].to_s.empty? && [0, 1].include?(r["status"]) ? (r["stdout"].strip if r["status"].zero?) : raise(Error, "could not read branch: git failed (#{r['status']}): #{r['stderr'].to_s.strip}") }
+    def current_branch(repo) = command.capture(%w[git symbolic-ref --quiet --short HEAD], cwd: repo, timeout: 120, limit: BOOKKEEPING_LIMIT).then { |r| r["status"].zero? ? r["stdout"].strip : (r["status"] == 1 && r["stderr"].to_s.empty? ? nil : raise(Error, "could not read branch: git failed (#{r['status']}): #{Command.tail(r['stderr'].to_s)}")) }
 
     def remote_url(repo, push: false)
       args = push ? %w[remote get-url --push origin] : %w[remote get-url origin]
