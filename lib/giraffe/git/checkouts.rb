@@ -13,6 +13,8 @@ module Giraffe
     class Checkouts
       # Resolves a worktree's base commit. Only when it is missing locally is the stacked parent branch fetched.
       class BaseResolver
+        RESERVED_REF_PREFIXES = %w[+ refs/heads/ refs/tags/ refs/remotes/ refs/notes/ refs/replace/].freeze
+
         def self.for_run(git:, config:)
           resolver = new(git: git, command: Command.new)
           resolver.resolve(Config::RepoLocation.git_root(config), base: config["base"], fetch_ref: config["pr_base"])
@@ -45,7 +47,7 @@ module Giraffe
         end
 
         def safe_branch?(ref)
-          ref && ref != "HEAD" && !ref.start_with?("+", "refs/") && BranchName.valid_name?(ref)
+          ref && ref != "HEAD" && !ref.start_with?(*RESERVED_REF_PREFIXES) && BranchName.valid_name?(ref)
         end
 
         def valid_ref?(repo:, ref:)

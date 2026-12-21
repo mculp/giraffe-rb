@@ -177,13 +177,21 @@ class CrossCloneBaseRefNormalizationTest < Minitest::Test
   include CrossCloneFixtures
 
   UNSAFE_REFS = ["+main", "refs/heads/+main", "refs/tags/v1", "refs/heads/refs/tags/v1",
-                 "refs/heads/refs/heads/giraffe/run_1", "refs/heads/HEAD", "refs/heads/a..b",
-                 "refs/heads/a\nb", "refs/heads/", "refs/heads//main", "refs/heads/--bad"].freeze
+                 "refs/remotes/origin/main", "refs/heads/refs/heads/giraffe/run_1", "refs/heads/HEAD",
+                 "refs/heads/a..b", "refs/heads/a\nb", "refs/heads/", "refs/heads//main", "refs/heads/--bad"].freeze
 
   def test_prequalified_refs_heads_branch_is_fetched_once_without_double_qualification
     with_spy do |world, git, spy|
       result = cut(world, git: git, fetch_ref: "refs/heads/giraffe/run_1")
       assert_equal [world.delivered, [["git", "fetch", "origin", "refs/heads/giraffe/run_1"]]], [world.head(result["path"]), spy.fetches]
+    end
+  end
+
+  def test_custom_non_reserved_refs_prefix_branch_is_fetched_under_refs_heads
+    with_spy do |world, git, spy|
+      Sh.git(world.a, "push", "origin", "#{world.delivered}:refs/heads/refs/team/run_1")
+      result = cut(world, git: git, fetch_ref: "refs/team/run_1")
+      assert_equal [world.delivered, [["git", "fetch", "origin", "refs/heads/refs/team/run_1"]]], [world.head(result["path"]), spy.fetches]
     end
   end
 
