@@ -8,7 +8,60 @@ require "open3"
 require "rbconfig"
 require_relative "../lib/pr_graph/records/process_group"
 
+module ReaperHelpers
+  private
+
+  def dir = @dir ||= Dir.mktmpdir("reaper")
+
+  def snapshot_with(out, success:)
+    status = Struct.new(:success?).new(success)
+    Open3.stub(:capture2, [out, status]) { PrGraph::ProcessGroup.snapshot }
+  end
+
+  def spawned = @spawned ||= []
+
+  def spawn_ruby(code, *args)
+    pid = Process.spawn(RbConfig.ruby, "-e", code, *args, pgroup: true)
+    spawned << pid
+    pid
+  end
+
+  def start_tree(pid_file)
+    child = spawn_ruby(ProcessGroupReaperTest::CHILD_CODE, pid_file)
+    assert wait_until(5) { File.exist?(pid_file) }, "grandchild did not start"
+    grandchild = File.read(pid_file).to_i
+    spawned << grandchild
+    [child, grandchild]
+  end
+
+  def assert_gone(*pids)
+    pids.each { |pid| assert wait_until(3) { !alive?(pid) }, "pid #{pid} survived" }
+  end
+
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+  def wait_until(limit)
+    deadline = now + limit
+    sleep 0.02 until (done = yield) || now > deadline
+    done
+  end
+
+  def alive?(pid)
+    Process.kill(0, pid) == 1
+  rescue Errno::ESRCH
+    false
+  end
+
+  def force_kill(pid)
+    Process.kill("KILL", pid) if pid.is_a?(Integer) && pid > 1
+  rescue Errno::ESRCH, Errno::EPERM
+    nil
+  end
+end
+
 class ProcessGroupReaperTest < Minitest::Test
+  include ReaperHelpers
+
   CHILD_CODE = <<~'RUBY'
     pid_file = ARGV.first
     gp = fork do
@@ -62,6 +115,22 @@ class ProcessGroupReaperTest < Minitest::Test
     assert_gone(grandchild)
   end
 
+  def test_real_ps_snapshot_sees_the_live_process_tree
+    skip "ps is unavailable" if PrGraph::ProcessGroup.snapshot.empty?
+    child, grandchild = start_tree(File.join(dir, "gpid"))
+    rows = PrGraph::ProcessGroup.snapshot.to_h { |pid, ppid, pgid| [pid, [ppid, pgid]] }
+    assert_equal [Process.pid, child], rows.fetch(child)
+    assert_equal [child, grandchild], rows.fetch(grandchild)
+  end
+
+  def test_terminate_reaps_setsid_grandchild_using_the_real_ps
+    skip "ps is unavailable" if PrGraph::ProcessGroup.snapshot.empty?
+    child, grandchild = start_tree(File.join(dir, "gpid"))
+    PrGraph::ProcessGroup.terminate(child)
+    wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
+    assert_gone(grandchild)
+  end
+
   def test_snapshot_asks_ps_for_pid_ppid_and_pgid_in_that_order
     ok = Struct.new(:success?).new(true)
     fake = ->(*argv, **) { argv == %w[ps -eo pid=,ppid=,pgid=] ? ["  7  3  5\n", ok] : ["", ok] }
@@ -73,54 +142,5 @@ class ProcessGroupReaperTest < Minitest::Test
     Process.wait(done)
     [nil, 0, -1, 1, Process.pid, done].each { |target| PrGraph::ProcessGroup.terminate(target) }
     assert alive?(Process.pid)
-  end
-
-  private
-
-  def dir = @dir ||= Dir.mktmpdir("reaper")
-
-  def snapshot_with(out, success:)
-    status = Struct.new(:success?).new(success)
-    Open3.stub(:capture2, [out, status]) { PrGraph::ProcessGroup.snapshot }
-  end
-
-  def spawned = @spawned ||= []
-
-  def spawn_ruby(code, *args)
-    pid = Process.spawn(RbConfig.ruby, "-e", code, *args, pgroup: true)
-    spawned << pid
-    pid
-  end
-
-  def start_tree(pid_file)
-    child = spawn_ruby(CHILD_CODE, pid_file)
-    assert wait_until(5) { File.exist?(pid_file) }, "grandchild did not start"
-    grandchild = File.read(pid_file).to_i
-    spawned << grandchild
-    [child, grandchild]
-  end
-
-  def assert_gone(*pids)
-    pids.each { |pid| assert wait_until(3) { !alive?(pid) }, "pid #{pid} survived" }
-  end
-
-  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-  def wait_until(limit)
-    deadline = now + limit
-    sleep 0.02 until (done = yield) || now > deadline
-    done
-  end
-
-  def alive?(pid)
-    Process.kill(0, pid) == 1
-  rescue Errno::ESRCH
-    false
-  end
-
-  def force_kill(pid)
-    Process.kill("KILL", pid) if pid.is_a?(Integer) && pid > 1
-  rescue Errno::ESRCH, Errno::EPERM
-    nil
   end
 end
