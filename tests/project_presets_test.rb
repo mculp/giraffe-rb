@@ -39,6 +39,12 @@ class ProjectPresetsTest < Minitest::Test
     end
   end
 
+  def test_project_stack_keeps_the_status_wording_for_a_child_that_did_not_fail_to_launch
+    _config, project = start_project("giraffe-project-stack")
+    Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick
+    assert_match(/\Astack issue is /, stack_wait(project, launches: {}).first)
+  end
+
   def test_project_preset_inheritance_pins_mode_and_forbids_switching_mode_or_short_finish
     lib = Giraffe::Workflows::Library.new(Giraffe::Config.new(base))
     child = {"id" => "team-stack", "name" => "Team Stack", "scope" => "project", "parent" => "giraffe-project-stack", "version" => 0, "finish" => "DONE", "nodes" => [], "settings" => {}}
@@ -66,7 +72,13 @@ class ProjectPresetsTest < Minitest::Test
   private
 
   def stack_failed_wait(project, error:)
-    project.update(child_launches: {"ISS-1" => "failed"}, child_launch_errors: error ? {"ISS-1" => error} : {})
+    stack_wait(project, launches: {"ISS-1" => "failed"}, errors: error ? {"ISS-1" => error} : {}).tap do |wait|
+      refute_includes wait.join, "not started"
+    end
+  end
+
+  def stack_wait(project, launches:, errors: {})
+    project.update(child_launches: launches, child_launch_errors: errors)
     Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick.dig("waiting_on", "ISS-1")
   end
 
