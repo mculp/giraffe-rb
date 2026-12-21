@@ -32,18 +32,20 @@ module Giraffe
         # before accept ran (schema-invalid output) leaves only :patch, but it cost a paid call; a replayed kept output
         # leaves the same :patch and cost none.
         def audited_section(section)
-          paid = paid_calls
           ask(section)
         rescue PatchRejected
-          raise unless after_non_patch_refusal?(paid)
+          raise unless after_non_patch_refusal?
           ask(section, retry_refused: false)
         end
 
-        def after_non_patch_refusal?(paid)
-          outcomes == [:refused, :patch] || (outcomes == [:patch] && paid_calls - paid == 2)
+        def after_non_patch_refusal?
+          outcomes == [:refused, :patch] || (outcomes == [:patch] && paid_calls == 2)
         end
 
-        def paid_calls = CallLedger.new(context.run).entries.values.count { |entry| entry.key?("charge") }
+        # The paid spec_audit calls of this attempt, read only once a patch has been refused.
+        def paid_calls
+          CallLedger.new(context.run).entries.values.count { |entry| entry.key?("charge") && entry["role"] == "spec_audit" && entry["attempt"] == context.attempt }
+        end
 
         def outcomes = @outcomes ||= []
 
