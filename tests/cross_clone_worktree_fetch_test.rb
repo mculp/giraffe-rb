@@ -1,0 +1,157 @@
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require "tmpdir"
+require "open3"
+require_relative "../lib/giraffe"
+
+module CrossCloneFixtures
+  ENVS = {"GIT_AUTHOR_NAME" => "t", "GIT_COMMITTER_NAME" => "t", "GIT_AUTHOR_EMAIL" => "t@example.invalid",
+          "GIT_COMMITTER_EMAIL" => "t@example.invalid", "GIT_CONFIG_GLOBAL" => "/dev/null", "GIT_CONFIG_SYSTEM" => "/dev/null"}.freeze
+
+  # Real git helpers.
+  module Sh
+    module_function
+
+    def git(dir, *args)
+      out, err, status = Open3.capture3(ENVS, "git", *args, chdir: dir)
+      raise "git #{args.join(" ")}: #{err}" unless status.success?
+      out.strip
+    end
+
+    def commit(dir, text:)
+      File.write(File.join(dir, "f.txt"), text)
+      git(dir, "add", ".")
+      git(dir, "commit", "-m", text)
+      git(dir, "rev-parse", "HEAD")
+    end
+  end
+
+  # A bare remote, Clone A (which delivers giraffe/run_1) and Clone B (made before the push).
+  World = Struct.new(:root, :a, :b, :delivered) do
+    def self.build(root)
+      bare = File.join(root, "remote.git")
+      Sh.git(root, "init", "--bare", "-b", "main", bare)
+      a = seed(root: root, bare: bare)
+      b = File.join(root, "b").tap { |dir| Sh.git(root, "clone", bare, dir) }
+      new(root, a, b, deliver(a))
+    end
+
+    def self.seed(root:, bare:)
+      File.join(root, "a").tap do |dir|
+        Sh.git(root, "clone", bare, dir)
+        Sh.commit(dir, text: "one")
+        Sh.git(dir, "push", "origin", "HEAD:main")
+      end
+    end
+
+    def self.deliver(dir)
+      Sh.git(dir, "checkout", "-b", "giraffe/run_1")
+      Sh.commit(dir, text: "two").tap { Sh.git(dir, "push", "origin", "giraffe/run_1") }
+    end
+
+    def path = File.join(root, "wt")
+    def head(dir) = Sh.git(dir, "rev-parse", "HEAD")
+  end
+
+  # Records every command and can fail the first fetches transiently.
+  Spy = Struct.new(:inner, :calls, :failures) do
+    def run!(argv, **options)
+      calls << argv
+      flake! if argv.include?("fetch") && failures.positive?
+      inner.run!(argv, **options)
+    end
+
+    def capture(argv, **options)
+      calls << argv
+      inner.capture(argv, **options)
+    end
+
+    def flake!
+      self.failures -= 1
+      raise Giraffe::Error, "git failed (128): Could not resolve host"
+    end
+
+    def method_missing(name, ...) = inner.public_send(name, ...)
+    def respond_to_missing?(*) = true
+
+    def fetches = calls.select { |argv| argv.include?("fetch") }
+    def lookups = calls.select { |argv| argv.include?("get-url") }
+  end
+
+end
+
+class CrossCloneWorktreeFetchTest < Minitest::Test
+  include CrossCloneFixtures
+
+  def with_world(&block) = Dir.mktmpdir("giraffe-cross-clone-") { |root| block.call(World.build(root)) }
+
+  def spied(failures: 0, origin: nil)
+    Sh.git(origin, "remote", "remove", "origin") if origin
+    spy = Spy.new(Giraffe::Command.new, [], failures)
+    [Giraffe::Git.new(command: spy, sleeper: ->(_) {}), spy]
+  end
+
+  def worktree(world, git:, base: world.delivered, fetch_ref: "giraffe/run_1")
+    git.worktree(repo: world.b, path: world.path, branch: "giraffe/run_2", base: base, fetch_ref: fetch_ref)
+  end
+
+  def test_fetches_missing_base_from_origin
+    with_world do |world|
+      refute Open3.capture3("git", "cat-file", "-e", "#{world.delivered}^{commit}", chdir: world.b)[2].success?
+      result = worktree(world, git: Giraffe::Git.new)
+      assert_equal [world.delivered] * 2, [world.head(result["path"]), result["base_sha"]]
+    end
+  end
+
+  def test_no_fetch_when_base_resolves_locally
+    with_world do |world|
+      git, spy = spied
+      worktree(world, git: git, base: world.head(world.b))
+      assert_equal [[], []], [spy.fetches, spy.lookups]
+    end
+  end
+
+  def test_four_keyword_callers_still_work
+    with_world do |world|
+      result = Giraffe::Git.new.worktree(repo: world.b, path: world.path, branch: "giraffe/run_2", base: "HEAD")
+      assert_equal world.head(world.b), result["base_sha"]
+    end
+  end
+
+  def test_no_fetch_without_origin
+    with_world do |world|
+      git, spy = spied(origin: world.b)
+      assert_raises(Giraffe::Error) { worktree(world, git: git) }
+      assert_empty spy.fetches
+    end
+  end
+
+  def test_invalid_fetch_ref_reraises_without_fetching
+    ["--bad", nil, "HEAD", ""].each { |ref| assert_no_fetch_for(ref) }
+  end
+
+  def assert_no_fetch_for(ref)
+    with_world do |world|
+      git, spy = spied
+      assert_raises(Giraffe::Error) { worktree(world, git: git, fetch_ref: ref) }
+      assert_equal [[], false], [spy.fetches, File.exist?(world.path)]
+    end
+  end
+
+  def test_branch_lacking_base_fetches_once_then_raises
+    with_world do |world|
+      git, spy = spied
+      assert_raises(Giraffe::Error) { worktree(world, git: git, fetch_ref: "main") }
+      assert_equal [1, false], [spy.fetches.size, File.exist?(world.path)]
+    end
+  end
+
+  def test_transient_fetch_failure_is_retried
+    with_world do |world|
+      git, spy = spied(failures: 1)
+      result = worktree(world, git: git)
+      assert_equal [2, world.delivered], [spy.fetches.size, world.head(result["path"])]
+    end
+  end
+end
