@@ -65,7 +65,7 @@ module Giraffe
       def workflow_summary
         workflow = run.workflow
         summary = {"steps" => workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
-                   "workflow" => workflow&.slice(*Workflows::Projection::SUMMARY)&.reject { |key, value| key == "project_mode" && value.nil? }}
+                   "workflow" => Workflows::Projection.summary_of(workflow, kind: run.state["kind"])}
         return summary unless workflow
         summary.merge("workflow_revision_id" => run.workflow_revision_id, "workflow_revisions" => WorkflowRevisions.of(run))
       end

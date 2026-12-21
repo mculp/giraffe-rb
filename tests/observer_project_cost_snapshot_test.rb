@@ -69,6 +69,14 @@ class ObserverProjectMetadataSnapshotTest < Minitest::Test
     refute read(issue.id).dig("run", "workflow").to_h.key?("project_mode")
   end
 
+  def test_single_ticket_run_with_stack_preset_omits_project_mode_everywhere
+    snap = Giraffe::Workflows::Library.new(config).resolve("giraffe-project-stack")
+    ticket = Giraffe::Run.start(config.pinned(snap), ticket: {"id" => "ENG-1", "title" => "One ticket"})
+    [read(ticket.id).fetch("run"), Giraffe::GraphView.new(ticket.reload!).snapshot].each do |view|
+      refute view.key?("project_mode") || view["workflow"].to_h.key?("project_mode")
+    end
+  end
+
   def test_child_launch_errors_surface_and_omit_blank_entries
     run = start_project("team-stack", parent: "giraffe-project-stack")
     run.update(child_launch_errors: {"ISS-1" => "launch timed out", "ISS-2" => "   ", "ISS-3" => nil})
