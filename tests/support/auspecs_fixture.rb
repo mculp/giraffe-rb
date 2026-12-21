@@ -41,8 +41,7 @@ module AuspecsFixture
 
   def teardown
     ENV.replace(environment)
-    FileUtils
-.remove_entry(home)
+    FileUtils.remove_entry(home)
   end
 
   private
@@ -50,7 +49,6 @@ module AuspecsFixture
   attr_reader :home, :environment
 
   def search_path = environment.fetch("PATH")
-
   def tree = File.join(home, "tree")
   def bin = File.join(home, "bin")
   def audit = File.join(home, "audit.json")
