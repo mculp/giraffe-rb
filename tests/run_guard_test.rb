@@ -80,6 +80,14 @@ class RunGuardUnitTest < Minitest::Test
     assert_match(/--max-model-calls N raises.*1\.\.500.*never lowers/, Giraffe::CliHelp::USAGE)
   end
 
+  def test_resume_with_raised_max_run_seconds_unblocks_and_never_lowers
+    run = start(max_run_seconds: 10).tap { |item| item.checkpoint("elapsed_seconds", value: 15.0) }
+    assert_equal 3600, Giraffe::CliOptions.new(["resume", "--max-run-seconds", "3600", "run.jsonl"]).parse.options[:max_run_seconds]
+    resume_with(run, max_run_seconds: 30)
+    assert_nil Giraffe::RunGuard.new(Giraffe::Run.load(run.path), clock: -> { 0.0 }).check_call!(role: "build")
+    assert_equal 30, resume_with(run, max_run_seconds: 5).then { Giraffe::Run.load(run.path).state.dig("runtime", "max_run_seconds") }
+  end
+
   private
 
   def resume_with(run, **options)
