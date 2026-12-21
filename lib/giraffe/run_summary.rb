@@ -77,13 +77,13 @@ module Giraffe
     end
 
     def settled(entries)
-      (entries.reject { |entry| entry["state"] == "started" }.sum { |entry| entry["charge"] } + 0.0).round(4)
+      (entries.reject { |entry| entry["state"] == "started" }.sum { |entry| entry.fetch("charge", 0.0) } + 0.0).round(4)
     end
 
     def progress_stats = {"events" => run.events.length, "created_at" => state["created_at"], "candidate_sha" => candidate}
 
     def reserved(entries)
-      entries.select { |entry| entry["state"] == "started" }.sum { |entry| entry["charge"] }.round(4)
+      entries.select { |entry| entry["state"] == "started" }.sum { |entry| entry.fetch("charge", 0.0) }.round(4)
     end
 
     def candidate
