@@ -137,6 +137,14 @@ class ProjectStackRetargetTest < Minitest::Test
     assert_equal [[3, stack.branch(1), "main"]], moves(tick(stack.project, client: client))
   end
 
+  def test_published_child_still_in_flight_is_left_alone_until_delivered
+    stack, client = in_flight_fixture
+    assert_equal [], tick(stack.project, client: client)["retargeted"]
+    assert_equal [[], nil], [client.edits, stack.project.reload!.state.dig("runtime", "stack_retargets", "ISS-2")]
+    child_run(stack.runs[1]).update(status: "delivered")
+    assert_equal [[2, stack.branch(1), "main"]], moves(tick(stack.project, client: client))
+  end
+
   def test_second_tick_returns_nothing_and_makes_no_further_calls
     stack = delivered_stack
     client = fake(1 => merged_pr("main"), 2 => open_pr(stack.branch(1)), 3 => open_pr("main"))
@@ -146,6 +154,13 @@ class ProjectStackRetargetTest < Minitest::Test
   end
 
   private
+
+  # PR 1 merged while the run behind PR 2 is published but has not reached delivered.
+  def in_flight_fixture
+    stack = delivered_stack
+    child_run(stack.runs[1]).update(status: "running")
+    [stack, fake(1 => merged_pr("main"), 2 => open_pr(stack.branch(1)), 3 => open_pr("main"))]
+  end
 
   def idle_tick(project, client:)
     calls = client.edits.size + client.views.size

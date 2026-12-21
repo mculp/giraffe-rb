@@ -9,7 +9,10 @@ require_relative "stack_pr_client"
 module Giraffe
   module Project
     # Stacked child with its recorded publication; branches are the names a downstream PR may target.
-    StackEntry = Data.define(:node, :run_id, :config, :pub, :branches)
+    StackEntry = Data.define(:node, :run_id, :config, :pub, :branches, :status) do
+      # A run still in flight checks its pull request against the published base, so only a delivered one may move.
+      def movable? = !pub.nil? && status == "delivered"
+    end
 
     # Loads stack entries for ordered issues from recorded child runs.
     class StackEntries
@@ -31,7 +34,7 @@ module Giraffe
       def entry(node, record:)
         run_id = record && record["child_run_id"]
         child = run_id && load_child(run_id)
-        child && StackEntry.new(node, run_id, child.config, publication(child), branches(run_id))
+        child && StackEntry.new(node, run_id, child.config, publication(child), branches(run_id), child.state["status"])
       end
 
       def branches(run_id)
@@ -107,7 +110,7 @@ module Giraffe
       def call(issues)
         entries = StackEntries.new(project).build(issues)
         return {"retargeted" => []} if repo.to_s.empty? || entries.none?(&:pub)
-        run(entries.select(&:pub), plan: StackRetargetPlan.new(project: project, entries: entries, pr_client: pr_client))
+        run(entries.select(&:movable?), plan: StackRetargetPlan.new(project: project, entries: entries, pr_client: pr_client))
       end
 
       private
