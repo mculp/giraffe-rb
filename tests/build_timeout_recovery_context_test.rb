@@ -25,9 +25,24 @@ class BuildInterruptionContextTest < Minitest::Test
     assert_equal 12.5, meta["timeout_seconds"]
   end
 
+  def test_output_cap_command_limit_omits_timeout_guidance
+    detail = "claude output exceeds 2000000 bytes"
+    payload = Context.build("reason" => "timeout", "modified" => ["app.rb"], "untracked" => [], "detail" => detail)
+    assert_equal detail, payload["detail"]
+    refute payload.key?("timeout_seconds")
+    refute payload.key?("guidance")
+  end
+
+  def test_timeout_detail_scrubs_local_executable_paths_and_mirror_scrub_matches
+    raw = "/opt/local/bin/claude timed out after 900s"
+    assert_equal "claude timed out after 900s", Context.metadata(Giraffe::CommandLimit.new(raw))["detail"]
+    scrubbed = Giraffe::MirrorScrub.runtime("interruptions" => {"k" => {"detail" => raw}})
+    assert_equal "claude timed out after 900s", scrubbed.dig("interruptions", "k", "detail")
+  end
+
   def test_build_bounds_paths_and_detail_bytes_with_valid_utf8
     many = (1..25).map { |i| "lib/file_#{i}.rb" }
-    long = "café " * 200
+    long = "timed out after 60s " + ("café " * 200)
     payload = Context.build("reason" => "timeout", "modified" => many, "untracked" => many, "detail" => long)
     assert_bounded_payload(payload, many: many)
   end

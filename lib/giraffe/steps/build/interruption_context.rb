@@ -2,6 +2,7 @@
 
 require_relative "../../../../scripts/content_scan"
 require_relative "../../errors"
+require_relative "../../mirror_scrub"
 
 module Giraffe
   module Steps
@@ -31,7 +32,7 @@ module Giraffe
         end
 
         def sanitize_detail(text)
-          cleaned = PrGraph::ContentScan.redact(text.to_s.scrub).strip
+          cleaned = MirrorScrub.scrub_detail(PrGraph::ContentScan.redact(text.to_s.scrub).strip)
           return cleaned if cleaned.bytesize <= MAX_DETAIL_BYTES
           cleaned.byteslice(0, MAX_DETAIL_BYTES).scrub("")
         end
@@ -56,7 +57,8 @@ module Giraffe
         def timeout_fields(entry)
           detail = sanitize_detail(entry["detail"])
           seconds = entry["timeout_seconds"].nil? ? extract_timeout_seconds(detail) : entry["timeout_seconds"]
-          {"guidance" => TIMEOUT_GUIDANCE, "detail" => detail.empty? ? nil : detail, "timeout_seconds" => seconds}.compact
+          guidance = TIMEOUT_GUIDANCE if seconds
+          {"guidance" => guidance, "detail" => detail.empty? ? nil : detail, "timeout_seconds" => seconds}.compact
         end
 
         private_class_method :extract_timeout_seconds, :bounded_paths, :truncation_counts, :timeout_fields
