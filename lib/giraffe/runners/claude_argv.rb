@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "json"
+require_relative "../../pr_graph/claude_model"
+require_relative "tool_profile"
 
 module Giraffe
   module Runners
@@ -26,23 +28,39 @@ module Giraffe
                 "Edit(/**/.env*)", "Edit(/**/AGENTS.md)", "Edit(/**/CLAUDE.md)"].freeze
       # A call runs no slash command and leaves no session behind.
       STATELESS = ["--disable-slash-commands", "--no-session-persistence"].freeze
+      # The existing string catalog can pin a level, e.g. opus[high] or claude-sonnet-5-6[1m][max].
+      SELECTION = /\A([a-z0-9][a-z0-9_.:@\/-]*(?:\[(?:1m|200k)\])?)(?:\[([a-z]+)\])?\z/i
 
       def initialize(config:, task:)
         @config, @task = config, task
+        selected = task.model || configured_models.fetch(task.step, config["model"])
+        @model, level = parse(selected)
+        @effort = profile.effort || level
+        validate_effort! if effort
       end
+
+      attr_reader :model, :effort
 
       def to_a
         [config["claude_bin"], "-p", "--output-format", "json", "--json-schema", JSON.generate(enveloped), *ISOLATION,
          "--tools", tools.join(","), "--allowedTools", *allowed, *denied, *sandbox, *STATELESS,
-         "--max-turns", max_turns.to_s, "--max-budget-usd", task.budget_usd.to_s, "--model", model, *effort]
+         "--max-turns", max_turns.to_s, "--max-budget-usd", task.budget_usd.to_s, "--model", model, *effort_flag]
       end
-
-      # The model this task's call runs on: the task's own, else the one configured for its step, else the run's.
-      def model = task.model || configured_models.fetch(task.step, config["model"])
 
       private
 
       attr_reader :config, :task
+
+      def parse(selected)
+        match = selected.is_a?(String) && SELECTION.match(selected)
+        raise Error, "expected a Claude model name with optional [effort]" unless match
+        match.captures
+      end
+
+      def validate_effort!
+        raise Error, "effort must be one of #{ToolProfile::EFFORTS.join(', ')}" unless ToolProfile::EFFORTS.include?(effort)
+        raise Error, "#{model} does not support #{effort} effort" unless PrGraph::ClaudeModel.new(model).supports_effort?(effort)
+      end
 
       def enveloped = {"type" => "object", "properties" => {ENVELOPE => task.schema}, "required" => [ENVELOPE], "additionalProperties" => false}
       def tools = (task.writable ? READING + WRITING : READING) + opened
@@ -51,7 +69,7 @@ module Giraffe
       def denied = DENIED - opened - (profile.subagents? ? ["Task"] : [])
       def opened = [*("Bash" if profile.shell?), *("Agent" if profile.subagents?)]
       def sandbox = profile.sandboxed? ? ["--settings", JSON.generate({"sandbox" => profile.sandbox})] : []
-      def effort = profile.effort ? ["--effort", profile.effort] : []
+      def effort_flag = effort ? ["--effort", effort] : []
       def profile = task.profile
       # The task's turn limit wins over the pinned config, which is never changed; no call exceeds the cap.
       def max_turns = [Integer(task.max_turns || config["max_turns"]), MAX_TURNS].min

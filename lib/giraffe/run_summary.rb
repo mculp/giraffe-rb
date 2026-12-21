@@ -62,29 +62,33 @@ module Giraffe
     end
 
     def stats
-      ledger = CallLedger.new(run)
-      entries = ledger.entries.values
-      basic_stats.merge(cost_stats(ledger, entries: entries)).merge(progress_stats)
+      entries = CallLedger.new(run).entries.values.select { |entry| entry.key?("charge") }
+      basic_stats.merge(cost_stats(entries)).merge(progress_stats)
     rescue StandardError
       basic_stats
     end
 
     def basic_stats = {"ticket" => state.dig("ticket", "id"), "workflow" => state.dig("config", "workflow_snapshot", "name")}
 
-    def cost_stats(ledger, entries:)
-      {"calls" => entries.count { |entry| entry["role"] }, "charged_usd" => settled(entries),
-       "reserved_usd" => reserved(entries), "budget_usd" => state.dig("config", "run_budget_usd")}
+    def cost_stats(entries)
+      groups = entries.select { |entry| entry["model"] }.group_by { |entry| model_details(entry) }
+      usage = groups.map { |model, calls| model.merge(amounts(calls)) }
+      amounts(entries).merge("budget_usd" => state.dig("config", "run_budget_usd"), "usage_by_model" => usage)
     end
 
-    def settled(entries)
-      (entries.reject { |entry| entry["state"] == "started" }.sum { |entry| entry.fetch("charge", 0.0) } + 0.0).round(4)
+    # Keep a mixed-model bill together. A total reported by the CLI can differ from the sum of list prices.
+    def model_details(entry)
+      ids = entry.dig("usage", "models").to_h.keys.sort
+      entry.slice("model", "effort").merge("model_ids" => ids)
     end
 
+    def amounts(entries)
+      reserved, settled = entries.partition { |entry| entry["state"] == "started" }
+      {"calls" => entries.size, "charged_usd" => total(settled), "reserved_usd" => total(reserved)}
+    end
+
+    def total(entries) = entries.sum(0.0) { |entry| entry.fetch("charge") }.round(8)
     def progress_stats = {"events" => run.events.length, "created_at" => state["created_at"], "candidate_sha" => candidate}
-
-    def reserved(entries)
-      entries.select { |entry| entry["state"] == "started" }.sum { |entry| entry.fetch("charge", 0.0) }.round(4)
-    end
 
     def candidate
       return nil if parent?

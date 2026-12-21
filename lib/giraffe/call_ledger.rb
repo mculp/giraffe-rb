@@ -52,11 +52,11 @@ module Giraffe
 
     # Returns the reservation, an entry of its own so that asking again keeps any earlier unknown charge. It names the
     # model the runner resolved for the call, nil when the runner uses none.
-    def reserve(key, request:, limit:, model: nil)
+    def reserve(key, request:, limit:, **selection)
       "#{key}:#{SecureRandom.uuid}".tap do |reservation|
         retry_of = self.reservation(key) if refusal(key)
         entry = outcome(request, reservation: nil).merge("charge" => limit, "state" => "started", "retry_of" => retry_of).compact
-        write(reservation, entry: entry.merge("model" => model))
+        write(reservation, entry: entry.merge(model_fields(**selection)))
       end
     end
 
@@ -79,12 +79,11 @@ module Giraffe
 
     attr_reader :run
 
+    def model_fields(model: nil, effort: nil) = {"effort" => effort}.compact.merge("model" => model)
+
     def outcome(request, reservation:) = {"role" => request.role, "attempt" => request.attempt, "reservation" => reservation}.compact
 
-    def billable?(usage)
-      cost = usage && usage["cost_usd"]
-      cost.is_a?(Numeric) && cost.finite? && cost >= 0
-    end
+    def billable?(usage) = usage.is_a?(Hash) && ModelUsage.valid_cost?(usage["cost_usd"])
 
     def bill(reservation, state:, usage:)
       write(reservation, entry: entries.fetch(reservation).merge("charge" => usage.fetch("cost_usd"), "state" => state, "usage" => usage))
@@ -92,6 +91,7 @@ module Giraffe
 
     def record_tokens(reservation, usage:, ended: {})
       tokens = ModelUsage.tokens(usage)
+      tokens.merge!(usage.slice("models")) if usage.is_a?(Hash)
       return if tokens.empty? && ended.empty?
       entry = entries.fetch(reservation).merge(ended)
       write(reservation, entry: tokens.empty? ? entry : entry.merge("usage" => entry["usage"].to_h.merge(tokens)))

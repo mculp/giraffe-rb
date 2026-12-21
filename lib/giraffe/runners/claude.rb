@@ -3,11 +3,11 @@
 require "json"
 require "rubygems/version"
 require_relative "../command"
-require_relative "../model_usage"
 require_relative "../sandbox/cache_env"
 require_relative "../sandbox/ruby_paths"
 require_relative "claude_argv"
 require_relative "claude_failure"
+require_relative "claude_usage"
 
 module Giraffe
   module Runners
@@ -38,23 +38,29 @@ module Giraffe
       end
 
       def call(task)
-        check_version!(task.cwd) unless checked
-        result = capture(task)
-        read(step: task.step, result: result, profile: task.profile)
+        argv = ClaudeArgv.new(config: config, task: task)
+        result = capture(task, argv: argv.to_a)
+        read(task, result: result, argv: argv)
       rescue JSON::ParserError
         raise ClaudeFailure.malformed(step: task.step, result: result, profile: task.profile)
       end
 
       # The model a call for this task runs on, recorded when the call is dispatched.
-      def model_for(task) = ClaudeArgv.new(config: config, task: task).model
+      def model_for(task) = selection_for(task).fetch(:model)
+
+      def selection_for(task)
+        argv = ClaudeArgv.new(config: config, task: task)
+        {model: argv.model, effort: argv.effort}
+      end
 
       private
 
       attr_reader :config, :command, :checked
 
       # Input travels over stdin, never in process arguments.
-      def capture(task)
-        command.capture(ClaudeArgv.new(config: config, task: task).to_a, cwd: task.cwd, env: environment(task.profile, cwd: task.cwd), clean_env: true,
+      def capture(task, argv:)
+        check_version!(task.cwd) unless checked
+        command.capture(argv, cwd: task.cwd, env: environment(task.profile, cwd: task.cwd), clean_env: true,
                         input: task.prompt, timeout: config["call_timeout"])
       end
 
@@ -83,11 +89,11 @@ module Giraffe
       def inherited(profile) = profile.shell? ? SHELL_ENV : Command::BASE_ENV
 
       # What claude printed: its answer and what it cost, or why it is not an answer.
-      def read(step:, result:, profile:)
+      def read(task, result:, argv:)
         doc = result_event(parse_stdout(result["stdout"]))
-        usage = reported_usage(doc)
+        usage = ClaudeUsage.new(doc, model: argv.model).to_h
         return {"output" => doc["structured_output"][ENVELOPE], "usage" => usage} if succeeded?(result: result, doc: doc)
-        raise ClaudeFailure.for_result(step: step, result: result, doc: doc, profile: profile).tap { |error| error.usage = usage }
+        raise ClaudeFailure.for_result(step: task.step, result: result, doc: doc, profile: task.profile).tap { |error| error.usage = usage }
       end
 
       def parse_stdout(raw)
@@ -115,12 +121,6 @@ module Giraffe
       def succeeded?(result:, doc:)
         result["status"].zero? && doc["type"] == "result" && doc["subtype"] == "success" && !doc["is_error"] &&
           doc["structured_output"].is_a?(Hash) && doc["structured_output"].key?(ENVELOPE)
-      end
-
-      def reported_usage(doc)
-        cost = doc.fetch("total_cost_usd", nil)
-        turns = doc.fetch("num_turns", nil)
-        {"cost_usd" => cost.nil? ? 0.0 : cost, "turns" => turns.nil? ? 0 : turns}.merge(ModelUsage.tokens(doc["usage"]))
       end
 
       def check_version!(cwd)

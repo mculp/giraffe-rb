@@ -1,18 +1,10 @@
 # frozen_string_literal: true
 
+require_relative "../claude_model"
+
 module PrGraph
   module Metrics
     class Usage
-      PRICING = [
-        [/fable-5|mythos/,                    {in: 10.0, out: 50.0}],
-        [/opus-5|opus-4-8|opus-4-7|opus-4-6/, {in: 5.0,  out: 25.0}],
-        [/opus/,                              {in: 15.0, out: 75.0}],
-        [/sonnet-5/,                          {in: 2.0,  out: 10.0}],
-        [/sonnet/,                            {in: 3.0,  out: 15.0}],
-        [/haiku-4-5/,                         {in: 1.0,  out: 5.0}],
-        [/haiku/,                             {in: 0.8,  out: 4.0}]
-      ].freeze
-
       TOKEN_FIELDS = %i[input cache_w5 cache_w1 cache_read output].freeze
 
       def initialize(events)
@@ -55,15 +47,7 @@ module PrGraph
         def cost
           charged = event["charged_cents"]
           return charged.to_f / 100.0 unless charged.nil?
-          rate = PRICING.find { |pattern, _| model.to_s.match?(pattern) }&.last
-          priced(rate) if rate
-        end
-
-        private
-
-        def priced(rate)
-          (tokens[:input] * rate[:in] + tokens[:cache_w5] * rate[:in] * 1.25 +
-            tokens[:cache_w1] * rate[:in] * 2.0 + tokens[:cache_read] * rate[:in] * 0.1 + tokens[:output] * rate[:out]) / 1_000_000.0
+          ClaudeModel.new(model).cost(tokens)
         end
       end
     end
