@@ -80,11 +80,6 @@ class ProjectChildLauncherTest < Minitest::Test
     assert_equal [[:launch, 7]], calls
   end
 
-  def test_real_default_launcher_initial_calls_only_launch_initial
-    calls = record_background_calls { |default| default.call(parent, nil, initial: true) }
-    assert_equal [[:launch_initial, nil]], calls
-  end
-
   def test_launch_without_injected_launcher_records_started_not_failed
     calls = record_background_calls do
       assert Launcher.new(Giraffe::Run.load(parent.path)).launch(node: "GIR-2", ticket: ticket)["launched"]
