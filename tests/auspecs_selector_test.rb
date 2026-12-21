@@ -173,10 +173,16 @@ class AuspecsAuditTrustTest < Minitest::Test
     assert_full("audit_changed", result: choose_inside)
   end
 
-  def test_a_link_from_elsewhere_to_an_audit_in_the_checkout
-    File.write(File.join(tree, INSIDE), JSON.generate(AUDIT))
+  def test_a_link_from_elsewhere_through_a_link_in_the_checkout
+    File.symlink(audit, File.join(tree, INSIDE))
     link = File.join(home, "link.json").tap { |path| File.symlink(File.join(tree, INSIDE), path) }
-    assert_full("audit_changed", result: choose_inside(config: link))
+    assert_full("audit_linked", result: choose_inside(config: link))
+  end
+
+  def test_a_linked_directory_that_leads_through_the_checkout
+    File.symlink(home, File.join(tree, "linked"))
+    File.symlink(File.join(tree, "linked"), File.join(home, "outer"))
+    assert_full("audit_linked", result: choose_inside(config: File.join(home, "outer", "audit.json")))
   end
 
   private

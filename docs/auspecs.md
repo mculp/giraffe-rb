@@ -28,7 +28,7 @@ inventory format. Then add the tool to your repository's trusted configuration:
 ```
 
 The inventory decides which checks may be left out, so a candidate must not be able to change it. Commit it, or
-keep it outside the checkout and give an absolute path. An inventory inside the checkout is used only while it is
+keep it outside the checkout and give its real absolute path, with no symbolic links in it. An inventory inside the checkout is used only while it is
 identical to the one in the base commit. After either side changes it, the full set runs.
 
 Add a tool node for `Auspecs`, and link its `tests` output to the input of your test runner's node.
@@ -61,6 +61,7 @@ both cases because outputs are kept only for a clean exit.
 | `refs_unresolved`, `candidate_stale` | A ref is not a commit here, or the candidate is not checked out. |
 | `audit_invalid` | The inventory file is missing, malformed or empty. |
 | `audit_changed` | The inventory is inside the checkout and differs from the one in the base commit. |
+| `audit_linked` | The inventory is outside the checkout and its path goes through a symbolic link. |
 | `planner_unavailable`, `planner_failed`, `planner_limit` | The planner could not start, exited nonzero, or passed its time or output limit. |
 | `plan_malformed`, `plan_unsupported` | The output is not a well-formed plan, or its version or mode is unknown. |
 | `plan_full` | Auspecs itself chose the full suite. The reason lists its causes. |
