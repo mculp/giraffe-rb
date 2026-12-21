@@ -28,13 +28,12 @@ module Giraffe
         attr_reader :context, :candidate, :changed_paths
 
         # Each accept invocation leaves its outcome, so a patch refusal that follows a non-patch one can be told apart.
-        # One extra ask only when a patch refusal follows a non-patch one: Model's own retry covers the rest. A schema
-        # refusal happens before the accept block runs, so it leaves no outcome: a lone :patch is a patch refusal on
-        # the second call, after the first was refused before the audit saw it.
+        # One extra ask only when a patch refusal follows a non-patch one the audit itself saw: Model's own retry covers
+        # the rest. A lone :patch is ambiguous (a replayed kept output looks the same), so it is never retried.
         def audited_section(section)
           ask(section)
         rescue PatchRejected
-          raise unless [[:refused, :patch], [:patch]].include?(outcomes)
+          raise unless outcomes == [:refused, :patch]
           ask(section, retry_refused: false)
         end
 
