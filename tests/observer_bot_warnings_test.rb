@@ -53,16 +53,18 @@ class ObserverBotWarningsTest < Minitest::Test
   def test_error_without_excerpt_has_no_trailing_text
     run = checkpointed(errors: [{"reviewer" => BOT, "excerpt" => ""}], timed_out: [])
     assert_equal ["Account or configuration error from #{BOT}"], read(run.id).dig("run", "bot_feedback_warnings")
+    assert_equal({"bot_feedback_warnings" => ["Account or configuration error from #{BOT}"]}, PROJECTION.project(run))
   end
 
   def test_empty_blank_and_non_string_entries_add_nothing
     run = checkpointed(errors: [{"reviewer" => " "}, "junk", nil, {"excerpt" => "x"}], timed_out: [" ", "", nil, 5])
+    assert_equal({}, PROJECTION.project(run))
     assert_clean_everywhere(run)
   end
 
   def test_duplicates_listed_once_in_first_seen_order
     run = checkpointed(errors: [], timed_out: ["b-bot", BOT, "b-bot", BOT])
-    assert_equal ["b-bot", BOT], read(run.id).dig("run", "timed_out_bot_reviewers")
+    assert_equal ["Timed out waiting on b-bot", "Timed out waiting on #{BOT}"], PROJECTION.project(run)["bot_feedback_warnings"]
   end
 
   # The store refuses secret-looking state, so the projection is exercised on a stand-in run.
