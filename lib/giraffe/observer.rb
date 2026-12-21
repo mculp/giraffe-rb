@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "observer/bot_feedback_warnings"
 require_relative "observer/catalog"
 require_relative "observer/event_page"
 require_relative "observer/evidence"
