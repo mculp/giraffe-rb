@@ -3,6 +3,7 @@
 require "json"
 require "time"
 require_relative "call_ledger"
+require_relative "cost_split"
 require_relative "observer/bot_feedback_warnings"
 require_relative "../../scripts/outcome_contract"
 
@@ -55,9 +56,10 @@ module Giraffe
     end
 
     def details(snapshot)
+      cost = CostSplit.of(run)
       {"ticket" => run.state.dig("ticket", "id"), "candidate_sha" => snapshot.dig("published", "candidate_sha"),
-       "model_calls" => charges, "cost_usd" => CallLedger.new(run).spent.round(4),
-       "duration_seconds" => duration_seconds(snapshot.fetch("events")),
+       "model_calls" => charges, "cost_usd" => cost["total_usd"].round(4), "settled_usd" => cost["settled_usd"],
+       "reserved_usd" => cost["reserved_usd"], "duration_seconds" => duration_seconds(snapshot.fetch("events")),
        "red_edges" => snapshot.fetch("events").count { |event| event["e"] == "edge" }, "journal" => run.path}
     end
 

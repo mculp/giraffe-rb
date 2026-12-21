@@ -2,6 +2,7 @@
 
 require_relative "graph_rollup/attention"
 require_relative "graph_rollup/pinned"
+require_relative "graph_rollup/project_fields"
 
 module Giraffe
   # Read-only roll-up of a project or milestone run's children. Derived on read from recorded
@@ -20,7 +21,7 @@ module Giraffe
 
     def call
       rows, items = walk(run, snapshot: own, ancestors: [])
-      {"children" => rows, "needs_attention" => Attention.summarize(items)}.merge(pinned.fields(run))
+      {"children" => rows, "needs_attention" => Attention.summarize(items)}.merge(pinned.fields(run)).merge(ProjectFields.parent_fields(run))
     end
 
     private
@@ -38,15 +39,16 @@ module Giraffe
     def build_row(ctx, node:, record:)
       child = child_loader.call(ctx[:run], record["child_run_id"])
       row = base_row(ctx, node: node, record: record, child: child)
-      row = enrich_row(row, child: child, path: ctx[:path], items: ctx[:items]) if child
+      row = enrich_row(ctx, row: row, child: child) if child
       apply_launch_failure(ctx, node: node, row: row, child: child)
     end
 
-    def enrich_row(row, child:, path:, items:)
+    def enrich_row(ctx, row:, child:)
       child_snapshot = snapshotter.call(child)
-      nested_rows, nested_items = child_details(child, child_snapshot: child_snapshot, path: path)
-      items.concat(nested_items)
-      merge_progress(row, child: child, snapshot: child_snapshot, nested: [nested_rows, nested_items])
+      nested_rows, nested_items = child_details(child, child_snapshot: child_snapshot, path: ctx[:path])
+      ctx[:items].concat(nested_items)
+      extra = ProjectFields.child_fields(ctx[:run], node: row["node"], child: child, snapshot: child_snapshot)
+      merge_progress(row.merge(extra), child: child, snapshot: child_snapshot, nested: [nested_rows, nested_items])
     end
 
     def merge_progress(row, child:, snapshot:, nested:)

@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 require_relative "bot_feedback_warnings"
+require_relative "../cost_split"
 
 module Giraffe
   class Observer
     class RunSnapshot
       QUESTION_FIELDS = %w[text role attempt_id id kind candidate_sha node_id diff_summary verification_sha256].freeze
-      HIERARCHY_FIELDS = %w[kind parent_run_id children needs_attention pinned_snapshot drift].freeze
+      HIERARCHY_FIELDS = %w[kind parent_run_id project_mode child_launch_errors children needs_attention pinned_snapshot drift].freeze
       GRAPH_FIELDS = %w[run_id revision cursor graph_version candidate_sha status terminal nodes error pr_mismatch retries skips].freeze
 
       def initialize(run, catalog:)
@@ -64,15 +65,15 @@ module Giraffe
       def workflow_summary
         workflow = run.workflow
         summary = {"steps" => workflow&.dig("steps") || Workflows::Contract.stages("PUBLISH"),
-                   "workflow" => workflow&.slice(*Workflows::Projection::SUMMARY)}
+                   "workflow" => Workflows::Projection.summary_of(workflow, kind: run.state["kind"])}
         return summary unless workflow
         summary.merge("workflow_revision_id" => run.workflow_revision_id, "workflow_revisions" => WorkflowRevisions.of(run))
       end
 
       def details
-        ledger = CallLedger.new(run)
-        reserved = ledger.entries.values.select { |call| call["state"] == "started" }.sum { |call| call["charge"] }
-        {"budget_usd" => run.state.dig("config", "run_budget_usd"), "charged_usd" => ledger.spent, "reserved_usd" => reserved,
+        cost = CostSplit.of(run)
+        {"budget_usd" => run.state.dig("config", "run_budget_usd"), "charged_usd" => cost["total_usd"],
+         "settled_usd" => cost["settled_usd"], "reserved_usd" => cost["reserved_usd"],
          "usage_by_role" => UsageSummary.new(run).by_role.then { |r| r unless r.empty? }, "created_at" => run.state["created_at"], "ticket" => ticket_summary,
          "cancel_requested" => run.cancel_requested?, "inspection" => inspection, "build_interruption" => InterruptionSummary.of(run), "worktree_summary" => WorktreeSummary.of(run)}.compact
       end

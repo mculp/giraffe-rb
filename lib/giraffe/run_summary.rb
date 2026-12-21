@@ -84,7 +84,7 @@ module Giraffe
 
     def amounts(entries)
       reserved, settled = entries.partition { |entry| entry["state"] == "started" }
-      {"calls" => entries.size, "charged_usd" => total(settled), "reserved_usd" => total(reserved)}
+      {"calls" => entries.size, "charged_usd" => total(settled), "settled_usd" => total(settled), "reserved_usd" => total(reserved)}
     end
 
     def total(entries) = entries.sum(0.0) { |entry| entry.fetch("charge") }.round(8)
