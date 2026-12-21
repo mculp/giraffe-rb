@@ -20,12 +20,35 @@ module Giraffe
         def call
           section = {"candidate_sha" => candidate, "base_sha" => context.base_sha, "specs" => []}
           return section, [] if paths.empty?
-          context.ask("spec_audit", inputs: inputs) { |output| accept(section, specs: output.fetch("specs")) }
+          audited_section(section)
         end
 
         private
 
         attr_reader :context, :candidate, :changed_paths
+
+        # Each accept invocation leaves its outcome, so a patch refusal that follows a non-patch one can be told apart.
+        # One extra ask only when a patch refusal follows a non-patch one: Model's own retry covers the rest.
+        def audited_section(section)
+          ask(section)
+        rescue PatchRejected
+          raise unless outcomes == [:refused, :patch]
+          ask(section, retry_refused: false)
+        end
+
+        def outcomes = @outcomes ||= []
+
+        def ask(section, **scope)
+          context.ask("spec_audit", inputs: inputs, **scope) { |output| record { accept(section, specs: output.fetch("specs")) } }
+        end
+
+        def record
+          yield.tap { outcomes << :accepted }
+        rescue PatchRejected
+          outcomes << :patch and raise
+        rescue RefusableOutput, PrGraph::ContentError
+          outcomes << :refused and raise
+        end
 
         def paths = @paths ||= changed_paths.call(context.worktree, base_sha: context.base_sha, candidate: candidate)
 

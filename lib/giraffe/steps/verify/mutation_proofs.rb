@@ -26,10 +26,10 @@ module Giraffe
           require_changed_spec_line!(ref)
           runner.prove(patch, command: spec_command.for(ref)).merge("ref" => ref)
         rescue PatchRejected => error
-          raise PatchRejected, rejection(ref, error.message)
+          raise PatchRejected, rejection(ref, message: error.message)
         end
 
-        def rejection(ref, message)
+        def rejection(ref, message:)
           hint = message.include?("corrupt patch") ? "Check the hunk counts and trailing newline." : "Check the paths and context against the candidate."
           detail = bounded_detail(message)
           detail.empty? ? "The mutation patch for #{ref} does not apply. #{hint}" : "The mutation patch for #{ref} does not apply: #{detail}. #{hint}"

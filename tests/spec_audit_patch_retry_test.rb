@@ -1,0 +1,63 @@
+# frozen_string_literal: true
+
+require_relative "support/harness_fixture"
+
+# A mutation patch that does not apply earns one retry that is told why, however the earlier call failed.
+class SpecAuditPatchRetryTest < Minitest::Test
+  include HarnessFixture
+
+  def test_a_clean_patch_is_one_call
+    run = audit_with([:good])
+    assert_equal 1, calls_to("spec_audit").length
+    assert_equal "draft_pr", run.state["status"]
+  end
+
+  def test_a_patch_that_does_not_apply_is_retried_once_with_the_git_reason
+    run = audit_with([:bad, :good])
+    assert_equal 2, calls_to("spec_audit").length
+    assert_match(/does not apply: .*patch/, refusal_told(calls_to("spec_audit").last))
+    assert_equal 1, verification_of(run).fetch("mutation_proofs").length
+  end
+
+  def test_two_patches_that_do_not_apply_stop_after_two_calls
+    error = assert_raises(Giraffe::PatchRejected) { audit_with([:bad, :bad, :good]) }
+    assert_match(/does not apply: .*patch/, error.message)
+    assert_equal 2, calls_to("spec_audit").length
+  end
+
+  def test_a_patch_refusal_after_a_non_patch_refusal_gets_one_more_call
+    run = audit_with([:duplicate, :bad, :good])
+    calls = calls_to("spec_audit")
+    assert_equal 3, calls.length
+    assert_match(/does not apply: .*patch/, refusal_told(calls.last))
+    assert_equal "draft_pr", run.state["status"]
+  end
+
+  def test_the_extra_call_is_bounded_at_three
+    assert_raises(Giraffe::PatchRejected) { audit_with([:duplicate, :bad, :bad, :good]) }
+    assert_equal 3, calls_to("spec_audit").length
+  end
+
+  def test_non_patch_refusals_earn_no_extra_call
+    assert_raises(PrGraph::SpecAuditContract::SpecAuditError) { audit_with([:duplicate, :duplicate, :good]) }
+    assert_equal 2, calls_to("spec_audit").length
+  end
+
+  private
+
+  def refusal_told(call) = JSON.parse(call[:prompt].lines.last)["previous_output_refused_because"].to_s
+
+  def audit_with(kinds)
+    data = bug_script
+    data["spec_audit"] = kinds.map { |kind| {"output" => response(kind, good: data["spec_audit"].first), "cost_usd" => 0.25} }
+    start_bug.tap { |run| execute(run, data: data) }
+  end
+
+  def response(kind, good:)
+    output = copy(good)
+    spec = output["specs"].first
+    output["specs"] << copy(spec) if kind == :duplicate
+    spec["patch"] = MUTATION.sub("Hello", "Howdy") if kind == :bad
+    output
+  end
+end
