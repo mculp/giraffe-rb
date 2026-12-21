@@ -92,3 +92,44 @@ class AuspecsToolTest < Minitest::Test
      "capabilities" => {"network" => false, "writes" => false}, "limits" => {"timeout_seconds" => 30, "max_output_bytes" => 200_000}}
   end
 end
+
+# Checks exact flag parsing and --help output across supported Ruby versions (including Ruby 3.3 OptionParser).
+class AuspecsCliTest < Minitest::Test
+  include AuspecsFixture
+
+  SCRIPT = File.expand_path("../scripts/auspecs_selector.rb", __dir__)
+
+  def test_help_prints_usage_and_exits_zero
+    [["--help"], ["--config", audit, "--help"]].each { |argv| assert_usage(argv) }
+  end
+
+  def test_unknown_and_abbreviated_flags_fall_back_with_invalid_request
+    [["--hel"], ["--version"], ["-h"], ["--unknown"], ["--help=1"], ["--conf", audit], ["--config", audit, "--", "extra"]].each do |argv|
+      answer = run_json(argv)
+      assert_equal [[], true], answer.values_at("tests", "fallback")
+      assert_match(/\Ainvalid_request: /, answer["reason"])
+    end
+  end
+
+  def test_inline_flag_values_work_and_help_as_a_value_is_not_treated_as_usage
+    install_plan(plan)
+    assert_equal TESTS.first(2), run_json(["--config=#{audit}", "--base=HEAD~1"]).fetch("tests").map { |row| row.fetch("path") }
+    assert_match(/\Aaudit_invalid: /, run_json(["--config", "--help", "--base=HEAD~1"]).fetch("reason"))
+  end
+
+  private
+
+  def assert_usage(argv)
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, SCRIPT, *argv, chdir: tree)
+    assert_predicate status, :success?
+    assert_empty stderr
+    assert_match(/\AUsage:/, stdout)
+    assert_includes stdout, "--config VALUE"
+  end
+
+  def run_json(argv)
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, SCRIPT, *argv, chdir: tree)
+    assert_predicate status, :success?, stderr
+    JSON.parse(stdout)
+  end
+end

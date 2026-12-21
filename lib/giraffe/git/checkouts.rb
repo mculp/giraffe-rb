@@ -25,8 +25,8 @@ module Giraffe
         def resolve(repo, base:, fetch_ref: nil)
           git.resolve_commit(repo, ref: base)
         rescue Error
-          raise unless fetchable?(repo: repo, ref: fetch_ref)
-          git.call(repo, "fetch", "origin", "refs/heads/#{fetch_ref}")
+          raise unless (ref = fetchable_branch(repo: repo, ref: fetch_ref))
+          git.call(repo, "fetch", "origin", "refs/heads/#{ref}")
           git.resolve_commit(repo, ref: base)
         end
 
@@ -34,9 +34,18 @@ module Giraffe
 
         attr_reader :git, :command
 
+        def fetchable_branch(repo:, ref:)
+          branch = ref.is_a?(String) ? ref.delete_prefix("refs/heads/") : nil
+          branch if fetchable?(repo: repo, ref: branch)
+        end
+
         def fetchable?(repo:, ref:)
-          return false unless ref != "HEAD" && BranchName.valid_name?(ref)
+          return false unless safe_branch?(ref)
           valid_ref?(repo: repo, ref: ref) && command.capture(%w[git remote get-url origin], cwd: repo)["status"].zero?
+        end
+
+        def safe_branch?(ref)
+          ref && ref != "HEAD" && !ref.start_with?("+", "refs/") && BranchName.valid_name?(ref)
         end
 
         def valid_ref?(repo:, ref:)
