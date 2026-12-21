@@ -162,6 +162,14 @@ class CrossCloneWorktreeFetchTest < Minitest::Test
       assert_equal [[], true], [spy.fetches, File.directory?(world.path)]
     end
   end
+
+  def test_fetches_branch_ref_even_when_same_name_tag_exists
+    with_world do |world|
+      Sh.git(world.a, "tag", "giraffe/run_1", "main")
+      Sh.git(world.a, "push", "origin", "refs/tags/giraffe/run_1")
+      assert_equal world.delivered, world.head(worktree(world, git: Giraffe::Git.new)["path"])
+    end
+  end
 end
 
 # TRIAGE records the base commit before WORKTREE exists, so the harness has to fetch it there first.

@@ -25,7 +25,7 @@ module Giraffe
           git.resolve_commit(repo, ref: base)
         rescue Error
           raise unless fetchable?(repo: repo, ref: fetch_ref)
-          git.call(repo, "fetch", "origin", fetch_ref)
+          git.call(repo, "fetch", "origin", "refs/heads/#{fetch_ref}")
           git.resolve_commit(repo, ref: base)
         end
 
