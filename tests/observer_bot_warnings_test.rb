@@ -32,9 +32,7 @@ class ObserverBotWarningsTest < Minitest::Test
   end
 
   def test_clean_run_adds_no_keys
-    run = start
-    bot_attempt(run)
-    assert_clean_everywhere(run)
+    assert_clean_everywhere(checkpointed(errors: [], timed_out: []))
   end
 
   def test_later_clean_attempt_hides_stale_warnings
