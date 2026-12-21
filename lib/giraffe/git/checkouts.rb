@@ -2,13 +2,51 @@
 
 require "fileutils"
 require "tmpdir"
+require_relative "../branch_name"
 require_relative "../command"
+require_relative "../config/repo_location"
 
 module Giraffe
   class Git
     # The checkouts a run works in: its own worktree, and a short-lived one for each proof.
     # Hook policy and failed-checkout cleanup stay in one place.
     class Checkouts
+      # Resolves a worktree's base commit. Only when it is missing locally is the stacked parent branch fetched.
+      class BaseResolver
+        def self.for_run(git:, config:)
+          resolver = new(git: git, command: Command.new)
+          resolver.resolve(Config::RepoLocation.git_root(config), base: config["base"], fetch_ref: config["pr_base"])
+        end
+
+        def initialize(git:, command:)
+          @git, @command = git, command
+        end
+
+        def resolve(repo, base:, fetch_ref: nil)
+          git.resolve_commit(repo, ref: base)
+        rescue Error
+          raise unless fetchable?(repo: repo, ref: fetch_ref)
+          git.call(repo, "fetch", "origin", "refs/heads/#{fetch_ref}")
+          git.resolve_commit(repo, ref: base)
+        end
+
+        private
+
+        attr_reader :git, :command
+
+        def fetchable?(repo:, ref:)
+          return false unless ref != "HEAD" && BranchName.valid_name?(ref)
+          valid_ref?(repo: repo, ref: ref) && command.capture(%w[git remote get-url origin], cwd: repo)["status"].zero?
+        end
+
+        def valid_ref?(repo:, ref:)
+          git.call(repo, "check-ref-format", "--branch", ref)
+          true
+        rescue Error
+          false
+        end
+      end
+
       # A post-checkout hook may well install dependencies.
       TIMEOUT = 600
       NO_HOOKS = %w[-c core.hooksPath=/dev/null].freeze
@@ -19,9 +57,9 @@ module Giraffe
         @git, @command, @checkout_hooks, @on_proof_checkout = git, command, checkout_hooks, on_proof_checkout
       end
 
-      def worktree(repo:, path:, branch:, base:)
+      def worktree(repo:, path:, branch:, **options)
         git.call(repo, "check-ref-format", "--branch", branch)
-        base_sha = git.resolve_commit(repo, ref: base)
+        base_sha = BaseResolver.new(git: git, command: command).resolve(repo, base: options.fetch(:base), fetch_ref: options[:fetch_ref])
         discard_unfinished(repo: repo, path: path, branch: branch) if File.exist?(path)
         create(repo: repo, path: path, branch: branch, base_sha: base_sha)
         {"path" => File.realpath(path), "branch" => branch, "base_sha" => base_sha, "common_git_dir" => git.common(repo)}
