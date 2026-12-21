@@ -31,8 +31,8 @@ module Giraffe
     # Returns the output, or with a block, what the block returns after saving or refusing it. A refused
     # output from a fresh call is asked for once more with the refusal reason before pausing; a kept
     # output that fails validation is refused without paying again.
-    def call(request, refuse_questions: nil, &accept)
-      @refuse_questions = refuse_questions
+    def call(request, refuse_questions: nil, retry_refused: true, &accept)
+      @refuse_questions, @retry_refused = refuse_questions, retry_refused
       key = request.key(head: git.head(Config::RepoLocation.git_root_for(request.cwd, subdir: run.config["repo_subdir"])), answers: run.state["answers"], grant: granted_turns(request))
       kept = ledger.output(key)
       return deliver({"output" => kept, "reservation" => ledger.reservation(key)}, request: request, key: key, &accept) if kept
@@ -49,7 +49,7 @@ module Giraffe
 
     private
 
-    attr_reader :run, :runner, :git, :ledger, :options, :run_guard, :refuse_questions, :park_note
+    attr_reader :run, :runner, :git, :ledger, :options, :run_guard, :refuse_questions, :park_note, :retry_refused
 
     def prompt(request, refusal:)
       profiles = run.config["profiles"].fetch("instructions", []) + run.config["profiles"].fetch(request.role, [])
@@ -118,7 +118,13 @@ module Giraffe
 
     def deliver_or_retry(call, request:, key:, &accept)
       deliver(call, request: request, key: key, &accept)
-    rescue RefusableOutput, PrGraph::ContentError
+    rescue RefusableOutput, PrGraph::ContentError => error
+      redeliver(error, request: request, key: key, &accept)
+    end
+
+    # The one extra paid call, unless the caller opted out with retry_refused: false.
+    def redeliver(error, request:, key:, &accept)
+      raise error unless retry_refused
       run.check_cancelled!
       deliver(paid_call(request, key: key), request: request, key: key, &accept)
     end
