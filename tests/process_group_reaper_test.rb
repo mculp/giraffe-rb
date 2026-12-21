@@ -122,6 +122,13 @@ class ProcessGroupReaperTest < Minitest::Test
     assert_equal [["KILL", -10], ["KILL", -12], ["KILL", 12], ["KILL", 10]], sent
   end
 
+  def test_reaper_kills_group_with_reparented_member_after_launcher_exits
+    reaper = PrGraph::ProcessGroup::Reaper.new(10, table: [[10, 1, 10, T1], [120, 10, 120, T1], [122, 1, 120, T1]])
+    after = [[10, 1, 10, T1], [122, 1, 120, T1]]
+    sent = record_kills { reaper.signal("KILL", check: after) }
+    assert_equal [["KILL", -10], ["KILL", -120], ["KILL", 10]], sent
+  end
+
   def test_reaped_terminate_signals_only_group_without_ps
     calls = []
     sent = PrGraph::ProcessGroup.stub(:snapshot, -> { [].tap { calls << true } }) do

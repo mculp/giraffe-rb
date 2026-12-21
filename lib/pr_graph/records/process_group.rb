@@ -80,17 +80,25 @@ module PrGraph
         found
       end
 
-      def identities
-        @identities ||= begin
+      def pid_identities
+        @pid_identities ||= begin
           rows = root_row ? [root_row, *descendants] : []
           rows.to_h { |row| [row[0], row[3]] }
         end
       end
 
-      def active_targets(check)
-        return targets if check.nil? || check.empty? || identities.empty?
+      def group_identities
+        @group_identities ||= begin
+          groups = candidates.select(&:negative?).map(&:abs).uniq
+          table.select { |row| groups.include?(row[2]) }.group_by { |row| row[2] }
+               .transform_values { |rows| rows.to_h { |row| [row[0], row[3]] } }
+        end
+      end
 
-        live = check.to_h { |row| [row[0], row[3]] }
+      def active_targets(check)
+        return targets if check.nil? || check.empty? || pid_identities.empty?
+
+        live = check.to_h { |row| [row[0], [row[2], row[3]]] }
         targets.select { |target| still_same_process?(target: target, live: live) }
       end
 
@@ -102,15 +110,17 @@ module PrGraph
       end
 
       def matching_group?(pgid:, live:)
-        rows = root_row ? [root_row, *descendants] : []
-        rows.any? { |row| row[2] == pgid && matching_pid?(pid: row[0], live: live) }
+        members = group_identities[pgid]
+        return false unless members
+
+        members.any? { |pid, start| live.key?(pid) && live[pid][0] == pgid && (start.nil? || live[pid][1] == start) }
       end
 
       def matching_pid?(pid:, live:)
-        expected = identities[pid]
+        expected = pid_identities[pid]
         return false unless live.key?(pid)
 
-        expected.nil? || live[pid] == expected
+        expected.nil? || live[pid][1] == expected
       end
 
       def safe?(target)
