@@ -28,14 +28,22 @@ module Giraffe
         attr_reader :context, :candidate, :changed_paths
 
         # Each accept invocation leaves its outcome, so a patch refusal that follows a non-patch one can be told apart.
-        # One extra ask only when a patch refusal follows a non-patch one the audit itself saw: Model's own retry covers
-        # the rest. A lone :patch is ambiguous (a replayed kept output looks the same), so it is never retried.
+        # One extra ask only when a patch refusal follows a non-patch one: Model's own retry covers the rest. A refusal
+        # before accept ran (schema-invalid output) leaves only :patch, but it cost a paid call; a replayed kept output
+        # leaves the same :patch and cost none.
         def audited_section(section)
+          paid = paid_calls
           ask(section)
         rescue PatchRejected
-          raise unless outcomes == [:refused, :patch]
+          raise unless after_non_patch_refusal?(paid)
           ask(section, retry_refused: false)
         end
+
+        def after_non_patch_refusal?(paid)
+          outcomes == [:refused, :patch] || (outcomes == [:patch] && paid_calls - paid == 2)
+        end
+
+        def paid_calls = CallLedger.new(context.run).entries.values.count { |entry| entry.key?("charge") }
 
         def outcomes = @outcomes ||= []
 

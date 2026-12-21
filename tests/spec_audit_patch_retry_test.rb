@@ -33,11 +33,18 @@ class SpecAuditPatchRetryTest < Minitest::Test
     assert_equal "draft_pr", run.state["status"]
   end
 
-  def test_a_patch_refusal_after_a_schema_refusal_is_not_given_an_extra_call
-    assert_raises(Giraffe::PatchRejected) { audit_with([:schema, :bad, :good]) }
-    assert_equal 2, calls_to("spec_audit").length
+  def test_a_patch_refusal_after_a_schema_refusal_gets_one_more_call
+    run = audit_with([:schema, :bad, :good])
+    calls = calls_to("spec_audit")
+    assert_equal 3, calls.length
+    assert_match(/does not apply: .*patch/, refusal_told(calls.last))
+    assert_equal "draft_pr", run.state["status"]
   end
 
+  def test_a_schema_refusal_then_two_patch_refusals_stops_at_three
+    assert_raises(Giraffe::PatchRejected) { audit_with([:schema, :bad, :bad, :good]) }
+    assert_equal 3, calls_to("spec_audit").length
+  end
 
   def test_the_extra_call_is_bounded_at_three
     assert_raises(Giraffe::PatchRejected) { audit_with([:duplicate, :bad, :bad, :good]) }
