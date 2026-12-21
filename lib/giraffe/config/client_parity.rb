@@ -8,7 +8,7 @@ module Giraffe
     # without loosening strict unknown-key rejection for typos.
     class ClientParity
       COMMAND_LISTS = %w[validate_commands verify_checks].freeze
-      OPTIONAL_ARGVS = %w[spec_batch_command notify_command].freeze
+      OPTIONAL_ARGVS = %w[spec_batch_command notify_command changed_test_command].freeze
       POSITIVE_NUMBERS = %w[poll_seconds wait_timeout].freeze
       POSITIVE_INTS = %w[spec_concurrency input_cap_bytes ticket_image_bytes].freeze
       KEYS = (COMMAND_LISTS + OPTIONAL_ARGVS + POSITIVE_NUMBERS + POSITIVE_INTS +

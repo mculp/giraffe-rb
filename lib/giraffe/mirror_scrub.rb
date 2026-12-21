@@ -9,9 +9,10 @@ module Giraffe
   module MirrorScrub
     HOST_CONFIG_KEYS = %w[repo git_root runs_dir script].freeze
     FINGERPRINT_KEYS = %w[fingerprint initial_fingerprint final_fingerprint].freeze
-    ARGV_KEYS = %w[spec_command spec_batch_command notify_command proof_command review_app_command].freeze
+    ARGV_KEYS = %w[spec_command spec_batch_command notify_command changed_test_command proof_command review_app_command].freeze
     COMMAND_LIST_KEYS = %w[checks lint build_commands setup_commands verify_checks validate_commands screen_checks unsandboxed_checks].freeze
     ABS_PATH = %r{\A(?:/|~/|[A-Za-z]:[\\/])}
+    DETAIL_ABS_PATH = %r{(?<![A-Za-z0-9_.\/:-])(?:[A-Za-z]:[\\/]|~/|/)[^\s:"'()]+}
     FLAG_ABS_PATH = %r{\A(--?[A-Za-z0-9_.-]+=|-[A-Za-z])((?:/|~/|[A-Za-z]:[\\/])\S+)\z}
 
     module_function
@@ -39,11 +40,23 @@ module Giraffe
 
     def runtime(data)
       return data unless data.is_a?(Hash)
-      feedback = data["verification_feedback"]
-      return data unless feedback.is_a?(Hash) && feedback["screenshots"].is_a?(Array)
-      shots = feedback["screenshots"].map { |shot| shot.is_a?(Hash) ? shot.except("path") : shot }
-      data.merge("verification_feedback" => feedback.merge("screenshots" => shots))
+      scrub_interruptions(scrub_screenshots(data))
     end
+
+    def scrub_screenshots(data)
+      shots = data.dig("verification_feedback", "screenshots")
+      return data unless shots.is_a?(Array)
+      cleaned = shots.map { |shot| shot.is_a?(Hash) ? shot.except("path") : shot }
+      data.merge("verification_feedback" => data["verification_feedback"].merge("screenshots" => cleaned))
+    end
+
+    def scrub_interruptions(data)
+      entries = data["interruptions"]
+      return data unless entries.is_a?(Hash)
+      data.merge("interruptions" => entries.transform_values { |e| e.is_a?(Hash) && e["detail"].is_a?(String) ? e.merge("detail" => scrub_detail(e["detail"])) : e })
+    end
+
+    def scrub_detail(text) = text.gsub(DETAIL_ABS_PATH) { |path| scrub_path(path) }
 
     # Accepts an exact match or a single pre-upgrade legacy remote manifest whose scrubbed form matches,
     # keeping its actual remote bytes so checkpoint manifest digests match on restore.
@@ -104,15 +117,9 @@ module Giraffe
     end
 
     def scrub_profiles(profiles)
-      profiles.transform_values do |entries|
-        next entries unless entries.is_a?(Array)
-        entries.map { |entry| scrub_profile_entry(entry) }
-      end
+      profiles.transform_values { |entries| entries.is_a?(Array) ? entries.map { |e| scrub_profile_entry(e) } : entries }
     end
 
-    def scrub_profile_entry(entry)
-      return entry unless entry.is_a?(Hash) && entry["path"].is_a?(String)
-      entry.merge("path" => File.basename(entry["path"]))
-    end
+    def scrub_profile_entry(entry) = entry.is_a?(Hash) && entry["path"].is_a?(String) ? entry.merge("path" => File.basename(entry["path"])) : entry
   end
 end

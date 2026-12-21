@@ -3,6 +3,7 @@
 require_relative "../../build_interruptions"
 require_relative "../../protected_paths"
 require_relative "discard"
+require_relative "interruption_context"
 
 module Giraffe
   module Steps
@@ -39,9 +40,7 @@ module Giraffe
           log.resolve!(key, action: "kept", resume: resume) if log.open(key)
         end
 
-        def kept_edits(entry)
-          {"reason" => entry["reason"], "modified_paths" => entry["modified"], "untracked_paths" => entry["untracked"]}
-        end
+        def kept_edits(entry) = InterruptionContext.build(entry)
 
         # An open review-fix interruption in this attempt that must finish before Rounds checks the tree again.
         def interrupted_fix
@@ -77,7 +76,7 @@ module Giraffe
           reason = interruption_reason(error)
           paths = git.changed_paths(worktree)
           return if paths.empty? && reason != "max_turns"
-          log.open!(key, head: git.head(worktree), reason: reason, edits: edits(paths, assignment: assignment))
+          log.open!(key, head: git.head(worktree), reason: reason, edits: edits(paths, assignment: assignment, error: error))
         end
 
         def interruption_reason(error)
@@ -85,9 +84,9 @@ module Giraffe
           error.is_a?(CommandLimit) ? "timeout" : "questions"
         end
 
-        def edits(paths, assignment:)
+        def edits(paths, assignment:, error: nil)
           tracked = git.call(worktree, "diff", "--no-renames", "--name-only", "-z", "HEAD", "--").split("\0")
-          result = {"modified" => paths & tracked, "untracked" => paths - tracked}
+          result = {"modified" => paths & tracked, "untracked" => paths - tracked}.merge(InterruptionContext.metadata(error))
           assignment ? result.merge("assignment" => assignment) : result
         end
 

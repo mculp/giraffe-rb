@@ -5,7 +5,7 @@ module Giraffe
     class Build
       # Surfaces configured repository verification commands to BUILD batches and review check runs.
       module RepoChecks
-        KEYS = %w[checks spec_command lint build_commands].freeze
+        KEYS = %w[checks spec_command changed_test_command lint build_commands].freeze
 
         def self.commands(config) = config["checks"].to_a + config["build_commands"].to_a
 
