@@ -119,9 +119,12 @@ module Giraffe
 
     # What a writer may not change, unlike its working tree.
     def identity(repo)
-      {"head" => head(repo), "branch" => call(repo, "symbolic-ref", "--quiet", "--short", "HEAD"), "common_git_dir" => common(repo),
+      {"head" => head(repo), "branch" => current_branch(repo), "common_git_dir" => common(repo),
        "origin" => remote_url(repo), "push_origin" => remote_url(repo, push: true)}
     end
+
+    # A detached HEAD makes git exit 1 with nothing on stderr, and has no branch to name.
+    def current_branch(repo) = command.capture(%w[git symbolic-ref --quiet --short HEAD], cwd: repo).then { |r| r["stderr"].to_s.empty? && [0, 1].include?(r["status"]) ? (r["stdout"].strip if r["status"].zero?) : raise(Error, "could not read branch: git failed (#{r['status']}): #{r['stderr'].to_s.strip}") }
 
     def remote_url(repo, push: false)
       args = push ? %w[remote get-url --push origin] : %w[remote get-url origin]

@@ -420,9 +420,20 @@ class GitFingerprintTest < Minitest::Test
     refute_equal Digest::SHA256.hexdigest(""), fingerprint["diff"]
   end
 
-  def test_fingerprint_needs_a_branch_to_name
+  def test_fingerprint_of_a_detached_head_has_no_branch
     sh(repo, "checkout", "-q", "--detach")
-    assert_raises(Giraffe::Error) { git.fingerprint(repo) }
+    assert_nil git.fingerprint(repo)["branch"]
+  end
+
+  def test_a_detached_head_still_guards_the_working_tree_and_head
+    sh(repo, "checkout", "-q", "--detach")
+    assert_raises(Giraffe::Error) { git.read_only(repo) { write("app.rb", content: "puts 'changed'\n") } }
+    sh(repo, "checkout", "-q", "--detach")
+    assert_raises(Giraffe::Error) { git.read_only(repo) { sh(repo, "commit", "-q", "--allow-empty", "-m", "moved") } }
+  end
+
+  def test_fingerprint_of_something_that_is_not_a_repository_still_fails_clearly
+    Dir.mktmpdir { |dir| assert_raises(Giraffe::Error) { git.fingerprint(dir) } }
   end
 
   def test_fingerprint_moves_with_every_part_of_what_a_read_only_step_must_not_change
