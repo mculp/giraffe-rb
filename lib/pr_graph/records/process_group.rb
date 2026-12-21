@@ -11,18 +11,34 @@ module PrGraph
     def terminate(pid)
       return unless pid.is_a?(Integer) && pid > 1 && pid != Process.pid
 
-      reaper = Reaper.new(pid)
+      reaper = Reaper.new(pid, table: snapshot)
       reaper.signal("TERM")
       sleep 0.05
       reaper.signal("KILL")
     end
 
-    # Works out which pids and process groups belong to a root pid by walking a `ps` snapshot.
+    # Rows of [pid, ppid, pgid] from `ps`; empty when `ps` is missing, denied or fails.
+    def snapshot
+      out, status = Open3.capture2("ps", "-eo", "pid=,ppid=,pgid=", err: File::NULL)
+      status.success? ? out.lines.filter_map { |line| parse(line) } : []
+    rescue StandardError
+      []
+    end
+
+    def parse(line)
+      row = line.split
+      row.map(&:to_i) if row.size == 3 && row.all?(/\A\d+\z/)
+    end
+
+    # Works out which pids and process groups belong to a root pid by walking a process table.
     class Reaper
-      def initialize(root)
+      def initialize(root, table:)
+        @table = table
         @root = root
-        @queue = [root]
-        @targets = (candidates + [root]).uniq.select { |t| safe?(t) }
+      end
+
+      def targets
+        @targets ||= (candidates + [root]).uniq.select { |t| safe?(t) }
       end
 
       def signal(name)
@@ -35,7 +51,9 @@ module PrGraph
 
       private
 
-      attr_reader :root, :queue, :targets
+      attr_reader :root, :table
+
+      def queue = @queue ||= [root]
 
       def candidates
         [-root] + descendants.flat_map { |row| [-row[2], row[0]] }
@@ -54,18 +72,6 @@ module PrGraph
         found = (rows || []).reject { |row| queue.include?(row[0]) }
         queue.concat(found.map(&:first))
         found
-      end
-
-      def table
-        out, status = Open3.capture2("ps", "-eo", "pid=,ppid=,pgid=", err: File::NULL)
-        status.success? ? out.lines.filter_map { |line| parse(line) } : []
-      rescue StandardError
-        []
-      end
-
-      def parse(line)
-        row = line.split
-        row.map(&:to_i) if row.size == 3 && row.all?(/\A\d+\z/)
       end
     end
   end

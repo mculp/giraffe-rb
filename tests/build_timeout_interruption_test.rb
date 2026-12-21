@@ -31,15 +31,9 @@ class BuildTimeoutInterruptionTest < Minitest::Test
   Services = Struct.new(:model)
   Context = Struct.new(:run, :git, :worktree, :services, :attempt, :runtime)
 
-  def setup
-    @dir = Dir.mktmpdir("build-timeout")
-    @worktree = File.join(@dir, "tree")
-    init_repo
-    @git = Giraffe::Repository.new
-    @fixture_run = FakeRun.new
-  end
+  def setup = init_repo
 
-  def teardown = FileUtils.remove_entry(@dir)
+  def teardown = FileUtils.remove_entry(dir)
 
   def test_dirty_timeout_records_an_open_timeout_interruption
     dirty_tree
@@ -51,7 +45,7 @@ class BuildTimeoutInterruptionTest < Minitest::Test
   def test_discard_resets_the_tree_and_resolves_the_entry
     dirty_tree
     capture_timeout
-    @runtime = {"build_recovery" => {"mode" => "discard", "resume" => 2}}
+    runtime["build_recovery"] = {"mode" => "discard", "resume" => 2}
     assert_nil recovery.call(KEY)
     assert_discarded
   end
@@ -77,7 +71,13 @@ class BuildTimeoutInterruptionTest < Minitest::Test
 
   private
 
-  attr_reader :worktree, :git, :fixture_run
+  def dir = @dir ||= Dir.mktmpdir("build-timeout")
+
+  def worktree = File.join(dir, "tree")
+
+  def git = @git ||= Giraffe::Repository.new
+
+  def fixture_run = @fixture_run ||= FakeRun.new
 
   def runtime = @runtime ||= {}
 
