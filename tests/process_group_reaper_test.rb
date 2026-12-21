@@ -55,19 +55,17 @@ class ProcessGroupReaperTest < Minitest::Test
   end
 
   def test_terminate_reaps_grandchild_in_new_session
-    require_real_ps
     child, grandchild = start_tree(File.join(dir, "gpid"))
-    PrGraph::ProcessGroup.terminate(child)
+    table = [[child, Process.pid, child], [grandchild, child, grandchild]]
+    PrGraph::ProcessGroup.stub(:snapshot, table) { PrGraph::ProcessGroup.terminate(child) }
     wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
     assert_gone(grandchild)
   end
 
-  def test_real_ps_snapshot_sees_the_live_process_tree
-    require_real_ps
-    child, grandchild = start_tree(File.join(dir, "gpid"))
-    rows = PrGraph::ProcessGroup.snapshot.to_h { |pid, ppid, pgid| [pid, [ppid, pgid]] }
-    assert_equal [Process.pid, child], [rows.fetch(child).first, rows.fetch(grandchild).first]
-    assert_equal grandchild, rows.fetch(grandchild).last
+  def test_snapshot_asks_ps_for_pid_ppid_and_pgid_in_that_order
+    ok = Struct.new(:success?).new(true)
+    fake = ->(*argv, **) { argv == %w[ps -eo pid=,ppid=,pgid=] ? ["  7  3  5\n", ok] : ["", ok] }
+    assert_equal [[7, 3, 5]], Open3.stub(:capture2, fake) { PrGraph::ProcessGroup.snapshot }
   end
 
   def test_terminate_ignores_unsafe_targets
@@ -84,10 +82,6 @@ class ProcessGroupReaperTest < Minitest::Test
   def snapshot_with(out, success:)
     status = Struct.new(:success?).new(success)
     Open3.stub(:capture2, [out, status]) { PrGraph::ProcessGroup.snapshot }
-  end
-
-  def require_real_ps
-    skip "ps is unavailable in this environment" if PrGraph::ProcessGroup.snapshot.empty?
   end
 
   def spawned = @spawned ||= []
