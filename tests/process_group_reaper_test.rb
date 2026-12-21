@@ -48,16 +48,26 @@ class ProcessGroupReaperTest < Minitest::Test
 
   def test_terminate_falls_back_to_the_group_when_ps_is_empty
     child = spawn_ruby("sleep 30")
+    started = now
     PrGraph::ProcessGroup.stub(:snapshot, []) { PrGraph::ProcessGroup.terminate(child) }
+    assert_operator now - started, :<, 3
     assert wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
   end
 
   def test_terminate_reaps_grandchild_in_new_session
+    require_real_ps
     child, grandchild = start_tree(File.join(dir, "gpid"))
-    table = [[child, Process.pid, child], [grandchild, child, grandchild]]
-    PrGraph::ProcessGroup.stub(:snapshot, table) { PrGraph::ProcessGroup.terminate(child) }
+    PrGraph::ProcessGroup.terminate(child)
     wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
     assert_gone(grandchild)
+  end
+
+  def test_real_ps_snapshot_sees_the_live_process_tree
+    require_real_ps
+    child, grandchild = start_tree(File.join(dir, "gpid"))
+    rows = PrGraph::ProcessGroup.snapshot.to_h { |pid, ppid, pgid| [pid, [ppid, pgid]] }
+    assert_equal [Process.pid, child], [rows.fetch(child).first, rows.fetch(grandchild).first]
+    assert_equal grandchild, rows.fetch(grandchild).last
   end
 
   def test_terminate_ignores_unsafe_targets
@@ -67,13 +77,6 @@ class ProcessGroupReaperTest < Minitest::Test
     assert alive?(Process.pid)
   end
 
-  def test_terminate_returns_promptly
-    child = spawn_ruby("sleep 30")
-    started = now
-    PrGraph::ProcessGroup.terminate(child)
-    assert_operator now - started, :<, 3
-  end
-
   private
 
   def dir = @dir ||= Dir.mktmpdir("reaper")
@@ -81,6 +84,10 @@ class ProcessGroupReaperTest < Minitest::Test
   def snapshot_with(out, success:)
     status = Struct.new(:success?).new(success)
     Open3.stub(:capture2, [out, status]) { PrGraph::ProcessGroup.snapshot }
+  end
+
+  def require_real_ps
+    skip "ps is unavailable in this environment" if PrGraph::ProcessGroup.snapshot.empty?
   end
 
   def spawned = @spawned ||= []
