@@ -43,7 +43,29 @@ class SpecAuditPatchRetryTest < Minitest::Test
     assert_equal 2, calls_to("spec_audit").length
   end
 
+  def test_every_call_of_the_mixed_case_is_billed
+    run = audit_with([:duplicate, :bad, :good])
+    assert_in_delta 0.75, Giraffe::CallLedger.new(run).spent
+  end
+
+  def test_the_git_reason_is_one_line_of_at_most_three_bounded_segments
+    detail = Dir.mktmpdir("giraffe-apply") { |dir| rejected_detail(dir) }
+    refute_includes detail, "\n"
+    assert_operator detail.split("; ").length, :<=, 3
+    assert_operator detail.length, :<=, 300
+    assert_match(/patch/, detail)
+  end
+
   private
+
+  UNAPPLIABLE = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n nope\n-x\n+y\n gone\n"
+
+  def rejected_detail(dir)
+    system("git", "init", "-q", dir)
+    File.write(File.join(dir, "a.txt"), "one\n")
+    error = assert_raises(Giraffe::PatchRejected) { Giraffe::Repository.new.apply(dir, patch: UNAPPLIABLE) }
+    error.message.sub(/\Apatch does not apply:\s*/, "")
+  end
 
   def refusal_told(call) = JSON.parse(call[:prompt].lines.last)["previous_output_refused_because"].to_s
 
