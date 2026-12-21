@@ -72,8 +72,12 @@ module Giraffe
     def basic_stats = {"ticket" => state.dig("ticket", "id"), "workflow" => state.dig("config", "workflow_snapshot", "name")}
 
     def cost_stats(ledger, entries:)
-      {"calls" => entries.count { |entry| entry["role"] }, "charged_usd" => ledger.spent.round(4),
+      {"calls" => entries.count { |entry| entry["role"] }, "charged_usd" => settled(entries),
        "reserved_usd" => reserved(entries), "budget_usd" => state.dig("config", "run_budget_usd")}
+    end
+
+    def settled(entries)
+      (entries.reject { |entry| entry["state"] == "started" }.sum { |entry| entry["charge"] } + 0.0).round(4)
     end
 
     def progress_stats = {"events" => run.events.length, "created_at" => state["created_at"], "candidate_sha" => candidate}

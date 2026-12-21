@@ -31,6 +31,14 @@ class ProjectPresetsTest < Minitest::Test
     assert_stack_finish(project, second_id: second_id)
   end
 
+  def test_project_stack_reports_a_failed_launch_with_and_without_an_error
+    _config, project = start_project("giraffe-project-stack")
+    Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick
+    [["boom", "stack issue launch failed: boom"], [nil, "stack issue launch failed"], ["", "stack issue launch failed"]].each do |error, expected|
+      assert_equal [expected], stack_failed_wait(project, error: error)
+    end
+  end
+
   def test_project_preset_inheritance_pins_mode_and_forbids_switching_mode_or_short_finish
     lib = Giraffe::Workflows::Library.new(Giraffe::Config.new(base))
     child = {"id" => "team-stack", "name" => "Team Stack", "scope" => "project", "parent" => "giraffe-project-stack", "version" => 0, "finish" => "DONE", "nodes" => [], "settings" => {}}
@@ -56,6 +64,11 @@ class ProjectPresetsTest < Minitest::Test
   end
 
   private
+
+  def stack_failed_wait(project, error:)
+    project.update(child_launches: {"ISS-1" => "failed"}, child_launch_errors: error ? {"ISS-1" => error} : {})
+    Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick.dig("waiting_on", "ISS-1")
+  end
 
   def assert_prototype_launch(project)
     assert_equal [1, "proj-1", project.id], [spawned.size, spawned.first[0], spawned.first[1]]
