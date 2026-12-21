@@ -16,6 +16,14 @@ class ProjectPresetsTest < Minitest::Test
     assert_equal [[], "delivered"], [Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick["launched"], project.reload!.state["status"]]
   end
 
+  def test_project_prototype_reports_a_failed_launch_with_and_without_an_error
+    _config, project = start_project("giraffe-project-prototype")
+    [["boom", "project pull request launch failed: boom"], [nil, "project pull request launch failed"], ["", "project pull request launch failed"]].each do |error, expected|
+      project.update(child_launches: {"project" => "failed"}, child_launch_errors: error ? {"project" => error} : {})
+      assert_equal [expected], Giraffe::Project::Driver.new(project.reload!, launcher: spawner).tick.dig("waiting_on", "project")
+    end
+  end
+
   def test_project_stack_launches_one_pr_per_ticket_in_dependency_order_on_the_previous_branch
     config, project = start_project("giraffe-project-stack")
     first_sha = assert_stack_first(project)
