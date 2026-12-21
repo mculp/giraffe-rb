@@ -28,7 +28,7 @@ module Giraffe
       def list(key) = project[key].is_a?(Array) ? project[key] : []
       def issue_ids = @issue_ids ||= list("issues").filter_map { |i| i["id"] if i.is_a?(Hash) }
       def known?(id) = !id.nil? && issue_ids.include?(id)
-      def blocker_edges = list("blockers").select { |e| e.is_a?(Hash) }
+      def blocker_edges = list("blockers").select { |e| e.is_a?(Hash) }.uniq
       def missing_links(edges) = edges.flat_map { |edge| edge_missing(edge) }.uniq
 
       def edge_missing(edge)

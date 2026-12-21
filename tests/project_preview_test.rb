@@ -104,6 +104,12 @@ class ProjectPreviewTest < Minitest::Test
     assert_equal [1, %w[E-1 E-2 E-3]], [result["cycles"].size, result["cycles"][0][0...-1].sort]
   end
 
+  def test_duplicate_blocker_edges_collapse_in_first_seen_order
+    ab, ba = {"blocker" => "A", "blocked" => "B"}, {"blocker" => "B", "blocked" => "A"}
+    result = Giraffe::Project::Preview.build({"issues" => [{"id" => "A"}, {"id" => "B"}], "blockers" => [ab, ba, ab.dup]})
+    assert_equal [ab, ba], result["blockers"]
+  end
+
   def test_preview_never_raises_on_garbage
     assert_empty Giraffe::Project::Preview.build(nil)["issues"]
     assert_empty Giraffe::Project::Preview.build("x")["blockers"]
