@@ -48,6 +48,12 @@ class ReproduceProbeTest < Minitest::Test
     assert_equal RbConfig.ruby, command.first
   end
 
+  def test_a_subdir_config_is_detected_from_the_subdir
+    stored, command, result = Dir.mktmpdir { |base| subdir_probe(base) }
+    assert_equal [["probe.mjs"], "node"], [stored, command.first]
+    assert_equal "node stored-probe.mjs", result["command"]
+  end
+
   def test_probe_files_keep_their_private_modes
     Dir.mktmpdir do |base|
       probe_in(["package.json"], base: base)
@@ -56,19 +62,25 @@ class ReproduceProbeTest < Minitest::Test
     end
   end
 
+  private def subdir_probe(base)
+    FileUtils.mkdir_p(File.join(base, "tree", "web"))
+    FileUtils.touch([File.join(base, "tree", "Gemfile"), File.join(base, "tree", "web", "package.json")])
+    run_probe(files: [], base: base, subdir: "web")
+  end
+
   private def probe_in(files, base: nil)
     base ? run_probe(files: files, base: base) : Dir.mktmpdir { |dir| run_probe(files: files, base: dir) }
   end
 
-  private def run_probe(files:, base:)
+  private def run_probe(files:, base:, subdir: nil)
     tree = File.join(base, "tree").tap { |path| FileUtils.mkdir_p(path) }
     files.each { |file| File.write(File.join(tree, file), "") }
     checks = FakeChecks.new
-    result = probe_for(tree: tree, base: base, checks: checks).run("src\n", repo: base, sha: "x")
+    result = probe_for(tree: tree, base: base, checks: checks, subdir: subdir).run("src\n", repo: base, sha: "x")
     [Dir.children(File.join(base, "probe")), checks.commands.first, result]
   end
 
-  private def probe_for(tree:, base:, checks:)
-    Giraffe::Steps::Reproduce::Probe.new(git: FakeGit.new(tree), checks: checks, directory: File.join(base, "probe"))
+  private def probe_for(tree:, base:, checks:, subdir: nil)
+    Giraffe::Steps::Reproduce::Probe.new(git: FakeGit.new(tree), checks: checks, directory: File.join(base, "probe"), subdir: subdir)
   end
 end
