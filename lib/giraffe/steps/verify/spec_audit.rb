@@ -29,8 +29,8 @@ module Giraffe
 
         # Each accept invocation leaves its outcome, so a patch refusal that follows a non-patch one can be told apart.
         # One extra ask only when a patch refusal follows a non-patch one: Model's own retry covers the rest. A refusal
-        # before accept ran (schema-invalid output) leaves only :patch, but it cost a paid call; a replayed kept output
-        # leaves the same :patch and cost none.
+        # before accept ran (schema-invalid output) leaves only :patch, but it cost a paid call, which Model counts for
+        # this ask alone; a replayed kept output leaves the same :patch and cost none.
         def audited_section(section)
           ask(section)
         rescue PatchRejected
@@ -39,12 +39,7 @@ module Giraffe
         end
 
         def after_non_patch_refusal?
-          outcomes == [:refused, :patch] || (outcomes == [:patch] && paid_calls == 2)
-        end
-
-        # The paid spec_audit calls of this attempt, read only once a patch has been refused.
-        def paid_calls
-          CallLedger.new(context.run).entries.values.count { |entry| entry.key?("charge") && entry["role"] == "spec_audit" && entry["attempt"] == context.attempt }
+          outcomes == [:refused, :patch] || (outcomes == [:patch] && context.paid_calls == 2)
         end
 
         def outcomes = @outcomes ||= []

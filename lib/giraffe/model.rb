@@ -32,12 +32,15 @@ module Giraffe
     # output from a fresh call is asked for once more with the refusal reason before pausing; a kept
     # output that fails validation is refused without paying again.
     def call(request, refuse_questions: nil, retry_refused: true, &accept)
-      @refuse_questions, @retry_refused = refuse_questions, retry_refused
+      @refuse_questions, @retry_refused, @paid_calls = refuse_questions, retry_refused, 0
       key = request.key(head: git.head(Config::RepoLocation.git_root_for(request.cwd, subdir: run.config["repo_subdir"])), answers: run.state["answers"], grant: granted_turns(request))
       kept = ledger.output(key)
       return deliver({"output" => kept, "reservation" => ledger.reservation(key)}, request: request, key: key, &accept) if kept
       deliver_or_retry(paid_call(request, key: key), request: request, key: key, &accept)
     end
+
+    # How many paid calls the latest call made: none when a kept output was replayed.
+    attr_reader :paid_calls
 
     def begin_attempt(attempt, options: {}, guard: nil)
       @options, @run_guard = options, guard || run_guard || RunGuard.new(run, ledger: ledger)
@@ -65,12 +68,14 @@ module Giraffe
     end
 
     def paid_call(request, key:)
-      active_guard.check_call!(role: request.role)
+      admit!(request)
       limit = budget
       task = request.for_runner(prompt: prompt(request, refusal: ledger.refusal(key)), budget: limit).with(model: options&.dig("model"), profile: tool_profile(request))
       task = task.with(max_turns: effective_turns(granted_turns(request))) if granted_turns(request)
       guarded(request) { billed(key, request: request, limit: limit, model: runner.model_for(task)) { runner.call(task) } }
     end
+
+    def admit!(request) = active_guard.check_call!(role: request.role).tap { @paid_calls = paid_calls + 1 }
 
     def active_guard = run_guard.nil? ? RunGuard.new(run, ledger: ledger) : run_guard
 

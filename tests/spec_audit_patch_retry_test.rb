@@ -3,7 +3,7 @@
 require_relative "support/harness_fixture"
 
 # A mutation patch that does not apply earns one retry that is told why, however the earlier call failed.
-class SpecAuditPatchRetryTest < Minitest::Test
+class SpecAuditPatchRetryTest < Minitest::Test # rubocop:disable Metrics/ClassLength
   include HarnessFixture
 
   def test_a_clean_patch_is_one_call
@@ -56,6 +56,20 @@ class SpecAuditPatchRetryTest < Minitest::Test
     assert_equal 2, calls_to("spec_audit").length
   end
 
+  def test_a_failing_baseline_earns_no_patch_retry
+    with_failing_baseline { assert_raises(Giraffe::Error) { audit_with([:good, :bad, :good]) } }
+    assert_equal 1, calls_to("spec_audit").length
+  end
+
+  def test_a_kept_patch_refusal_replayed_on_resume_earns_no_extra_call # rubocop:disable Metrics/MethodLength
+    run = start_bug
+    data = bug_script.tap { |script| script["spec_audit"] = Array.new(2) { {"output" => response(:bad, good: script["spec_audit"].first), "cost_usd" => 0.25} } }
+    assert_raises(Giraffe::PatchRejected) { execute(run, data: data) }
+    assert_equal 2, calls_to("spec_audit").length
+    assert_raises(Giraffe::PatchRejected) { execute(run, data: data) }
+    assert_operator calls_to("spec_audit").length, :<=, 3
+  end
+
   def test_every_call_of_the_mixed_case_is_billed
     run = audit_with([:duplicate, :bad, :good])
     assert_in_delta 0.75, Giraffe::CallLedger.new(run).spent
@@ -78,6 +92,14 @@ class SpecAuditPatchRetryTest < Minitest::Test
     File.write(File.join(dir, "a.txt"), "one\n")
     error = assert_raises(Giraffe::PatchRejected) { Giraffe::Repository.new.apply(dir, patch: UNAPPLIABLE) }
     error.message.sub(/\Apatch does not apply:\s*/, "")
+  end
+
+  def with_failing_baseline(&block)
+    original = Giraffe::MutationRunner.method(:new)
+    failing = lambda do |*args, **options|
+      original.call(*args, **options).tap { |runner| runner.define_singleton_method(:prove) { |*, **| raise Giraffe::BaselineFailed, "baseline fails" } }
+    end
+    Giraffe::MutationRunner.stub(:new, failing, &block)
   end
 
   def refusal_told(call) = JSON.parse(call[:prompt].lines.last)["previous_output_refused_because"].to_s

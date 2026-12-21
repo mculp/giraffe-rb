@@ -96,6 +96,9 @@ module Giraffe
       services.model.call(request, refuse_questions: refuse, retry_refused: again, &accept)
     end
 
+    # Paid calls made by the latest ask.
+    def paid_calls = services.model.paid_calls
+
     def ask_a_person(id, text:)
       question = {"id" => id, "text" => text, "role" => node.downcase, "attempt_id" => attempt}
       run.update(status: "waiting_for_answers", questions: [question], runtime: services.model.park_runtime)
