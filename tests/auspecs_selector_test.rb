@@ -17,6 +17,14 @@ module AuspecsSelection
 
   def judge(plan) = choose(planner: ["auspecs"], command: canned(plan))
 
+  def with_env(name, value:)
+    before = ENV.fetch(name, nil)
+    ENV[name] = value
+    yield
+  ensure
+    ENV[name] = before
+  end
+
   def assert_full(code, result:)
     assert_predicate result, :fallback?, code
     assert_empty result.tests, code
@@ -77,11 +85,8 @@ class AuspecsSelectorTest < Minitest::Test
   end
 
   def test_the_planner_does_not_see_the_callers_credentials
-    ENV["GIRAFFE_AUSPECS_TOKEN"] = "do-not-share"
     install("auspecs", body: "echo \"saw=$GIRAFFE_AUSPECS_TOKEN.\" >&2; exit 1")
-    assert_match(/saw=\.\z/, choose.reason)
-  ensure
-    ENV.delete("GIRAFFE_AUSPECS_TOKEN")
+    with_env("GIRAFFE_AUSPECS_TOKEN", value: "do-not-share") { assert_match(/saw=\.\z/, choose.reason) }
   end
 
   def test_a_long_reason_is_shortened_to_what_a_selection_accepts
@@ -113,6 +118,17 @@ class AuspecsPlannerFallbackTest < Minitest::Test
     install("auspecs", body: "echo $$ > \"$here/pid\"; exec sleep 30")
     assert_full("planner_limit", result: choose(timeout: 1))
     assert_raises(Errno::ESRCH) { Process.kill(0, Integer(File.read(File.join(bin, "pid")))) }
+  end
+
+  def test_node_overrides_the_test_runner_would_inherit
+    %w[NODE_OPTIONS NODE_PATH].each do |name|
+      with_env(name, value: "x") { assert_full("node_overrides", result: judge(plan)) }
+    end
+  end
+
+  def test_node_variables_that_do_not_change_what_a_test_loads
+    with_env("NODE_ENV", value: "test") { refute_predicate judge(plan), :fallback? }
+    with_env("NODE_OPTIONS", value: "") { refute_predicate judge(plan), :fallback? }
   end
 
   def test_an_unknown_base
@@ -229,7 +245,7 @@ class AuspecsPlanFallbackTest < Minitest::Test
   def test_an_unknown_mode = assert_plan_refused("plan_unsupported", plan: plan(mode: "partial"))
 
   def test_a_narrowed_plan_that_also_lists_fallback_causes
-    assert_plan_refused("plan_malformed", plan: plan(fallback: [{"code" => "rename"}]))
+    [{"code" => "rename"}, {}, nil, false].each { |cause| assert_plan_refused("plan_malformed", plan: plan(fallback: [cause])) }
   end
 
   def test_a_plan_for_another_base

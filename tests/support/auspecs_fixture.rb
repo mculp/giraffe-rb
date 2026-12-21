@@ -33,19 +33,23 @@ module AuspecsFixture
 
   def setup
     @home = File.realpath(Dir.mktmpdir("giraffe-auspecs-test-"))
-    @search_path = ENV.fetch("PATH")
+    @environment = ENV.to_h
+    ENV.delete_if { |name, _| name.start_with?("NODE_") }
     make_checkout
     write_audit(AUDIT)
   end
 
   def teardown
-    ENV["PATH"] = search_path
-    FileUtils.remove_entry(home)
+    ENV.replace(environment)
+    FileUtils
+.remove_entry(home)
   end
 
   private
 
-  attr_reader :home, :search_path
+  attr_reader :home, :environment
+
+  def search_path = environment.fetch("PATH")
 
   def tree = File.join(home, "tree")
   def bin = File.join(home, "bin")

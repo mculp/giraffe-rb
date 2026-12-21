@@ -9,12 +9,15 @@ module Giraffe
     class Planner
       # The command's name today, then the one it had before it was renamed.
       NAMES = %w[auspecs auspex].freeze
+      # The Node variables Auspecs allows. Any other can change what a test loads.
+      HARMLESS_NODE = %w[NODE_ENV NODE_TEST_CONTEXT].freeze
 
       def initialize(argv, timeout:, command:)
         @argv, @timeout, @command = argv, timeout, command
       end
 
       def call(arguments, cwd:)
+        refuse_node_overrides!
         result = capture([*program, *arguments], cwd: cwd)
         return result["stdout"] if result["status"].zero?
         raise Fallback.build("planner_failed", detail: "exit #{result['status']} #{result['stderr'].strip.lines.first}".gsub(cwd, "."))
@@ -23,6 +26,12 @@ module Giraffe
       private
 
       attr_reader :argv, :timeout, :command
+
+      # The test runner inherits these but the planner does not, so its plan would not account for them.
+      def refuse_node_overrides!
+        names = ENV.reject { |_, value| value.empty? }.keys.grep(/\ANODE_/i) - HARMLESS_NODE
+        raise Fallback.build("node_overrides", detail: "#{names.join(', ')} can change what tests load") if names.any?
+      end
 
       def capture(full_argv, cwd:)
         command.capture(full_argv, cwd: cwd, env: environment, clean_env: true, timeout: timeout)

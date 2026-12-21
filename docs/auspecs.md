@@ -62,6 +62,7 @@ both cases because outputs are kept only for a clean exit.
 | `audit_invalid` | The inventory file is missing, malformed or empty. |
 | `audit_changed` | The inventory is inside the checkout and differs from the one in the base commit. |
 | `audit_linked` | The inventory is outside the checkout and its path goes through a symbolic link. |
+| `node_overrides` | A Node variable such as `NODE_OPTIONS` or `NODE_PATH` is set, so tests may load files the plan cannot see. Only `NODE_ENV` and `NODE_TEST_CONTEXT` are allowed. |
 | `planner_unavailable`, `planner_failed`, `planner_limit` | The planner could not start, exited nonzero, or passed its time or output limit. |
 | `plan_malformed`, `plan_unsupported` | The output is not a well-formed plan, or its version or mode is unknown. |
 | `plan_full` | Auspecs itself chose the full suite. The reason lists its causes. |

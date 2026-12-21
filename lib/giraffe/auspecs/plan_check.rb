@@ -26,7 +26,7 @@ module Giraffe
         codes = plan.causes.map { |cause| cause.is_a?(Hash) ? cause["code"] : cause }.uniq
         refuse("plan_full", detail: "the planner chose the full suite (#{codes.join(', ')})") if plan.mode == "full"
         refuse("plan_unsupported", detail: "unknown plan mode #{plan.mode}") unless plan.mode == "selected"
-        refuse("plan_malformed", detail: "a narrowed plan lists fallback causes") if codes.any?
+        refuse("plan_malformed", detail: "a narrowed plan lists fallback causes") unless plan.causes.empty?
       end
 
       # A plan that names a moving ref or the worktree mode was not pinned to this candidate.
