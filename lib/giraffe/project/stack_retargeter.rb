@@ -10,8 +10,8 @@ module Giraffe
   module Project
     # Stacked child with its recorded publication; branches are the names a downstream PR may target.
     StackEntry = Data.define(:node, :run_id, :config, :pub, :branches, :status) do
-      # A run still in flight checks its pull request against the published base, so only a delivered one may move.
-      def movable? = !pub.nil? && status == "delivered"
+      # An unfinished run checks its pull request against the published base, so moving it would pause that run.
+      def finished? = %w[delivered draft_pr cancelled].include?(status)
     end
 
     # Loads stack entries for ordered issues from recorded child runs.
@@ -110,7 +110,7 @@ module Giraffe
       def call(issues)
         entries = StackEntries.new(project).build(issues)
         return {"retargeted" => []} if repo.to_s.empty? || entries.none?(&:pub)
-        run(entries.select(&:movable?), plan: StackRetargetPlan.new(project: project, entries: entries, pr_client: pr_client))
+        run(entries.select(&:pub), plan: StackRetargetPlan.new(project: project, entries: entries, pr_client: pr_client))
       end
 
       private
@@ -128,17 +128,28 @@ module Giraffe
       def attempt(entry, plan:)
         target = plan.target(entry)
         from = plan.base_of(entry)
-        {"moved" => (target && target != from && retarget(entry, live: plan.view(entry), target: target))}
+        target && target != from ? retarget(entry, live: plan.view(entry), target: target) : {}
       rescue *ERRORS => e
         {"error" => error_record(entry, from: from, target: target, error: e)}
       end
 
       def retarget(entry, live:, target:)
-        return unless live["state"] == "OPEN"
+        return {} unless live["state"] == "OPEN"
+        from = live["baseRefName"]
+        return skip(entry, from: from, target: target) unless entry.finished? || from == target
+        {"moved" => move(entry, from: from, target: target)}
+      end
+
+      def skip(entry, from:, target:)
+        reason = Giraffe::Error.new("skipped: child run is #{entry.status} and still checks its pull request against the published base")
+        {"error" => error_record(entry, from: from, target: target, error: reason)}
+      end
+
+      def move(entry, from:, target:)
         number = entry.pub["number"]
-        pr_client.edit_base(repo, number, base: target) unless live["baseRefName"] == target
-        checkpoint(entry.node, record: {"pr" => number, "from" => live["baseRefName"], "to" => target})
-        live["baseRefName"] == target ? nil : report(entry, from: live["baseRefName"], target: target)
+        pr_client.edit_base(repo, number, base: target) unless from == target
+        checkpoint(entry.node, record: {"pr" => number, "from" => from, "to" => target})
+        from == target ? nil : report(entry, from: from, target: target)
       end
 
       def report(entry, from:, target:)

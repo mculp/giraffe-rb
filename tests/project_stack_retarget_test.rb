@@ -137,10 +137,23 @@ class ProjectStackRetargetTest < Minitest::Test
     assert_equal [[3, stack.branch(1), "main"]], moves(tick(stack.project, client: client))
   end
 
-  def test_published_child_still_in_flight_is_left_alone_until_delivered
-    stack, client = in_flight_fixture
-    assert_equal [], tick(stack.project, client: client)["retargeted"]
-    assert_equal [[], nil], [client.edits, stack.project.reload!.state.dig("runtime", "stack_retargets", "ISS-2")]
+  def test_delivered_draft_pr_is_moved = assert_moved_for("delivered")
+
+  def test_finished_draft_pr_run_is_moved = assert_moved_for("draft_pr")
+
+  def test_cancelled_published_run_is_moved = assert_moved_for("cancelled")
+
+  def test_running_child_is_skipped_and_reported = assert_skip_reported("running")
+
+  def test_waiting_child_is_skipped_and_reported = assert_skip_reported("waiting")
+
+  def test_paused_child_is_skipped_and_reported = assert_skip_reported("paused")
+
+  def test_failed_child_is_skipped_and_reported = assert_skip_reported("failed")
+
+  def test_skipped_pr_is_moved_once_its_run_finishes
+    stack, client = child_fixture("paused")
+    tick(stack.project, client: client)
     child_run(stack.runs[1]).update(status: "delivered")
     assert_equal [[2, stack.branch(1), "main"]], moves(tick(stack.project, client: client))
   end
@@ -155,11 +168,31 @@ class ProjectStackRetargetTest < Minitest::Test
 
   private
 
-  # PR 1 merged while the run behind PR 2 is published but has not reached delivered.
-  def in_flight_fixture
+  # PR 1 merged while the run behind the open PR 2 is in the given status.
+  def child_fixture(status)
     stack = delivered_stack
-    child_run(stack.runs[1]).update(status: "running")
+    child_run(stack.runs[1]).update(status: status)
     [stack, fake(1 => merged_pr("main"), 2 => open_pr(stack.branch(1)), 3 => open_pr("main"))]
+  end
+
+  def assert_moved_for(status)
+    stack, client = child_fixture(status)
+    out = tick(stack.project, client: client)
+    assert_equal [[2, stack.branch(1), "main"]], moves(out)
+    assert_nil out["retarget_errors"]
+  end
+
+  def assert_skip_reported(status)
+    stack, client = child_fixture(status)
+    out = tick(stack.project, client: client)
+    assert_equal [[2, stack.branch(1), "main"]], out.fetch("retarget_errors").map { |row| row.values_at("pr", "from", "to") }
+    assert_match(/skipped: child run is #{status}/, out["retarget_errors"].first["error"])
+    assert_untouched(stack, client: client, out: out)
+  end
+
+  def assert_untouched(stack, client:, out:)
+    assert_equal [[], []], [out["retargeted"], client.edits]
+    assert_nil stack.project.reload!.state.dig("runtime", "stack_retargets", "ISS-2")
   end
 
   def idle_tick(project, client:)
