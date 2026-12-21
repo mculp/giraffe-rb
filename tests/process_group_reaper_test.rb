@@ -26,8 +26,8 @@ module ReaperHelpers
     pid
   end
 
-  def start_tree(pid_file)
-    child = spawn_ruby(ProcessGroupReaperTest::CHILD_CODE, pid_file)
+  def start_tree(pid_file, code: ProcessGroupReaperTest::CHILD_CODE)
+    child = spawn_ruby(code, pid_file)
     assert wait_until(5) { File.exist?(pid_file) }, "grandchild did not start"
     grandchild = File.read(pid_file).to_i
     spawned << grandchild
@@ -74,6 +74,17 @@ class ProcessGroupReaperTest < Minitest::Test
     sleep 30
   RUBY
 
+  SAME_GROUP_CODE = <<~'RUBY'
+    pid_file = ARGV.first
+    mate = fork do
+      File.write("#{pid_file}.tmp", Process.pid.to_s)
+      File.rename("#{pid_file}.tmp", pid_file)
+      sleep 30
+    end
+    Process.detach(mate)
+    sleep 30
+  RUBY
+
   def teardown
     spawned.each do |pid|
       force_kill(pid)
@@ -94,22 +105,22 @@ class ProcessGroupReaperTest < Minitest::Test
   end
 
   def test_reaper_never_targets_caller_or_init
-    table = [[10, 1, 10], [Process.pid, 10, Process.getpgrp], [1, 10, 1]]
-    targets = PrGraph::ProcessGroup::Reaper.new(10, table: table).targets
-    assert_equal [-10, 10], targets
+    table = [[10, 1, 10], [Process.pid, 10, 55_555], [3000, 10, 77_777], [1, 10, 1]]
+    targets = Process.stub(:getpgrp, 77_777) { PrGraph::ProcessGroup::Reaper.new(10, table: table).targets }
+    assert_equal [-10, -55_555, 3000, 10], targets
   end
 
   def test_terminate_falls_back_to_the_group_when_ps_is_empty
-    child = spawn_ruby("sleep 30")
+    child, mate = start_tree(File.join(dir, "mate"), code: SAME_GROUP_CODE)
     started = now
     PrGraph::ProcessGroup.stub(:snapshot, []) { PrGraph::ProcessGroup.terminate(child) }
     assert_operator now - started, :<, 3
-    assert wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
+    assert_gone(mate)
   end
 
-  def test_terminate_reaps_grandchild_in_new_session
+  def test_terminate_reaps_a_descendant_whose_group_is_not_signalable
     child, grandchild = start_tree(File.join(dir, "gpid"))
-    table = [[child, Process.pid, child], [grandchild, child, grandchild]]
+    table = [[child, Process.pid, child], [grandchild, child, Process.getpgrp]]
     PrGraph::ProcessGroup.stub(:snapshot, table) { PrGraph::ProcessGroup.terminate(child) }
     wait_until(3) { Process.waitpid(child, Process::WNOHANG) }
     assert_gone(grandchild)

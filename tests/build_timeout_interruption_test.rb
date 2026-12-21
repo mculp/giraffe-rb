@@ -58,15 +58,11 @@ class BuildTimeoutInterruptionTest < Minitest::Test
     assert_edits_kept
   end
 
-  def test_clean_timeout_opens_nothing
+  def test_clean_tree_records_a_turn_limit_stop_but_not_a_timeout
     assert_raises(Giraffe::CommandLimit) { recovery.capture(KEY) { raise Giraffe::CommandLimit, "timed out" } }
     assert_empty log.open_entries
-  end
-
-  def test_max_turns_still_records_a_max_turns_entry
     assert_raises(Giraffe::MaxTurns) { recovery.capture(KEY) { raise Giraffe::MaxTurns, "turns" } }
-    assert_equal "max_turns", log.open(KEY)["reason"]
-    assert_equal git.head(worktree), log.open(KEY)["head"]
+    assert_equal ["max_turns", git.head(worktree)], log.open(KEY).values_at("reason", "head")
   end
 
   private
