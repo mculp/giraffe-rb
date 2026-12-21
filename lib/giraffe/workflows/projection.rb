@@ -7,7 +7,7 @@ module Giraffe
     # Overlay the pinned steps on recorded coordinator evidence. This is a
     # read model. A gate can suppress readiness but cannot award a core pass.
     class Projection
-      SUMMARY = %w[id name scope version digest finish].freeze
+      SUMMARY = %w[id name scope version digest finish project_mode].freeze
       REPORT = %w[tool_version resolved_inputs selection required_checks evidence reason_code warnings
                   definition settings_sha256 evidence_digests].freeze
 
@@ -35,7 +35,7 @@ module Giraffe
       end
 
       def graph_edited? = %w[edges removed loops skips].any? { |key| Array(plan[key]).any? }
-      def summary = plan.slice(*SUMMARY)
+      def summary = plan.slice(*SUMMARY).reject { |key, value| key == "project_mode" && value.nil? }
 
       def project(snapshot)
         definition = definition_for(snapshot.fetch("definition"))
