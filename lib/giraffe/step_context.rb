@@ -90,11 +90,14 @@ module Giraffe
     def record_effect(key, record:) = run.checkpoint_entry("effects", key: key, value: record)
 
     def ask(role, inputs:, **scope, &accept)
-      refuse = scope.delete(:refuse_questions)
+      refuse, again = scope.delete(:refuse_questions), scope.delete(:retry_refused) != false
       scope = {cwd: workdir, writable: false, unit: "main"}.merge(scope)
       request = Model::Request.new(role: role, attempt: attempt, inputs: {"ticket" => run.state["ticket"]}.merge(inputs), **scope)
-      services.model.call(request, refuse_questions: refuse, &accept)
+      services.model.call(request, refuse_questions: refuse, retry_refused: again, &accept)
     end
+
+    # Paid calls made by the latest ask.
+    def paid_calls = services.model.paid_calls
 
     def ask_a_person(id, text:)
       question = {"id" => id, "text" => text, "role" => node.downcase, "attempt_id" => attempt}

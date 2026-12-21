@@ -101,9 +101,7 @@ module Giraffe
       "#{Pathname.new(path).cleanpath}/" unless path.empty?
     end
 
-    def changed_paths(repo)
-      tree.changed_paths(repo, raw: run_git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all"))
-    end
+    def changed_paths(repo) = tree.changed_paths(repo, raw: run_git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all"))
 
     def changed_file_states(repo) = tree.file_states(repo, paths: changed_paths(repo))
 
@@ -143,9 +141,12 @@ module Giraffe
     # A hunk that ends on its changed line is taken to end the file unless told otherwise, and a model writes those.
     def run_patch(repo, patch:, options: [])
       result = command.capture(["git", "apply", "--unidiff-zero", *options, "-"], cwd: repo, input: patch)
-      raise PatchRejected, "patch does not apply: #{result['stderr'].lines.first.to_s.strip}" unless result["status"].zero?
+      raise PatchRejected, "patch does not apply: #{apply_detail(result['stderr'])}" unless result["status"].zero?
       result["stdout"]
     end
+
+    # Up to three non-empty stderr lines on one line, so the reason survives alongside the failing path.
+    def apply_detail(stderr) = stderr.to_s.lines.map(&:strip).reject(&:empty?).first(3).join("; ").then { |text| text.length > 300 ? "#{text[0, 299]}…" : text }
 
     def run_git(repo, *args, limit: BOOKKEEPING_LIMIT, **options) = command.run!(["git", *args], cwd: repo, limit: limit, **options)
     def exit_status(repo, *args) = command.capture(["git", *args], cwd: repo)["status"]
