@@ -32,9 +32,9 @@ module Giraffe
 
     def entry(key, head:, reason:, edits: {})
       raise Error, "unknown interruption reason: #{reason}" unless REASONS.include?(reason)
-      entry = {"unit_key" => key, "head" => head, "reason" => reason,
-               "modified" => Array(edits["modified"]), "untracked" => Array(edits["untracked"]), "status" => "open"}
-      edits["assignment"] ? entry.merge("assignment" => edits["assignment"]) : entry
+      base = {"unit_key" => key, "head" => head, "reason" => reason,
+              "modified" => Array(edits["modified"]), "untracked" => Array(edits["untracked"]), "status" => "open"}
+      base.merge(edits.slice("assignment", "detail", "timeout_seconds").compact)
     end
 
     # The given runtime with the entry recorded, for a write that carries it along with something else.
