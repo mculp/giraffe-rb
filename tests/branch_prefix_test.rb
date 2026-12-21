@@ -52,7 +52,8 @@ class BranchPrefixWorktreeTest < Minitest::Test
   end
 
   def test_unusable_ticket_branch_names_fall_back_to_the_prefix_name
-    ["", "-x", "/x", "a..b", "a b"].each do |bad|
+    refute Giraffe::BranchName.valid_name?("HEAD")
+    ["", "-x", "/x", "a..b", "a b", "HEAD"].each do |bad|
       assert_equal "custom/RUN", worktree_branch({"branch_prefix" => "custom"}, ticket: {"branchName" => bad}), bad.inspect
     end
   end
