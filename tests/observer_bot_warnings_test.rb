@@ -51,28 +51,28 @@ class ObserverBotWarningsTest < Minitest::Test
   end
 
   def test_error_without_excerpt_has_no_trailing_text
-    run = checkpointed(errors: [{"reviewer" => BOT, "excerpt" => ""}], timed_out: [])
-    assert_equal ["Account or configuration error from #{BOT}"], read(run.id).dig("run", "bot_feedback_warnings")
-    assert_equal({"bot_feedback_warnings" => ["Account or configuration error from #{BOT}"]}, PROJECTION.project(run))
+    result = sanitized(errors: [{"reviewer" => BOT, "excerpt" => " "}, {"reviewer" => " "}])
+    assert_equal ["Account or configuration error from #{BOT}"], result["bot_feedback_warnings"]
   end
 
   def test_empty_blank_and_non_string_entries_add_nothing
-    run = checkpointed(errors: [{"reviewer" => " "}, "junk", nil, {"excerpt" => "x"}], timed_out: [" ", "", nil, 5])
-    assert_equal({}, PROJECTION.project(run))
-    assert_clean_everywhere(run)
+    junk = {errors: [{"reviewer" => " "}, "junk", nil, {"excerpt" => "x"}], timed_out: [" ", "", nil, 5]}
+    assert_equal({}, sanitized(**junk))
+    assert_clean_everywhere(checkpointed(**junk))
   end
 
   def test_duplicates_listed_once_in_first_seen_order
-    run = checkpointed(errors: [], timed_out: ["b-bot", BOT, "b-bot", BOT])
-    assert_equal ["Timed out waiting on b-bot", "Timed out waiting on #{BOT}"], PROJECTION.project(run)["bot_feedback_warnings"]
+    result = sanitized(errors: [], timed_out: ["b-bot", BOT, " ", "b-bot", BOT])
+    assert_equal ["b-bot", BOT], result["timed_out_bot_reviewers"]
+    assert_equal ["Timed out waiting on b-bot", "Timed out waiting on #{BOT}"], result["bot_feedback_warnings"]
   end
 
   # The store refuses secret-looking state, so the projection is exercised on a stand-in run.
   def test_secrets_are_masked
     token = "ghp_#{"a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"}"
-    lines = PROJECTION.project(stand_in(token), state: {"attempts" => {"a1" => {"node" => "BOT-FEEDBACK", "attempt_id" => "a1", "start_seq" => 1}}})["bot_feedback_warnings"]
-    refute_includes lines.join, token
-    assert_includes lines.last, "[REDACTED]"
+    result = sanitized(errors: [{"reviewer" => BOT, "excerpt" => "bad #{token}"}], timed_out: [token])
+    refute_includes result.values.flatten.join, token
+    assert_includes result["bot_feedback_warnings"].last, "[REDACTED]"
   end
 
   def test_observing_writes_nothing_to_the_journal
@@ -87,9 +87,8 @@ class ObserverBotWarningsTest < Minitest::Test
 
   def checkpointed(errors:, timed_out: [BOT, BOT], sha: nil)
     run = start
-    value = {"attempt_id" => bot_attempt(run), "candidate_sha" => sha,
-             "timed_out_bot_reviewers" => timed_out, "reviewer_errors" => errors}
-    run.checkpoint("bot_feedback_warnings", value: value)
+    run.checkpoint("bot_feedback_warnings", value: {"attempt_id" => bot_attempt(run), "candidate_sha" => sha,
+                                                    "timed_out_bot_reviewers" => timed_out, "reviewer_errors" => errors})
     run
   end
 
@@ -98,10 +97,11 @@ class ObserverBotWarningsTest < Minitest::Test
     PROJECTION.project(run, state: state, current_candidate: candidate)
   end
 
-  def stand_in(token)
-    error = {"reviewer" => BOT, "excerpt" => "bad token #{token}"}
-    warning = {"attempt_id" => "a1", "timed_out_bot_reviewers" => [BOT], "reviewer_errors" => [error]}
-    Struct.new(:state).new({"runtime" => {"bot_feedback_warnings" => warning}})
+  def sanitized(errors:, timed_out: [])
+    warning = {"attempt_id" => "a1", "timed_out_bot_reviewers" => timed_out, "reviewer_errors" => errors}
+    run = Struct.new(:state).new({"runtime" => {"bot_feedback_warnings" => warning}})
+    attempts = {"a1" => {"node" => "BOT-FEEDBACK", "attempt_id" => "a1", "start_seq" => 1}}
+    PROJECTION.project(run, state: {"attempts" => attempts})
   end
 
   def journal(run) = File.join(run.directory, "run.state.jsonl")
