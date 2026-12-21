@@ -65,7 +65,7 @@ module Giraffe
       def report(output:, result:)
         output.slice("steps", "expected", "observed", "code_path", "clause_ids").merge(
           "status" => "reproduced", "base_sha" => context.base_sha, "rerun" => output.fetch("regression_spec"),
-          "evidence" => [{"command" => "ruby stored-probe.rb", "excerpt" => result["excerpt"]}])
+          "evidence" => [{"command" => result["command"], "excerpt" => result["excerpt"]}])
       end
     end
   end
