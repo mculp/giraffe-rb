@@ -75,10 +75,14 @@ module Giraffe
       end
 
       def target(entry)
+        route(entry)&.first
+      end
+
+      def route(entry)
         base = base_of(entry)
         up = upstream(entry, base: base)
         return nil unless up
-        walk(base: base, up: up, seen: [entry.node])
+        walk(base: base, up: up, seen: [entry.node], path: [base])
       end
 
       def view(entry) = views[entry.pub["number"]] ||= pr_client.view(project.config["github_repo"], entry.pub["number"])
@@ -87,10 +91,10 @@ module Giraffe
 
       attr_reader :project, :entries, :pr_client, :views
 
-      def walk(base:, up:, seen:)
-        return base unless up && !seen.include?(up.node) && merged?(up)
+      def walk(base:, up:, seen:, path:)
+        return [base, path.uniq] unless up && !seen.include?(up.node) && merged?(up)
         nxt = merged_base(up)
-        walk(base: nxt, up: upstream(up, base: nxt), seen: seen + [up.node])
+        walk(base: nxt, up: upstream(up, base: nxt), seen: seen + [up.node], path: path + [nxt])
       end
 
       def merged_base(entry)
@@ -135,16 +139,16 @@ module Giraffe
       end
 
       def attempt(entry, plan:)
-        target, from = plan.target(entry), plan.base_of(entry)
-        target && target != from ? retarget(entry, live: plan.view(entry), expected: from, target: target) : {}
+        target, expected = plan.route(entry)
+        target && target != expected.first ? retarget(entry, live: plan.view(entry), expected: expected, target: target) : {}
       rescue *ERRORS => e
-        {"error" => error_record(entry, from: from, target: target, error: e)}
+        {"error" => error_record(entry, from: expected&.first || plan.base_of(entry), target: target, error: e)}
       end
 
       def retarget(entry, live:, expected:, target:)
         return {} unless live["state"] == "OPEN"
         from = live["baseRefName"]
-        return {} unless from == target || from == expected
+        return {} unless from == target || expected.include?(from)
         return skip(entry, from: from, target: target) unless entry.finished? || from == target
         {"moved" => move(entry, from: from, target: target)}
       end

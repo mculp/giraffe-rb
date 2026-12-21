@@ -286,6 +286,13 @@ class ProjectStackRetargetEdgeTest < Minitest::Test
     assert_untouched(stack, client: client, out: tick(stack.project, client: client))
   end
 
+  def test_downstream_pr_already_on_merged_intermediate_ancestor_moves_to_main
+    stack = delivered_stack
+    client = fake(1 => merged_pr("main"), 2 => merged_pr(stack.branch(1)), 3 => open_pr(stack.branch(1)))
+    assert_equal [[3, stack.branch(1), "main"]], moves(tick(stack.project, client: client))
+    assert_equal [["example/app", 3, "main"]], client.edits
+  end
+
   def test_merged_downstream_pr_gets_no_edit = assert_left_alone(:merged_pr)
 
   def test_closed_downstream_pr_gets_no_edit = assert_left_alone(:closed_pr)
