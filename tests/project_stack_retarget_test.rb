@@ -5,6 +5,7 @@ require "json"
 require "minitest/mock"
 require_relative "support/project_presets_helpers"
 require_relative "../lib/giraffe/project/stack_pr_client"
+require_relative "../lib/giraffe/workflows/promotion"
 
 # Fixtures for Project Stack retarget tests: a delivered three-PR stack, recorded publications, and a fake PR client.
 module ProjectStackRetargetHelpers
@@ -98,6 +99,11 @@ module ProjectStackRetargetHelpers
     stack
   end
 
+  def assert_untouched(stack, client:, out:)
+    assert_equal [[], []], [out["retargeted"], client.edits]
+    assert_nil stack.project.reload!.state.dig("runtime", "stack_retargets", "ISS-2")
+  end
+
   def rebase(run_id, onto:)
     child = child_run(run_id)
     child.update(config: child.state["config"].merge("pr_base" => onto))
@@ -139,7 +145,7 @@ class ProjectStackRetargetTest < Minitest::Test
 
   def test_delivered_draft_pr_is_moved = assert_moved_for("delivered")
 
-  def test_finished_draft_pr_run_is_moved = assert_moved_for("draft_pr")
+  def test_unpromotable_draft_pr_run_is_moved = assert_moved_for("draft_pr")
 
   def test_cancelled_published_run_is_moved = assert_moved_for("cancelled")
 
@@ -190,11 +196,6 @@ class ProjectStackRetargetTest < Minitest::Test
     assert_untouched(stack, client: client, out: out)
   end
 
-  def assert_untouched(stack, client:, out:)
-    assert_equal [[], []], [out["retargeted"], client.edits]
-    assert_nil stack.project.reload!.state.dig("runtime", "stack_retargets", "ISS-2")
-  end
-
   def idle_tick(project, client:)
     calls = client.edits.size + client.views.size
     [tick(project, client: client)["retargeted"], client.edits.size + client.views.size - calls]
@@ -204,6 +205,60 @@ class ProjectStackRetargetTest < Minitest::Test
     stack = delivered_stack
     client = fake(1 => merged_pr("main"), 2 => open_pr(stack.branch(1)), 3 => open_pr(stack.branch(2)))
     [stack, client, tick(stack.project, client: client)]
+  end
+end
+
+# Verifies a draft PR that can still be promoted to Done keeps the base its promoted run will check.
+class ProjectStackRetargetPromotionTest < Minitest::Test
+  include ProjectStackRetargetHelpers
+
+  def test_promotable_draft_pr_run_is_skipped_and_reported
+    stack, client = promotable_fixture
+    out = tick(stack.project, client: client)
+    assert_match(/skipped: child run is draft_pr/, out.fetch("retarget_errors").first["error"])
+    assert_untouched(stack, client: client, out: out)
+  end
+
+  def test_draft_pr_promoted_after_a_tick_keeps_its_base_until_delivered
+    stack, client = promoted_after_tick
+    assert_untouched(stack, client: client, out: tick(stack.project, client: client))
+    child_run(stack.runs[1]).update(status: "delivered")
+    assert_equal [[2, stack.branch(1), "main"]], moves(tick(stack.project, client: client))
+  end
+
+  private
+
+  def promoted_after_tick
+    stack, client = promotable_fixture
+    tick(stack.project, client: client)
+    assert_equal "accepted", promote(stack.runs[1])["status"]
+    [stack, client]
+  end
+
+  # The open PR 2 belongs to a finished draft-PR workflow run, so it can still be promoted to Done.
+  def promotable_fixture
+    stack = delivered_stack
+    stack.runs[1] = draft_pr_child(stack.project, node: "ISS-2", onto: stack.branch(1))
+    publish(stack.runs[1], number: 2, base: stack.branch(1))
+    [stack, fake(1 => merged_pr("main"), 2 => open_pr(stack.branch(1)), 3 => open_pr("main"))]
+  end
+
+  def draft_pr_child(project, node:, onto:)
+    config = Giraffe::Config.new(base.merge("pr_base" => onto))
+    pinned = config.pinned(Giraffe::Workflows::Library.new(config).resolve("giraffe-draft-pr"))
+    child = Giraffe::Run.start(pinned, ticket: {"id" => node, "title" => "Draft", "description" => "Draft PR child"})
+    child.update(status: "draft_pr")
+    adopt(project.reload!, node: node, run_id: child.id)
+  end
+
+  def adopt(project, node:, run_id:)
+    children = project.state["children"]
+    project.update(children: children.merge(node => children[node].merge("child_run_id" => run_id)))
+    run_id
+  end
+
+  def promote(run_id)
+    with_publications { Giraffe::Workflows::Promotion.promote!(Giraffe::Run.load(child_run(run_id).path), actor: "test", request_id: "promote-1") }
   end
 end
 

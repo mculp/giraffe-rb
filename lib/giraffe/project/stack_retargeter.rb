@@ -3,15 +3,16 @@
 require "json"
 require_relative "../branch_name"
 require_relative "../run"
+require_relative "../workflows/promotion"
 require_relative "../../pr_graph/content/content_scan"
 require_relative "stack_pr_client"
 
 module Giraffe
   module Project
     # Stacked child with its recorded publication; branches are the names a downstream PR may target.
-    StackEntry = Data.define(:node, :run_id, :config, :pub, :branches, :status) do
-      # An unfinished run checks its pull request against the published base, so moving it would pause that run.
-      def finished? = %w[delivered draft_pr cancelled].include?(status)
+    StackEntry = Data.define(:node, :run_id, :config, :pub, :branches, :status, :promotable) do
+      # An unfinished or promotable run checks its pull request against the published base, so moving it would pause that run.
+      def finished? = %w[delivered draft_pr cancelled].include?(status) && !promotable
     end
 
     # Loads stack entries for ordered issues from recorded child runs.
@@ -34,7 +35,13 @@ module Giraffe
       def entry(node, record:)
         run_id = record && record["child_run_id"]
         child = run_id && load_child(run_id)
-        child && StackEntry.new(node, run_id, child.config, publication(child), branches(run_id), child.state["status"])
+        child && stack_entry(node, child: child)
+      end
+
+      def stack_entry(node, child:)
+        pub = publication(child)
+        promotable = Workflows::Promotion.eligible?(child, view: {"publication" => pub})
+        StackEntry.new(node, child.id, child.config, pub, branches(child.id), child.state["status"], promotable)
       end
 
       def branches(run_id)
@@ -141,7 +148,7 @@ module Giraffe
       end
 
       def skip(entry, from:, target:)
-        reason = Giraffe::Error.new("skipped: child run is #{entry.status} and still checks its pull request against the published base")
+        reason = Giraffe::Error.new("skipped: child run is #{entry.status} and may still check its pull request against the published base")
         {"error" => error_record(entry, from: from, target: target, error: reason)}
       end
 
