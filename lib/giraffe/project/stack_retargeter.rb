@@ -81,7 +81,7 @@ module Giraffe
         walk(base: base, up: up, seen: [entry.node])
       end
 
-      def view(entry) = pr_client.view(project.config["github_repo"], entry.pub["number"])
+      def view(entry) = views[entry.pub["number"]] ||= pr_client.view(project.config["github_repo"], entry.pub["number"])
 
       private
 
@@ -89,8 +89,13 @@ module Giraffe
 
       def walk(base:, up:, seen:)
         return base unless up && !seen.include?(up.node) && merged?(up)
-        nxt = base_of(up) || default_base
+        nxt = merged_base(up)
         walk(base: nxt, up: upstream(up, base: nxt), seen: seen + [up.node])
+      end
+
+      def merged_base(entry)
+        live_base = view(entry)["baseRefName"]
+        live_base && !live_base.empty? ? live_base : (base_of(entry) || default_base)
       end
 
       def upstream(entry, base:)
@@ -98,10 +103,7 @@ module Giraffe
         earlier.find { |other| other.branches.include?(base) }
       end
 
-      def merged?(entry)
-        return false unless entry.pub
-        (views[entry.pub["number"]] ||= view(entry))["state"] == "MERGED"
-      end
+      def merged?(entry) = entry.pub && view(entry)["state"] == "MERGED"
 
       def default_base = project.config.fetch("pr_base", "main")
     end
@@ -133,16 +135,16 @@ module Giraffe
       end
 
       def attempt(entry, plan:)
-        target = plan.target(entry)
-        from = plan.base_of(entry)
-        target && target != from ? retarget(entry, live: plan.view(entry), target: target) : {}
+        target, from = plan.target(entry), plan.base_of(entry)
+        target && target != from ? retarget(entry, live: plan.view(entry), expected: from, target: target) : {}
       rescue *ERRORS => e
         {"error" => error_record(entry, from: from, target: target, error: e)}
       end
 
-      def retarget(entry, live:, target:)
+      def retarget(entry, live:, expected:, target:)
         return {} unless live["state"] == "OPEN"
         from = live["baseRefName"]
+        return {} unless from == target || from == expected
         return skip(entry, from: from, target: target) unless entry.finished? || from == target
         {"moved" => move(entry, from: from, target: target)}
       end

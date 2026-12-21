@@ -273,6 +273,19 @@ class ProjectStackRetargetEdgeTest < Minitest::Test
     assert_empty client.edits
   end
 
+  def test_merged_sibling_live_base_overrides_stale_recorded_base
+    stack = delivered_stack
+    client = fake(1 => open_pr("main"), 2 => merged_pr("release"), 3 => open_pr(stack.branch(2)))
+    assert_equal [[3, stack.branch(2), "release"]], moves(tick(stack.project, client: client))
+    assert_equal [["example/app", 3, "release"]], client.edits
+  end
+
+  def test_manually_retargeted_downstream_pr_is_left_alone
+    stack = delivered_stack
+    client = fake(1 => merged_pr("main"), 2 => open_pr("release"), 3 => open_pr("main"))
+    assert_untouched(stack, client: client, out: tick(stack.project, client: client))
+  end
+
   def test_merged_downstream_pr_gets_no_edit = assert_left_alone(:merged_pr)
 
   def test_closed_downstream_pr_gets_no_edit = assert_left_alone(:closed_pr)
