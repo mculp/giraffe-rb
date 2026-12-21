@@ -12,10 +12,11 @@ module Giraffe
     MAX_TURNS = 200
     MAX_BUILD_ATTEMPTS = 20
     MAX_MODEL_CALLS = 500
-    CEILINGS = {max_build_attempts: MAX_BUILD_ATTEMPTS, max_model_calls: MAX_MODEL_CALLS}.freeze
+    MAX_RUN_SECONDS = 86_400
+    CEILINGS = {max_build_attempts: MAX_BUILD_ATTEMPTS, max_model_calls: MAX_MODEL_CALLS, max_run_seconds: MAX_RUN_SECONDS}.freeze
     SECTION = "build_recovery"
 
-    FLAGS = %i[keep_edits discard_edits extra_turns max_build_attempts max_model_calls].freeze
+    FLAGS = %i[keep_edits discard_edits extra_turns max_build_attempts max_model_calls max_run_seconds].freeze
 
     def self.options(raw) = raw.slice(*FLAGS).compact
 
@@ -31,6 +32,7 @@ module Giraffe
       check_amount!(given[:extra_turns])
       check_ceiling!(given: given, key: :max_build_attempts)
       check_ceiling!(given: given, key: :max_model_calls)
+      check_ceiling!(given: given, key: :max_run_seconds)
     end
 
     def self.check_ceiling!(given:, key:)
@@ -101,6 +103,7 @@ module Giraffe
     def raise_caps!
       raise_cap!("max_build_attempts", configured: run.config["max_build_attempts"].to_i) if options[:max_build_attempts]
       raise_cap!("max_model_calls", configured: configured_model_calls) if options[:max_model_calls]
+      raise_cap!("max_run_seconds", configured: run.config.fetch("max_run_seconds", Config::DEFAULTS["max_run_seconds"]).to_i) if options[:max_run_seconds]
     end
 
     def configured_model_calls

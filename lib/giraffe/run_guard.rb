@@ -10,7 +10,7 @@ module Giraffe
   class RunGuard
     MAX_LOOP_TICKS = 200
     ELAPSED_KEY = "elapsed_seconds"
-    RESUME_FLAGS = {"max_model_calls" => "--max-model-calls", "max_build_attempts" => "--max-build-attempts"}.freeze
+    RESUME_FLAGS = {"max_model_calls" => "--max-model-calls", "max_build_attempts" => "--max-build-attempts", "max_run_seconds" => "--max-run-seconds"}.freeze
 
     def initialize(run, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, ledger: CallLedger.new(run))
       @run, @clock, @ledger = run, clock, ledger
@@ -73,13 +73,13 @@ module Giraffe
       open.nil? ? Array(projection["runnable"]).first || "workflow" : open
     end
 
-    def max_run_seconds = run.config.fetch("max_run_seconds", Config::DEFAULTS["max_run_seconds"])
+    def max_run_seconds = raised_cap("max_run_seconds")
     def max_model_calls = raised_cap("max_model_calls")
     def max_build_attempts = raised_cap("max_build_attempts")
 
     def raised_cap(key)
       pinned = run.config.fetch(key, Config::DEFAULTS[key])
-      [Integer(pinned), run.state.dig("runtime", key).to_i].max
+      [pinned.to_f, run.state.dig("runtime", key).to_f].max.then { |value| key == "max_run_seconds" ? value : value.to_i }
     end
 
     def breach!(cap:, observed:, limit:, step:)

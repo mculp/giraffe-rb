@@ -7,7 +7,7 @@ module Giraffe
              giraffe project_preview PROJECT_ID --config FILE [--project-file FILE]
              giraffe project_start PROJECT_ID --config FILE [--project-file FILE] [--workflow ID] [--background]
              giraffe project_tick RUN.jsonl
-             giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N] [--max-model-calls N]
+             giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N] [--max-model-calls N] [--max-run-seconds N]
              giraffe promote RUN.jsonl [--background]
              giraffe status|graph|events|preview_proof|harness|sync|cancel RUN.jsonl|RUN_ID [--config FILE]
              giraffe answer RUN.jsonl QUESTION_ID ANSWER [--summary]
@@ -31,6 +31,7 @@ module Giraffe
       A BUILD batch paused with edits keeps them on resume (--keep-edits, the default); --discard-edits removes them.
       --extra-turns N adds N turns to a unit that stopped on max_turns; pinned turns plus N may not exceed 200.
       --max-model-calls N raises the run's model-call ceiling on resume; N must be 1..500 and never lowers an existing limit.
+      --max-run-seconds N raises the run's wall-clock ceiling on resume; N must be 1..86400 and never lowers an existing limit.
       Use --batch (JSON file, - for stdin, or inline JSON) or repeated --answer ID=TEXT to answer multiple questions at once.
       Use --summary on answer for a concise response without the full graph snapshot.
       Use --expected-revision N on changes to an existing run to reject stale commands.
