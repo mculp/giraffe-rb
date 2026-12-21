@@ -318,6 +318,8 @@ new results replace the earlier ones. If the full test set cannot run either,
 for example because the test tool itself is unavailable, the run stops with the
 stated reason.
 
+To use a local Auspecs install as the selector, see [Select tests with Auspecs](auspecs.md).
+
 #### Fast test evidence for Build review
 
 The independent reviewer inside Build receives the results of `checks` before
