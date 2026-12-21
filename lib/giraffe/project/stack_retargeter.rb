@@ -13,20 +13,22 @@ module Giraffe
 
     # Loads stack entries for ordered issues from recorded child runs.
     class StackEntries
-      def initialize(project, repo)
-        @project, @repo = project, repo
+      def initialize(project)
+        @project = project
       end
 
       def build(issues)
         recorded = project.reload!.state.fetch("children", {})
-        issues.filter_map { |issue| entry(issue["id"], recorded[issue["id"]]) }
+        issues.filter_map { |issue| entry(issue["id"], record: recorded[issue["id"]]) }
       end
 
       private
 
-      attr_reader :project, :repo
+      attr_reader :project
 
-      def entry(node, record)
+      def repo = project.config["github_repo"]
+
+      def entry(node, record:)
         run_id = record && record["child_run_id"]
         child = run_id && load_child(run_id)
         child && StackEntry.new(node, run_id, child.config, publication(child), branches(run_id))
@@ -53,19 +55,20 @@ module Giraffe
 
     # Finds the base an open stacked PR should now target, given which upstream sibling PRs merged.
     class StackRetargetPlan
-      def initialize(project, entries, pr_client)
+      def initialize(project:, entries:, pr_client:)
         @project, @entries, @pr_client, @views = project, entries, pr_client, {}
       end
 
       def base_of(entry)
-        project.state.dig("runtime", "stack_retargets", entry.node, "to") || entry.config["pr_base"] || entry.pub&.dig("base_ref")
+        recorded = project.state.dig("runtime", "stack_retargets", entry.node, "to")
+        recorded || entry.config.fetch("pr_base") { entry.pub&.dig("base_ref") }
       end
 
       def target(entry)
         base = base_of(entry)
-        up = upstream(entry, base)
+        up = upstream(entry, base: base)
         return nil unless up
-        walk(base, up, seen: [entry.node])
+        walk(base: base, up: up, seen: [entry.node])
       end
 
       def view(entry) = pr_client.view(project.config["github_repo"], entry.pub["number"])
@@ -74,13 +77,13 @@ module Giraffe
 
       attr_reader :project, :entries, :pr_client, :views
 
-      def walk(base, up, seen:)
+      def walk(base:, up:, seen:)
         return base unless up && !seen.include?(up.node) && merged?(up)
         nxt = base_of(up) || default_base
-        walk(nxt, upstream(up, nxt), seen: seen + [up.node])
+        walk(base: nxt, up: upstream(up, base: nxt), seen: seen + [up.node])
       end
 
-      def upstream(entry, base)
+      def upstream(entry, base:)
         earlier = entries.take_while { |other| other.node != entry.node }
         earlier.find { |other| other.branches.include?(base) }
       end
@@ -90,7 +93,7 @@ module Giraffe
         (views[entry.pub["number"]] ||= view(entry))["state"] == "MERGED"
       end
 
-      def default_base = project.config["pr_base"] || "main"
+      def default_base = project.config.fetch("pr_base", "main")
     end
 
     # Moves open stacked PRs off merged upstream sibling branches, recording each move durably.
@@ -102,9 +105,9 @@ module Giraffe
       end
 
       def call(issues)
-        entries = StackEntries.new(project, repo).build(issues)
+        entries = StackEntries.new(project).build(issues)
         return {"retargeted" => []} if repo.to_s.empty? || entries.none?(&:pub)
-        run(entries.select(&:pub), StackRetargetPlan.new(project, entries, pr_client))
+        run(entries.select(&:pub), plan: StackRetargetPlan.new(project: project, entries: entries, pr_client: pr_client))
       end
 
       private
@@ -113,37 +116,37 @@ module Giraffe
 
       def repo = project.config["github_repo"]
 
-      def run(candidates, plan)
-        outcomes = candidates.map { |entry| attempt(entry, plan) }
+      def run(candidates, plan:)
+        outcomes = candidates.map { |entry| attempt(entry, plan: plan) }
         errors = outcomes.filter_map { |outcome| outcome["error"] }
         {"retargeted" => outcomes.filter_map { |outcome| outcome["moved"] }}.merge(errors.empty? ? {} : {"retarget_errors" => errors})
       end
 
-      def attempt(entry, plan)
+      def attempt(entry, plan:)
         target = plan.target(entry)
         from = plan.base_of(entry)
-        {"moved" => (target && target != from && retarget(entry, plan.view(entry), target))}
+        {"moved" => (target && target != from && retarget(entry, live: plan.view(entry), target: target))}
       rescue *ERRORS => e
-        {"error" => error_record(entry, from, target, e)}
+        {"error" => error_record(entry, from: from, target: target, error: e)}
       end
 
-      def retarget(entry, live, target)
+      def retarget(entry, live:, target:)
         return unless live["state"] == "OPEN"
         number = entry.pub["number"]
         pr_client.edit_base(repo, number, base: target) unless live["baseRefName"] == target
-        checkpoint(entry.node, {"pr" => number, "from" => live["baseRefName"], "to" => target})
-        live["baseRefName"] == target ? nil : report(entry, live["baseRefName"], target)
+        checkpoint(entry.node, record: {"pr" => number, "from" => live["baseRefName"], "to" => target})
+        live["baseRefName"] == target ? nil : report(entry, from: live["baseRefName"], target: target)
       end
 
-      def report(entry, from, target)
+      def report(entry, from:, target:)
         {"issue" => entry.node, "child_run_id" => entry.run_id, "pr" => entry.pub["number"], "from" => from, "to" => target}
       end
 
-      def checkpoint(node, record)
+      def checkpoint(node, record:)
         project.lock { project.reload!.checkpoint_entry("stack_retargets", key: node, value: record) }
       end
 
-      def error_record(entry, from, target, error)
+      def error_record(entry, from:, target:, error:)
         {"issue" => entry.node, "pr" => entry.pub["number"], "from" => from, "to" => target, "error" => PrGraph::ContentScan.redact(error.message)}
       end
     end

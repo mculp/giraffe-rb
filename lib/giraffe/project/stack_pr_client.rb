@@ -14,11 +14,15 @@ module Giraffe
         @transport = transport || PrGraph::GitHub::Transport.new(PrGraph::CommandRunner.new)
       end
 
-      def view(repo, number)
+      # Called as view(repo, number); splatted so callers keep the natural positional order.
+      def view(*pr)
+        repo, number = pr
         transport.capture_json("gh", "pr", "view", number.to_s, "--repo", repo, "--json", FIELDS)
       end
 
-      def edit_base(repo, number, base:)
+      # Called as edit_base(repo, number, base:).
+      def edit_base(*pr, base:)
+        repo, number = pr
         transport.capture("gh", "pr", "edit", number.to_s, "--repo", repo, "--base", base)
       end
 

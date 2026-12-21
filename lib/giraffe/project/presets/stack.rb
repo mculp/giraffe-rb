@@ -11,12 +11,12 @@ module Giraffe
       def tick(preview)
         issues = ordered_issues(preview)
         state = stack_run(issues)
-        with_retargets(issues, state == :continue ? finish_project : state)
+        with_retargets(issues, result: state == :continue ? finish_project : state)
       end
 
       private
 
-      def with_retargets(issues, result)
+      def with_retargets(issues, result:)
         out = StackRetargeter.new(project, pr_client: pr_client).call(issues)
         errors = out["retarget_errors"]
         result.merge("retargeted" => out["retargeted"]).merge(errors.to_a.empty? ? {} : {"retarget_errors" => errors})
