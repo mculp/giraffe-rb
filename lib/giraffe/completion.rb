@@ -3,6 +3,7 @@
 require "json"
 require "time"
 require_relative "call_ledger"
+require_relative "observer/bot_feedback_warnings"
 require_relative "../../scripts/outcome_contract"
 
 module Giraffe
@@ -50,6 +51,7 @@ module Giraffe
     def payload
       stats = summary
       stats.merge("status" => run.state["status"], "message" => complete_line(stats), "lines" => lines)
+           .merge(Observer::BotFeedbackWarnings.project(run))
     end
 
     def details(snapshot)

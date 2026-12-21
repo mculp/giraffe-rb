@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../steps/build/round_progress"
+require_relative "bot_feedback_warnings"
 require_relative "build_progress"
 require_relative "usage_summary"
 
@@ -8,8 +9,10 @@ module Giraffe
   class Observer
     # Diagnostics come from the same recorded attempts as the graph, even when the event page starts later.
     class Diagnostics
-      def initialize(run, state:)
+      def initialize(run, state:, current_candidate: nil)
         @run, @usage = run, UsageSummary.new(run)
+        @warnings = BotFeedbackWarnings.project(run, state: state, current_candidate: current_candidate)
+        @warning_attempt = BotFeedbackWarnings.checkpoint_id(run) unless @warnings.empty?
         @edges = state.fetch("edges").select { |row| row["to"] == "BUILD" }
         @by_attempt = edges.to_h { |row| [row["from_attempt_id"], row] }
       end
@@ -30,7 +33,7 @@ module Giraffe
 
       private
 
-      attr_reader :run, :usage, :edges, :by_attempt
+      attr_reader :run, :usage, :edges, :by_attempt, :warnings, :warning_attempt
 
       def annotate_node(node, error:)
         node["attempts"].each { |attempt| annotate_attempt(attempt) }
@@ -45,6 +48,7 @@ module Giraffe
         node["usage"] = node_usage if node_usage
         node["reason"] = error if node["status"] == "paused" && error
         node["reason"] = latest["reason"] if node["status"] == "failed" && latest&.key?("reason")
+        annotate_warnings(latest) if node["id"] == BotFeedbackWarnings::NODE
       end
 
       def annotate_attempt(attempt)
@@ -53,6 +57,12 @@ module Giraffe
         attempt.merge!(edge.slice("finding_id"), "reason" => self.class.edge_reason(edge)) if edge
         sandi = run.state.dig("runtime", "sandi_checks", id)
         attempt["sandi"] = sandi if sandi
+      end
+
+      def annotate_warnings(attempt)
+        return unless attempt && attempt["attempt_id"] == warning_attempt
+        attempt["warnings"] = warnings["bot_feedback_warnings"] if warnings["bot_feedback_warnings"]
+        attempt["timed_out_bot_reviewers"] = warnings["timed_out_bot_reviewers"] if warnings["timed_out_bot_reviewers"]
       end
 
       def annotate_build(node, attempt:, error:)
