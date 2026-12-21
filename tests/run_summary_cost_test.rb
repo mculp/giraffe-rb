@@ -12,6 +12,11 @@ class RunSummaryCostTest < Minitest::Test
     assert_equal [1.5, 2.0], stats.values_at("charged_usd", "reserved_usd")
   end
 
+  def test_ledger_spent_still_includes_the_started_reservation
+    run = FakeRun.new({"runtime" => {"calls" => {"f" => entry(1.0, "finished"), "x" => entry(0.5, "failed"), "s" => entry(2.0, "started")}}})
+    assert_equal 3.5, Giraffe::CallLedger.new(run).spent
+  end
+
   def test_ledger_spent_stays_conservative_and_charged_plus_reserved_equals_it
     run = FakeRun.new({"runtime" => {"calls" => {"a" => entry(1.0, "finished"), "b" => entry(2.0, "started")}}})
     stats = Giraffe::RunSummary.new(run).send(:cost_stats, Giraffe::CallLedger.new(run), entries: Giraffe::CallLedger.new(run).entries.values)
