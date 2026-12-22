@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 require_relative "check"
+require_relative "../sandbox/tool_env"
 
 module Giraffe
   class Doctor
     # Verifies required host binaries (git, runner, gh) and configured check command executables.
     class BinaryChecks
       PRE_PUBLISH = %w[TRIAGE WORKTREE INVESTIGATE REPRODUCE PLAN BUILD VERIFY].freeze
-      CHECK_KEYS = %w[checks lint build_commands screen_checks verify_checks setup_commands].freeze
+      CHECK_KEYS = %w[checks lint build_commands screen_checks verify_checks].freeze
 
       def initialize(state:, path_dirs:)
         @state, @path_dirs = state, path_dirs
@@ -65,17 +66,21 @@ module Giraffe
       end
 
       def check_executables_check
-        missing = declared_executables.reject { |bin| check_executable_present?(bin) }.uniq
+        missing = host_executables.reject { |bin| check_executable_present?(bin) }.uniq
         return Check.pass("check_executables", summary: "All configured check executables found") if missing.empty?
         Check.fail("check_executables", summary: "Missing check executable(s): #{missing.join(', ')}",
                                         detail: missing.join(", "), fix: "Verify check command paths and PATH entries")
       end
 
-      def declared_executables
-        lists = CHECK_KEYS.flat_map { |key| Array(config_data[key]).select { |item| item.is_a?(Array) && item.first.is_a?(String) } }
+      def host_executables
+        checks = CHECK_KEYS.flat_map { |key| executables(key) }
         spec = config_data["spec_command"]
-        lists << spec if spec.is_a?(Array) && spec.first.is_a?(String)
-        lists.map(&:first)
+        checks << spec.first if spec.is_a?(Array) && spec.first.is_a?(String)
+        checks.reject { |bin| Sandbox::ToolEnv.bundled?(bin) } + executables("setup_commands")
+      end
+
+      def executables(key)
+        Array(config_data[key]).grep(Array).map(&:first).grep(String)
       end
 
       def check_executable_present?(bin)

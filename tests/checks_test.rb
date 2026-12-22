@@ -447,14 +447,38 @@ class TargetRubyResolutionTest < Minitest::Test
     assert_resolves_manager(file: ".ruby-version", body: "3.3.1\n", manager: :rvm, dir: "rubies/ruby-3.3.1")
   end
 
-  def test_checks_run_prepends_target_repo_ruby_bin_ahead_of_global_ruby
-    fake_bin = install_fake_ruby(root: File.join(tmp, "mise-root"), rel: "installs/ruby/3.3.9")
+  def test_project_ruby_and_the_bundled_selector_use_their_own_interpreters
+    install_fake_ruby(root: File.join(tmp, "mise-root"), rel: "installs/ruby/3.3.9")
     File.write(File.join(tmp, ".ruby-version"), "3.3.9\n")
-    result = with_env("MISE_DATA_DIR" => File.join(tmp, "mise-root")) { run_script('puts ENV["PATH"].split(File::PATH_SEPARATOR).first') }
-    assert_equal fake_bin, result["excerpt"].strip
+    project, *selectors = with_env("MISE_DATA_DIR" => File.join(tmp, "mise-root")) { checks.run(tmp, commands: interpreter_probes) }
+    assert_equal "fake", project["excerpt"].strip
+    selectors.each { |selector| assert_match(/\AUsage: giraffe-auspecs-selector /, selector["excerpt"]) }
+  end
+
+  def test_engine_library_path_is_scrubbed_in_check_output
+    libs = [File.join(tmp, "lib"), File.join(tmp, "other")].join(File::PATH_SEPARATOR)
+    result = with_env("RUBYLIB" => libs) { run_script('puts ENV.fetch("GIRAFFE_RUBYLIB")') }
+    assert_equal "$GIRAFFE_RUBYLIB", result["excerpt"].strip
+  end
+
+  def test_project_commands_do_not_inherit_the_controllers_ruby_environment_or_tokens
+    private_env = {"RUBYLIB" => "controller/lib", "RUBYOPT" => "-rcontroller", "GITHUB_TOKEN" => "example"}
+    result = with_env(private_env) { run_script('puts (ENV.keys & %w[RUBYLIB RUBYOPT GITHUB_TOKEN]).inspect') }
+    assert_equal 0, result["exit_code"]
+    assert_equal "[]", result["excerpt"].strip
+  end
+
+  def test_checks_keep_system_commands_when_the_parent_has_no_path
+    result = with_env("PATH" => nil) { checks.run(tmp, commands: [%w[echo ready]]).first }
+    assert_equal "ready", result["excerpt"].strip
   end
 
   private
+
+  def interpreter_probes
+    selector = %w[giraffe-auspecs-selector --help]
+    [%w[ruby -v], selector, ["env", *selector], ["sh", "-c", selector.join(" ")]]
+  end
 
   def assert_string_list_validation(key)
     assert_equal ["ok/*"], Giraffe::Config.new(config.data.merge(key => ["ok/*"]))[key]

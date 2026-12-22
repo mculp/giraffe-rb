@@ -3,6 +3,21 @@
 # graders' unit tests. Suites run in up to GIRAFFE_TEST_JOBS parallel workers (default 4; 1 is serial); each suite's
 # output is buffered under TMPDIR and printed in discovery order. Compatible with macOS system Bash 3.2.
 set -uo pipefail
+
+# A check can find us by searching PATH for test(1). Only an explicit suite registration
+# should run the suite. Remove our own directory wherever a subprocess moved it.
+if [[ -n "${GIRAFFE_ROOT:-}" && "$0" == "$GIRAFFE_ROOT/bin/test" && "${GIRAFFE_RUN_SUITE:-}" != 1 ]]; then
+  search=":$PATH:"
+  entry=":$GIRAFFE_ROOT/bin:"
+  while [[ "$search" == *"$entry"* ]]; do
+    search="${search/"$entry"/:}"
+  done
+  PATH="${search#:}"
+  PATH="${PATH%:}"
+  exec test "$@"
+fi
+unset GIRAFFE_RUN_SUITE
+
 cd "$(dirname "$0")/.."
 shopt -s nullglob
 

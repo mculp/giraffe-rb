@@ -4,6 +4,7 @@ require "etc"
 require "rbconfig"
 require "tmpdir"
 require_relative "../errors"
+require_relative "tool_env"
 
 module Giraffe
   # Ways to confine a check's own code. Only macOS's is written.
@@ -71,7 +72,7 @@ module Giraffe
       def profile(cwd:, network:, writes: true)
         checkout = File.realpath(cwd)
         # Lint and builds need to write in the checkout and the temporary directories, and tools write to the devices.
-        # A tool that declares no writes leaves the checkout read-only, even when the checkout sits inside a temp dir.
+        # A read-only tool cannot change the checkout or the engine, even when either sits inside a temp dir.
         writable = [(checkout if writes), File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
         home = File.realpath(Dir.home)
         # The credentials come after the network's rules, so they stay out of whatever those leave readable.
@@ -82,13 +83,14 @@ module Giraffe
       def network_rules(network:, home:, checkout:) = network ? home_with_the_network(home: home, checkout: checkout) : ["(deny network*)"]
       def write_rules(places:, checkout:, writes:)
         rules = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})"]
-        writes ? rules : rules + ["(deny file-write* #{subpaths([checkout])})"]
+        writes ? rules : rules + ["(deny file-write* #{subpaths([checkout, ToolEnv::ROOT])})"]
       end
       def credential_rules(home) = ["(deny file-read* #{subpaths(CREDENTIALS.map { |path| File.join(home, path) })})"]
       def keychain_rules = ["(deny mach-lookup #{KEYCHAIN.map { |name| "(global-name #{name.inspect})" }.join(' ')})"]
 
       def home_with_the_network(home:, checkout:)
-        ["(deny file-read* #{subpaths([home])})", "(allow file-read-metadata)", "(allow file-read* #{subpaths(readable_with_the_network(checkout))})"]
+        reads = [*readable_with_the_network(checkout), *ToolEnv.readable(home)]
+        ["(deny file-read* #{subpaths([home])})", "(allow file-read-metadata)", "(allow file-read* #{subpaths(reads)})"]
       end
 
       def tools_in(home) = path_directories.select { |dir| dir.start_with?("#{home}/") }

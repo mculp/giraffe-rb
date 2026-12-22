@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "json"
 require "rbconfig"
 require "tmpdir"
 require "fileutils"
@@ -51,6 +52,42 @@ class TemperBackoffTest < Minitest::Test
     Giraffe::Backends::Temper.reader({"context" => "+t/runs"}, run_id: "r1", ticket: "T-1", sleeper: ->(_d) {})
     Giraffe::Backends.method(:reader).parameters.then { |params| assert_includes params, [:key, :sleeper] }
     Giraffe::Backends::Sqlite.method(:reader).parameters.then { |params| assert_includes params, [:key, :sleeper] }
+  end
+end
+
+# Use a disposable engine so a regression cannot launch the real suite recursively.
+class BinTestPathTest < Minitest::Test
+  include CoreTestProject
+
+  PROBE = <<~'RUBY'
+    abort "wrong checkout" unless Giraffe::Sandbox::ToolEnv::ROOT == Dir.pwd
+    config = {"sandbox_checks" => RUBY_PLATFORM.include?("darwin"), "check_timeout" => 10, "check_env" => {"GIRAFFE_RUN_SUITE" => "1"}}
+    commands = [[File.join(Dir.pwd, "bin/test")], %w[test], %w[env test], %w[test -f bin/test],
+                ["sh", "-c", 'PATH="./tests:$PATH" env test -f missing'],
+                ["sh", "-c", 'PATH="./tests:$PATH" env test -f bin/test'],
+                ["sh", "-c", 'PATH="$GIRAFFE_ROOT/bin:./tools:$PATH" env test -f missing']]
+    puts JSON.generate(Giraffe::Checks.new(config).run(Dir.pwd, commands: commands))
+  RUBY
+
+  def test_explicit_suite_and_external_test_share_the_same_check_environment
+    suite, *utilities = Dir.mktmpdir("engine path ") { |dir| run_checks(dir) }
+    assert_equal 0, suite["exit_code"], suite["excerpt"]
+    assert_includes suite["excerpt"], "RAN_ORPHAN"
+    assert_equal [1, 1, 0, 1, 0, 42], utilities.map { |result| result["exit_code"] }
+    assert_equal [""], utilities.map { |result| result["excerpt"] }.uniq
+  end
+
+  private def run_checks(dir)
+    prepare_engine(dir)
+    out, err, status = Open3.capture3(RbConfig.ruby, "-Ilib", "-rgiraffe/checks", "-e", PROBE, chdir: dir)
+    assert status.success?, err
+    JSON.parse(out)
+  end
+
+  private def prepare_engine(dir)
+    prepare(dir, files: {"tests/orphan_test.rb" => "puts 'RAN_ORPHAN'\n", "tools/test" => "#!/bin/sh\nexit 42\n"})
+    File.chmod(0o755, File.join(dir, "tools/test"))
+    FileUtils.cp_r(%w[lib scripts].map { |path| File.join(ROOT, path) }, dir)
   end
 end
 

@@ -62,4 +62,6 @@ ruby -I "$packed/lib" -e '
   abort "runtime command failed: #{output.inspect}" unless output == "ok"
   puts "ok 4: require \"giraffe/runtime\" loads only the runtime from the gem"
 ' "$packed"
-echo "4 gem tests passed"
+"$packed/bin/giraffe-auspecs-selector" --help | grep -q 'Usage: giraffe-auspecs-selector' || { echo "packed selector failed" >&2; exit 1; }
+echo "ok 5: the packed selector runs by its executable name"
+echo "5 gem tests passed"

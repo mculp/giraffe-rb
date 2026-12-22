@@ -10,6 +10,7 @@ require_relative "checks/tool_outputs"
 require_relative "sandbox/cache_env"
 require_relative "sandbox/ruby_paths"
 require_relative "sandbox/seatbelt"
+require_relative "sandbox/tool_env"
 
 module Giraffe
   class Checks
@@ -24,7 +25,7 @@ module Giraffe
     def run(cwd, commands: config["checks"], network: false)
       env = project_env(cwd)
       commands.map do |argv|
-        status, output = capture(argv: confined(argv, cwd: cwd, network: network), cwd: cwd, env: env)
+        status, output = capture(argv: confined(argv, cwd: cwd, network: network), cwd: cwd, env: Sandbox::ToolEnv.for_command(argv, env: env))
         check_result(argv: argv, status: status, output: output)
       end
     end
@@ -76,14 +77,15 @@ module Giraffe
 
     def capture_tool(cwd, tool:)
       limits = tool.fetch("limits")
-      command.capture(tool_argv(cwd, tool: tool), cwd: cwd, env: project_env(cwd), clean_env: true,
+      env = Sandbox::ToolEnv.for_command(tool.fetch("argv"), env: project_env(cwd))
+      command.capture(tool_argv(cwd, tool: tool), cwd: cwd, env: env, clean_env: true,
                       timeout: limits.fetch("timeout_seconds"), limit: limits.fetch("max_output_bytes"))
     end
 
     def project_env(cwd)
       overrides = config.fetch("check_env", {})
       base = ENV.slice(*Command::PROJECT_ENV).merge(Sandbox::CacheEnv.new.defaults).merge(overrides).merge("CI" => "1")
-      Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(base)
+      Sandbox::ToolEnv.apply(Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(base))
     end
 
     def tool_argv(cwd, tool:)

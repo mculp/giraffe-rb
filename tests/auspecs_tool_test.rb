@@ -9,7 +9,7 @@ require_relative "../lib/giraffe/workflows/gate"
 require_relative "support/auspecs_fixture"
 require_relative "support/core_tool_fixture"
 
-# Registers the script the way docs/auspecs.md says to, and runs it as the selector ahead of a linked test runner.
+# Registers the selector the way docs/auspecs.md says to, ahead of a linked test runner.
 class AuspecsToolTest < Minitest::Test
   include CoreToolFixture
   include AuspecsFixture
@@ -57,6 +57,13 @@ class AuspecsToolTest < Minitest::Test
 
   private
 
+  def audit = File.join(tree, "auspex.json")
+
+  def services
+    checks = Giraffe::Checks.new({"sandbox_checks" => RUBY_PLATFORM.include?("darwin"), "check_timeout" => 15})
+    Services.new(FakeGit.new, checks)
+  end
+
   def call_script(argv)
     output, status = Open3.capture2(RbConfig.ruby, SCRIPT, *argv, chdir: tree)
     assert_predicate status, :success?
@@ -82,7 +89,7 @@ class AuspecsToolTest < Minitest::Test
   def auspecs_node = selector_node.merge("inputs" => {})
 
   def tools
-    selector = [RbConfig.ruby, SCRIPT, "--config", audit, "--base", "HEAD~1"]
+    selector = %w[giraffe-auspecs-selector --config auspex.json --base HEAD~1]
     {"Selector" => tool(selector, inputs: [], outputs: %w[tests fallback reason]).merge("role" => "selector"),
      "Spec runner" => tool([RbConfig.ruby, "-rjson", "-e", RUNNER, "--"], inputs: ["tests"], outputs: %w[ran pass])}
   end
@@ -97,7 +104,7 @@ end
 class AuspecsCliTest < Minitest::Test
   include AuspecsFixture
 
-  SCRIPT = File.expand_path("../scripts/auspecs_selector.rb", __dir__)
+  EXECUTABLE = File.expand_path("../bin/giraffe-auspecs-selector", __dir__)
 
   def test_help_prints_usage_and_exits_zero
     [["--help"], ["--config", audit, "--help"]].each { |argv| assert_usage(argv) }
@@ -120,7 +127,7 @@ class AuspecsCliTest < Minitest::Test
   private
 
   def assert_usage(argv)
-    stdout, stderr, status = Open3.capture3(RbConfig.ruby, SCRIPT, *argv, chdir: tree)
+    stdout, stderr, status = Open3.capture3(EXECUTABLE, *argv, chdir: tree)
     assert_predicate status, :success?
     assert_empty stderr
     assert_match(/\AUsage:/, stdout)
@@ -128,7 +135,7 @@ class AuspecsCliTest < Minitest::Test
   end
 
   def run_json(argv)
-    stdout, stderr, status = Open3.capture3(RbConfig.ruby, SCRIPT, *argv, chdir: tree)
+    stdout, stderr, status = Open3.capture3(EXECUTABLE, *argv, chdir: tree)
     assert_predicate status, :success?, stderr
     JSON.parse(stdout)
   end
