@@ -21,7 +21,9 @@ module Giraffe
         node["attempts"].each { |row| row["result"] ||= state.dig("manifests", row["attempt_id"], "result", "state") }
       end
 
+      # Tool results arrive with their own verdict; only journal artifacts are checked here.
       def annotate_artifact(item)
+        return if item.key?("integrity")
         attempt_id = sources[item["artifact_id"]]
         item["attempt_id"] = attempt_id
         item["integrity"] = checks.fetch(item["artifact_id"]) { ArtifactIntegrity.new(run).missing(attempt_id) }

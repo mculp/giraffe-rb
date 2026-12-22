@@ -58,6 +58,11 @@ runs directory.
 bin/giraffe artifact RUN_ID ARTIFACT_ID --runs-dir /path/to/.giraffe/runs
 ```
 
+A tool step that stored outputs lists a `tool_result` artifact, addressed by
+its attempt ID. A selector step also carries `selector` in the run snapshot,
+with `tests`, `fallback` and `reason`. Both show only known fields, with
+credentials and host paths scrubbed, and long lists are shortened.
+
 ## Try it offline
 
 From this checkout, build a standalone copy of the panel with Node.js and open
