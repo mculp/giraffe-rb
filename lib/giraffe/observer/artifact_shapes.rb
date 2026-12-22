@@ -16,7 +16,11 @@ module Giraffe
       INVESTIGATION = {summary: :text, findings: [{ref: :text, claim: :text}]}.freeze
       REGRESSION_RESULT = {sha: :sha, result: :text, exit_code: :integer}.freeze
       DELIVERY = {candidate_sha: :sha, pr_number: :integer, observed_at: :text, status: :text}.freeze
+      TOOL_RESULT = {tool: :text, role: :text, reason_code: :text,
+                     outputs: {pass: :boolean, summary: :text, errors: [:text], warnings: [:text], tests: [{path: :text, reason: :text}],
+                               fallback: :boolean, reason: :text, ran: [:text], regressed: [:text], excerpt: :text}}.freeze
       SHAPES = {
+        "tool_result" => TOOL_RESULT,
         "triage_brief" => {
           summary: :text, ui: :boolean, bug: :boolean,
           ticket: {id: :text, title: :text, pull_request: {repository: :text, number: :integer, base_sha: :sha, head_sha: :sha}},

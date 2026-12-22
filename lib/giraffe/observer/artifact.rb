@@ -3,6 +3,7 @@
 require "digest"
 require_relative "catalog"
 require_relative "artifact_preview"
+require_relative "tool_results"
 require_relative "triage_clauses"
 
 module Giraffe
@@ -31,6 +32,15 @@ module Giraffe
       def read_artifact(run_id, artifact_id:)
         raise Unavailable, "artifact_unavailable" unless uuid?(run_id) && uuid?(artifact_id)
         run = open_run(run_id)
+        tool_result(run, artifact_id: artifact_id) || journal_artifact(run, artifact_id: artifact_id)
+      end
+
+      def tool_result(run, artifact_id:)
+        found = ToolResults.new(run).find(artifact_id)
+        found && (found.response || raise(Unavailable, "artifact_unavailable"))
+      end
+
+      def journal_artifact(run, artifact_id:)
         record, bytes = evidence_for(run, artifact_id: artifact_id)
         response(run, record: record, bytes: bytes)
       end

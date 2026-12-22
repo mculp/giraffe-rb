@@ -12,6 +12,7 @@ require_relative "run_history"
 require_relative "skipped_gate"
 require_relative "not_applicable_step"
 require_relative "graph_view/node_scope"
+require_relative "observer/tool_results"
 require_relative "workflows/projection"
 require_relative "workflows/contract"
 
@@ -52,7 +53,7 @@ module Giraffe
     def scoped_nodes(rows, state:)
       scope, timeline = NodeScope.new(run), AttemptTimeline.new(run, events: state.fetch("events"))
       scoped = rows.map { |row| NotApplicableStep.mark(run, row: scope.apply(annotate_attempts(timeline.expose(row))), artifacts: state["artifacts"]) }
-      scope.sanitize_blocked(scoped)
+      Observer::ToolResults.new(run).annotate(scope.sanitize_blocked(scoped))
     end
 
     # An attempt can have closed even if the event and the current candidate
