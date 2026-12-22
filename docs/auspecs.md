@@ -1,31 +1,37 @@
 # Select tests with Auspecs
 
 [Auspecs](https://github.com/mculp/auspecs) reads a change and names the checks it can affect.
-`scripts/auspecs_selector.rb` turns its Plan v1 into the selection that a
+`giraffe-auspecs-selector` turns its Plan v1 into the selection that a
 [registered selector tool](workflows.md#registered-tool-nodes) hands to a linked test node. Any doubt
 about the plan runs the full configured test set instead.
 
 ## Register it
 
-You need a local Auspecs install and an audited check inventory for your repository. Auspecs documents the
-inventory format. Then add the tool to your repository's trusted configuration:
+Install Auspecs on the runner's `PATH` and prepare an audited check inventory using the format Auspecs
+documents. Giraffe supplies the selector. Inside a check or workflow tool, the command is
 
-```json
-{
-  "workflow_tools": {
-    "Auspecs": {
-      "version": "1",
-      "role": "selector",
-      "argv": ["ruby", "/path/to/giraffe-rb/scripts/auspecs_selector.rb",
-               "--config", "auspex.json", "--base", "origin/main"],
-      "inputs": [],
-      "outputs": ["tests", "fallback", "reason"],
-      "capabilities": {"network": false, "writes": false},
-      "limits": {"timeout_seconds": 90, "max_output_bytes": 200000}
-    }
-  }
-}
+```sh
+giraffe-auspecs-selector --config auspex.json --base origin/main
 ```
+
+In `.giraffe/config.yml`, give each argument its own entry in `argv`. Giraffe executes this array directly.
+
+```yaml
+workflow_tools:
+  Auspecs:
+    version: "1"
+    role: selector
+    argv: [giraffe-auspecs-selector, --config, auspex.json, --base, origin/main]
+    inputs: []
+    outputs: [tests, fallback, reason]
+    capabilities: {network: false, writes: false}
+    limits: {timeout_seconds: 90, max_output_bytes: 200000}
+```
+
+Giraffe puts its own `bin` directory first on the child process's `PATH`. It sets `GIRAFFE_ROOT` to the
+running engine's directory and `GIRAFFE_RUBY` to its Ruby executable. The selector uses that Ruby and
+its `RUBYLIB` in both a checkout and a bundled installation. A project command such as `ruby` still
+uses the project's Ruby. No machine-specific path belongs in the registration.
 
 The inventory decides which checks may be left out, so a candidate must not be able to change it. Commit it, or
 keep it outside the checkout and give its real absolute path, with no symbolic links in it. An inventory inside the checkout is used only while it is
@@ -40,7 +46,7 @@ Add a tool node for `Auspecs`, and link its `tests` output to the input of your 
 | `--candidate REF` | `HEAD` | The commit to plan for. It must be the one checked out. |
 | `--root DIR` | current directory | Any directory in the candidate's checkout. |
 | `--timeout SECONDS` | `60` | How long the planner may take. Keep it below the tool's `timeout_seconds`, so the reason is recorded. |
-| `--planner ARG` | `auspecs`, then `auspex`, on `PATH` | The planner's command, one argument at a time. To pin a checkout, use `--planner node --planner /path/to/auspecs/bin/auspex.js`. |
+| `--planner ARG` | `auspecs`, then `auspex`, on `PATH` | The planner's command, one argument at a time. To select the older command explicitly, use `--planner auspex`. |
 
 ## What it prints
 

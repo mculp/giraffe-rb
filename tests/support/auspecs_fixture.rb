@@ -36,7 +36,6 @@ module AuspecsFixture
     @environment = ENV.to_h
     ENV.delete_if { |name, _| name.start_with?("NODE_") }
     make_checkout
-    write_audit(AUDIT)
   end
 
   def teardown
@@ -59,6 +58,7 @@ module AuspecsFixture
   def make_checkout
     [bin, File.join(tree, "test")].each { |directory| FileUtils.mkdir_p(directory) }
     TESTS.each { |path| File.write(File.join(tree, path), "") }
+    write_audit(AUDIT)
     git("init", "-q")
     %w[base candidate].each { |name| commit(name) }
   end

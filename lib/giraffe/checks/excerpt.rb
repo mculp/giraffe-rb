@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../../scripts/content_scan"
+require_relative "../sandbox/tool_env"
 require_relative "failure_windows"
 
 module Giraffe
@@ -12,8 +13,13 @@ module Giraffe
       TAIL_RESERVE = 3_000
       OMITTED = "... [output omitted] ...\n"
 
+      def self.redact(output)
+        text = output.to_s.scrub.gsub(Sandbox::ToolEnv::ROOT, "$GIRAFFE_ROOT").gsub(RbConfig.ruby, "$GIRAFFE_RUBY")
+        PrGraph::ContentScan.redact(text)
+      end
+
       def initialize(output, exit_code:, limit: LIMIT)
-        @text = PrGraph::ContentScan.redact(output.to_s.scrub)
+        @text = self.class.redact(output)
         @exit_code, @limit = exit_code, limit
       end
 

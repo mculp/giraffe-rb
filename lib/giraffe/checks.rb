@@ -10,6 +10,7 @@ require_relative "checks/tool_outputs"
 require_relative "sandbox/cache_env"
 require_relative "sandbox/ruby_paths"
 require_relative "sandbox/seatbelt"
+require_relative "sandbox/tool_env"
 
 module Giraffe
   class Checks
@@ -24,8 +25,8 @@ module Giraffe
     def run(cwd, commands: config["checks"], network: false)
       env = project_env(cwd)
       commands.map do |argv|
-        status, output = capture(argv: confined(argv, cwd: cwd, network: network), cwd: cwd, env: env)
-        check_result(argv: argv, status: status, output: output)
+        result = capture(argv: argv, cwd: cwd, env: env, network: network)
+        check_result(argv: argv, status: result["status"], output: result["stdout"] + result["stderr"])
       end
     end
 
@@ -76,33 +77,28 @@ module Giraffe
 
     def capture_tool(cwd, tool:)
       limits = tool.fetch("limits")
-      command.capture(tool_argv(cwd, tool: tool), cwd: cwd, env: project_env(cwd), clean_env: true,
+      argv, env = Sandbox::ToolEnv.command(tool.fetch("argv"), env: project_env(cwd))
+      command.capture(tool_argv(argv, cwd: cwd, caps: tool.fetch("capabilities")), cwd: cwd, env: env, clean_env: true,
                       timeout: limits.fetch("timeout_seconds"), limit: limits.fetch("max_output_bytes"))
     end
 
     def project_env(cwd)
       overrides = config.fetch("check_env", {})
       base = ENV.slice(*Command::PROJECT_ENV).merge(Sandbox::CacheEnv.new.defaults).merge(overrides).merge("CI" => "1")
-      Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(base)
+      Sandbox::ToolEnv.apply(Sandbox::RubyPaths.new(cwd: cwd, env: ENV).env_with_target_path(base))
     end
 
-    def tool_argv(cwd, tool:)
-      caps = tool.fetch("capabilities")
-      return tool.fetch("argv") unless config["sandbox_checks"]
-      sandbox.wrap(tool.fetch("argv"), cwd: cwd, network: caps["network"] == true, writes: caps["writes"] == true)
+    def tool_argv(argv, cwd:, caps:)
+      return argv unless config["sandbox_checks"]
+      sandbox.wrap(argv, cwd: cwd, network: caps["network"] == true, writes: caps["writes"] == true)
     end
 
-    def capture(argv:, cwd:, env:)
-      result = command.capture(argv, cwd: cwd, env: env, clean_env: true, timeout: config["check_timeout"])
-      [result["status"], result["stdout"] + result["stderr"]]
+    def capture(argv:, cwd:, env:, network:)
+      args, child_env = Sandbox::ToolEnv.command(argv, env: env)
+      args = sandbox.wrap(args, cwd: cwd, network: network) if config["sandbox_checks"] && !unsandboxed?(argv)
+      command.capture(args, cwd: cwd, env: child_env, clean_env: true, timeout: config["check_timeout"])
     rescue CommandLimit => error
-      [OVER_LIMIT, error.message]
-    end
-
-    # Unsandboxed only when the configuration says so, never because the host has no sandbox: it refuses instead.
-    def confined(argv, cwd:, network:)
-      return argv if !config["sandbox_checks"] || unsandboxed?(argv)
-      sandbox.wrap(argv, cwd: cwd, network: network)
+      {"status" => OVER_LIMIT, "stdout" => "", "stderr" => error.message}
     end
 
     def unsandboxed?(argv) = config["unsandboxed_checks"].to_a.include?(argv)

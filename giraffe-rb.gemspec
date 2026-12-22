@@ -17,12 +17,12 @@ Gem::Specification.new do |spec|
   spec.metadata["rubygems_mfa_required"] = "true"
 
   # The library reads its prompts, schemas and contracts from beside lib/, and requires parts of scripts/.
-  spec.files = Dir["lib/**/*.rb", "scripts/*.rb", "prompts/*.md", "schemas/*.json", "references/*", "bin/giraffe",
+  spec.executables = %w[giraffe giraffe-auspecs-selector]
+  spec.files = Dir["lib/**/*.rb", "scripts/*.rb", "prompts/*.md", "schemas/*.json", "references/*", *spec.executables.map { |name| "bin/#{name}" },
                    "README.md", "docs/*.md", "docs/orca-*.png", "docs/giraffe-local.json", "scripts/orca_preview.mjs",
                    "plugins/giraffe/orca-plugin.json", "plugins/giraffe/worker.mjs", "plugins/giraffe/bridge.mjs",
                    "plugins/giraffe/panel/*.{html,css,mjs}"]
   spec.bindir = "bin"
-  spec.executables = ["giraffe"]
 
   spec.add_dependency "json_schemer", "~> 2.5"
 

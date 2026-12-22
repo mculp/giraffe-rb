@@ -37,9 +37,9 @@ module Giraffe
       end
 
       def self.scrub(value)
-        return PrGraph::ContentScan.redact(value.scrub) if value.is_a?(String)
+        return Excerpt.redact(value) if value.is_a?(String)
         return value.map { |item| scrub(item) } if value.is_a?(Array)
-        value.is_a?(Hash) ? value.transform_values { |item| scrub(item) } : value
+        value.is_a?(Hash) ? value.to_h { |key, item| [Excerpt.redact(key), scrub(item)] } : value
       end
 
       def self.problem(document, declared:)

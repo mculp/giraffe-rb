@@ -3,6 +3,14 @@
 # graders' unit tests. Suites run in up to GIRAFFE_TEST_JOBS parallel workers (default 4; 1 is serial); each suite's
 # output is buffered under TMPDIR and printed in discovery order. Compatible with macOS system Bash 3.2.
 set -uo pipefail
+
+# Checks find this checkout's bin/ first. A bare test(1) must still run the project's utility,
+# even from a subprocess. An explicit bin/test keeps running this suite.
+if [[ -n "${GIRAFFE_ROOT:-}" && "$0" == "$GIRAFFE_ROOT/bin/test" && "$PATH" == *"$GIRAFFE_ROOT/bin:"* ]]; then
+  PATH="${PATH#*"$GIRAFFE_ROOT/bin:"}"
+  exec test "$@"
+fi
+
 cd "$(dirname "$0")/.."
 shopt -s nullglob
 

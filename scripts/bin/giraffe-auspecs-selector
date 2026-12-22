@@ -1,0 +1,5 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Some distributions copy scripts/ in full but only bin/giraffe from bin/.
+require_relative "../auspecs_selector"
