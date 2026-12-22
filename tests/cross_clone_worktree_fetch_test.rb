@@ -172,6 +172,54 @@ class CrossCloneWorktreeFetchTest < Minitest::Test
   end
 end
 
+# Verifies BaseResolver normalizes a single leading refs/heads/ prefix without weakening ref validation.
+class CrossCloneBaseRefNormalizationTest < Minitest::Test
+  include CrossCloneFixtures
+
+  UNSAFE_REFS = ["+main", "refs/heads/+main", "refs/tags/v1", "refs/heads/refs/tags/v1",
+                 "refs/remotes/origin/main", "refs/heads/refs/heads/giraffe/run_1", "refs/heads/HEAD",
+                 "refs/heads/a..b", "refs/heads/a\nb", "refs/heads/", "refs/heads//main", "refs/heads/--bad"].freeze
+
+  def test_prequalified_refs_heads_branch_is_fetched_once_without_double_qualification
+    with_spy do |world, git, spy|
+      result = cut(world, git: git, fetch_ref: "refs/heads/giraffe/run_1")
+      assert_equal [world.delivered, [["git", "fetch", "origin", "refs/heads/giraffe/run_1"]]], [world.head(result["path"]), spy.fetches]
+    end
+  end
+
+  def test_custom_non_reserved_refs_prefix_branch_is_fetched_under_refs_heads
+    with_spy do |world, git, spy|
+      Sh.git(world.a, "push", "origin", "#{world.delivered}:refs/heads/refs/team/run_1")
+      result = cut(world, git: git, fetch_ref: "refs/team/run_1")
+      assert_equal [world.delivered, [["git", "fetch", "origin", "refs/heads/refs/team/run_1"]]], [world.head(result["path"]), spy.fetches]
+    end
+  end
+
+  def test_unsafe_and_double_prefixed_fetch_refs_are_rejected_without_fetching
+    UNSAFE_REFS.each { |ref| assert_rejected_without_fetch(ref) }
+  end
+
+  private
+
+  def assert_rejected_without_fetch(ref)
+    with_spy do |world, git, spy|
+      assert_raises(Giraffe::Error) { cut(world, git: git, fetch_ref: ref) }
+      assert_equal [[], false], [spy.fetches, File.exist?(world.path)], ref
+    end
+  end
+
+  def with_spy
+    Dir.mktmpdir("giraffe-cross-clone-") do |root|
+      spy = Spy.new(Giraffe::Command.new, [], 0)
+      yield World.build(root), Giraffe::Git.new(command: spy), spy
+    end
+  end
+
+  def cut(world, git:, fetch_ref:)
+    git.worktree(repo: world.b, path: world.path, branch: "giraffe/run_2", base: world.delivered, fetch_ref: fetch_ref)
+  end
+end
+
 # TRIAGE records the base commit before WORKTREE exists, so the harness has to fetch it there first.
 class CrossCloneTriageBeforeWorktreeTest < Minitest::Test
   include CrossCloneFixtures
