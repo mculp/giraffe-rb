@@ -28,6 +28,13 @@ module Giraffe
         base.merge("GIRAFFE_ROOT" => ROOT, "GIRAFFE_RUBY" => RbConfig.ruby, "GIRAFFE_RUBYLIB" => ENV["RUBYLIB"], "PATH" => prepend_bins(current))
       end
 
+      # The kernel gives a script the same $0 for a PATH lookup as for an absolute invocation.
+      # Only a command registered by the suite's full path should run it in place of test(1).
+      def self.for_command(argv, env:)
+        return env.except("GIRAFFE_RUN_SUITE") unless argv.first == File.join(BIN, "test")
+        env.merge("GIRAFFE_RUN_SUITE" => "1")
+      end
+
       # An empty PATH component looks in the checkout. Only remove duplicates of the directories we add.
       def self.prepend_bins(current)
         prefix = bins

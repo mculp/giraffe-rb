@@ -25,7 +25,7 @@ module Giraffe
     def run(cwd, commands: config["checks"], network: false)
       env = project_env(cwd)
       commands.map do |argv|
-        status, output = capture(argv: confined(argv, cwd: cwd, network: network), cwd: cwd, env: env)
+        status, output = capture(argv: confined(argv, cwd: cwd, network: network), cwd: cwd, env: Sandbox::ToolEnv.for_command(argv, env: env))
         check_result(argv: argv, status: status, output: output)
       end
     end
@@ -77,7 +77,8 @@ module Giraffe
 
     def capture_tool(cwd, tool:)
       limits = tool.fetch("limits")
-      command.capture(tool_argv(cwd, tool: tool), cwd: cwd, env: project_env(cwd), clean_env: true,
+      env = Sandbox::ToolEnv.for_command(tool.fetch("argv"), env: project_env(cwd))
+      command.capture(tool_argv(cwd, tool: tool), cwd: cwd, env: env, clean_env: true,
                       timeout: limits.fetch("timeout_seconds"), limit: limits.fetch("max_output_bytes"))
     end
 

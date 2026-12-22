@@ -4,12 +4,19 @@
 # output is buffered under TMPDIR and printed in discovery order. Compatible with macOS system Bash 3.2.
 set -uo pipefail
 
-# The suite takes no operands. In a check with our bin/ first on PATH, leave test expressions
-# to the project's test(1), including those launched by subprocesses.
-if [[ $# -gt 0 && -n "${GIRAFFE_ROOT:-}" && "$0" == "$GIRAFFE_ROOT/bin/test" && "$PATH" == "$GIRAFFE_ROOT/bin:"* ]]; then
-  PATH="${PATH#*"$GIRAFFE_ROOT/bin:"}"
+# A check can find us by searching PATH for test(1). Only an explicit suite registration
+# should run the suite. Remove our own directory wherever a subprocess moved it.
+if [[ -n "${GIRAFFE_ROOT:-}" && "$0" == "$GIRAFFE_ROOT/bin/test" && "${GIRAFFE_RUN_SUITE:-}" != 1 ]]; then
+  search=":$PATH:"
+  entry=":$GIRAFFE_ROOT/bin:"
+  while [[ "$search" == *"$entry"* ]]; do
+    search="${search/"$entry"/:}"
+  done
+  PATH="${search#:}"
+  PATH="${PATH%:}"
   exec test "$@"
 fi
+unset GIRAFFE_RUN_SUITE
 
 cd "$(dirname "$0")/.."
 shopt -s nullglob
