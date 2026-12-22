@@ -7,8 +7,11 @@ module Giraffe
     # The `tool_result` document built from one tool attempt: the outputs as recorded, a selector's normalized
     # to `tests`, `fallback` and `reason`, with secrets and host paths scrubbed before anything is shown.
     class ToolContent
-      # A key's header alone is redactable, and capture already redacts it, so its body or footer marks the document.
-      KEY_MATERIAL = %r{PRIVATE KEY-----|\[REDACTED\]\s*(?:[\w-]+:[^\n]*\n\s*)*[A-Za-z0-9+/=]{40,}}
+      # Capture already redacts a key's header and leaves its body, in whatever layout the tool printed it. So a
+      # private key footer, or a redaction beside a long mixed-case base64 run, withholds the whole document.
+      KEY_MARKER = /PRIVATE KEY(?: BLOCK)?-----/
+      BASE64_RUN = %r{[A-Za-z0-9+/]{40,}}
+
       # `ports` names the outputs other steps are linked to; a selector with no link offers its `tests`.
       def initialize(outputs, record:, identity:, ports:)
         @outputs, @record, @identity, @ports = outputs, record, identity, ports
@@ -19,7 +22,10 @@ module Giraffe
       def scrubbed = scrub(raw)
 
       # True when no redaction can be trusted to cover what is in the document.
-      def private? = PrGraph::ContentScan.texts(raw).join("\n").match?(KEY_MATERIAL)
+      def private?
+        text = PrGraph::ContentScan.texts(raw).join("\n")
+        text.match?(KEY_MARKER) || (text.include?("[REDACTED]") && text.scan(BASE64_RUN).any? { |run| mixed?(run) })
+      end
 
       private
 
@@ -32,10 +38,12 @@ module Giraffe
 
       def selection? = identity["role"] == "selector" && (!offered.empty? || record.key?("reason_code"))
       def offered = (ports.empty? ? ["tests"] : ports).select { |port| outputs.key?(port) }
-      def tests = offered.flat_map { |port| Array(outputs[port]) }.uniq
+      def tests = offered.flat_map { |port| Array(outputs[port]) }
 
       # A proposal can still be refused by the step that reads it, so "no fallback" is only ever the tool's own claim.
       def fallback = outputs.fetch("fallback") { true if tests.empty? }
+
+      def mixed?(run) = [/[a-z]/, /[A-Z]/, /\d/].all? { |kind| run.match?(kind) }
 
       def scrub(value)
         return value.map { |item| scrub(item) } if value.is_a?(Array)

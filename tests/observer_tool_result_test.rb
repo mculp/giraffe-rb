@@ -48,10 +48,23 @@ class ObserverToolResultTest < Minitest::Test
 
   def test_an_earlier_attempt_stays_readable_after_a_repair
     _, first, run = project({"tests" => ROWS})
-    stored = run.state.dig("runtime", "workflow_progress", "w-select")
-    run.state["runtime"]["workflow_progress"]["w-select"] = {"attempt_id" => SecureRandom.uuid, "history" => [stored.except("outputs")]}
+    repaired(run, earlier: [progress(run).except("outputs")])
 
     assert_equal ROWS, Giraffe::Observer::ToolResults.new(run).find(first.id).response.dig("content", "outputs", "tests")
+  end
+
+  def test_a_degraded_selector_stays_readable_after_history_compaction
+    _, first, run = project({}, extra: {"reason_code" => "selection_unavailable"})
+    repaired(run, earlier: Giraffe::Workflows::ToolStore.compact_history([progress(run).except("outputs_ref")]))
+
+    content = Giraffe::Observer::ToolResults.new(run).find(first.id).response["content"]
+    assert_equal "selection_unavailable", content.dig("outputs", "reason")
+  end
+
+  def test_a_repeated_row_is_shown_as_the_tool_reported_it
+    node, = project({"tests" => ROWS + ROWS})
+
+    assert_equal ROWS + ROWS, node.dig("selector", "tests")
   end
 
   def test_a_generic_tool_keeps_an_empty_ran_list_and_hides_undeclared_fields
@@ -72,8 +85,7 @@ class ObserverToolResultTest < Minitest::Test
   end
 
   def test_private_key_material_withholds_the_whole_document
-    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj" * 2
-    [["-----BEGIN PRIVATE KEY-----", body], ["[REDACTED]\n#{body}"], ["#{body}\n-----END RSA PRIVATE KEY-----"]].each do |errors|
+    key_layouts("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj" * 2).each do |errors|
       node, result = project({"pass" => false, "errors" => errors})
 
       assert_equal [["tool_result", "verified", false], nil, "artifact_private"], [listed(node), result.response, result.refusal]
@@ -99,6 +111,17 @@ class ObserverToolResultTest < Minitest::Test
   private
 
   def root = (@root ||= File.realpath(Dir.mktmpdir("giraffe-tool-result-")))
+
+  def progress(run) = run.state.dig("runtime", "workflow_progress", "w-select")
+
+  def repaired(run, earlier:)
+    run.state["runtime"]["workflow_progress"]["w-select"] = {"attempt_id" => SecureRandom.uuid, "history" => earlier}
+  end
+
+  def key_layouts(body)
+    [["-----BEGIN PRIVATE KEY-----", body], ["[REDACTED]\n#{body}"], ["#{body}\n-----END RSA PRIVATE KEY-----"],
+     ["[REDACTED]\\n#{body}"], ["[REDACTED]", "Version: 1", body], ["-----BEGIN PGP PRIVATE KEY BLOCK-----", body]]
+  end
 
   def row = {"id" => "w-select", "artifacts" => [], "report" => {"tool" => "Selector"}}
   def annotate(run) = Giraffe::Observer::ToolResults.new(run).annotate([row]).first

@@ -6,6 +6,8 @@ module Giraffe
   class Observer
     # The tool attempts of a run that have stored outputs, and their place on the graph's nodes.
     class ToolResults
+      DEGRADED = %w[selection_invalid selection_unavailable].freeze
+
       def initialize(run)
         @run = run
       end
@@ -44,7 +46,13 @@ module Giraffe
       def attempts(node_id)
         latest = progress(node_id)
         return [] unless latest.is_a?(Hash)
-        [latest, *latest["history"]].select { |row| stored?(row) }
+        [latest, *latest["history"]].map { |row| restored(row) }.select { |row| stored?(row) }
+      end
+
+      # History compaction drops inline outputs. A degraded selector's were empty, so its attempt can be rebuilt.
+      def restored(row)
+        degraded = row.is_a?(Hash) && !stored?(row) && DEGRADED.include?(row["reason_code"])
+        degraded ? row.merge("outputs" => {}) : row
       end
 
       def result(node_id, record:) = ToolResult.new(run, record: record, tool: tool_nodes[node_id]["tool"], ports: ports(node_id))
