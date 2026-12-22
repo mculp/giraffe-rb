@@ -1,5 +1,14 @@
-#!/usr/bin/env ruby
+#!/bin/sh
 # frozen_string_literal: true
+# RubyGems-style prologue. Shell launches pick the engine Ruby even through env or sh.
+_=_\
+=begin
+if [ "${GIRAFFE_RUBYLIB+x}" = x ]; then
+  export RUBYLIB="$GIRAFFE_RUBYLIB"
+fi
+exec "${GIRAFFE_RUBY:-ruby}" -x "$0" "$@"
+=end
+#!/usr/bin/env ruby
 
 # Some distributions copy scripts/ in full but only bin/giraffe from bin/.
 require_relative "../auspecs_selector"

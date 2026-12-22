@@ -24,17 +24,15 @@ module Giraffe
       end
 
       def self.apply(base)
-        paths = base.fetch("PATH") { Etc.confstr(Etc::CS_PATH) }.to_s.split(File::PATH_SEPARATOR).reject(&:empty?)
-        path = [*bins, *paths].uniq.join(File::PATH_SEPARATOR)
-        base.merge("GIRAFFE_ROOT" => ROOT, "GIRAFFE_RUBY" => RbConfig.ruby, "PATH" => path)
+        current = base.fetch("PATH") { Etc.confstr(Etc::CS_PATH) }.to_s
+        base.merge("GIRAFFE_ROOT" => ROOT, "GIRAFFE_RUBY" => RbConfig.ruby, "GIRAFFE_RUBYLIB" => ENV["RUBYLIB"], "PATH" => prepend_bins(current))
       end
 
-      # -S searches the child's PATH with the engine interpreter, even when the target pins another Ruby.
-      # Keep the controller's library path out of unrelated project commands.
-      def self.command(argv, env:)
-        return [argv, env] unless argv.first == SELECTOR
-        raise Errno::ENOENT, SELECTOR unless bundled?(SELECTOR)
-        [[RbConfig.ruby, "-S", *argv], env.except("RUBYPATH").merge(ENV.slice("RUBYLIB"))]
+      # An empty PATH component looks in the checkout. Only remove duplicates of the directories we add.
+      def self.prepend_bins(current)
+        prefix = bins
+        paths = current.empty? ? [""] : current.split(File::PATH_SEPARATOR, -1)
+        (prefix + (paths - prefix)).join(File::PATH_SEPARATOR)
       end
 
       def self.readable(home)

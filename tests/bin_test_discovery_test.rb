@@ -57,6 +57,18 @@ end
 class BinTestDiscoveryTest < Minitest::Test
   include CoreTestProject
 
+  def test_absolute_suite_path_runs_the_suite_even_in_a_check
+    out, status = Dir.mktmpdir { |dir| run_absolute_suite(dir) }
+    assert status.success?, out
+    assert_includes out, "RAN_ORPHAN"
+  end
+
+  private def run_absolute_suite(dir)
+    prepare(dir, files: {"tests/orphan_test.rb" => "puts 'RAN_ORPHAN'\n"})
+    env = {"GIRAFFE_ROOT" => dir, "PATH" => "#{dir}/bin:#{ENV.fetch('PATH')}"}
+    Open3.capture2e(env, File.join(dir, "bin/test"), chdir: dir)
+  end
+
   def test_bin_test_lists_each_executed_file_and_a_total_count
     scripts = {"tests/support/core_probe_test.rb" => "abort 'support fixture executed'\n"}
     out, status = scratch(orphan: "puts 'RAN_ORPHAN'\n", extra: scripts)

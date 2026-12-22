@@ -4,9 +4,9 @@
 # output is buffered under TMPDIR and printed in discovery order. Compatible with macOS system Bash 3.2.
 set -uo pipefail
 
-# Checks find this checkout's bin/ first. A bare test(1) must still run the project's utility,
-# even from a subprocess. An explicit bin/test keeps running this suite.
-if [[ -n "${GIRAFFE_ROOT:-}" && "$0" == "$GIRAFFE_ROOT/bin/test" && "$PATH" == *"$GIRAFFE_ROOT/bin:"* ]]; then
+# The suite takes no operands. In a check with our bin/ first on PATH, leave test expressions
+# to the project's test(1), including those launched by subprocesses.
+if [[ $# -gt 0 && -n "${GIRAFFE_ROOT:-}" && "$0" == "$GIRAFFE_ROOT/bin/test" && "$PATH" == "$GIRAFFE_ROOT/bin:"* ]]; then
   PATH="${PATH#*"$GIRAFFE_ROOT/bin:"}"
   exec test "$@"
 fi

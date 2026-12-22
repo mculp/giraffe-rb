@@ -450,9 +450,15 @@ class TargetRubyResolutionTest < Minitest::Test
   def test_project_ruby_and_the_bundled_selector_use_their_own_interpreters
     install_fake_ruby(root: File.join(tmp, "mise-root"), rel: "installs/ruby/3.3.9")
     File.write(File.join(tmp, ".ruby-version"), "3.3.9\n")
-    project, selector = with_env("MISE_DATA_DIR" => File.join(tmp, "mise-root")) { checks.run(tmp, commands: [%w[ruby -v], %w[giraffe-auspecs-selector --help]]) }
+    project, *selectors = with_env("MISE_DATA_DIR" => File.join(tmp, "mise-root")) { checks.run(tmp, commands: interpreter_probes) }
     assert_equal "fake", project["excerpt"].strip
-    assert_match(/\AUsage: giraffe-auspecs-selector /, selector["excerpt"])
+    selectors.each { |selector| assert_match(/\AUsage: giraffe-auspecs-selector /, selector["excerpt"]) }
+  end
+
+  def test_engine_library_path_is_scrubbed_in_check_output
+    libs = [File.join(tmp, "lib"), File.join(tmp, "other")].join(File::PATH_SEPARATOR)
+    result = with_env("RUBYLIB" => libs) { run_script('puts ENV.fetch("GIRAFFE_RUBYLIB")') }
+    assert_equal "$GIRAFFE_RUBYLIB", result["excerpt"].strip
   end
 
   def test_project_commands_do_not_inherit_the_controllers_ruby_environment_or_tokens
@@ -468,6 +474,11 @@ class TargetRubyResolutionTest < Minitest::Test
   end
 
   private
+
+  def interpreter_probes
+    selector = %w[giraffe-auspecs-selector --help]
+    [%w[ruby -v], selector, ["env", *selector], ["sh", "-c", selector.join(" ")]]
+  end
 
   def assert_string_list_validation(key)
     assert_equal ["ok/*"], Giraffe::Config.new(config.data.merge(key => ["ok/*"]))[key]

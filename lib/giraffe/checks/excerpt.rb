@@ -14,8 +14,10 @@ module Giraffe
       OMITTED = "... [output omitted] ...\n"
 
       def self.redact(output)
-        text = output.to_s.scrub.gsub(Sandbox::ToolEnv::ROOT, "$GIRAFFE_ROOT").gsub(RbConfig.ruby, "$GIRAFFE_RUBY")
-        PrGraph::ContentScan.redact(text)
+        text = output.to_s.scrub
+        libs = ENV["RUBYLIB"].to_s
+        text = text.gsub(libs, "$GIRAFFE_RUBYLIB") if libs.start_with?("/")
+        PrGraph::ContentScan.redact(text.gsub(Sandbox::ToolEnv::ROOT, "$GIRAFFE_ROOT").gsub(RbConfig.ruby, "$GIRAFFE_RUBY"))
       end
 
       def initialize(output, exit_code:, limit: LIMIT)

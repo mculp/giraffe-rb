@@ -8,10 +8,10 @@ require_relative "../lib/giraffe/checks"
 class ChecksCacheEnvTest < Minitest::Test
   def test_engine_paths_come_from_the_running_engine_and_preserve_configured_path_entries
     root = File.realpath("..", __dir__)
-    overrides = {"GIRAFFE_ROOT" => "wrong", "GIRAFFE_RUBY" => "wrong", "PATH" => ["first", File.join(root, "bin"), "last"].join(File::PATH_SEPARATOR)}
+    overrides = {"GIRAFFE_ROOT" => "wrong", "GIRAFFE_RUBY" => "wrong", "PATH" => ["", "first", File.join(root, "bin"), "last", "first", "", ""].join(File::PATH_SEPARATOR)}
     seen = Dir.mktmpdir { |dir| capture_env(dir, check_env: overrides) }
     assert_equal [root, RbConfig.ruby], seen.values_at("GIRAFFE_ROOT", "GIRAFFE_RUBY")
-    assert_equal [File.join(root, "bin"), "first", "last"], seen["PATH"].split(File::PATH_SEPARATOR)
+    assert_equal [File.join(root, "bin"), "", "first", "last", "first", "", ""], seen["PATH"].split(File::PATH_SEPARATOR, -1)
   end
 
   def test_checks_directs_xdg_and_rubocop_cache_into_writable_tmpdir

@@ -80,7 +80,7 @@ class VendoredToolEnvTest < Minitest::Test
   BOOT = <<~'RUBY'
     require "giraffe/checks"
     config = {"sandbox_checks" => RUBY_PLATFORM.include?("darwin"), "check_env" => {"RUBYOPT" => "-rbundle_probe"}}
-    tool = {"argv" => %w[giraffe-auspecs-selector --config], "outputs" => %w[tests fallback reason],
+    tool = {"argv" => %w[env giraffe-auspecs-selector --config], "outputs" => %w[tests fallback reason],
             "limits" => {"timeout_seconds" => 10, "max_output_bytes" => 4096}, "capabilities" => {"network" => true, "writes" => false}}
     puts JSON.generate(Giraffe::Checks.new(config).run_tool(Dir.pwd, tool: tool))
   RUBY
