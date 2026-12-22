@@ -7,6 +7,8 @@ module Giraffe
     # The `tool_result` document built from one tool attempt: the outputs as recorded, a selector's normalized
     # to `tests`, `fallback` and `reason`, with secrets and host paths scrubbed before anything is shown.
     class ToolContent
+      # A key's header alone is redactable, and capture already redacts it, so its body or footer marks the document.
+      KEY_MATERIAL = %r{PRIVATE KEY-----|\[REDACTED\]\s*(?:[\w-]+:[^\n]*\n\s*)*[A-Za-z0-9+/=]{40,}}
       def initialize(outputs, record:, identity:)
         @outputs, @record, @identity = outputs, record, identity
       end
@@ -14,6 +16,9 @@ module Giraffe
       def raw = identity.merge({"reason_code" => record["reason_code"], "outputs" => normalized}.compact)
 
       def scrubbed = scrub(raw)
+
+      # True when no redaction can be trusted to cover what is in the document.
+      def private? = PrGraph::ContentScan.texts(raw).join("\n").match?(KEY_MATERIAL)
 
       private
 

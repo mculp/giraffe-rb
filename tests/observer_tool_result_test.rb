@@ -51,6 +51,15 @@ class ObserverToolResultTest < Minitest::Test
     assert_equal "[REDACTED] at audit.json", node.dig("selector", "reason")
   end
 
+  def test_private_key_material_withholds_the_whole_document
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj" * 2
+    [["-----BEGIN PRIVATE KEY-----", body], ["[REDACTED]\n#{body}"], ["#{body}\n-----END RSA PRIVATE KEY-----"]].each do |errors|
+      node, result = project({"pass" => false, "errors" => errors})
+
+      assert_equal [["tool_result", "verified", false], nil, "artifact_private"], [listed(node), result.response, result.refusal]
+    end
+  end
+
   def test_offloaded_outputs_are_bounded_and_a_tampered_file_is_not_shown
     rows = Array.new(400) { |index| {"path" => "test/#{index}_test.rb", "reason" => "changed " * 10} }
     node, result, run = project({"tests" => rows, "fallback" => false, "reason" => "many"})

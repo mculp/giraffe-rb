@@ -33,6 +33,8 @@ module Giraffe
         {"role" => role, "tool" => tool}.merge(content.fetch("outputs"), truncated.empty? ? {} : {"truncated" => truncated})
       end
 
+      def refusal = outputs && document.private? ? "artifact_private" : "artifact_unavailable"
+
       # The `artifact` command's answer, or nil when the outputs cannot be read or previewed.
       def response
         return unless content
@@ -50,7 +52,7 @@ module Giraffe
       def digest = record.fetch("outputs_sha256") { outputs && Digest::SHA256.hexdigest(JSON.generate(outputs)) }
       def document = ToolContent.new(outputs, record: record, identity: {"tool" => tool, "role" => role}.compact)
       def preview = @preview ||= ArtifactPreview.new(FAMILY, source: document.scrubbed)
-      def content = outputs && preview.content
+      def content = outputs && !document.private? ? preview.content : nil
       def truncation = preview.truncated.then { |rows| rows.empty? ? {} : {"truncated" => rows} }
     end
   end

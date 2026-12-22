@@ -37,7 +37,7 @@ module Giraffe
 
       def tool_result(run, artifact_id:)
         found = ToolResults.new(run).find(artifact_id)
-        found && (found.response || raise(Unavailable, "artifact_unavailable"))
+        found && (found.response || raise(Unavailable, found.refusal))
       end
 
       def journal_artifact(run, artifact_id:)
