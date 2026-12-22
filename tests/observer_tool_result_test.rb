@@ -34,6 +34,26 @@ class ObserverToolResultTest < Minitest::Test
     assert_equal [[], true, "selection_unavailable"], node["selector"].values_at("tests", "fallback", "reason")
   end
 
+  def test_a_proposal_without_a_fallback_claim_makes_none
+    node, = project({"tests" => ROWS})
+
+    refute node["selector"].key?("fallback")
+  end
+
+  def test_a_selector_linked_through_another_port_offers_those_rows
+    node, = project({"selected" => ROWS}, links: ["selected"])
+
+    assert_equal ROWS, node.dig("selector", "tests")
+  end
+
+  def test_an_earlier_attempt_stays_readable_after_a_repair
+    _, first, run = project({"tests" => ROWS})
+    stored = run.state.dig("runtime", "workflow_progress", "w-select")
+    run.state["runtime"]["workflow_progress"]["w-select"] = {"attempt_id" => SecureRandom.uuid, "history" => [stored.except("outputs")]}
+
+    assert_equal ROWS, Giraffe::Observer::ToolResults.new(run).find(first.id).response.dig("content", "outputs", "tests")
+  end
+
   def test_a_generic_tool_keeps_an_empty_ran_list_and_hides_undeclared_fields
     node, result = project({"pass" => true, "ran" => [], "internal" => "kept out"}, role: nil)
 
@@ -84,16 +104,19 @@ class ObserverToolResultTest < Minitest::Test
   def annotate(run) = Giraffe::Observer::ToolResults.new(run).annotate([row]).first
   def listed(node) = node["artifacts"].first.values_at("family", "integrity", "preview_available").then { |f, i, p| [f, i["state"], p] }
 
-  def project(outputs, role: "selector", extra: {})
+  def project(outputs, role: "selector", extra: {}, links: [])
     id = SecureRandom.uuid
     stored = Giraffe::Workflows::ToolStore.store(root, attempt_id: id, outputs: outputs)
-    run = build_run(stored.merge(extra, "attempt_id" => id), role: role)
+    run = build_run(stored.merge(extra, "attempt_id" => id), role: role, links: links)
     [annotate(run), Giraffe::Observer::ToolResults.new(run).find(id), run]
   end
 
-  def build_run(record, role:)
+  def build_run(record, role:, links: [])
     state = {"config" => {"workflow_tools" => {"Selector" => {"role" => role}.compact}},
              "runtime" => {"workflow_progress" => {"w-select" => record}}}
-    Run.new(SecureRandom.uuid, root, state, {"nodes" => [{"id" => "w-select", "kind" => "tool", "tool" => "Selector"}]})
+    Run.new(SecureRandom.uuid, root, state, {"nodes" => [tool_node("w-select"), consumer(links)]})
   end
+
+  def tool_node(id) = {"id" => id, "kind" => "tool", "tool" => "Selector"}
+  def consumer(links) = tool_node("w-specs").merge("inputs" => links.to_h { |port| [port, {"from" => {"node" => "w-select", "output" => port}}] })
 end

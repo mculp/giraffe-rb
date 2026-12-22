@@ -9,8 +9,9 @@ module Giraffe
     class ToolContent
       # A key's header alone is redactable, and capture already redacts it, so its body or footer marks the document.
       KEY_MATERIAL = %r{PRIVATE KEY-----|\[REDACTED\]\s*(?:[\w-]+:[^\n]*\n\s*)*[A-Za-z0-9+/=]{40,}}
-      def initialize(outputs, record:, identity:)
-        @outputs, @record, @identity = outputs, record, identity
+      # `ports` names the outputs other steps are linked to; a selector with no link offers its `tests`.
+      def initialize(outputs, record:, identity:, ports:)
+        @outputs, @record, @identity, @ports = outputs, record, identity, ports
       end
 
       def raw = identity.merge({"reason_code" => record["reason_code"], "outputs" => normalized}.compact)
@@ -22,16 +23,19 @@ module Giraffe
 
       private
 
-      attr_reader :outputs, :record, :identity
+      attr_reader :outputs, :record, :identity, :ports
 
       def normalized
         return outputs unless selection?
-        tests = Array(outputs["tests"])
-        outputs.merge("tests" => tests, "fallback" => outputs.fetch("fallback") { tests.empty? },
-                      "reason" => outputs.fetch("reason") { record["reason_code"] }).compact
+        outputs.merge({"tests" => tests, "fallback" => fallback, "reason" => outputs.fetch("reason") { record["reason_code"] }}.compact)
       end
 
-      def selection? = identity["role"] == "selector" && (outputs.key?("tests") || record.key?("reason_code"))
+      def selection? = identity["role"] == "selector" && (!offered.empty? || record.key?("reason_code"))
+      def offered = (ports.empty? ? ["tests"] : ports).select { |port| outputs.key?(port) }
+      def tests = offered.flat_map { |port| Array(outputs[port]) }.uniq
+
+      # A proposal can still be refused by the step that reads it, so "no fallback" is only ever the tool's own claim.
+      def fallback = outputs.fetch("fallback") { true if tests.empty? }
 
       def scrub(value)
         return value.map { |item| scrub(item) } if value.is_a?(Array)

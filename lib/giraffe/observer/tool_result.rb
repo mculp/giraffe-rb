@@ -12,8 +12,8 @@ module Giraffe
     class ToolResult
       FAMILY = "tool_result"
 
-      def initialize(run, record:, tool:)
-        @run, @record, @tool = run, record, tool
+      def initialize(run, record:, tool:, ports:)
+        @run, @record, @tool, @ports = run, record, tool, ports
       end
 
       def id = record["attempt_id"]
@@ -45,12 +45,13 @@ module Giraffe
 
       private
 
-      attr_reader :run, :record, :tool
+      attr_reader :run, :record, :tool, :ports
 
       def role = run.state.dig("config", "workflow_tools", tool, "role")
       def outputs = @outputs ||= ToolBlob.new(run.directory, record: record).outputs
       def digest = record.fetch("outputs_sha256") { outputs && Digest::SHA256.hexdigest(JSON.generate(outputs)) }
-      def document = ToolContent.new(outputs, record: record, identity: {"tool" => tool, "role" => role}.compact)
+      def identity = {"tool" => tool, "role" => role}.compact
+      def document = ToolContent.new(outputs, record: record, identity: identity, ports: ports)
       def preview = @preview ||= ArtifactPreview.new(FAMILY, source: document.scrubbed)
       def content = outputs && !document.private? ? preview.content : nil
       def truncation = preview.truncated.then { |rows| rows.empty? ? {} : {"truncated" => rows} }
