@@ -77,7 +77,7 @@ module Giraffe
       end
 
       def grade_candidate(directory, task:, trace:)
-        report = File.directory?(directory) ? compliance.evaluate(directory, task: task, trace: trace) : empty_compliance(trace)
+        report = File.directory?(directory) ? compliance.evaluate(directory, task: task, trace: trace, source: source) : empty_compliance(trace)
         ComplianceGrader.finalize(report, held_out_passed: solved?(task, directory: directory))
       end
 

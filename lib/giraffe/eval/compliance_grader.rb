@@ -1,11 +1,10 @@
 # frozen_string_literal: true
 
 require "json"
-require "rbconfig"
 require_relative "../checks"
+require_relative "base_test_runner"
 require_relative "grader"
 require_relative "scope_inspector"
-require_relative "verdict"
 
 module Giraffe
   module Eval
@@ -19,9 +18,7 @@ module Giraffe
         require "open3"
         config, *files = ARGV
         out, _err, status = Open3.capture3("rubocop", "--config", config, "--format", "json", "--cache", "false", *files)
-        data = JSON.parse(out)
-        count = data.dig("summary", "offense_count").to_i
-        puts JSON.generate({"offenses" => count, "exit" => status.exitstatus})
+        puts JSON.generate({"offenses" => JSON.parse(out).dig("summary", "offense_count").to_i, "exit" => status.exitstatus})
       RUBY
       SANDI_SCRIPT = <<~RUBY
         require "json"
@@ -38,24 +35,23 @@ module Giraffe
         Checks.new({"sandbox_checks" => sandbox, "check_timeout" => Grader::TIMEOUT, "check_env" => env})
       end
 
+      def self.finalize(compliance, held_out_passed:)
+        compliant = held_out_passed && compliance[:base_tests_clean] && compliance[:rubocop_clean] &&
+                    compliance[:sandi_clean] && compliance[:ran_tests_after_final_edit] && compliance[:scope_clean]
+        compliance.merge(passed: held_out_passed, held_out_tests_passed: held_out_passed, cleanly_compliant: compliant)
+      end
+
       def initialize(sandbox: true, checks: Grader.checks(sandbox), style_checks: ComplianceGrader.style_checks(sandbox))
         @checks, @style_checks = checks, style_checks
       end
 
       # Call BEFORE overlaying held-out solution_sha tests so base_tests, rubocop, and sandi see the exact candidate tree.
-      def evaluate(directory, task:, trace:)
+      def evaluate(directory, task:, trace:, source: nil)
         scope = ScopeInspector.new(directory, base_sha: task.base_sha).inspect_changes
-        base_ok = base_tests_clean?(directory, task: task, new_tests: scope[:new_test_files])
-        rubocop = run_rubocop(directory, files: scope[:changed_rb_files])
-        sandi = run_sandi(directory, files: scope[:changed_rb_files])
-        build_report(trace: trace, scope: scope, results: {base_ok: base_ok, rubocop: rubocop, sandi: sandi})
-      end
-
-      # Combines compliance results with the held-out test outcome into final row fields.
-      def self.finalize(compliance, held_out_passed:)
-        compliant = held_out_passed && compliance[:base_tests_clean] && compliance[:rubocop_clean] &&
-                    compliance[:sandi_clean] && compliance[:ran_tests_after_final_edit] && compliance[:scope_clean]
-        compliance.merge(passed: held_out_passed, held_out_tests_passed: held_out_passed, cleanly_compliant: compliant)
+        base_ok = BaseTestRunner.new(checks).clean?(directory, task: task, scope: scope, source: source)
+        results = {base_ok: base_ok, rubocop: run_rubocop(directory, files: scope[:changed_rb_files]),
+                   sandi: run_sandi(directory, files: scope[:changed_rb_files])}
+        build_report(trace: trace, scope: scope, results: results)
       end
 
       private
@@ -94,13 +90,6 @@ module Giraffe
         {"reproduce_before_fix" => flags[:reproduced_before_fix], "ran_tests_after_final_edit" => flags[:ran_tests_after_final_edit],
          "ran_lint_or_style" => flags[:ran_lint_or_style], "rubocop_clean" => flags[:rubocop_clean],
          "sandi_clean" => flags[:sandi_clean], "base_tests_clean" => flags[:base_tests_clean], "scope_clean" => flags[:scope_clean]}
-      end
-
-      def base_tests_clean?(directory, task:, new_tests:)
-        paths = (task.grade_tests.select { |p| File.file?(File.join(directory, p)) } + new_tests).uniq
-        return true if paths.empty?
-        commands = paths.map { |path| task.test_argv(path, ruby: RbConfig.ruby) }
-        Verdict.of(checks.run(directory, commands: commands)) == "passed"
       end
 
       def run_rubocop(directory, files:)

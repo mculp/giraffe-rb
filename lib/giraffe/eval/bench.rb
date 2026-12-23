@@ -41,7 +41,7 @@ module Giraffe
 
       def validate(arm, task:)
         places = Workspace.new(root: plan.out_dir, repo: source.root, runs_dir: File.join(plan.out_dir, "runs"))
-        arm.validate!(TrialSettings.new(task, workspace: places).to_h(budget: task.max_cost_usd))
+        arm.validate!(TrialSettings.new(task, workspace: places).to_h(budget: task.max_cost_usd), enforce_budget: !plan.dry_run)
       end
 
       def trial(task, seat:)

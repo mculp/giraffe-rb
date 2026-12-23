@@ -38,8 +38,8 @@ class EvalVanillaEngineTest < Minitest::Test
 
     def initialize = @calls = []
 
-    def evaluate(directory, task:, trace:)
-      calls << directory
+    def evaluate(directory, task:, trace:, source: nil)
+      calls << [directory, !source.nil?]
       scope = Giraffe::Eval::ScopeInspector.new(directory, base_sha: task.base_sha).inspect_changes
       skipped = missing_steps(trace, scope_clean: scope[:scope_clean])
       flags(trace, scope: scope).merge(skipped_steps: skipped, skipped_steps_count: skipped.size)

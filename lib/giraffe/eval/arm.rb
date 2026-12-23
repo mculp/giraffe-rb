@@ -39,8 +39,8 @@ module Giraffe
       end
 
       # Raises for a config, workflow, runner or model name that a live trial would refuse.
-      def validate!(trial)
-        return validate_vanilla!(trial) if vanilla?
+      def validate!(trial, enforce_budget: false)
+        return validate_vanilla!(trial, enforce_budget: enforce_budget) if vanilla?
         config = Config.new(Config::DEFAULTS.merge(settings(trial)))
         config.pinned
         check_models!(config) if config["runner"] == "claude"
@@ -48,9 +48,10 @@ module Giraffe
 
       private
 
-      def validate_vanilla!(trial)
+      def validate_vanilla!(trial, enforce_budget: false)
         merged = settings(trial)
-        VanillaArgv.new(merged, prompt: "", budget_usd: merged.fetch("run_budget_usd", 1.0), cwd: merged.fetch("repo", ".")).validate!
+        VanillaArgv.new(merged, prompt: "", budget_usd: merged.fetch("run_budget_usd", 1.0), cwd: merged.fetch("repo", "."))
+                   .validate!(enforce_budget: enforce_budget)
       end
 
       def check_models!(config)

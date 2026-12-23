@@ -61,10 +61,9 @@ module Giraffe
       end
 
       def record_command(item, out:)
-        cmd = item["command"].to_s
-        out << {kind: :command, command: cmd, exit_code: item["exit_code"]}
-        paths = ShellEditDetector.paths(cmd)
-        out << {kind: :edit, paths: paths} if paths.any?
+        output = item["aggregated_output"].to_s
+        has_test_output = ShellEditDetector::TEST_OUTPUT.match?(output)
+        ShellEditDetector.append_command(item["command"].to_s, out: out, exit_code: item["exit_code"], test_output: has_test_output)
       end
 
       def record_change(item, out:)

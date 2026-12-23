@@ -48,9 +48,7 @@ module Giraffe
       end
 
       def collect(event, state:)
-        Array(event.dig("message", "content")).each do |block|
-          record_block(block, state: state) if block.is_a?(Hash)
-        end
+        Array(event.dig("message", "content")).each { |block| record_block(block, state: state) if block.is_a?(Hash) }
       end
 
       def record_block(block, state:)
@@ -70,21 +68,19 @@ module Giraffe
       end
 
       def record_bash(id, command:, state:)
-        entry = {kind: :command, command: command, exit_code: nil}
-        state[:out] << entry
-        state[:pending][id] = entry if id
-        paths = ShellEditDetector.paths(command)
-        state[:out] << {kind: :edit, paths: paths} if paths.any?
+        entries = ShellEditDetector.append_command(command, out: state[:out])
+        state[:pending][id] = entries if id && entries.any?
       end
 
       def record_result(block, pending:)
-        entry = pending[block["tool_use_id"]]
-        entry[:exit_code] = infer_exit(block) if entry
+        entries = pending[block["tool_use_id"]]
+        return unless entries
+        text = extract_text(block["content"])
+        ShellEditDetector.apply_result(entries, exit_code: infer_exit(block, text: text), test_output: ShellEditDetector::TEST_OUTPUT.match?(text))
       end
 
-      def infer_exit(block)
+      def infer_exit(block, text:)
         return 1 if block["is_error"]
-        text = extract_text(block["content"])
         return 1 if text.match?(/\b(?:[1-9]\d*)\s+(?:failures?|errors?)\b/i)
         explicit = text.match(/Exit code\s+(\d+)/i)
         explicit ? explicit[1].to_i : 0

@@ -42,10 +42,17 @@ class EvalVanillaPresetsAndArgvTest < Minitest::Test
 
   def test_claude_argv_and_env_scrubbing
     argv = claude_argv
-    assert_includes argv.to_a, "stream-json"
-    assert_includes argv.to_a, "--verbose"
+    assert_includes argv.to_a, "--settings"
+    refute_includes argv.to_a, "bypassPermissions"
+    assert_equal "1", argv.env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"]
     refute argv.env.key?("OPENROUTER_API_KEY")
-    refute argv.env.key?("GITHUB_TOKEN")
+  end
+
+  def test_codex_arm_requires_explicit_opt_in_under_budget_cap
+    codex = Giraffe::Eval::Arm.resolve("vanilla-codex-astra")
+    assert_raises(Giraffe::Error) { codex.validate!(places, enforce_budget: true) }
+    opted = Giraffe::Eval::Arm.new(name: "c", overrides: codex.overrides.merge("allow_uncapped_budget" => true))
+    opted.validate!(places, enforce_budget: true)
   end
 
   def test_codex_argv_includes_json_and_effort
@@ -104,6 +111,57 @@ class EvalVanillaTranscriptAndTraceTest < Minitest::Test
     assert_equal expected, Giraffe::Eval::TraceAnalyzer.from_vanilla(parsed.trace)
   end
 
+  def test_compound_shell_edit_and_test_preserves_order
+    rows = [tool_use("c1", name: "Bash", input: {"command" => "git apply /tmp/fix.patch && bin/test"}),
+            tool_result("c1", error: false, content: "12 runs, 20 assertions, 0 failures")]
+    trace = Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)
+    assert_equal true, trace[:ran_tests_after_final_edit]
+  end
+
+  def test_bare_ruby_inspection_does_not_credit_test_run
+    rows = [tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/foo.rb"}),
+            tool_use("c1", name: "Bash", input: {"command" => "ruby -e \"puts File.read('lib/foo.rb')\""}),
+            tool_result("c1", error: false, content: "puts :hi")]
+    assert_equal false, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:ran_tests_after_final_edit]
+  end
+
+  def test_giraffe_trace_credits_reproduced_and_rejects_failed_verify
+    events = giraffe_trace_for(repro_status: "reproduced", evidence: [{"command" => "probe"}], verify_pass: false)
+    summary = Giraffe::Eval::TraceAnalyzer.from_vanilla(events)
+    assert_equal [true, false], [summary[:reproduced_before_fix], summary[:ran_tests_after_final_edit]]
+  end
+
+  def test_giraffe_trace_does_not_credit_not_applicable_repro
+    events = giraffe_trace_for(repro_status: "not_applicable", evidence: [], verify_pass: true)
+    summary = Giraffe::Eval::TraceAnalyzer.from_vanilla(events)
+    assert_equal [false, true], [summary[:reproduced_before_fix], summary[:ran_tests_after_final_edit]]
+  end
+
+  def giraffe_trace_for(repro_status:, evidence:, verify_pass:)
+    run = fake_giraffe_run(repro_status: repro_status, evidence: evidence, verify_pass: verify_pass)
+    contract = fake_contract(repro_status: repro_status, evidence: evidence)
+    Giraffe::Eval::GiraffeTrace.new(run, contract: contract).events
+  end
+
+  def fake_giraffe_run(repro_status:, evidence:, verify_pass:)
+    snap = {"outcomes" => {"v1" => [{"kind" => "verification", "pass" => verify_pass}]},
+            "artifacts" => [{"family" => "repro_report", "attempt_id" => "r1"}]}
+    Struct.new(:events, :coordinator, :config, :path).new(giraffe_done_events, Struct.new(:snapshot).new(snap), {}, "run.jsonl")
+  end
+
+  def giraffe_done_events
+    [{"e" => "node", "phase" => "done", "node" => "REPRODUCE", "attempt_id" => "r1"},
+     {"e" => "node", "phase" => "done", "node" => "BUILD", "attempt_id" => "b1"},
+     {"e" => "node", "phase" => "done", "node" => "VERIFY", "attempt_id" => "v1"}]
+  end
+
+  def fake_contract(repro_status:, evidence:)
+    payload = {"status" => repro_status, "evidence" => evidence}
+    Struct.new(:payload) do
+      def read_artifact!(_record, artifact_path:) = payload
+    end.new(payload)
+  end
+
   private
 
   def parse_claude(rows)
@@ -157,6 +215,30 @@ end
 
 class EvalComplianceAndScorecardTest < Minitest::Test
   include EvalBenchFixture
+
+  def test_base_tests_clean_restores_pinned_base_tests_over_candidate_edits
+    task = rewritten_base_test_task
+    grader = Giraffe::Eval::ComplianceGrader.new(sandbox: false)
+    result = grader.evaluate(repo, task: task, trace: {}, source: source)
+    refute result[:base_tests_clean]
+  end
+
+  def rewritten_base_test_task
+    base = commit(repo, files: {"lib/x.rb" => "def x = 1\n", "tests/x_test.rb" => x_test("assert_equal 1, x")})
+    solution = commit(repo, files: {"lib/x.rb" => "def x = 2\n", "tests/x_test.rb" => x_test("assert_equal 2, x")})
+    overwrite_x_candidate
+    Giraffe::Eval::Task.new(id: "x", title: "X", prompt: "Return 2.", base_sha: base, solution_sha: solution,
+                            grade_tests: ["tests/x_test.rb"], max_cost_usd: 1.0, timeout_sec: 60)
+  end
+
+  def overwrite_x_candidate
+    File.write(File.join(repo, "lib/x.rb"), "def x = 2\n")
+    File.write(File.join(repo, "tests/x_test.rb"), x_test("assert_equal 2, x"))
+  end
+
+  def x_test(assertion)
+    "require 'minitest/autorun'\nrequire_relative '../lib/x'\nclass XT < Minitest::Test\n  def test_x = #{assertion}\nend\n"
+  end
 
   def test_scope_inspector_flags_probe_scripts_and_judgments_edits
     info = dirty_scope_info

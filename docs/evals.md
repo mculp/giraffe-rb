@@ -46,6 +46,12 @@ timeout cap, and sandboxed grader — without any Giraffe workflow engine enforc
 | `vanilla-opus56-max` | `claude` | `claude-opus-5-6` | `max` |
 | `vanilla-codex-astra` | `codex` | `gpt-6.3-astra` | `high` |
 
+Vanilla Claude arms run inside Claude Code's OS sandbox (`--permission-mode dontAsk`, `failIfUnavailable: true`,
+`allowUnsandboxedCommands: false`, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`) with network domains denied so repository
+tests cannot access credentials, the home directory, or the network. Because `codex exec` has no hard budget-cap
+CLI flag, live capped benches refuse Codex vanilla arms unless the arm explicitly opts in with
+`"allow_uncapped_budget": true`.
+
 An arm can also be a JSON or YAML file. Giraffe arm files hold config overrides (stopping after `VERIFY` so no trial
 publishes). Vanilla arm files set `mode: "vanilla"`, `runner: "claude" | "codex"`, `model:`, and optional `effort:`.
 No arm may set where the run works, its checks or their environment, or its cost and time limits. Give any path in an
