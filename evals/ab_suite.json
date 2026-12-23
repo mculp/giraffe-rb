@@ -55,6 +55,36 @@
         "tests/observer_tool_result_test.rb"
       ],
       "prompt": "The observer shows a workflow tool's outputs after redacting secrets, but redaction only covers a private key's header, so the key body or footer can still be shown. When the outputs carry private key material (a PRIVATE KEY marker line, or a redacted header followed by a long base64 body), Giraffe::Observer must not serve the document at all: the tool result's response is nil, its refusal method returns \"artifact_private\" (otherwise \"artifact_unavailable\"), and the artifact command raises Unavailable with that code. The artifact is still listed as verified."
+    },
+    {
+      "id": "quoted_resolved_marker",
+      "title": "Keep a finding open when it quotes a resolved marker",
+      "base_sha": "3d3b4c3d9a4d31b43d2d4e8e98c892db1a1c2351",
+      "solution_sha": "1533254e14dae5cab199041d13f46572fd880fb5",
+      "grade_tests": [
+        "tests/bot_feedback_threads_test.rb"
+      ],
+      "prompt": "In PrGraph::Github::ThreadWithdrawals, MARKER matches leading HTML comments with a lazy quantifier so a comment before a finding's text can stretch across the finding body to a later HTML comment and treat a quoted resolved marker as withdrawing the finding. Make each leading HTML comment match atomically so a finding that quotes a resolved marker stays open."
+    },
+    {
+      "id": "max_run_seconds_resume_flag",
+      "title": "Accept --max-run-seconds on resume matching RunGuard",
+      "base_sha": "abb62183225954401925c3f866f73f18e477d8a6",
+      "solution_sha": "8306c29daab73c666676ca2b64ce0c12f124eef3",
+      "grade_tests": [
+        "tests/run_guard_test.rb"
+      ],
+      "prompt": "Add --max-run-seconds N support to giraffe resume matching RunGuard's resume hint. Accept it as an integer flag in Giraffe::CliOptions, document it in Giraffe::CliHelp::USAGE (1..86400, never lowers an existing limit), validate and persist it in Giraffe::ResumeRecovery (raising runtime max_run_seconds without ever lowering it), and make Giraffe::RunGuard use the raised cap and advertise --max-run-seconds in RESUME_FLAGS."
+    },
+    {
+      "id": "guard_timeout_guidance_and_scrub_paths",
+      "title": "Guard timeout guidance and scrub executable paths in interruption details",
+      "base_sha": "7d517ce5c8e6db092a170223a85e2b0862348fe6",
+      "solution_sha": "6b9369e1e74bbd586724dfeb904c6901792b1240",
+      "grade_tests": [
+        "tests/build_timeout_recovery_context_test.rb"
+      ],
+      "prompt": "In Giraffe::Steps::Build::InterruptionContext, omit TIMEOUT_GUIDANCE when a CommandLimit detail carries no parsed timeout_seconds (for example an output-cap failure). Also scrub local absolute executable paths in interruption details to their basename (for example \"/opt/local/bin/claude timed out after 900s\" becomes \"claude timed out after 900s\") in both InterruptionContext.sanitize_detail and Giraffe::MirrorScrub.runtime, sharing the same helper."
     }
   ]
 }

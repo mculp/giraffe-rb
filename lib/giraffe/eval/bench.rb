@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "budget"
+require_relative "compliance_grader"
 require_relative "dry_run"
 require_relative "grader"
 require_relative "row"
@@ -11,9 +12,12 @@ module Giraffe
   module Eval
     # Runs the selected tasks under both arms, A then B for each task, so a spent budget still leaves pairs.
     class Bench
-      def initialize(plan, source:, io: $stdout, grader: Grader.new(source, sandbox: plan.sandbox))
-        @plan, @source, @io, @grader = plan, source, io, grader
-        @budget = Budget.new(plan.max_cost_usd)
+      def initialize(plan, source:, io: $stdout, collaborators: {})
+        @plan, @source, @io, @budget = plan, source, io, Budget.new(plan.max_cost_usd)
+        given = collaborators.compact
+        @grader = given.fetch(:grader) { Grader.new(source, sandbox: plan.sandbox) }
+        @vanilla_runner = given[:vanilla_runner]
+        @compliance = given.fetch(:compliance) { ComplianceGrader.new(sandbox: plan.sandbox) }
       end
 
       # Returns whether the bench did what was asked: every pin verified, or every trial recorded.
@@ -26,7 +30,7 @@ module Giraffe
 
       private
 
-      attr_reader :plan, :source, :io, :budget, :grader
+      attr_reader :plan, :source, :io, :budget, :grader, :vanilla_runner, :compliance
 
       def scorecard = Scorecard.new(plan.header)
       def dry
@@ -37,7 +41,7 @@ module Giraffe
 
       def validate(arm, task:)
         places = Workspace.new(root: plan.out_dir, repo: source.root, runs_dir: File.join(plan.out_dir, "runs"))
-        arm.validate!(TrialSettings.new(task, workspace: places).to_h(budget: task.max_cost_usd))
+        arm.validate!(TrialSettings.new(task, workspace: places).to_h(budget: task.max_cost_usd), enforce_budget: !plan.dry_run)
       end
 
       def trial(task, seat:)
@@ -51,11 +55,20 @@ module Giraffe
         io.puts("[eval_bench] #{task.id} #{seat.first}=#{seat.last.name}")
         row = runner.call(task, seat: seat, allowance: allowance)
         budget.charge(row.cost_usd)
-        row.tap { io.puts("[eval_bench] #{task.id} #{row.side}: passed=#{row.passed} status=#{row.status} cost=$#{row.cost_usd}") }
+        row.tap { io.puts(summary_line(row)) }
+      end
+
+      def summary_line(row)
+        "[eval_bench] #{row.task_id} #{row.side}: passed=#{row.passed} compliant=#{row.cleanly_compliant} " \
+          "skipped=#{row.skipped_steps_count} status=#{row.status} cost=$#{row.cost_usd}"
       end
 
       def skipped(task, seat:) = Row.build(task_id: task.id, side: seat.first, arm: seat.last.name, status: "skipped_budget")
-      def runner = @runner ||= Trial.new(source, grader: grader, out_dir: plan.out_dir, timeout: plan.timeout)
+
+      def runner
+        @runner ||= Trial.new(source, grader: grader, out_dir: plan.out_dir,
+                              options: {timeout: plan.timeout, vanilla_runner: vanilla_runner, compliance: compliance})
+      end
       # Asked only once something is about to be graded: a bench the cap leaves nothing to run still reports.
       def ready = @ready ||= grader.ready! || true
     end
