@@ -27,6 +27,11 @@ module Giraffe
         kinds.physical(kind)
       end
 
+      def holds_kind?(kind)
+        id
+        kinds.holds?(kind)
+      end
+
       private
 
       attr_reader :identity, :calls, :pin

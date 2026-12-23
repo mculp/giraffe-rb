@@ -42,14 +42,14 @@ module PrGraph
   end
 
   class StoreShapes
-    def initialize(execution, artifact:, failure:)
-      @execution, @artifact, @failure = execution, artifact, failure
+    def initialize(execution, artifact:, failure:, extras: true)
+      @execution, @artifact, @failure, @extras = execution, artifact, failure, extras
       nodes = execution.dig("graph", "nodes")
       @lookup = {"node" => nodes, "node_or_orchestrator" => nodes + ["ORCHESTRATOR"], "artifact_family" => families}
     end
 
     def build
-      kinds = log_kinds.merge(Shapes::MANIFEST => manifest, Shapes::HARNESS => harness)
+      kinds = log_kinds.merge(Shapes::MANIFEST => manifest, Shapes::HARNESS => harness).merge(extra_kinds)
       families.each { |family| kinds[Shapes.family_kind(family)] = family_schema(family) }
       kinds[Shapes::HARNESS_LIVE] = StoreSchema.object(kinds.fetch(Shapes::HARNESS).fetch("properties").slice(*Shapes::HARNESS_LIVE_FIELDS))
       kinds.transform_values { |schema| titled(schema) }
@@ -57,7 +57,11 @@ module PrGraph
 
     private
 
-    attr_reader :execution, :artifact, :failure, :lookup
+    attr_reader :execution, :artifact, :failure, :lookup, :extras
+
+    def extra_kinds
+      extras ? {Shapes::TOOL_OUTPUT => tool_output, Shapes::CALL_LOG => call_log} : {}
+    end
 
     def families = artifact.fetch("families").keys
 
@@ -94,6 +98,18 @@ module PrGraph
     end
 
     def manifest = StoreSchema.object({"name" => {"type" => "string", "minLength" => 1}, "text" => {"type" => "string"}})
+
+    def tool_output
+      StoreSchema.object({"name" => {"type" => "string", "pattern" => Shapes::PATTERNS.fetch("tool_output_name")},
+                          "sha256" => {"type" => "string", "pattern" => Shapes::PATTERNS.fetch("sha256")},
+                          "text" => {"type" => "string"}})
+    end
+
+    def call_log
+      StoreSchema.object({"seq" => {"type" => "integer", "minimum" => 1},
+                          "digest" => {"type" => "string", "pattern" => Shapes::PATTERNS.fetch("sha256")},
+                          "entry" => {"type" => "object"}})
+    end
 
     def harness
       fields = harness_identity.merge("config" => {"type" => "object"}, "ticket" => {"type" => "object"},

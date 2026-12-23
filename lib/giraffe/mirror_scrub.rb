@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "errors"
+require_relative "mirror_scrub_values"
 
 module Giraffe
   # Scrubs host-specific absolute paths from coordinator manifests and harness state before remote mirroring,
@@ -40,7 +41,7 @@ module Giraffe
 
     def runtime(data)
       return data unless data.is_a?(Hash)
-      scrub_interruptions(scrub_screenshots(data))
+      MirrorScrubValues.calls(MirrorScrubValues.progress(scrub_interruptions(scrub_screenshots(data))))
     end
 
     def scrub_screenshots(data)

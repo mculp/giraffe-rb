@@ -36,6 +36,15 @@ module PrGraph
              correlation: manifest.name[Store::MANIFEST_NAME, :attempt] || run_id)
     end
 
+    def commit_tool_output(name, sha256:, text:)
+      content = {"name" => name, "sha256" => sha256, "text" => text}
+      commit(kind: Store::TOOL_OUTPUT, content: content, precedence: 0, correlation: name.delete_suffix(".json"))
+    end
+
+    def commit_call(seq, digest:, entry:)
+      commit(kind: Store::CALL_LOG, content: {"seq" => seq, "digest" => digest, "entry" => entry}, precedence: seq, correlation: run_id)
+    end
+
     def read_records(kind)
       raise Store::Error, "#{backend} holds no run #{run_id}" unless backend.holds_run?
       contents(kind)

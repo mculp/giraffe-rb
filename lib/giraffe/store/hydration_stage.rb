@@ -6,8 +6,8 @@ require "securerandom"
 module PrGraph
   class HydrationStage
     # The event log goes last so that a partial move never looks like a run.
-    PLACEMENT = %w[.artifacts .coordinator .artifacts.jsonl .failures.jsonl .jsonl].freeze
-    TARGETS = %w[.jsonl .artifacts.jsonl .failures.jsonl .artifacts .coordinator].freeze
+    PLACEMENT = %w[.artifacts .coordinator tool_outputs .artifacts.jsonl .failures.jsonl .calls.jsonl .jsonl].freeze
+    TARGETS = %w[.jsonl .artifacts.jsonl .failures.jsonl .calls.jsonl .artifacts .coordinator tool_outputs].freeze
 
     attr_reader :basename
 
@@ -53,13 +53,28 @@ module PrGraph
 
     def write_snapshot(snapshot)
       snapshot.journals.each { |suffix, rows| write_rows(in_stage(suffix), rows: rows) if rows.any? }
+      write_rows(in_stage(".calls.jsonl"), rows: snapshot.calls) if snapshot.calls.any?
       snapshot.blobs.each { |ref, bytes| write_file(blob_target(ref), bytes: bytes) }
-      snapshot.manifests.each { |name, text| write_file("#{in_stage('.coordinator')}/#{name}", bytes: text) }
+      snapshot.manifests.each { |name, text| write_file(manifest_target(name), bytes: text) }
+      snapshot.tool_outputs.each { |name, text| write_file(tool_output_target(name), bytes: text) }
     end
 
     def blob_target(ref)
       target = File.expand_path(File.join(staging, ref))
       raise Store::Error, "artifact path #{ref} leaves the staging directory" unless target.start_with?("#{staging}/")
+      target
+    end
+
+    def manifest_target(name) = safe_target(in_stage(".coordinator"), name: name, label: "manifest")
+
+    def tool_output_target(name)
+      raise Store::Error, "tool output name #{name.inspect} is unusable" unless name.is_a?(String) && name.match?(Store::TOOL_OUTPUT_NAME)
+      safe_target(File.join(staging, "tool_outputs"), name: name, label: "tool output")
+    end
+
+    def safe_target(dir, name:, label:)
+      target = File.expand_path(File.join(dir, name))
+      raise Store::Error, "#{label} path #{name} leaves the staging directory" unless target.start_with?("#{dir}/")
       target
     end
 
@@ -92,7 +107,7 @@ module PrGraph
       target
     end
 
-    def in_stage(suffix) = File.join(staging, "#{basename}#{suffix}")
-    def in_directory(suffix) = File.join(directory, "#{basename}#{suffix}")
+    def in_stage(suffix) = suffix.start_with?(".") ? File.join(staging, "#{basename}#{suffix}") : File.join(staging, suffix)
+    def in_directory(suffix) = suffix.start_with?(".") ? File.join(directory, "#{basename}#{suffix}") : File.join(directory, suffix)
   end
 end

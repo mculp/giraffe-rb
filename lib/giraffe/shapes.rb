@@ -19,6 +19,8 @@ module PrGraph
     ARTIFACT_LOG = "giraffe-run-artifact-log"
     FAILURE_LOG = "giraffe-run-failure-log"
     MANIFEST = "giraffe-run-manifest"
+    TOOL_OUTPUT = "giraffe-run-tool-output"
+    CALL_LOG = "giraffe-run-call-log"
     HARNESS = "giraffe-harness-state"
     # A live run's current status for remote readers, beside the full-state checkpoints under HARNESS.
     HARNESS_LIVE = "giraffe-harness-live"
@@ -32,6 +34,7 @@ module PrGraph
       "git_sha" => "^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$",
       "sha256" => "^[0-9a-fA-F]{64}$",
       "artifact_ref" => "^[A-Za-z0-9_.-]+\\.artifacts/[0-9a-fA-F-]{36}\\.blob$",
+      "tool_output_name" => "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.json$",
       "outcome_id" => "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$",
       "utc_timestamp" => "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
     }.freeze
@@ -49,10 +52,10 @@ module PrGraph
       contract("artifact").fetch("families").keys.map { |family| family_kind(family) }
     end
 
-    def build(activity: true)
+    def build(activity: true, extras: true)
       execution = contract("execution")
       execution["events"] = execution.fetch("events").except(*EventLog::ACTIVITY_EVENTS) unless activity
-      StoreShapes.new(execution, artifact: contract("artifact"), failure: contract("failure")).build
+      StoreShapes.new(execution, artifact: contract("artifact"), failure: contract("failure"), extras: extras).build
     end
 
     def contract(name)
