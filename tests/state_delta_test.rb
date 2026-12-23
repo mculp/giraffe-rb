@@ -9,6 +9,7 @@ require_relative "../lib/giraffe/observer"
 require_relative "../lib/giraffe/run_restore"
 require_relative "../lib/giraffe/workflows/admission"
 require_relative "../lib/giraffe/workflows/edit"
+require_relative "support/core_call_counter"
 require_relative "support/observer_run_fixture"
 
 class StateDeltaCodecTest < Minitest::Test
@@ -213,7 +214,28 @@ class StateDeltaIntegrationTest < Minitest::Test
     assert_restored_journal_reads_cleanly(run, chain: chain)
   end
 
+  def test_catalog_poll_replays_only_from_the_nearest_keyframe
+    run = populate_revisions(start, count: 145)
+    parses = CoreCallCounter.new(JSON, message: :parse)
+    row = parses.record_calls { Giraffe::Observer.new(root).read["runs"].find { |entry| entry["run_id"] == run.id } }
+    assert_equal ["running", 146], [row["status"], row["revision"]]
+    assert_equal 46, parses.count
+  end
+
+  def test_catalog_poll_handles_multibyte_utf8_across_backward_chunks
+    run = start
+    run.update(status: "running", runtime: {"note" => "→" * 4000})
+    run.update(status: "paused", runtime: {"note" => "→" * 4000, "step" => 2})
+    row = Giraffe::Observer.new(root).read["runs"].find { |entry| entry["run_id"] == run.id }
+    assert_equal ["paused", 3], [row["status"], row["revision"]]
+  end
+
   private
+
+  def populate_revisions(run, count:)
+    count.times { |i| run.update(status: "running", runtime: {"step" => i, "pad" => "p" * 1024}) }
+    run
+  end
 
   def assert_tail_delta_and_catalog(run, delta:, status:)
     last = JSON.parse(File.readlines(Giraffe::LocalStore.sibling(run.path, ".state.jsonl")).last)

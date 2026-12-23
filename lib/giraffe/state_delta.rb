@@ -38,6 +38,10 @@ module Giraffe
       Decoder.apply(previous, delta: delta)
     end
 
+    def apply!(target, delta:)
+      Decoder.apply!(target, delta: delta)
+    end
+
     def decode_rows(raw_rows, base: nil)
       current = base
       raw_rows.map { |row| current = delta?(row) ? apply(current, delta: row) : row }
@@ -107,7 +111,11 @@ module Giraffe
     class Decoder
       def self.apply(previous, delta:)
         raise Error, INVALID unless previous.is_a?(Hash) && valid_delta?(delta)
-        target = StateDelta.deep_copy(previous)
+        apply!(StateDelta.deep_copy(previous), delta: delta)
+      end
+
+      def self.apply!(target, delta:)
+        raise Error, INVALID unless target.is_a?(Hash) && valid_delta?(delta)
         apply_patch(target, patch: delta)
         target
       end
