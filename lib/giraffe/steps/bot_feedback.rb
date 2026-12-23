@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "post_publication"
+require_relative "../../pr_graph/content/content_scan"
 
 module Giraffe
   module Steps
@@ -86,7 +87,7 @@ module Giraffe
       def conclude(manifest)
         context.fire_wake(manifest.fetch("wake_id"), kind: "bot")
         return context.finish if manifest.fetch("overall") == "clean"
-        open = Judgment.open_findings(manifest)
+        open = RepairHandoff.for(manifest)
         ids = open.map { |item| item.fetch("feedback_id") }
         fail_red("Automated feedback has findings: #{ids.join(', ')}", cause: ids, evidence: open)
       end
@@ -94,6 +95,10 @@ module Giraffe
   end
 end
 
+require_relative "bot_feedback/finding_text"
+require_relative "bot_feedback/review_threads"
+require_relative "bot_feedback/precedents"
+require_relative "bot_feedback/repair_handoff"
 require_relative "bot_feedback/judgment"
 require_relative "bot_feedback/error_notice"
 require_relative "bot_feedback/reviewer_warning"

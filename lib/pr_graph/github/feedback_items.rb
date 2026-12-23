@@ -20,7 +20,8 @@ module PrGraph
       def thread_comment(row, indexed:)
         id = FeedbackValues.identity!(row["node_id"], label: "review comment identity")
         thread = indexed[id] || FeedbackValues.fail!("review comment #{id} is missing its thread identity")
-        sha = row.fetch("commit_id", nil) || row["original_commit_id"]
+        # GitHub moves commit_id to each new head the comment still applies to. The original is the commit that was read.
+        sha = row.values_at("original_commit_id", "commit_id").compact.first
         context = Context.new(sha, row["updated_at"], nil, thread.fetch("thread_id"), resolution(thread))
         normalize(content(row, kind: "review_comment"), context: context)
       end
