@@ -21,6 +21,10 @@ module Giraffe
       text[-TAIL_CHARS..] || text
     end
 
+    # Ends what the thread is running through any command, and whatever it would run next, as a cancelled run would.
+    def self.stop(thread) = thread.thread_variable_set(:giraffe_command_stopped, true)
+    def self.stopped? = Thread.current.thread_variable_get(:giraffe_command_stopped) == true
+
     def initialize(cancelled: -> { false })
       @cancelled = cancelled
     end

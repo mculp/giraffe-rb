@@ -28,10 +28,13 @@ module Giraffe
 
     def check_call!(role:)
       check_elapsed!(step: role)
-      calls = ledger.entries.count { |_key, entry| entry.key?("charge") }
+      calls = charged_calls
       return unless calls >= max_model_calls
       breach!(cap: "max_model_calls", observed: calls, limit: max_model_calls, step: role)
     end
+
+    # Whether this many more calls could start now without reaching a ceiling.
+    def room_for?(calls) = elapsed_seconds < max_run_seconds && charged_calls + calls <= max_model_calls
 
     def elapsed_checkpoint = {ELAPSED_KEY => elapsed_seconds.round(3)}
 
@@ -44,6 +47,8 @@ module Giraffe
     private
 
     attr_reader :run, :clock, :ledger, :started_at, :base_elapsed, :ticks
+
+    def charged_calls = ledger.entries.count { |_key, entry| entry.key?("charge") }
 
     def tick!(step:)
       @ticks = ticks + 1

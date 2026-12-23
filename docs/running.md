@@ -285,6 +285,14 @@ candidate/worktree mutation, and audits acceptance criteria without giving the a
 Unmet or unverifiable criteria cannot publish. Changed specs require mutations of existing production
 source or view files, never data or config files such as YAML, or extensionless files outside tracked bin/ or exe/ executables; the harness runs each spec unmutated and then mutated in disposable candidate worktrees and
 records the command result in the verification artifact. A spec that fails unmutated sends VERIFY red.
+
+VERIFY starts the spec audit's model call together with the acceptance audit's once the checks and screens pass. Only
+the model calls overlap. Mutations run after both, and the artifact is what asking in turn would give, whichever call
+ends first. If the acceptance audit rejects the candidate, the spec audit's answer is dropped but still paid for: it
+gets up to 60 seconds to finish so it is billed at its real cost, and past that it is stopped and keeps its
+reservation. The two calls split what is left of `run_budget_usd`, so near the budget, `max_model_calls` or
+`max_run_seconds` limits VERIFY asks in turn instead, as it always does with the `scripted` runner.
+
 For reproduced bugs, it executes the new regression spec on the base and candidate, requiring red then
 green; a candidate without that spec goes red too, and one a `.gitignore` would hide is refused when
 reproducing. A spec a clean checkout cannot run, for want of dependencies only the worktree has, also goes red;

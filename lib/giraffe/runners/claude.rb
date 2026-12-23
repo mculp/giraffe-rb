@@ -37,6 +37,9 @@ module Giraffe
         @checked = false
       end
 
+      # Each call is a process of its own, so two can run at once.
+      def concurrent? = true
+
       def call(task)
         argv = ClaudeArgv.new(config: config, task: task)
         result = capture(task, argv: argv.to_a)

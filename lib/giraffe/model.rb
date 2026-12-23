@@ -4,6 +4,8 @@ require "digest"
 require "json"
 require_relative "build_interruptions"
 require_relative "call_ledger"
+require_relative "model/allowance"
+require_relative "model/alongside"
 require_relative "model/parking"
 require_relative "config/repo_location"
 require_relative "schema"
@@ -21,11 +23,13 @@ module Giraffe
     ROOT = File.expand_path("../..", __dir__)
     MAX_TURNS = 200
 
+    include Allowance
+    include Alongside
     include Parking
 
     def initialize(run, runner:, git: Git.new, guard: nil)
       @run, @runner, @git, @ledger, @run_guard = run, runner, git, CallLedger.new(run), guard
-      @options, @refuse_questions, @park_note = nil, nil, nil
+      @options, @refuse_questions, @park_note, @early = nil, nil, nil, nil
     end
 
     # Returns the output, or with a block, what the block returns after saving or refusing it. A refused
@@ -33,10 +37,10 @@ module Giraffe
     # output that fails validation is refused without paying again.
     def call(request, refuse_questions: nil, retry_refused: true, &accept)
       @refuse_questions, @retry_refused, @paid_calls = refuse_questions, retry_refused, 0
-      key = request.key(head: git.head(Config::RepoLocation.git_root_for(request.cwd, subdir: run.config["repo_subdir"])), answers: run.state["answers"], grant: granted_turns(request))
+      key = key_for(request)
       kept = ledger.output(key)
       return deliver({"output" => kept, "reservation" => ledger.reservation(key)}, request: request, key: key, &accept) if kept
-      deliver_or_retry(paid_call(request, key: key), request: request, key: key, &accept)
+      deliver_or_retry(early_result(key) || paid_call(request, key: key), request: request, key: key, &accept)
     end
 
     # How many paid calls the latest call made: none when a kept output was replayed.
@@ -54,6 +58,9 @@ module Giraffe
 
     attr_reader :run, :runner, :git, :ledger, :options, :run_guard, :refuse_questions, :park_note, :retry_refused
 
+    def key_for(request) = request.key(head: git.head(repository_of(request)), answers: run.state["answers"], grant: granted_turns(request))
+    def repository_of(request) = Config::RepoLocation.git_root_for(request.cwd, subdir: run.config["repo_subdir"])
+
     def prompt(request, refusal:)
       profiles = run.config["profiles"].fetch("instructions", []) + run.config["profiles"].fetch(request.role, [])
       request.instructions + "\n\n" + JSON.generate({
@@ -61,18 +68,17 @@ module Giraffe
         "workflow_instructions" => options&.dig("prompt"), "previous_output_refused_because" => refusal}.compact)
     end
 
-    def budget
-      available = run.config["run_budget_usd"] - ledger.spent
-      raise Error, "run budget exhausted; unresolved calls retain their reserved cost" unless available > 0.001
-      [options&.dig("budget"), run.config["call_budget_usd"], available].compact.min
-    end
-
     def paid_call(request, key:)
       active_guard.check_call!(role: request.role)
-      task = request.for_runner(prompt: prompt(request, refusal: ledger.refusal(key)), budget: budget).with(model: options&.dig("model"), profile: tool_profile(request))
-      task = task.with(max_turns: effective_turns(granted_turns(request))) if granted_turns(request)
-      selection = runner.respond_to?(:selection_for) ? runner.selection_for(task) : {model: runner.model_for(task)}
+      task, selection = dispatch(request, key: key, limit: budget)
       guarded(request) { billed(key, request: request, limit: task.budget_usd, selection: selection) { runner.call(task) } }
+    end
+
+    # The task to hand the runner, and the model and effort it will run on.
+    def dispatch(request, key:, limit:)
+      task = request.for_runner(prompt: prompt(request, refusal: ledger.refusal(key)), budget: limit).with(model: options&.dig("model"), profile: tool_profile(request))
+      task = task.with(max_turns: effective_turns(granted_turns(request))) if granted_turns(request)
+      [task, runner.respond_to?(:selection_for) ? runner.selection_for(task) : {model: runner.model_for(task)}]
     end
 
     def active_guard = run_guard.nil? ? RunGuard.new(run, ledger: ledger) : run_guard
@@ -84,27 +90,22 @@ module Giraffe
       options&.key?("effort") ? Runners::ToolProfile.new(**profile.to_h, effort: options["effort"]) : profile
     end
 
-    # Extra turns recorded for this writable unit, read from run state; the pinned config and earlier calls stay as they were.
-    def granted_turns(request)
-      return unless request.writable
-      grant = run.state.dig("runtime", BuildInterruptions::TURN_GRANTS, request.batch_key)
-      grant&.fetch("amount")
-    end
-
-    def effective_turns(extra) = [Integer(run.config["max_turns"]) + extra, MAX_TURNS].min
-
     def guarded(request)
-      repo = Config::RepoLocation.git_root_for(request.cwd, subdir: run.config["repo_subdir"])
+      repo = repository_of(request)
       before = request.writable ? git.writer_state(repo) : git.fingerprint(repo)
       yield.tap { guard_repository!(request, repo: repo, before: before) }
     end
 
-    # Billed before its result is judged: a refused result still cost what it reported.
-    def billed(key, request:, limit:, selection:)
+    def billed(key, request:, limit:, selection:, &)
       reservation = ledger.reserve(key, **selection, request: request, limit: limit).tap { @paid_calls = paid_calls + 1 }
+      settle(reservation, &)
+    end
+
+    # Billed before its result is judged: a refused result still cost what it reported.
+    def settle(reservation)
       bill_result(reservation, result: yield)
     rescue Error => error
-      ledger.stopped(reservation, error: error) if reservation
+      ledger.stopped(reservation, error: error)
       raise
     end
 
