@@ -4,6 +4,7 @@ require "etc"
 require "rbconfig"
 require "tmpdir"
 require_relative "../errors"
+require_relative "git_worktree_paths"
 require_relative "tool_env"
 
 module Giraffe
@@ -33,14 +34,14 @@ module Giraffe
       end
 
       # What it reads can leave, so nothing of the home directory but its checkout, git's configuration, which git dies
-      # without, and the tools on its PATH with the libraries their links point at. Not all that sits beside them:
-      # ~/.cargo/bin and ~/.fly/bin share a directory with those tools' tokens. BUILD's shell reads the same.
-      def readable_with_the_network(checkout)
-        home = File.realpath(Dir.home)
+      # without, linked-worktree git metadata, and the tools on its PATH with the libraries their links point at. Not all
+      # that sits beside them: ~/.cargo/bin and ~/.fly/bin share a directory with those tools' tokens. BUILD's shell reads the same.
+      def readable_with_the_network(checkout, home: File.realpath(Dir.home), git_dirs: nil)
         tools = tools_in(home)
         # A linked configuration file is read through its link, so both are named.
         configuration = GIT_CONFIGURATION.map { |path| File.join(home, path) }.flat_map { |path| File.exist?(path) ? [path, File.realpath(path)].uniq : [path] }
-        [checkout, *configuration, *tools, *libraries_beside(tools)]
+        extra = git_dirs.nil? ? linked_git_dirs(checkout, home: home) : git_dirs
+        [checkout, *configuration, *tools, *libraries_beside(tools), *extra]
       end
 
       # `resolver` is a callable returning the per-user temporary directory or nil; tests inject one.
@@ -70,28 +71,31 @@ module Giraffe
 
       # Paths are named as they really are: a rule about a link would not cover what it points at.
       def profile(cwd:, network:, writes: true)
-        checkout = File.realpath(cwd)
+        checkout, home = File.realpath(cwd), File.realpath(Dir.home)
+        git_dirs = linked_git_dirs(checkout, home: home)
         # Lint and builds need to write in the checkout and the temporary directories, and tools write to the devices.
         # A read-only tool cannot change the checkout or the engine, even when either sits inside a temp dir.
         writable = [(checkout if writes), File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
-        home = File.realpath(Dir.home)
         # The credentials come after the network's rules, so they stay out of whatever those leave readable.
-        [*PREAMBLE, *network_rules(network: network, home: home, checkout: checkout),
-         *write_rules(places: writable, checkout: checkout, writes: writes), *credential_rules(home), *keychain_rules].join("\n")
+        [*PREAMBLE, *network_rules(network: network, home: home, checkout: checkout, git_dirs: git_dirs),
+         *write_rules(places: writable, checkout: checkout, writes: writes, git_dirs: git_dirs), *credential_rules(home), *keychain_rules].join("\n")
       end
 
-      def network_rules(network:, home:, checkout:) = network ? home_with_the_network(home: home, checkout: checkout) : ["(deny network*)"]
-      def write_rules(places:, checkout:, writes:)
+      def network_rules(network:, home:, checkout:, git_dirs:) = network ? home_with_the_network(home: home, checkout: checkout, git_dirs: git_dirs) : ["(deny network*)"]
+      def write_rules(places:, checkout:, writes:, git_dirs:)
         rules = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})"]
-        writes ? rules : rules + ["(deny file-write* #{subpaths([checkout, ToolEnv::ROOT])})"]
+        denied = [*(writes ? [] : [checkout, ToolEnv::ROOT]), *git_dirs].uniq
+        denied.empty? ? rules : rules + ["(deny file-write* #{subpaths(denied)})"]
       end
       def credential_rules(home) = ["(deny file-read* #{subpaths(CREDENTIALS.map { |path| File.join(home, path) })})"]
       def keychain_rules = ["(deny mach-lookup #{KEYCHAIN.map { |name| "(global-name #{name.inspect})" }.join(' ')})"]
 
-      def home_with_the_network(home:, checkout:)
-        reads = [*readable_with_the_network(checkout), *ToolEnv.readable(home)]
+      def home_with_the_network(home:, checkout:, git_dirs:)
+        reads = [*readable_with_the_network(checkout, home: home, git_dirs: git_dirs), *ToolEnv.readable(home)]
         ["(deny file-read* #{subpaths([home])})", "(allow file-read-metadata)", "(allow file-read* #{subpaths(reads)})"]
       end
+
+      def linked_git_dirs(checkout, home:) = GitWorktreePaths.new(checkout, home: home, credentials: CREDENTIALS).call
 
       def tools_in(home) = path_directories.select { |dir| dir.start_with?("#{home}/") }
       def path_directories = ENV["PATH"].to_s.split(File::PATH_SEPARATOR).select { |dir| File.directory?(dir) }.map { |dir| File.realpath(dir) }
