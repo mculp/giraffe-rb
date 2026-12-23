@@ -35,11 +35,11 @@ module Giraffe
       end
 
       def diff_names
-        git(["diff", "--name-only", base_sha]).lines.map(&:strip).reject(&:empty?)
+        names(["diff", "--no-renames", "--name-only", "-z", base_sha])
       end
 
       def untracked_names
-        git(["ls-files", "--others", "--exclude-standard"]).lines.map(&:strip).reject(&:empty?)
+        names(["ls-files", "--others", "--exclude-standard", "-z"])
       end
 
       def added_test_files
@@ -47,7 +47,7 @@ module Giraffe
       end
 
       def diff_added
-        git(["diff", "--name-only", "--diff-filter=A", base_sha]).lines.map(&:strip).reject(&:empty?)
+        names(["diff", "--name-only", "--diff-filter=A", "-z", base_sha])
       end
 
       def unexpected?(path)
@@ -58,6 +58,9 @@ module Giraffe
       end
 
       def full(path) = File.join(directory, path)
+
+      # -z leaves a name with unusual characters unquoted.
+      def names(args) = git(args).split("\0").reject(&:empty?)
 
       def git(args)
         result = command.capture(["git", *args], cwd: directory)

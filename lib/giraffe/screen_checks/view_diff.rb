@@ -9,8 +9,8 @@ module Giraffe
       VIEW_EXT = /\.(?:erb|haml|slim|html|htm|css|scss|sass|less|styl|jsx|tsx|vue|svelte|heex|leex|ejs|hbs|mustache|liquid|twig|pug|jade|astro|svg)\z/i
       VIEW_DIR = %r{(?:\A|/)(?:views|frontend|ui|panel|components|assets|stylesheets|styles|templates|layouts|pages|screens|public|static|web|client|javascript|javascripts|packs)/}i
       BACKEND_RUBY = %r{\Alib/.+\.rb\z}
-      # A Ruby file named for what it draws may be a screen, wherever it is kept.
-      SCREEN_NAME = %r{(?:\A|[/_])(?:views?|components?|helpers?|panels?|pages?|layouts?|templates?|screens?|themes?|styles?|html|css|ui|render(?:er)?)(?:_[^/]*)?\.rb\z}i
+      # Ruby named for what it draws, by its file or any directory above it, may be a screen.
+      SCREEN_NAME = %r{(?:\A|[/_])(?:views?|components?|helpers?|panels?|pages?|layouts?|templates?|screens?|themes?|styles?|html|css|ui|render(?:er)?)(?:[_/]|\.rb\z)}i
       UNSEEN = %r{\A(?:tests?|spec)/.+\.rb\z|\Adocs/.+\.md\z}
 
       GLOB = File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH

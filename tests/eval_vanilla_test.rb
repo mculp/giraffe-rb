@@ -376,13 +376,21 @@ class EvalComplianceAndScorecardTest < Minitest::Test
   end
 
   def test_scope_inspector_allows_markdown_documentation
-    info = scope_after(%w[docs/orca.md docs/guides/a.md prompts/triage.md references/seed.md lib/greeter.rb])
+    info = scope_after(%w[docs/orca.md docs/guides/a.md docs/café.md docs/thé.md prompts/triage.md references/seed.md lib/greeter.rb])
     assert_equal [true, []], info.values_at(:scope_clean, :unexpected_files)
   end
 
   def test_scope_inspector_still_rejects_clutter_beside_the_documentation
     clutter = %w[NOTES.md docs/probe.rb docs/scratch-notes.md docs/out.log docs/dump.json docs/.env.md site/docs/a.md Gemfile.lock .github/a.md]
     assert_equal clutter.sort, scope_after(clutter)[:unexpected_files]
+  end
+
+  def test_scope_inspector_sees_both_ends_of_a_move_into_the_documentation
+    base = commit(repo, files: {"README.md" => "A page long enough to be seen as a rename\n"})
+    FileUtils.mkdir_p(File.join(repo, "docs"))
+    git(repo, "mv", "README.md", "docs/overview.md")
+    info = Giraffe::Eval::ScopeInspector.new(repo, base_sha: base).inspect_changes
+    assert_equal [%w[README.md docs/overview.md], ["README.md"]], info.values_at(:changed_files, :unexpected_files)
   end
 
   def test_compliance_grader_scores_compliant_and_shortcut_runs

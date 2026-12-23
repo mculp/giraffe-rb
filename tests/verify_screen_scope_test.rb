@@ -41,9 +41,7 @@ class VerifyScreenScopeTest < Minitest::Test
   end
 
   def test_without_screen_check_paths_one_file_that_may_draw_a_screen_pauses
-    ["panel/view.mjs", "lib/report_view.rb", "lib/ui/hood.rb", "lib/page.css"].each do |path|
-      assert_paused_to_look verify_backend("lib/artifact.rb" => "ARTIFACT = 1\n", path => "\n")
-    end
+    assert_paused_to_look verify_backend("lib/artifact.rb" => "ARTIFACT = 1\n", "lib/report_view/summary.rb" => "SUMMARY = 1\n")
   end
 
   def test_a_backend_only_candidate_still_owes_the_screenshots_its_screen_checks_promise
@@ -139,6 +137,14 @@ class ConfiguredViewPathsTest < Minitest::Test
     in_repo do |dir, git|
       shas = ["lib/a.rb", "lib/deep/b.rb", "tests/b_test.rb", "docs/orca.md", "app/models/b.rb"].map { |path| commit(dir, git: git, path: path) }
       assert_equal [true, true, true, false], shas.drop(1).map { |sha| backend_only?(dir, git: git, from: shas.first, to: sha) }
+    end
+  end
+
+  def test_a_file_that_may_draw_a_screen_is_not_backend
+    in_repo do |dir, git|
+      paths = ["lib/a.rb", "lib/report_view.rb", "lib/report_view/summary.rb", "lib/ui/hood.rb", "lib/html_page.rb", "lib/page.css", "panel/view.mjs"]
+      shas = paths.map { |path| commit(dir, git: git, path: path) }
+      assert_equal [false] * 6, shas.each_cons(2).map { |from, to| backend_only?(dir, git: git, from: from, to: to) }
     end
   end
 
