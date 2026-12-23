@@ -66,6 +66,7 @@ module Giraffe
       # so a checkout stays inside the same limits, and is cancelled with the run.
       def initialize(git:, command:, checkout_hooks: nil, on_proof_checkout: nil)
         @git, @command, @checkout_hooks, @on_proof_checkout = git, command, checkout_hooks, on_proof_checkout
+        @registry = Mutex.new
       end
 
       def worktree(repo:, path:, branch:, **options)
@@ -76,12 +77,19 @@ module Giraffe
         {"path" => File.realpath(path), "branch" => branch, "base_sha" => base_sha, "common_git_dir" => git.common(repo)}
       end
 
+      # Proofs may run at once, so each checkout is named after its own directory: git files a worktree under its last
+      # path component, and two of one name would race for the same place.
       def at_commit(repo, sha:, &block)
-        Dir.mktmpdir("giraffe-proof-") { |directory| checked_out(repo: repo, target: File.join(directory, "tree"), sha: sha, &block) }
+        Dir.mktmpdir("giraffe-proof-") do |directory|
+          checked_out(repo: repo, target: File.join(directory, File.basename(directory)), sha: sha, &block)
+        end
       end
 
       private
 
+      # Held only while git adds or removes a worktree, and never while anything runs in one. That includes the
+      # post-checkout hook, which git runs as part of adding.
+      attr_reader :registry
       attr_reader :git, :command, :checkout_hooks, :on_proof_checkout
 
       # Never adopt an unrelated pre-existing branch implicitly.
@@ -91,13 +99,14 @@ module Giraffe
         add(repo, target: path, sha: base_sha, options: ["-b", branch])
       end
 
-      # Whatever the block or the checkout's hook did, nothing stays registered with the repository.
+      # Whatever the block or the checkout's hook did, nothing stays registered with the repository, even when the run
+      # was cancelled or this proof was stopped because another failed.
       def checked_out(repo:, target:, sha:)
         add(repo, target: target, sha: sha, options: ["--detach"])
         on_proof_checkout&.call(target, git: git)
         yield target
       ensure
-        remove(repo: repo, path: target) if File.exist?(target)
+        Command.cleanup { remove(repo: repo, path: target) } if File.exist?(target)
       end
 
       # A worktree found here never finished being made, so nothing has worked in this one.
@@ -113,8 +122,8 @@ module Giraffe
 
       # Checking out runs the project's post-checkout hook outside the checks' sandbox unless checkout_hooks is refuse.
       def add(repo, target:, sha:, options:)
-        command.run!(["git", *hook_flags, "worktree", "add", *options, target, sha],
-                     cwd: repo, limit: Repository::BOOKKEEPING_LIMIT, timeout: TIMEOUT, env: ENV.slice(*Command::PROJECT_ENV), clean_env: true)
+        settings = {limit: Repository::BOOKKEEPING_LIMIT, timeout: TIMEOUT, env: ENV.slice(*Command::PROJECT_ENV), clean_env: true}
+        registry.synchronize { command.run!(["git", *hook_flags, "worktree", "add", *options, target, sha], cwd: repo, **settings) }
         refuse_post_checkout_hook!(target) if refuse_hooks?
       end
 
@@ -122,7 +131,7 @@ module Giraffe
       # because git leaves a worktree it died making locked.
       def remove(repo:, path:)
         FileUtils.chmod_R("u+w", path, force: true)
-        git.call(repo, *hook_flags, "worktree", "remove", "--force", "--force", path)
+        registry.synchronize { git.call(repo, *hook_flags, "worktree", "remove", "--force", "--force", path) }
       end
 
       def refuse_post_checkout_hook!(tree)

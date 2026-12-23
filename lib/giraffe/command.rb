@@ -25,6 +25,18 @@ module Giraffe
     def self.stop(thread) = thread.thread_variable_set(:giraffe_command_stopped, true)
     def self.stopped? = Thread.current.thread_variable_get(:giraffe_command_stopped) == true
 
+    # Runs the block's commands although the run or the thread was stopped, for what has to be put back either way.
+    # Each still has its own time limit.
+    def self.cleanup
+      thread, before = Thread.current, cleaning_up?
+      thread.thread_variable_set(:giraffe_command_cleanup, true)
+      yield
+    ensure
+      thread.thread_variable_set(:giraffe_command_cleanup, before)
+    end
+
+    def self.cleaning_up? = Thread.current.thread_variable_get(:giraffe_command_cleanup) == true
+
     def initialize(cancelled: -> { false })
       @cancelled = cancelled
     end

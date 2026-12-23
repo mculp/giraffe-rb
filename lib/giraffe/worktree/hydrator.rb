@@ -98,14 +98,16 @@ module Giraffe
 
       def hide_symlink_if_needed(rel)
         exclude = File.expand_path(git.call(worktree, "rev-parse", "--git-path", "info/exclude"), worktree)
-        entry = "/#{rel}"
-        return if File.file?(exclude) && File.readlines(exclude, chomp: true).include?(entry)
-        append_exclude(exclude, entry: entry)
+        append_exclude(exclude, entry: "/#{rel}")
       end
 
+      # Every worktree of a repository shares this file, so looking and adding are one step.
       def append_exclude(exclude, entry:)
         FileUtils.mkdir_p(File.dirname(exclude))
-        File.open(exclude, "a") { |file| file.puts(entry) }
+        File.open(exclude, "a+") do |file|
+          file.flock(File::LOCK_EX)
+          file.puts(entry) unless file.each_line(chomp: true).include?(entry)
+        end
       end
     end
   end

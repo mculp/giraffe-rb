@@ -3,10 +3,12 @@
 require_relative "command"
 require_relative "config/repo_location"
 require_relative "errors"
+require_relative "once"
 require_relative "../../scripts/spec_audit_contract"
 
 module Giraffe
   # Each proof starts from a fresh checkout. A spec catches a mutation only if the same command passed without it.
+  # Proofs may run on several threads at once: they share only what is worked out once for all of them.
   class MutationRunner
     Target = Data.define(:worktree, :candidate)
 
@@ -14,7 +16,8 @@ module Giraffe
       @git, @checks, @target = git, checks, target
       @production = options.fetch(:production) { default_production(target) }
       @subdir = options.fetch(:subdir, nil)
-      @baselines = {}
+      @tracked = Once.new { git.tracked_paths(target.worktree) }
+      @baselines, @lock = {}, Mutex.new
     end
 
     def default_production(target)
@@ -24,18 +27,23 @@ module Giraffe
 
     def prove(patch, command:)
       refuse_new_files!(patch)
-      baseline = baselines[command] ||= unmutated!(command)
-      proof_result(baseline, mutation: run_mutation(patch, command: command))
+      proof_result(baseline(command), mutation: run_mutation(patch, command: command))
+    end
+
+    # A new file ignored by Git would not appear in the applied tree's status.
+    def refuse_new_files!(patch)
+      refuse!(git.patch_paths(target.worktree, patch: patch) - tracked.value)
+    end
+
+    # The command's result with no mutation applied. It runs once however many proofs need it, and a command that
+    # fails here fails every one of them.
+    def baseline(command)
+      lock.synchronize { baselines[command] ||= Once.new(keep: [BaselineFailed]) { unmutated!(command) } }.value
     end
 
     private
 
-    attr_reader :git, :checks, :target, :production, :subdir, :baselines
-
-    # A new file ignored by Git would not appear in the applied tree's status.
-    def refuse_new_files!(patch)
-      refuse!(git.patch_paths(target.worktree, patch: patch) - git.tracked_paths(target.worktree))
-    end
+    attr_reader :git, :checks, :target, :production, :subdir, :tracked, :baselines, :lock
 
     def run_mutation(patch, command:)
       git.at_commit(target.worktree, sha: target.candidate) do |tree|

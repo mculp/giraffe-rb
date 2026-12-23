@@ -281,10 +281,10 @@ class GitProofCheckoutTest < Minitest::Test
   end
 
   private def assert_historical_checkout(first:, seen:)
-    assert_equal({source: "puts 'base'\n", head: first, branch: "", entries: ["tree"]}, seen.slice(:source, :head, :branch, :entries))
-    assert_equal "tree", File.basename(seen[:tree])
-    assert_equal scratch, File.dirname(File.dirname(seen[:tree]))
-    assert File.basename(File.dirname(seen[:tree])).start_with?("giraffe-proof-")
+    name = File.basename(seen[:tree])
+    assert_equal({source: "puts 'base'\n", head: first, branch: "", entries: [name]}, seen.slice(:source, :head, :branch, :entries))
+    assert_equal File.join(scratch, name, name), seen[:tree]
+    assert name.start_with?("giraffe-proof-")
   end
 
   def test_at_commit_takes_the_checkout_away_when_the_block_raises

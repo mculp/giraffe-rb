@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "verify/acceptance_audit"
+require_relative "verify/candidate_checks"
 require_relative "verify/checks_cache"
 require_relative "verify/failure_identity"
 require_relative "verify/regression_proof"
@@ -30,7 +31,7 @@ module Giraffe
       def verify_candidate(candidate)
         @screen_result = nil
         audit = AcceptanceAudit.new(context)
-        checks = ChecksCache.new(run).fetch_or_run(candidate) { context.read_only_checks(run.config["checks"] + run.config["lint"] + run.config["verify_checks"].to_a) }
+        checks = ChecksCache.new(run).fetch_or_run(candidate) { CandidateChecks.new(context).call }
         content = {"candidate_sha" => candidate, "checks" => checks}
         save_verification(content, reason: rejection(content, audit: audit), covered: audit.required_outcomes)
       end

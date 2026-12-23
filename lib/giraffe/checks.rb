@@ -7,6 +7,7 @@ require_relative "checks/excerpt"
 require_relative "checks/sandi_status"
 require_relative "checks/test_summary"
 require_relative "checks/tool_outputs"
+require_relative "ordered_pool"
 require_relative "sandbox/cache_env"
 require_relative "sandbox/ruby_paths"
 require_relative "sandbox/seatbelt"
@@ -17,14 +18,17 @@ module Giraffe
     EXCERPT_LIMIT = Excerpt::LIMIT
     # The exit status of a check past its limits, after timeout(1): to its caller it simply failed.
     OVER_LIMIT = 124
+    # How many commands run at once when a caller says they may.
+    PARALLEL_LIMIT = 4
 
     def initialize(config, command: Command.new, sandbox: Sandbox::Seatbelt.new)
       @config, @command, @sandbox = config, command, sandbox
     end
 
-    def run(cwd, commands: config["checks"], network: false)
+    # The results are in the commands' order either way. `parallel` is for commands that only read the checkout.
+    def run(cwd, commands: config["checks"], network: false, parallel: false)
       env = project_env(cwd)
-      commands.map do |argv|
+      OrderedPool.map(commands, limit: parallel ? PARALLEL_LIMIT : 1) do |argv|
         status, output = capture(argv: confined(argv, cwd: cwd, network: network), cwd: cwd, env: Sandbox::ToolEnv.for_command(argv, env: env))
         check_result(argv: argv, status: status, output: output)
       end
