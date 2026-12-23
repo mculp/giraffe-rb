@@ -26,14 +26,22 @@ This bench drives whole Giraffe runs and plain single-agent CLI runs on the exac
 
 | Preset | What differs from the default |
 | --- | --- |
-| `self-review` | Nothing: BUILD asks for its own review of the candidate. |
+| `self-review` | Nothing: PLAN researches the repository, and BUILD asks for its own review of the candidate. |
 | `adversarial-review` | A blocking adversarial review node before VERIFY, on top of that. |
-| `cheap-research` | INVESTIGATE runs on `haiku`. |
-| `inline-research` | No INVESTIGATE step: PLAN researches the repository. |
+| `cheap-research` | INVESTIGATE's three calls run, on `haiku`. Naming a model for the step opts in to it. |
+| `deep-investigate` | INVESTIGATE's three calls run, on the default model. |
+| `deep-investigate-sonnet56-medium` | Every call runs on `claude-sonnet-5-6[medium]`, with INVESTIGATE's three calls. |
+| `inline-research` | The same research as the default, with INVESTIGATE removed from the graph instead of skipped. |
 | `sonnet56-medium` | Every call runs on `claude-sonnet-5-6[medium]`. |
 | `sonnet56-high` | Every call runs on `claude-sonnet-5-6[high]`. |
-| `inline-sonnet56-medium` | Every call runs on `claude-sonnet-5-6[medium]`, with no INVESTIGATE step. |
-| `inline-sonnet56-high` | Every call runs on `claude-sonnet-5-6[high]`, with no INVESTIGATE step. |
+| `inline-sonnet56-medium` | As `sonnet56-medium`, with INVESTIGATE removed instead of skipped. |
+| `inline-sonnet56-high` | As `sonnet56-high`, with INVESTIGATE removed instead of skipped. |
+
+INVESTIGATE is off by default, so an arm makes its three calls only when it opts in: `workflow.settings.INVESTIGATE`
+with `enabled: true` or another option, `models.investigate`, or a node placed `before: "INVESTIGATE"`
+([the full contract](workflows.md#research-before-the-plan)). To measure what the step is worth, compare
+`deep-investigate-sonnet56-medium` with `sonnet56-medium`. Results recorded for `self-review`, `sonnet56-medium` and
+`sonnet56-high` before this default changed include INVESTIGATE's calls, so compare them with the `deep-investigate` arms.
 
 ### Vanilla single-agent presets
 

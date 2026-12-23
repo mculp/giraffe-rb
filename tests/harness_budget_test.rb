@@ -99,7 +99,7 @@ class HarnessCallSchemaTest < Minitest::Test
   end
 
   private def assert_runner_for_kept_output_not_paid(runner)
-    run = start
+    run = start(**investigating)
     assert_raises(Giraffe::Error) { execute(run, data: runner) }
     key, kept = Giraffe::CallLedger.new(run).entries.find { |_key, entry| entry["role"] == "investigate" && entry["output"] }
     run.checkpoint_entry("calls", key: key, value: kept.merge("output" => {"questions" => []}))

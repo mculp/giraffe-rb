@@ -41,7 +41,7 @@ function checkTool(catalog, node, nodes) {
 export const builtins = {
   TRIAGE: ['issue', 'Read the issue and record the outcomes this change must deliver.'],
   WORKTREE: ['branch', 'Create a branch in an isolated checkout at the reviewed commit.'],
-  INVESTIGATE: ['search', 'Investigate the ticket, prior art and codebase from three perspectives.'],
+  INVESTIGATE: ['search', 'Investigate the ticket, prior art and codebase from three perspectives. Off by default: Plan researches the repository.'],
   REPRODUCE: ['repro', 'Reproduce reported defects. Record why reproduction is unnecessary for a feature.'],
   PLAN: ['list', 'Plan the implementation and map each outcome to a test.'],
   BUILD: ['code', 'Write changes, run checks, review the candidate and address findings. Only Build may edit code.'],
@@ -66,7 +66,7 @@ export function uuid() {
 
 export const copy = value => JSON.parse(JSON.stringify(value))
 export const entry = (library, id) => library.entries.find(item => item.template.id === id)
-export const isBuiltin = template => template.id === 'default' || (template.id === 'giraffe-draft-pr' && template.scope === 'repository')
+export const isBuiltin = template => template.id === 'default' || (['giraffe-draft-pr', 'giraffe-deep-investigate'].includes(template.id) && template.scope === 'repository')
 export const stages = (catalog, finish) => catalog.stages.slice(0, catalog.stages.indexOf(finish) + 1)
 export const choices = library => library.entries.map(({ plan }) => ({
   id: plan.id, name: plan.name, version: plan.version, finish: plan.finish, scope: plan.scope, digest: plan.digest
@@ -77,7 +77,7 @@ export function duplicate(template, extend = false) {
   const fork = base || extend
   const result = { ...copy(template), id: uuid(), parent: extend ? template.id : template.parent, version: 0,
     name: base ? 'My workflow' : (template.name.slice(0, 54) + (extend ? ' · Custom' : ' · Copy')),
-    nodes: fork ? [] : copy(template.nodes), settings: fork ? {} : copy(template.settings),
+    nodes: fork ? [] : copy(template.nodes), settings: extend || template.id === 'default' ? {} : copy(template.settings),
     scope: fork ? 'personal' : template.scope }
   // A child inherits its parent's connections, skips and loops; it must not restate them as its own.
   if (fork) for (const key of ['edges', 'removed', 'loops', 'skips']) delete result[key]
@@ -191,6 +191,17 @@ export function droppedRequirements(catalog, plan) {
   const gone = [...(plan.removed || []), ...(plan.skips || []).map(skip => skip.node)]
   return (catalog.requirements || []).filter(req => plan.steps.includes(req.stage) && !gone.includes(req.stage) &&
     req.producers.length && req.producers.every(id => gone.includes(id)))
+}
+// Skips the engine adds unless a workflow asks for the stage: with an option on it, or a node placed before it.
+export const defaultSkip = (catalog, skip) => (catalog.default_skips || []).some(entry => entry.node === skip.node && entry.reason === skip.reason)
+const authored = (catalog, skips = []) => skips.filter(skip => !defaultSkip(catalog, skip))
+function defaultSkips(catalog, form, settings) {
+  const dropped = [...(form.removed || []), ...(form.skips || []).map(skip => skip.node)]
+  return (catalog.default_skips || []).filter(({ node }) => {
+    const options = settings[node] || {}
+    const asked = options.enabled !== false && (Object.keys(options).length > 0 || form.nodes.some(item => item.before === node))
+    return !asked && !dropped.includes(node)
+  })
 }
 // Conditional gates are scheduled with their target; the policy decides at run time whether they execute.
 const gatesOf = (catalog, finish) => (catalog.conditional_gates || {})[finish] || []
@@ -409,15 +420,21 @@ export function layout(library, draft) {
   const parentSkipNodes = (parent?.skips || []).filter(entry => active.includes(entry.node)).map(entry => entry.node)
   const keptSkips = parent?.lineage?.length ? (draft.skips || []).filter(entry => parent.steps.includes(entry.node) && !parentSkipNodes.includes(entry.node)) : []
   if (keptSkips.length) throw invalid(keptSkips[0].node + ' is inherited from the parent workflow and cannot be skipped.')
-  const inheritedSkips = (parent?.skips || []).filter(entry => active.includes(entry.node))
+  const declined = draft.settings.INVESTIGATE?.enabled === false && parent?.lineage?.length
+  if (declined && parent.steps.includes('INVESTIGATE') && !parentSkipNodes.includes('INVESTIGATE')) {
+    throw invalid('INVESTIGATE is inherited from the parent workflow and cannot be skipped.')
+  }
+  const inheritedSkips = authored(catalog, parent?.skips).filter(entry => active.includes(entry.node))
   const extra = {
     edges: unique([...(parent?.edges || []), ...(draft.edges || [])].map(edge => JSON.stringify(edge))).map(edge => JSON.parse(edge)),
     removed: unique([...(parent?.removed || []), ...(draft.removed || [])]),
     loops: mergeLoops((parent?.loops || []).filter(entry => active.includes(entry.trigger)), draft.loops || []),
-    skips: [...inheritedSkips, ...(draft.skips || []).filter(entry => !parentSkipNodes.includes(entry.node))]
+    skips: [...inheritedSkips, ...authored(catalog, draft.skips).filter(entry => !inheritedSkips.some(held => held.node === entry.node))]
   }
   const kept_extra = Object.fromEntries(Object.entries(extra).filter(([, list]) => list.length))
-  const effective = { ...draft, nodes, ...kept_extra }
+  const merged = { ...draft, nodes, skips: undefined, ...kept_extra }
+  const skips = [...(merged.skips || []), ...defaultSkips(catalog, merged, settings)]
+  const effective = tidy({ ...merged, skips })
   const base = wire(catalog, active, nodes)
   const graph = shapeGraph(catalog, effective, nodes, base)
   const lineage = parent ? [...parent.lineage, { id: parent.id, name: parent.name, version: parent.version, scope: parent.scope }] : []
@@ -438,6 +455,7 @@ export function sampleLibrary() {
       { stage: 'DONE', family: 'bot_feedback', pass_required: true, producers: ['BOT-FEEDBACK'] },
       { stage: 'PUBLISH', family: 'verification', pass_required: true, producers: ['VERIFY'] }
     ],
+    default_skips: [{ node: 'INVESTIGATE', reason: 'PLAN researches the repository itself' }],
     conditional_gates: { DONE: ['VALIDATE', 'REVIEW-APP'] },
     models: ['sonnet', 'opus', 'haiku'], model_stages: core.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
     declarations: [
@@ -445,6 +463,7 @@ export function sampleLibrary() {
         { node, key: 'prompt', label: 'Instructions', type: 'instructions', limits: { max: 2000 }, merge: 'concat', additive: true },
         { node, key: 'model', label: 'Model', type: 'input', limits: { models: true }, merge: 'pin', additive: false },
         { node, key: 'budget', label: 'Budget (USD)', type: 'input', limits: { budget: true }, merge: 'cap', additive: false }]),
+      { node: 'INVESTIGATE', key: 'enabled', label: 'Run this step', type: 'input', limits: { boolean: true }, merge: 'or', additive: true },
       { node: 'PLAN', key: 'required_sections', label: 'Required sections', type: 'validation_rule', limits: { max: 8, item_max: 80 }, merge: 'union', additive: true },
       { node: 'PLAN', key: 'output_format', label: 'Output format', type: 'output_format', limits: { choices: ['standard', 'detailed'] }, merge: 'pin', additive: false },
       { node: 'PLAN', key: 'tools', label: 'Registered tools', type: 'tool', limits: { tools: true, read_only: true, max: 4 }, merge: 'union', additive: true },

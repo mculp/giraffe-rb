@@ -116,7 +116,7 @@ plugin can make it run a step it skipped.
 | --- | --- | --- |
 | WORKTREE | Creates the worktree, branch, and test DB | Nothing |
 | TRIAGE | Fetches the ticket | Reads it, names a stacked base and any proof beyond specs, and raises questions (triage) |
-| INVESTIGATE | Fetches the ticket's links, linked PRs, the Temper read block, and the knowledge blocks (`docs/knowledge.md`) before any model runs | Three calls: the ticket and prior art on Haiku, the codebase on Sonnet (investigation) |
+| INVESTIGATE | Fetches the ticket's links, linked PRs, the Temper read block, and the knowledge blocks (`docs/knowledge.md`) before any model runs | Nothing by default, when it is skipped and PLAN researches the repo. Three calls when the workflow [asks for them](workflows.md#research-before-the-plan): the ticket and prior art on Haiku, the codebase on Sonnet (investigation) |
 | REPRODUCE | Reruns the probe on the base, fails the step if the result differs from the report, and checks the worktree is unchanged | Writes a throwaway probe, in the language `spec_command`, the manifests or the checks show (Ruby, Node or Python), for the run's state directory (repro) |
 | PLAN | Posts the plan to the Linear ticket; a failed post leaves it in the run record and the DONE report | The test plan and the grounded plan, with the surveyed `ui` and the outcome clauses (outcome, plan) |
 | BUILD | Runs autocorrecting lint and the specs, commits, and finishes only with `build_manifest` and `self_review` for HEAD | A fresh writer call per batch (build); review and simplify (review); judging their findings (judgment) |
@@ -169,8 +169,8 @@ Anything the harness branches on is a field in a step's output schema, never pro
 - **Every step:** `questions` (Questions and people).
 
 Entry mode comes from the argument, and an adopted PR's satisfied nodes come from the PR itself, so
-both are code. INVESTIGATE always makes its three calls, since a fresh run has no earlier answers to
-reuse. A program's topology belongs to the controller.
+both are code. Whether INVESTIGATE runs is compiled into the pinned plan. When it does, it always makes
+its three calls, since a fresh run has no earlier answers to reuse. A program's topology belongs to the controller.
 
 ### Judging findings
 

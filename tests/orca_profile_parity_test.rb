@@ -22,7 +22,7 @@ class OrcaProfileParityTest < Minitest::Test
   end
 
   def test_instructions_and_role_skills_reach_all_eight_role_prompts
-    cfg = Giraffe::Config.load(write_orca_config("sandbox_checks" => false, "workflow" => {"finish" => "PUBLISH"}))
+    cfg = Giraffe::Config.load(write_orca_config("sandbox_checks" => false, "workflow" => {"finish" => "PUBLISH", "settings" => {"INVESTIGATE" => {"enabled" => true}}}))
     runner = Giraffe::Runners::Scripted.new(scripted_responses)
     Giraffe::Harness.new(Giraffe::Run.start(cfg.pinned, ticket: ticket), runner: runner, github: FakeGitHub.new).run
     ROLES.each { |role| assert_role_profiles(runner: runner, role: role) }

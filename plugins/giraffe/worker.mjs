@@ -59,7 +59,7 @@ const nodeFields = {
 const modelOptions = ['model', 'budget', 'prompt']
 const stageSettings = {
   TRIAGE: modelOptions,
-  INVESTIGATE: modelOptions,
+  INVESTIGATE: [...modelOptions, 'enabled'],
   REPRODUCE: modelOptions,
   PLAN: [...modelOptions, 'required_sections', 'output_format', 'tools'],
   BUILD: modelOptions,

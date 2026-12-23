@@ -32,7 +32,7 @@ class HarnessJournalAndCliTest < Minitest::Test
     config_file = File.join(tmp, "giraffe.json")
     File.write(script_file, JSON.generate(source))
     File.write(ticket_file, JSON.generate(ticket))
-    File.write(config_file, JSON.generate(config.data.merge("script" => script_file)))
+    File.write(config_file, JSON.generate(config(**investigating).data.merge("script" => script_file)))
     started = cli("start", "--ticket-file", ticket_file, "--config", config_file)
   end
 

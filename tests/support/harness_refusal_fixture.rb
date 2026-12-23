@@ -46,8 +46,8 @@ module HarnessRefusalFixture
 
   # Each invocation retries a refusal once, so two refusals pause on the second reason and an odd final refusal
   # retries straight into the accepted output on resume.
-  private def assert_refused_in_turn(role, data:, refusals:)
-    runner, run = read_runner_for_assert_refused_turn(data: data, role: role, refusals: refusals)
+  private def assert_refused_in_turn(role, data:, refusals:, **overrides)
+    runner, run = read_runner_for_assert_refused_turn(data: data, role: role, refusals: refusals, overrides: overrides)
     refusals.each_slice(2) do |pair|
       prepare_pair(pair: pair, run: run, runner: runner)
     end
@@ -67,11 +67,11 @@ module HarnessRefusalFixture
     assert_asked_for_assert_refused_turn_2(asked: asked, refusals: refusals)
   end
 
-  private def read_runner_for_assert_refused_turn(data:, role:, refusals:)
+  private def read_runner_for_assert_refused_turn(data:, role:, refusals:, overrides:)
     good = data.fetch(role).first
     data[role] = refusals.map { |output, _reason| {"output" => output, "cost_usd" => 0.25} } << good
     runner = Giraffe::Runners::Scripted.new(data)
-    run = start_bug
+    run = start_bug(**overrides)
     [runner, run]
   end
 

@@ -137,7 +137,7 @@ test('a loop needs a target, an exit condition and a finite positive retry budge
 
 test('a child keeps its parent’s loops and skips and cannot loosen them', () => {
   let library = sampleLibrary()
-  library = saveSample(library, { ...flow(library, { loops: [loop], skips: [{ node: 'REVIEW-APP', reason: 'No UI' }] }, 'proj'), scope: 'project', finish: 'DONE' })
+  library = saveSample(library, { ...flow(library, { settings: { INVESTIGATE: { enabled: true } }, loops: [loop], skips: [{ node: 'REVIEW-APP', reason: 'No UI' }] }, 'proj'), scope: 'project', finish: 'DONE' })
   const mine = { ...flow(library, {}, 'mine', 'proj'), finish: 'DONE' }
   const plan = layout(library, mine)
   assert.deepEqual(plan.loops, [loop])

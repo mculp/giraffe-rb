@@ -88,7 +88,7 @@ class InvestigateScopeGuidanceTest < Minitest::Test
   def asked(text)
     data = script.merge("investigate" => [{"questions" => [text]}])
     data["triage"][0]["outcome_register"]["declared_gaps"] = [{"id" => "gap:copy", "reason" => "The ticket does not give the wording."}]
-    start.tap { |run| execute(run, data: data) }
+    start(**investigating).tap { |run| execute(run, data: data) }
   end
 
   def assert_refused_then_answered(run, id:)

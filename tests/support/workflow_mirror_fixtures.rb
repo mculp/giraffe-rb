@@ -39,7 +39,19 @@ module WorkflowMirrorFixtures
   SKIP = {"node" => "REVIEW-APP", "reason" => "No UI in this change"}.freeze
   PUBLISH = {"finish" => "PUBLISH"}.freeze
 
+  NOTES = {"id" => "w-notes", "kind" => "custom", "name" => "Notes", "before" => "INVESTIGATE", "after" => [], "prompt" => "Read first."}.freeze
+  # Every way a workflow asks for INVESTIGATE, declines it or drops it, and one that says nothing about it.
+  RESEARCH_FIXTURES = [
+    *[{"enabled" => true}, {"prompt" => "Look at the queue."}, {"model" => "haiku"}, {"budget" => 1.0}, {"enabled" => false},
+      {"enabled" => false, "prompt" => "Look at the queue."}, {}].map { |options| {"settings" => {"INVESTIGATE" => options}} },
+    {"nodes" => [NOTES]}, {"nodes" => [NOTES.merge("before" => "PLAN")]}, {"nodes" => [NOTES], "settings" => {"INVESTIGATE" => {"enabled" => false}}},
+    {"nodes" => [NOTES], "skips" => [{"node" => "INVESTIGATE", "reason" => "Known area"}]},
+    {"settings" => {"PLAN" => {"prompt" => "Be brief."}}},
+    {"skips" => [{"node" => "INVESTIGATE", "reason" => "PLAN researches the repository itself"}], "settings" => {"INVESTIGATE" => {"enabled" => true}}}
+  ].freeze
+
   GRAPH_FIXTURES = [
+    *RESEARCH_FIXTURES,
     {}, PUBLISH.merge("edges" => [{"from" => "INVESTIGATE", "to" => "WORKTREE"}]),
     PUBLISH.merge("edges" => [{"from" => "VERIFY", "to" => "PUBLISH"}, {"from" => "REPRODUCE", "to" => "PUBLISH"}]),
     {"edges" => [{"from" => "VERIFY", "to" => "DESC-SYNC"}] + JOINS}, {"skips" => [SKIP]},

@@ -4,6 +4,7 @@ require "json"
 require "digest"
 require_relative "../errors"
 require_relative "declarations"
+require_relative "inline_research"
 require_relative "../../../scripts/content_scan"
 
 module Giraffe
@@ -54,7 +55,7 @@ module Giraffe
       PROJECT_PRESETS = {PROTOTYPE_PRESET => "prototype", STACK_PRESET => "stack"}.freeze
       PROJECT_MODES = %w[prototype stack].freeze
       ADOPT_PR_ID = "adopt-pr"
-      RESERVED = %w[default adopt-pr].freeze
+      RESERVED = ["default", ADOPT_PR_ID, InlineResearch::PRESET].freeze
       PRE_CUSTOM_BEFORE = BEFORE.except("custom").freeze
       PRE_TOOL_BEFORE = PRE_CUSTOM_BEFORE.except("tool").freeze
       CONDITIONAL_STAGES = GRAPH.fetch("conditional_gates", {}).values.flatten.map { |gate| gate.fetch("node") }.uniq.freeze
@@ -151,7 +152,7 @@ module Giraffe
         {"schema_version" => 1, "stages" => STAGES, "dependencies" => DEPENDENCIES, "before" => BEFORE,
          "goals" => GOALS.keys, "loop_exits" => LOOP_EXITS, "max_nodes" => MAX_NODES, "checks" => check_names(config),
          "tools" => tools(config).values,
-         "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES,
+         "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES, "default_skips" => InlineResearch.new(config).default_skips,
          "declarations" => DECLARATIONS.map { |d| Declarations.entry(d) }}
       end
     end

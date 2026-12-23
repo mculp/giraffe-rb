@@ -8,7 +8,6 @@ runner: claude
 model: sonnet
 models:
   triage: haiku
-  investigate: sonnet
   reproduce: sonnet
   plan: sonnet
   build: sonnet

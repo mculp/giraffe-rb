@@ -44,14 +44,14 @@ class WorkflowsGraphAndSkipsTest < Minitest::Test
 
   def test_declared_skip_needs_an_optional_stage_and_a_reason
     plan = compiled(skips: [{"node" => "REPRODUCE", "reason" => "No bug to reproduce here"}])
-    assert_equal [[{"node" => "REPRODUCE", "reason" => "No bug to reproduce here"}], true], [plan["skips"], plan["steps"].include?("REPRODUCE")]
+    assert_equal [[{"node" => "REPRODUCE", "reason" => "No bug to reproduce here"}, Giraffe::Workflows::InlineResearch::SKIP], true], [plan["skips"], plan["steps"].include?("REPRODUCE")]
     assert_invalid_skip_reasons
     assert_match(/not in this workflow/, invalid(removed: %w[REPRODUCE], skips: [{"node" => "REPRODUCE", "reason" => "x"}]).message)
     assert_match(/only once/, invalid(skips: [{"node" => "REPRODUCE", "reason" => "a"}, {"node" => "REPRODUCE", "reason" => "b"}]).message)
   end
 
   def test_declared_skip_is_read_from_the_pinned_plan_only_for_optional_stages
-    conditions = Giraffe::Workflows::Conditions.new(run: Struct.new(:workflow).new(compiled(skips: [{"node" => "REPRODUCE", "reason" => "No bug"}])), services: nil)
+    conditions = Giraffe::Workflows::Conditions.new(run: Struct.new(:workflow).new(compiled(skips: [{"node" => "REPRODUCE", "reason" => "No bug"}], settings: {"INVESTIGATE" => {"enabled" => true}})), services: nil)
     assert_equal [{"rule" => "template_skip", "reason" => "No bug"}, nil], [conditions.skip_reason("REPRODUCE", context: nil), conditions.skip_reason("INVESTIGATE", context: nil)]
     forged = Giraffe::Workflows::Conditions.new(run: Struct.new(:workflow).new({"skips" => [{"node" => "w-a", "reason" => "x"}, {"node" => "INVESTIGATE", "reason" => ""}]}), services: nil)
     assert_equal [nil, nil], [forged.skip_reason("w-a", context: nil), forged.skip_reason("INVESTIGATE", context: nil)]
@@ -232,7 +232,7 @@ class WorkflowsRevisionAndInheritanceTest < Minitest::Test
   include WorkflowLibraryFixtures
 
   def test_default_and_graph_with_a_fork_and_join
-    choices = [%w[default DONE], %w[giraffe-draft-pr PUBLISH], %w[giraffe-project-prototype DONE], %w[giraffe-project-stack DONE], %w[adopt-pr PLAN]]
+    choices = [%w[default DONE], %w[giraffe-deep-investigate DONE], %w[giraffe-draft-pr PUBLISH], %w[giraffe-project-prototype DONE], %w[giraffe-project-stack DONE], %w[adopt-pr PLAN]]
     assert_equal [Giraffe::Harness::ORDER, choices, "PUBLISH", "DONE"], [lib.resolve["steps"], lib.choices.map { |c| c.values_at("id", "finish") }, lib.resolve("giraffe-draft-pr")["steps"].last, lib.validate(form(finish: "DONE"))["steps"].last]
     assert_equal [["Check 1", "Lint"], false], [lib.index.dig("catalog", "checks"), lib.index.to_json.include?("private-binary")]
     plan = lib.validate(form(finish: "PUBLISH", nodes: [named("w-c", after: %w[w-a w-b]), named("w-b"), named("w-a")]))
@@ -373,7 +373,7 @@ class WorkflowsPolicyTest < Minitest::Test
   def test_a_repository_that_drops_publish_offers_no_draft_pr_preset
     [{"removed" => ["PUBLISH"]}, {"skips" => [{"node" => "PUBLISH", "reason" => "Local only"}]}].each do |policy|
       library = Giraffe::Workflows::Library.new(Giraffe::Config.new(config.data.merge("workflow" => policy), resolved: true))
-      assert_equal %w[default adopt-pr], library.choices.map { |entry| entry["id"] }
+      assert_equal %w[default giraffe-deep-investigate adopt-pr], library.choices.map { |entry| entry["id"] }
     end
   end
 
@@ -419,7 +419,7 @@ class WorkflowsConcurrencyAndProfileTest < Minitest::Test
   def test_a_stale_editor_cannot_save_into_another_repository_with_the_same_checks
     changed = Giraffe::Workflows::Library.new(Giraffe::Config.new(config.data.merge("github_repo" => "example/other"), resolved: true))
     assert_raises(Conflict) { changed.save(form, expected: lib.index["revision"]) }
-    assert_equal %w[default giraffe-draft-pr giraffe-project-prototype giraffe-project-stack adopt-pr], changed.choices.map { |entry| entry["id"] }
+    assert_equal %w[default giraffe-deep-investigate giraffe-draft-pr giraffe-project-prototype giraffe-project-stack adopt-pr], changed.choices.map { |entry| entry["id"] }
   end
 
   def test_a_library_cannot_write_outside_its_own_directory
@@ -443,7 +443,7 @@ class WorkflowsConcurrencyAndProfileTest < Minitest::Test
     local = Giraffe::Workflows::Library.new(local_cfg)
     assert_local_profile_checks(local_cfg, local: local)
     assert_equal ["VERIFY", false, "PLAN"], [local.resolve["steps"].last, local.resolve["steps"].include?("PUBLISH"), local.validate(form(finish: "PLAN"))["steps"].last]
-    assert_equal [%w[default adopt-pr], true], [local.index["entries"].map { |row| row["template"]["id"] }, assert_raises(Invalid) { local.save(form(finish: "PUBLISH"), expected: local.index["revision"]) }.is_a?(Invalid)]
+    assert_equal [%w[default giraffe-deep-investigate adopt-pr], true], [local.index["entries"].map { |row| row["template"]["id"] }, assert_raises(Invalid) { local.save(form(finish: "PUBLISH"), expected: local.index["revision"]) }.is_a?(Invalid)]
   end
 
   private

@@ -17,7 +17,7 @@ class WorkflowsRepairLoopTest < Minitest::Test
 
   def test_pre_build_skip_and_cross_stage_edge_execute_and_stay_visible_in_run_history
     @extra_workflow = {"skips" => [{"node" => "REPRODUCE", "reason" => "Feature with deterministic unit specs"}],
-                       "edges" => [{"from" => "WORKTREE", "to" => "INVESTIGATE"}]}
+                       "edges" => [{"from" => "WORKTREE", "to" => "INVESTIGATE"}], "settings" => {"INVESTIGATE" => {"enabled" => true}}}
     subject = Giraffe::Run.start(config_for(fixture_repo, tools: {}, nodes: []), ticket: TICKET)
     state = Giraffe::Harness.new(subject, runner: Giraffe::Runners::Scripted.new(script([report_build(summary: "Clean change", body: "ok")]))).run
     assert_skip_and_edge_execution(subject, state: state)

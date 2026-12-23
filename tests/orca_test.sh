@@ -13,7 +13,7 @@ git init -q -b main "$work/app"
 git -C "$work/app" -c user.name=Test -c user.email=giraffe@example.test -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q --allow-empty -m base
 git -C "$work/app" remote add origin "$work/offline.git"
 cat > "$work/config.json" <<'JSON'
-{"repo":"app","base":"main","github_repo":"example/app","store":"local","runner":"scripted","script":"script.json","checks":[["true"]],"spec_command":["ruby","{spec}"]}
+{"repo":"app","base":"main","github_repo":"example/app","store":"local","runner":"scripted","script":"script.json","checks":[["true"]],"spec_command":["ruby","{spec}"],"models":{"investigate":"haiku"}}
 JSON
 echo '{"id":"DEMO-1","title":"Show a greeting","description":"Hello."}' > "$work/ticket.json"
 # Park with a real artifact in the journal for both read-only and configured workers.
