@@ -118,6 +118,22 @@ end
 class EvalBenchGraderTest < Minitest::Test
   include EvalBenchFixture
 
+  def test_a_host_that_cannot_grade_is_refused_before_any_trial
+    broken = Object.new.tap { |checks| def checks.run(*, **) = [{"exit_code" => 71}] }
+    error = assert_raises(Giraffe::Error) { Giraffe::Eval::Grader.new(source, checks: broken).ready! }
+    assert_match(/--unsandboxed-grading/, error.message)
+  end
+
+  def test_grading_leaves_the_operators_git_settings_behind
+    test = "require 'minitest/autorun'\nclass G < Minitest::Test\n  def test_git = assert_equal('/dev/null', ENV['GIT_CONFIG_GLOBAL'])\nend\n"
+    Giraffe::Eval::Workspace.open(source, sha: base_sha) { |workspace| assert_graded(workspace.repo, test: test) }
+  end
+
+  private def assert_graded(checkout, test:)
+    task = Giraffe::Eval::Suite.new(suite_data.tap { |data| data["tasks"][0]["solution_sha"] = commit(repo, files: {"tests/greeting_test.rb" => test}) }).validate!.tasks.first
+    assert_equal "passed", Giraffe::Eval::Grader.new(source, sandbox: false).outcome(checkout, task: task)
+  end
+
   # The grade test passes only if it cannot write into the home directory.
   PROBE = <<~RUBY
     require 'minitest/autorun'
@@ -156,6 +172,19 @@ end
 
 class EvalBenchArtifactsTest < Minitest::Test
   include EvalBenchFixture
+
+  def test_the_kept_patch_holds_large_binaries_and_tracked_files_that_are_now_ignored
+    commit(repo, files: {".env.example" => "A=1\n"})
+    commit(repo, files: {".gitignore" => ".env*\n"})
+    File.binwrite(File.join(repo, "blob.bin"), Random.new(1).bytes(3_000_000))
+    assert_patch_includes ".env.example", "blob.bin"
+  end
+
+  private def assert_patch_includes(*names)
+    Giraffe::Eval::Artifacts.new(out_dir).keep(kept_run, name: "greet-a", base_sha: solution_sha)
+    patch = File.binread(File.join(out_dir, "trials", "greet-a", "candidate.patch"))
+    names.each { |name| assert_includes patch, "b/#{name}" }
+  end
 
   def test_the_kept_patch_holds_uncommitted_new_files_and_leaves_the_index_alone
     File.write(File.join(repo, "new.rb"), "puts 'new'\n")

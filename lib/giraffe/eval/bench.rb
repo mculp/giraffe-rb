@@ -18,6 +18,7 @@ module Giraffe
 
       # Returns whether the bench did what was asked: every pin verified, or every trial recorded.
       def call
+        grader.ready!
         plan.arms.values.each { |arm| plan.tasks.each { |task| validate(arm, task: task) } }
         data = plan.dry_run ? dry : live
         Scorecard.write(data, out_dir: plan.out_dir)

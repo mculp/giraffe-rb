@@ -45,8 +45,9 @@ A shallow clone does not hold the pinned commits. Run `git fetch --unshallow` fi
 2. `bin/giraffe start` from this checkout runs the ticket there. VERIFY runs the task's tests as they were at
    `base_sha`.
 3. The solution's versions of those tests are written over the candidate and run. This is `passed`. They execute code
-   the model wrote, so they run as Giraffe's checks do: in the macOS sandbox, without network or credentials. On a host
-   without it, `--unsandboxed-grading` runs them unconfined; use it only on a disposable machine.
+   the model wrote, so they run as Giraffe's checks do: in the macOS sandbox, without network, credentials or your git settings.
+   A host that cannot do that is refused before
+   anything is spent. `--unsandboxed-grading` runs them unconfined; use it only on a disposable machine.
 4. The run's journal and the candidate's diff are copied to `<out-dir>/trials/<task>-<side>/`, and the temporary
    directory is removed, whether the trial passed, failed, timed out or raised.
 
