@@ -22,15 +22,20 @@ module Giraffe
 
     def append
       with_file(File::RDWR | File::CREAT | File::APPEND, lock: File::LOCK_EX) do |file|
-        content = yield(journal.read(file))
-        write_row(file, content: content) if content
-        content
+        rows = journal.read(file)
+        append_next(file, rows: rows, previous: rows.last, count: rows.length) { |snapshot| yield(snapshot) }
       end
     end
 
     private
 
     attr_reader :path, :journal
+
+    def append_next(file, rows:, previous:, count:)
+      content = yield(rows)
+      write_row(file, content: content, previous: previous, count: count) if content
+      content
+    end
 
     def with_file(mode, lock:)
       File.open(path, mode, 0o600) { |file| locked(file, lock: lock) { yield file } }
@@ -43,12 +48,17 @@ module Giraffe
       yield
     end
 
-    def write_row(file, content:)
-      json = JSON.generate(content)
-      reason = PrGraph::ContentScan.violation(content, json)
-      raise UnstorableContent, "state was not stored: #{reason}" if reason
-      LocalSyncFile.flush(file, text: json + "\n")
+    def write_row(file, content:, previous:, count:)
+      encoded = encode_row(content, previous: previous, count: count)
+      LocalSyncFile.flush(file, text: encoded + "\n")
       journal.record(file, row: content)
+    end
+
+    def encode_row(content, previous:, count:)
+      full_json = JSON.generate(content)
+      reason = PrGraph::ContentScan.violation(content, full_json)
+      raise UnstorableContent, "state was not stored: #{reason}" if reason
+      StateDelta.serialize(content, full_json: full_json, previous: previous, count: count)
     end
   end
 

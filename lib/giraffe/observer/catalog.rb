@@ -2,6 +2,7 @@
 
 require_relative "../run"
 require_relative "row_summary"
+require_relative "state_tail"
 require_relative "../runs/hierarchy"
 
 module Giraffe
@@ -66,16 +67,8 @@ module Giraffe
       def last_record(path)
         File.open(path, "rb") do |file|
           file.flock(File::LOCK_SH)
-          JSON.parse(tail(file, size: 8192))
+          StateTail.latest(file)
         end
-      end
-
-      def tail(file, size:)
-        limit = [file.size, PrGraph::ContentScan::MAX_BYTES + 1].min
-        file.seek(-[size, limit].min, IO::SEEK_END)
-        lines = file.read.lines
-        return lines.last if lines.size > 1 || size >= limit
-        tail(file, size: size * 4)
       end
 
       def candidates
