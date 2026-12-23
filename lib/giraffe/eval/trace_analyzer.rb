@@ -8,6 +8,7 @@ module Giraffe
     class TraceAnalyzer
       PROD_PATH = %r{\A(?:lib|scripts|bin)/}
       TEST_CMD = %r{\b(?:bin/test|minitest|rake\s+test|bundle\s+exec\s+rake|test\.sh)\b|tests/[A-Za-z0-9_/]+_test\.rb\b|\bruby\s+-Ilib\s+-Itests\b}
+      PROBE_CMD = %r{\bruby\s+(?:-[Ir]\S+\s+)*-e\b|\bbin/giraffe\b}
       LINT_CMD = /\b(?:rubocop|sandi)\b/
 
       def self.from_vanilla(events) = new(events).summary
@@ -46,7 +47,11 @@ module Giraffe
         edit_idx ? events[(edit_idx + 1)..].any? { |event| lint_command?(event) } : false
       end
 
-      def repro_or_test?(event) = event[:kind] == :reproduce || test_command?(event)
+      def repro_or_test?(event) = event[:kind] == :reproduce || failing_probe?(event) || test_command?(event)
+
+      def failing_probe?(event)
+        event[:kind] == :command && PROBE_CMD.match?(event[:command].to_s) && event[:exit_code].is_a?(Integer) && event[:exit_code] != 0
+      end
 
       def test_command?(event)
         return true if event[:kind] == :verify

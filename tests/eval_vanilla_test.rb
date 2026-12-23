@@ -118,48 +118,24 @@ class EvalVanillaTranscriptAndTraceTest < Minitest::Test
     assert_equal true, trace[:ran_tests_after_final_edit]
   end
 
+  def test_semicolon_separated_chain_does_not_credit_earlier_test
+    cmd = "git apply /tmp/fix.patch && git diff --check && ruby -Ilib -Itests tests/branch_prefix_test.rb; git status && git diff --stat"
+    rows = [tool_use("c1", name: "Bash", input: {"command" => cmd}), tool_result("c1", error: false, content: "ok")]
+    assert_equal false, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:ran_tests_after_final_edit]
+  end
+
+  def test_failing_targeted_ruby_probe_credits_reproduction_before_edit
+    rows = [tool_use("p1", name: "Bash", input: {"command" => "ruby -Ilib -rgiraffe/branch_name -e 'abort \"bad\"'"}),
+            tool_result("p1", error: true, content: "bad"),
+            tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/branch_name.rb"})]
+    assert_equal true, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:reproduced_before_fix]
+  end
+
   def test_bare_ruby_inspection_does_not_credit_test_run
     rows = [tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/foo.rb"}),
             tool_use("c1", name: "Bash", input: {"command" => "ruby -e \"puts File.read('lib/foo.rb')\""}),
             tool_result("c1", error: false, content: "puts :hi")]
     assert_equal false, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:ran_tests_after_final_edit]
-  end
-
-  def test_giraffe_trace_credits_reproduced_and_rejects_failed_verify
-    events = giraffe_trace_for(repro_status: "reproduced", evidence: [{"command" => "probe"}], verify_pass: false)
-    summary = Giraffe::Eval::TraceAnalyzer.from_vanilla(events)
-    assert_equal [true, false], [summary[:reproduced_before_fix], summary[:ran_tests_after_final_edit]]
-  end
-
-  def test_giraffe_trace_does_not_credit_not_applicable_repro
-    events = giraffe_trace_for(repro_status: "not_applicable", evidence: [], verify_pass: true)
-    summary = Giraffe::Eval::TraceAnalyzer.from_vanilla(events)
-    assert_equal [false, true], [summary[:reproduced_before_fix], summary[:ran_tests_after_final_edit]]
-  end
-
-  def giraffe_trace_for(repro_status:, evidence:, verify_pass:)
-    run = fake_giraffe_run(repro_status: repro_status, evidence: evidence, verify_pass: verify_pass)
-    contract = fake_contract(repro_status: repro_status, evidence: evidence)
-    Giraffe::Eval::GiraffeTrace.new(run, contract: contract).events
-  end
-
-  def fake_giraffe_run(repro_status:, evidence:, verify_pass:)
-    snap = {"outcomes" => {"v1" => [{"kind" => "verification", "pass" => verify_pass}]},
-            "artifacts" => [{"family" => "repro_report", "attempt_id" => "r1"}]}
-    Struct.new(:events, :coordinator, :config, :path).new(giraffe_done_events, Struct.new(:snapshot).new(snap), {}, "run.jsonl")
-  end
-
-  def giraffe_done_events
-    [{"e" => "node", "phase" => "done", "node" => "REPRODUCE", "attempt_id" => "r1"},
-     {"e" => "node", "phase" => "done", "node" => "BUILD", "attempt_id" => "b1"},
-     {"e" => "node", "phase" => "done", "node" => "VERIFY", "attempt_id" => "v1"}]
-  end
-
-  def fake_contract(repro_status:, evidence:)
-    payload = {"status" => repro_status, "evidence" => evidence}
-    Struct.new(:payload) do
-      def read_artifact!(_record, artifact_path:) = payload
-    end.new(payload)
   end
 
   private
@@ -213,6 +189,47 @@ class EvalVanillaTranscriptAndTraceTest < Minitest::Test
   end
 end
 
+class EvalGiraffeTraceTest < Minitest::Test
+  def test_giraffe_trace_credits_reproduced_and_rejects_failed_verify
+    events = giraffe_trace_for(repro_status: "reproduced", evidence: [{"command" => "probe"}], verify_pass: false)
+    summary = Giraffe::Eval::TraceAnalyzer.from_vanilla(events)
+    assert_equal [true, false], [summary[:reproduced_before_fix], summary[:ran_tests_after_final_edit]]
+  end
+
+  def test_giraffe_trace_does_not_credit_not_applicable_repro
+    events = giraffe_trace_for(repro_status: "not_applicable", evidence: [], verify_pass: true)
+    summary = Giraffe::Eval::TraceAnalyzer.from_vanilla(events)
+    assert_equal [false, true], [summary[:reproduced_before_fix], summary[:ran_tests_after_final_edit]]
+  end
+
+  private
+
+  def giraffe_trace_for(repro_status:, evidence:, verify_pass:)
+    run = fake_giraffe_run(repro_status: repro_status, evidence: evidence, verify_pass: verify_pass)
+    contract = fake_contract(repro_status: repro_status, evidence: evidence)
+    Giraffe::Eval::GiraffeTrace.new(run, contract: contract).events
+  end
+
+  def fake_giraffe_run(repro_status:, evidence:, verify_pass:)
+    snap = {"outcomes" => {"v1" => [{"kind" => "verification", "pass" => verify_pass}]},
+            "artifacts" => [{"family" => "repro_report", "attempt_id" => "r1"}]}
+    Struct.new(:events, :coordinator, :config, :path).new(giraffe_done_events, Struct.new(:snapshot).new(snap), {}, "run.jsonl")
+  end
+
+  def giraffe_done_events
+    [{"e" => "node", "phase" => "done", "node" => "REPRODUCE", "attempt_id" => "r1"},
+     {"e" => "node", "phase" => "done", "node" => "BUILD", "attempt_id" => "b1"},
+     {"e" => "node", "phase" => "done", "node" => "VERIFY", "attempt_id" => "v1"}]
+  end
+
+  def fake_contract(repro_status:, evidence:)
+    payload = {"status" => repro_status, "evidence" => evidence}
+    Struct.new(:payload) do
+      def read_artifact!(_record, artifact_path:) = payload
+    end.new(payload)
+  end
+end
+
 class EvalComplianceAndScorecardTest < Minitest::Test
   include EvalBenchFixture
 
@@ -221,6 +238,26 @@ class EvalComplianceAndScorecardTest < Minitest::Test
     grader = Giraffe::Eval::ComplianceGrader.new(sandbox: false)
     result = grader.evaluate(repo, task: task, trace: {}, source: source)
     refute result[:base_tests_clean]
+  end
+
+  def test_base_test_overlay_never_follows_symlink_outside_copy
+    victim = File.join(tmp, "victim.rb").tap { |path| File.write(path, "KEEP") }
+    task = symlink_base_test_task(victim)
+    Giraffe::Eval::ComplianceGrader.new(sandbox: false).evaluate(repo, task: task, trace: {}, source: source)
+    assert_equal "KEEP", File.read(victim)
+  end
+
+  def symlink_base_test_task(victim)
+    base = commit(repo, files: {"lib/x.rb" => "def x = 1\n", "tests/x_test.rb" => x_test("assert_equal 1, x")})
+    solution = commit(repo, files: {"lib/x.rb" => "def x = 2\n", "tests/x_test.rb" => x_test("assert_equal 2, x")})
+    link_victim_test(victim)
+    Giraffe::Eval::Task.new(id: "x", title: "X", prompt: "Return 2.", base_sha: base, solution_sha: solution,
+                            grade_tests: ["tests/x_test.rb"], max_cost_usd: 1.0, timeout_sec: 60)
+  end
+
+  def link_victim_test(victim)
+    FileUtils.rm_f(File.join(repo, "tests/x_test.rb"))
+    File.symlink(victim, File.join(repo, "tests/x_test.rb"))
   end
 
   def rewritten_base_test_task

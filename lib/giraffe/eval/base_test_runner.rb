@@ -34,7 +34,7 @@ module Giraffe
       def with_base_copy(directory, paths:, source:, sha:)
         Dir.mktmpdir("giraffe-eval-base-tests-") do |copy|
           copy_tree(directory, to: copy)
-          paths.each { |path| write_file(File.join(copy, path), content: source.file(path, sha: sha)) }
+          paths.each { |path| write_safe(copy, rel: path, content: source.file(path, sha: sha)) }
           yield copy
         end
       end
@@ -43,9 +43,20 @@ module Giraffe
         Dir.children(from).reject { |name| name == ".git" }.each { |name| FileUtils.cp_r(File.join(from, name), File.join(to, name)) }
       end
 
-      def write_file(path, content:)
-        FileUtils.mkdir_p(File.dirname(path))
-        File.binwrite(path, content)
+      def write_safe(root, rel:, content:)
+        clear_symlinks!(root, rel: rel)
+        target = File.join(root, rel)
+        FileUtils.mkdir_p(File.dirname(target))
+        FileUtils.rm_f(target)
+        File.binwrite(target, content)
+      end
+
+      def clear_symlinks!(root, rel:)
+        cursor = root
+        rel.split("/").each do |part|
+          cursor = File.join(cursor, part)
+          FileUtils.rm_rf(cursor) if File.symlink?(cursor)
+        end
       end
 
       def run_paths?(directory, task:, paths:)
