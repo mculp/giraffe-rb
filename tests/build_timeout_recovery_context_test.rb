@@ -74,6 +74,7 @@ class BuildInterruptionContextTest < Minitest::Test
     assert_includes prompt, "changed_test_command"
     assert_includes prompt, "interrupted edits"
     assert_includes prompt, "full-suite"
+    assert_includes prompt, "Never run the whole suite: no command that globs or requires every test file (such as `tests/**/*_test.rb`"
   end
 
   private def assert_bounded_payload(payload, many:)

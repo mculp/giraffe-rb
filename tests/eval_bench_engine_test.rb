@@ -32,12 +32,21 @@ class EvalBenchEngineTest < Minitest::Test
     a, b = scorecard.fetch("rows")
     assert_equal [[true, "verified", 1], [false, "verified", 1]], [a, b].map { |row| row.values_at("passed", "status", "verify_attempts") }
     assert a["model_calls"].positive?
+    assert_equal [true, false], [a, b].map { |row| row["verified_and_passed"] }
   end
 
   def assert_kept
     assert_includes File.read(File.join(out_dir, "trials", "greet-a", "candidate.patch")), "+puts 'fixed'"
     assert File.file?(File.join(out_dir, "trials", "greet-b", "run.jsonl"))
+    %w[greet-a greet-b].each { |trial| assert_state_kept(File.join(out_dir, "trials", trial, "run.state.jsonl")) }
     assert_empty leftovers
+  end
+
+  # The kept journal replays to the run's last state, with every call and its answer.
+  def assert_state_kept(path)
+    state = Giraffe::LocalStore.read_states(path.sub(".state.jsonl", ".jsonl")).max_by { |row| row["revision"] }
+    assert_equal "verified", state["status"]
+    assert_includes state.dig("runtime", "calls").values.map { |entry| entry["role"] }, "review"
   end
 
   def assert_stopped(row)

@@ -35,9 +35,14 @@ module PrGraph
 
       def refresh_errors(node, state:, previous:)
         evidence = runtime.artifact_index.current_artifacts(state, family: DELIVERY_REFRESH.fetch(node), candidate: "current")
-        return [] if previous && evidence.one? && runtime.artifact_index.artifact_passes?(evidence.first, state: state)
+        return [] if previous && evidence.one? && refreshable?(evidence.first, state: state)
 
         ["#{node} refresh requires current green #{node == 'BOT-FEEDBACK' ? 'feedback' : 'CI'} evidence"]
+      end
+
+      # Green evidence, or red bot feedback whose repair no BUILD has claimed: its threads can be settled on GitHub.
+      def refreshable?(evidence, state:)
+        runtime.artifact_index.artifact_passes?(evidence, state: state) || runtime.failure_queue.recheckable?(evidence, state: state)
       end
 
       def redundancy_errors(node, state:, history:)

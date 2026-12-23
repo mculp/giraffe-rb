@@ -541,7 +541,12 @@ class HarnessInputSafetyTest < Minitest::Test
     assert_equal [["triage", repo, false], *[["investigate", tree, false]] * 3, ["plan", tree, false], ["build", tree, true]],
                  runner.calls.map { |call| call.values_at(:step, :cwd, :writable) }
     assert_equal [{"ticket" => ticket}], inputs_of_calls_to("triage")
-    assert_equal %w[ticket prior_art codebase].map { |perspective| {"ticket" => ticket, "perspective" => perspective, "triage" => brief} }, inputs_of_calls_to("investigate")
+    assert_equal expected_investigate_inputs(brief), inputs_of_calls_to("investigate")
+  end
+
+  private def expected_investigate_inputs(brief)
+    scope = {"scope_clauses" => [{"id" => "outcome:greeting"}, {"id" => "constraint:input"}], "declared_gap_ids" => []}
+    %w[ticket prior_art codebase].map { |perspective| {"ticket" => ticket, "perspective" => perspective, "triage" => brief}.merge(scope) }
   end
 end
 

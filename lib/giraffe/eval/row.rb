@@ -20,6 +20,8 @@ module Giraffe
       def self.build(**fields) = new(**self::EMPTY, **fields)
 
       def cost_usd = (settled_usd + reserved_usd).round(8)
+      # Solved the task, and the run itself got there: a stopped run can leave a candidate that happens to pass.
+      def verified_and_passed = passed && status == "verified"
       # Whether this says anything about the arm: a trial that never produced a run does not.
       def compared? = !%w[skipped_budget not_started error].include?(status)
     end

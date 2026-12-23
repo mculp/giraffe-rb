@@ -32,7 +32,7 @@ module Giraffe
       attr_reader :header
 
       def base = {"schema_version" => 1, "generated_at" => Time.now.utc.iso8601}.merge(header)
-      def record(row) = row.to_h.transform_keys(&:to_s).merge("cost_usd" => row.cost_usd)
+      def record(row) = row.to_h.transform_keys(&:to_s).merge("cost_usd" => row.cost_usd, "verified_and_passed" => row.verified_and_passed)
     end
   end
 end

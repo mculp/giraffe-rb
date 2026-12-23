@@ -103,6 +103,7 @@ module Giraffe
     end
 
     def next_guarded_attempt(projection)
+      return if schedule.feedback_rechecked?(projection)
       run_guard.check_advance!(projection: projection)
       schedule.next_attempt(projection)
     end

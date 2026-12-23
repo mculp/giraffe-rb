@@ -1,0 +1,54 @@
+# frozen_string_literal: true
+
+module Giraffe
+  # Which IDs a scope directive may name: the TRIAGE brief's outcome clauses, never its declared gaps. A question that
+  # suggests a directive `giraffe answer` would refuse is corrected before a person reads it.
+  class ScopeGuidance
+    ID = %r{[A-Za-z0-9](?:[A-Za-z0-9._:/-]*[A-Za-z0-9])?}
+    # A directive in backticks, on a line of its own (or a list item), or inside a sentence.
+    DIRECTIVE = /`scope (?:waive|choose) (?<id>#{ID})[^`\n]*`|^(?<lead>[ \t]*(?:[-*]|\d+[.)])?[ \t]*)scope (?:waive|choose) (?<id>#{ID}).*$|\bscope (?:waive|choose) (?<id>#{ID})(?<reason> -- \S+)?/
+    # The syntax itself, as the prompt and the documentation write it.
+    PLACEHOLDERS = %w[CLAUSE CLAUSE_ID ID].freeze
+
+    def self.for_request(role, inputs:)
+      register = inputs.dig("triage", "outcome_register") if role == "investigate"
+      new(register) if register
+    end
+
+    def initialize(register) = @register = register
+
+    def clauses = register.fetch("positive_postconditions") + register.fetch("negative_face")
+
+    # What INVESTIGATE is told it may name.
+    def inputs
+      options = clauses.map { |row| {"id" => row["id"], "alternatives" => row["alternatives"]&.map { |option| option["id"] }}.compact }
+      {"scope_clauses" => options, "declared_gap_ids" => gap_ids}
+    end
+
+    def correct(text)
+      refused = text.to_enum(:scan, DIRECTIVE).map { Regexp.last_match }.select { |match| refused?(match) }.map { |match| match[:id] }.uniq
+      [text.gsub(DIRECTIVE) { replacement(Regexp.last_match) }, *refused.map { |id| explain(id) }].join("\n\n")
+    end
+
+    def explain(id)
+      kind = gap_ids.include?(id) ? "a declared gap, not a scope clause" : "not a scope clause"
+      "#{id} is #{kind}: answer it in plain text, without a scope directive. Scope clauses: #{clause_ids.join(', ')}."
+    end
+
+    private
+
+    attr_reader :register
+
+    def clause_ids = clauses.map { |row| row["id"] }
+    def gap_ids = register.fetch("declared_gaps", []).map { |row| row["id"] }
+
+    def replacement(match) = refused?(match) ? "#{match[:lead]}a plain-text answer about #{match[:id]}" : match[0]
+
+    # Prose that only mentions scope directives names no ID, so a bare word in a sentence is left alone.
+    def refused?(match)
+      id = match[:id]
+      return false if clause_ids.include?(id) || PLACEHOLDERS.include?(id)
+      gap_ids.include?(id) || match[:lead] || match[:reason] || match[0].start_with?("`")
+    end
+  end
+end

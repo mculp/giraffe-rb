@@ -110,7 +110,9 @@ Both DONE start and completion query the live PR, CI, and automated feedback. Th
 non-draft PR, a head SHA that no longer matches the current BUILD candidate, a newer CI run, or
 feedback that is pending, blocked, or contains findings. When late or edited feedback invalidates a
 stored clean result, `coordinate.rb start ... BOT-FEEDBACK --refresh` opens an explicit replacement
-attempt; refresh is available only for current green bot evidence. Completion also requires
+attempt; refresh is available for current green bot evidence, and for red bot evidence while its
+findings are the whole queue and no BUILD has claimed them. A green result on the same candidate
+then settles those findings, because review threads can be resolved without a new commit. Completion also requires
 `--disposition <json>` with exactly one terminal status for every outcome clause. The coordinator
 does not ready, merge, or otherwise mutate the PR.
 
