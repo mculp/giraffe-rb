@@ -14,6 +14,10 @@ moves `commit_id` to every later head the comment still applies to, which would 
 like a review of the new head. General issue comments have no commit binding, so their `relevant_sha` is
 null; the manifest still binds the observation to one candidate SHA.
 
+An automated comment in a thread is `resolved` when GitHub shows the thread as resolved, or when its own
+author's latest comment there starts with `✅ Resolved`. That is part of the comment's revision, so a
+deleted or superseded reply opens the finding again. It does not change the thread's `is_resolved`.
+
 Review-thread pagination is fail-closed. GitHub exposes nested comments separately from thread
 pages, so a thread with more nested comments than were returned cannot produce evidence. Duplicate
 IDs, a missing ID, a moved PR head, or a non-draft/closed PR also fail before a manifest is emitted.
@@ -47,11 +51,10 @@ posts). A `finding` on the same revision may later be settled by `fixed`, `decli
 `not_actionable`, which replaces that ledger entry. The manifest is `clean` only when every finding
 surface is settled or terminal.
 
-The BOT-FEEDBACK step settles two cases from the record, without asking a model. A bot often edits only
-the links in its old comment when it reviews a new head; a revision that reports the same finding keeps
-the decision and fix commit of the revision it replaced, and only an open `finding` is judged again, once
-there is a newer candidate. And when the last comment by a finding's own author in its thread is marked
-`✅ Resolved`, the finding is `not_actionable`, even if GitHub does not show the thread as resolved yet.
+A bot often moves only the commit and lines of the source links in its old comment when it reviews a new
+head. The BOT-FEEDBACK step gives such a revision the decision and fix commit of the revision it replaced,
+without asking a model. Only an open `finding` is judged again, once there is a newer candidate. A fixed
+finding gets one reply for each commit that fixed it, whatever its revision.
 
 While it waits for `bot_reviewers`, the step counts a review only when its commit is the candidate. An
 item that names no commit counts when it is newer than the publication. BUILD receives each open finding

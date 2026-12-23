@@ -3,11 +3,9 @@
 module Giraffe
   module Steps
     class BotFeedback
-      # Decides what GitHub's automatic decisions leave open. A finding its bot withdrew, or one already judged under an
-      # earlier revision, is settled from the record. The read-only model sees only the rest, with the code evidence.
+      # Uses GitHub's automatic decisions as a filter, and the record for a finding already judged under an earlier
+      # revision. The read-only model sees only the finding and code evidence.
       class Judgment
-        WITHDRAWN = {"decision" => "not_actionable", "reason" => "the reviewer that reported this marked it resolved in its thread"}.freeze
-
         def initialize(context, manifest:, previous:)
           @context, @manifest, @previous = context, manifest, previous
           @precedents = Precedents.new(manifest, previous: previous)
@@ -32,7 +30,6 @@ module Giraffe
 
         # An earlier finding is judged again once there is a newer candidate that may have fixed it.
         def known(item)
-          return WITHDRAWN if threads.withdrawn?(item)
           return if precedents.prior(item) == "finding" && newer_candidate?
           precedents.recorded(item) ? {"decision" => "finding"} : precedents.carried(item)
         end

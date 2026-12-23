@@ -126,14 +126,23 @@ class BotFeedbackThreadFilterTest < Minitest::Test
   def test_the_reviewers_own_resolved_reply_settles_an_open_thread
     thread, first = reported
     github.say(thread, body: "✅ **Resolved**: The row is saved now.")
-    assert_equal ["clean", ["not_actionable", nil]], verdict(settle(previous: first))
+    assert_equal ["clean", ["resolved", nil]], verdict(settle(previous: first))
+  end
+
+  def test_a_finding_is_open_again_once_the_resolved_reply_is_deleted
+    thread = github.add_thread("T1", body: RED)
+    github.say(thread, body: "✅ **Resolved**: The row is saved now.")
+    dismissed = settle
+    thread.entries.pop
+    assert_equal %w[clean findings], [dismissed, settle("finding", previous: dismissed)].map { |manifest| manifest["overall"] }
   end
 
   def test_a_resolved_reply_from_someone_else_settles_nothing
     thread = github.add_thread("T1", body: RED)
     github.say(thread, body: "✅ Resolved", user: ReviewThreadTransport::BOT.merge("node_id" => "BOT_2", "login" => "other[bot]"))
     github.say(thread, body: "✅ Resolved", user: ReviewThreadTransport::HUMAN)
-    assert_equal ["T1-1"], handoff(settle("finding")).map { |row| row["comment_id"] }
+    result = settle("finding")
+    assert_equal [["T1-1"], "ignored_human"], [handoff(result).map { |row| row["comment_id"] }, current(result, id: "T1-3")["decision"]]
   end
 
   def test_a_finding_repeated_after_a_resolved_reply_is_open_again
@@ -159,6 +168,12 @@ class BotFeedbackRevisionTest < Minitest::Test
     retouch(thread, body: RED.gsub("#{S1}/app.rb#L12", "#{S2}/app.rb#L14"))
     assert_equal ["clean", ["fixed", S2]], verdict(settle(previous: fixed))
     assert_empty model.inputs
+  end
+
+  def test_a_link_moved_to_another_file_is_judged_again
+    thread, fixed = repaired
+    retouch(thread, body: RED.sub("/app.rb#L12", "/jobs.rb#L12"))
+    assert_equal ["findings", ["finding", nil]], verdict(settle("finding", previous: fixed))
   end
 
   def test_an_edited_finding_can_still_be_fixed_by_a_newer_candidate
@@ -209,6 +224,13 @@ class BotFeedbackRepairHandoffTest < Minitest::Test
     assert_match(/\A🔴 \*\*Lost write.*The key \[REDACTED\] is committed\.\z/m, body)
     refute_match(/badge|devin-review-comment/, body)
     refute_includes JSON.generate(model.inputs), TOKEN
+  end
+
+  def test_a_private_key_is_withheld_whole_even_when_cut_off
+    key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nkkkkkkkk"
+    text = Giraffe::Steps::BotFeedback::FindingText
+    assert_equal "Leaked: [REDACTED]\nRotate it.", text.redacted("Leaked: #{key}\n-----END RSA PRIVATE KEY-----\nRotate it.")
+    assert_equal "Leaked: [REDACTED]", text.redacted("Leaked: #{key}")
   end
 
   def test_severity_reads_the_leading_marker_only

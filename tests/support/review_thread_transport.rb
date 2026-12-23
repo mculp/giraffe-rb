@@ -86,6 +86,6 @@ class ReviewThreadTransport
 
   def comment_node(entry)
     author = {"id" => entry.user["node_id"], "login" => entry.user["login"], "__typename" => entry.user["type"]}
-    {"id" => entry.id, "updatedAt" => entry.updated_at, "commit" => {"oid" => head}, "originalCommit" => {"oid" => entry.read_at}, "author" => author}
+    {"id" => entry.id, "body" => entry.body, "updatedAt" => entry.updated_at, "commit" => {"oid" => head}, "originalCommit" => {"oid" => entry.read_at}, "author" => author}
   end
 end

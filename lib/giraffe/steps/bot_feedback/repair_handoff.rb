@@ -28,7 +28,7 @@ module Giraffe
         def finding(item, reason:)
           item.slice(*IDENTITY).merge(threads.location(item).to_h).merge(
             "comment_id" => item["remote_id"], "reviewed_commit" => item["relevant_sha"], "severity" => FindingText.severity(item["body"]),
-            "assessment" => PrGraph::ContentScan.redact(reason.to_s), "body" => FindingText.redacted(item["body"])
+            "assessment" => FindingText.masked(reason.to_s), "body" => FindingText.redacted(item["body"])
           ).compact
         end
       end

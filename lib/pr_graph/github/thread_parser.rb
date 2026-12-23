@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "thread_queries"
+require_relative "thread_withdrawals"
 
 module PrGraph
   module GitHub
@@ -47,16 +48,11 @@ module PrGraph
       end
 
       def collect(thread, threads:, by_comment:)
-        id = thread_id(thread)
-        comments = comments(thread, id: id)
+        comments = comments(thread, id: (id = thread_id(thread)))
         ids = comments.map { |comment| unseen_comment(comment, by_comment: by_comment) }
-        normalized = normalize(thread, id: id, comments: comments, ids: ids)
-        index(normalized, threads: threads, by_comment: by_comment)
-      end
-
-      def index(thread, threads:, by_comment:)
-        threads << thread
-        thread.fetch("comment_ids").each { |comment| by_comment[comment] = thread }
+        threads << normalize(thread, id: id, comments: comments, ids: ids)
+        withdrawn = ThreadWithdrawals.new(authors).authors_of(comments)
+        ids.each { |comment| by_comment[comment] = threads.last.merge("withdrawn_by" => withdrawn) }
       end
 
       def thread_id(thread) = FeedbackValues.identity!(thread["id"], label: "review thread identity")

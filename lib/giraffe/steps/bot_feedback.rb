@@ -68,7 +68,7 @@ module Giraffe
         Judgment.new(context, manifest: manifest, previous: previous)
       end
 
-      # One reply to each feedback identity, however often the step is run.
+      # One reply to each finding for each commit that fixed it, however often the step is run or the bot edits its comment.
       def reply_to_fixed(manifest)
         fixed = manifest["ledger"].select { |entry| entry["decision"] == "fixed" && entry["candidate_sha"] == candidate }
         fixed.each do |entry|
@@ -78,7 +78,7 @@ module Giraffe
       end
 
       def reply(item)
-        key = effect_key("reply", item["feedback_id"], item["revision"])
+        key = effect_key("reply", item["feedback_id"], candidate)
         once(key, intent: {"effect" => "reply", "feedback_id" => item["feedback_id"], "revision" => item["revision"]}) do
           context.feedback.reply_to_feedback(repo: repo, pr_number: pr_number, item: item, body: "Addressed in #{candidate}.", idempotency_key: key)
         end
