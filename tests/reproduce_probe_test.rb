@@ -59,6 +59,26 @@ class ReproduceProbeTest < Minitest::Test
     assert_equal [["probe.rb"], RbConfig.ruby, "ruby stored-probe.rb"], [stored, command.first, result["command"]]
   end
 
+  def test_a_python_package_uses_the_environment_at_the_checkouts_root_unless_it_has_its_own
+    Dir.mktmpdir do |base|
+      assert_equal python_in(base, dir: "."), python_probe_program(base)
+      assert_equal python_in(base, dir: "app"), python_probe_program(base)
+    end
+  end
+
+  private def python_in(base, dir:)
+    File.expand_path(".venv/bin/python3", File.join(base, "tree", dir)).tap do |path|
+      FileUtils.mkdir_p(File.dirname(path))
+      FileUtils.touch(path)
+    end
+  end
+
+  private def python_probe_program(base)
+    FileUtils.mkdir_p(File.join(base, "tree/app"))
+    FileUtils.touch(File.join(base, "tree/app/pyproject.toml"))
+    run_probe(files: [], base: base, subdir: "app")[1].first
+  end
+
   def test_probe_files_keep_their_private_modes
     Dir.mktmpdir do |base|
       probe_in(["package.json"], base: base)

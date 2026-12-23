@@ -12,8 +12,11 @@ module Giraffe
         def label = "#{program_name} stored-#{file}"
         def program_name = file.end_with?(".rb") ? "ruby" : program
 
-        # A repository's own interpreter, when its checkout has one, is the one that can load its dependencies.
-        def program_in(dir) = local_program && Dir.glob(local_program, base: dir).first&.then { |path| File.join(dir, path) } || program
+        # A repository's own interpreter, from the first directory that has one, is the one that can load its dependencies.
+        def program_in(*dirs)
+          return program unless local_program
+          dirs.flat_map { |dir| Dir.glob(local_program, base: dir).map { |path| File.join(dir, path) } }.first || program
+        end
 
         # What the model is told, so that the source it writes is the source the harness can run.
         def to_input = {"language" => language, "file" => file, "run_with" => program_name}

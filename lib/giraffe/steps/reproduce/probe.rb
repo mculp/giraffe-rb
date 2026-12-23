@@ -19,17 +19,18 @@ module Giraffe
         # Runs the source in a disposable checkout of `sha`, taken from `repo`, and returns the check's result: its command,
         # exit code and excerpt, with "command" set to the stored probe's label.
         def run(source, repo:, sha:)
-          git.at_commit(repo, sha: sha) { |tree| execute(Config::RepoLocation.workdir(config, worktree: tree), source: source) }
+          git.at_commit(repo, sha: sha) { |tree| execute(tree, source: source) }
         end
 
         private
 
         attr_reader :git, :checks, :directory, :config
 
-        def execute(workdir, source:)
+        # A monorepo keeps its environment in the package or at the root of the checkout.
+        def execute(tree, source:)
+          workdir = Config::RepoLocation.workdir(config, worktree: tree)
           stack = ProbeStack.resolve(workdir, config: config)
-          path = store(file: stack.file, source: source)
-          program = stack.program_in(workdir)
+          program, path = stack.program_in(workdir, tree), store(file: stack.file, source: source)
           check_syntax!(workdir, stack: stack, command: [program, *stack.syntax_check, path])
           checks.run(workdir, commands: [[program, path]]).first.merge("command" => stack.label)
         end

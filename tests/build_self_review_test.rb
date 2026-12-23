@@ -117,9 +117,25 @@ class BuildZeroDiffStopTest < Minitest::Test
     assert_equal ["draft_pr", 3, 3], [resumed.state["status"], calls_to("build").length, calls_to("review").length]
   end
 
+  # The answer is new to the reviewer, so its next review is not a repeat even when the writer put its edit back.
+  def test_an_answered_fix_that_ends_unchanged_is_reviewed_with_the_answer
+    run = start(max_fix_rounds: 3).tap { |started| execute(started, data: answered_fix_script) }
+    run.answer(run.state["questions"].first["id"], text: "Leave it, that finding is out of scope")
+    execute(run, data: runner)
+    assert_equal ["draft_pr", 2], [run.state["status"], calls_to("review").length]
+    assert_includes calls_to("review").last[:prompt], "that finding is out of scope"
+  end
+
   private
 
   def no_edit = {"output" => {"questions" => [], "summary" => "The sandbox blocks this check"}}
+
+  def answered_fix_script
+    data = limit_script(%i[block pass], fixes: 0)
+    original = data["build"][0]["writes"].fetch("app.rb")
+    data["build"] += [{"output" => {"questions" => ["Is this in scope?"]}, "writes" => {"app.rb" => "puts 'fixed' # maybe\n"}}, edit("Put it back", content: original)]
+    data
+  end
 
   def stopped_run(reviews, builds:)
     data = limit_script(reviews, fixes: 0)
