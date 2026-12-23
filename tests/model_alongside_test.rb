@@ -53,6 +53,14 @@ class ModelAlongsideTest < Minitest::Test
     assert_equal ["spec_audit"], ended(run).map(&:first)
   end
 
+  def test_a_retry_that_outwaits_the_deadline_is_never_paid_for
+    run, clock = start(max_run_seconds: 10, run_budget_usd: 3.0, call_budget_usd: 3.0), [0.0]
+    runner = ThreadedRunner.new(costs: {"review" => 1.4995}, review: slow(REVIEW, delay: 0), spec_audit: ->(_) { sleep(0.25) && clock.push(11.0) && SPEC_AUDIT })
+    auditor = model(run, runner: runner, guard: Giraffe::RunGuard.new(run, clock: -> { clock.last }))
+    assert_match(/stopped at review: reached max_run_seconds/, assert_raises(Giraffe::RunLimitExceeded) { refused_once(auditor) }.message)
+    assert_equal %w[review spec_audit], ended(run).map(&:first)
+  end
+
   def test_a_retry_is_budgeted_after_the_early_call_is_billed_and_its_answer_is_kept
     [0, 0.25].each do |delay|
       runner = audits(review: 0.05, spec_audit: delay, costs: {"review" => 1.4995})
@@ -63,8 +71,7 @@ class ModelAlongsideTest < Minitest::Test
 
   def test_a_kept_answer_is_replayed_without_an_early_call
     run, runner = start, audits(spec_audit: 0)
-    model(run, runner: runner).call(asked("spec_audit"))
-    again = model(run, runner: runner)
+    _, again = Array.new(2) { model(run, runner: runner) }.tap { |first, _| first.call(asked("spec_audit")) }
     assert_equal SPEC_AUDIT, again.alongside(asked("spec_audit")) { again.call(asked("spec_audit")) }
     assert_equal [0, 1], [again.paid_calls, runner.tasks.size]
   end
@@ -86,7 +93,7 @@ class ModelAlongsideTest < Minitest::Test
   end
 
   def test_a_stopped_thread_leaves_other_commands_alone
-    assert_equal 0, Giraffe::Command.new.capture(["true"], cwd: tmp)["status"].tap { Giraffe::Command.stop(Thread.new {}.join) }
+    Giraffe::Command.stop(Thread.new {}.join)
     assert_equal 0, Giraffe::Command.new.capture(["true"], cwd: tmp)["status"]
   end
 
