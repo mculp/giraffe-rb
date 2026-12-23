@@ -11,10 +11,13 @@ module Giraffe
     # A directive in backticks, at the start of a line (or list item), or inside a sentence.
     QUOTED = /`#{COMMAND}(?<id>#{ID})(?<detail>#{REST})`/
     LEADING = /^(?<lead>[ \t]*(?:[-*]|\d+[.)])?[ \t]*)#{COMMAND}(?<id>#{ID})(?<detail>#{REST})/
-    INLINE = /\b#{COMMAND}(?<id>#{ID})(?:(?<detail> -- (?!`?#{COMMAND})[^\s`]+)|(?= (?<option>#{ID})))?/
+    INLINE = /\b#{COMMAND}(?<id>#{ID})(?<detail> -- (?!`?#{COMMAND})\S+)?/
     DIRECTIVE = /#{QUOTED}|#{LEADING}|#{INLINE}/
-    # What tells an ID from a word in a sentence that only mentions the syntax.
-    ID_SHAPED = /[A-Z0-9:_]/
+    # Words that follow a mention of the syntax in a sentence. Any other word is taken for the ID someone would copy.
+    PROSE = %w[
+      a an and answer answers any are as at because but by can command commands directive directives does example for form here if in instead is
+      it line lines may nor not of on option options or ruling rulings should syntax than that the then this to too was when will with would
+    ].freeze
     # The syntax itself, as the prompt and the documentation write it.
     PLACEHOLDERS = %w[CLAUSE CLAUSE_ID ID].freeze
 
@@ -61,11 +64,10 @@ module Giraffe
       ["", "REASON"].include?(words) ? space : ": #{words}#{space}"
     end
 
-    # Prose that only mentions scope directives names no ID, so a bare word in a sentence is left alone.
     def refused?(match)
       id = match[:id]
       return false if clause_ids.include?(id) || PLACEHOLDERS.include?(id)
-      gap_ids.include?(id) || match[:lead] || match[:detail] || id.match?(ID_SHAPED) || match[:option]&.match?(ID_SHAPED)
+      gap_ids.include?(id) || !PROSE.include?(id)
     end
   end
 end

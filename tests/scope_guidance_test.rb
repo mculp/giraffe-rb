@@ -11,11 +11,13 @@ class ScopeGuidanceTest < Minitest::Test
                   "- scope waive gap:copy -- Keep it, or scope waive gap:copy -- Drop it" => "- #{PLAIN}: Keep it, or #{PLAIN}: Drop it",
                   "scope choose P1 A or `scope waive gap:copy`" => "scope choose P1 A or #{PLAIN}",
                   "Use `scope choose gap:copy A or scope choose P1 B`" => "Use `#{PLAIN} A or scope choose P1 B`",
+                  "To drop it, reply scope waive copy -- `legacy`" => "To drop it, reply a plain-text answer about copy: `legacy`",
+                  "Reply `scope choose copy short or scope choose P1 B`" => "Reply `a plain-text answer about copy short or scope choose P1 B`",
                   "scope waive gap:copy -- Use `puts` here" => "#{PLAIN}: Use `puts` here"}.freeze
 
   def test_directives_for_registered_clauses_and_mentions_of_the_syntax_are_left_alone
     ["Reply with:\nscope choose P1 A", "Use `scope waive constraint:input -- REASON`.", "The form is `scope waive CLAUSE -- REASON`.",
-     "The scope choose syntax is optional.", "Which scope should this run use?", "The scope waive syntax is optional."].each { |text| assert_equal text, guidance.correct(text) }
+     "The scope choose syntax is optional.", "Neither scope waive nor `scope choose` applies.", "Use scope waive or scope choose.", "Which scope should this run use?", "The scope waive syntax is optional."].each { |text| assert_equal text, guidance.correct(text) }
   end
 
   def test_a_directive_for_a_declared_gap_becomes_a_plain_answer
@@ -39,6 +41,7 @@ class ScopeGuidanceTest < Minitest::Test
   def test_a_choice_inside_a_sentence_for_an_unknown_clause_is_corrected
     assert_match(/\AFor the shorter label, reply a plain-text answer about COPY A\n\nCOPY is not a scope clause/, guidance.correct("For the shorter label, reply scope choose COPY A"))
     assert_match(/\AReply a plain-text answer about copy A\.\n\ncopy is not/, guidance.correct("Reply scope choose copy A."))
+    assert_match(/\AReply a plain-text answer about copy short\.\n\ncopy is not/, guidance.correct("Reply scope choose copy short."))
     assert_equal "Reply scope choose P1 A.", guidance.correct("Reply scope choose P1 A.")
   end
 
