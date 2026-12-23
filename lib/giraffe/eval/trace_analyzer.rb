@@ -7,8 +7,9 @@ module Giraffe
     # Reads chronological process evidence from either a Vanilla JSONL trace or a Giraffe run journal.
     class TraceAnalyzer
       PROD_PATH = %r{\A(?:lib|scripts|bin)/}
-      TEST_CMD = %r{\b(?:bin/test|minitest|rake\s+test|bundle\s+exec\s+rake|test\.sh)\b|tests/[A-Za-z0-9_/]+_test\.rb\b|\bruby\s+-Ilib\s+-Itests\b}
-      PROBE_CMD = %r{\bruby\s+(?:-[Ir]\S+\s+)*-e\b|\bbin/giraffe\b}
+      TEST_CMD = %r{\A(?:\S+=\S+\s+)*(?:bundle\s+exec\s+)?(?:\.?/?bin/test\b|rake\s+test\b|minitest\b|sh\s+\S*test\.sh\b|ruby\s+(?:-[A-Za-z]\S*\s+)*(?:tests/[A-Za-z0-9_/]+_test\.rb\b|-Ilib\s+-Itests\b))}
+      PROBE_CMD = %r{\A(?:\S+=\S+\s+)*(?:bundle\s+exec\s+)?(?:ruby\s+(?:-[Ir]\S+\s+)*-e\b|\.?/?bin/giraffe\b)}
+      ASSERT_HINT = /\b(?:assert\w*|abort|raise|exit|fail|flunk)\b/
       LINT_CMD = /\b(?:rubocop|sandi)\b/
 
       def self.from_vanilla(events) = new(events).summary
@@ -50,7 +51,10 @@ module Giraffe
       def repro_or_test?(event) = event[:kind] == :reproduce || failing_probe?(event) || test_command?(event)
 
       def failing_probe?(event)
-        event[:kind] == :command && PROBE_CMD.match?(event[:command].to_s) && event[:exit_code].is_a?(Integer) && event[:exit_code] != 0
+        cmd = event[:command].to_s
+        return false unless event[:kind] == :command && event[:exit_code].is_a?(Integer) && event[:exit_code] != 0
+        return false unless PROBE_CMD.match?(cmd)
+        !cmd.match?(%r{\bruby\s+(?:-[Ir]\S+\s+)*-e\b}) || ASSERT_HINT.match?(cmd)
       end
 
       def test_command?(event)

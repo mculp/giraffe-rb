@@ -131,6 +131,27 @@ class EvalVanillaTranscriptAndTraceTest < Minitest::Test
     assert_equal true, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:reproduced_before_fix]
   end
 
+  def test_or_fallback_masks_failed_test_in_final_chain
+    cmd = "git status; ruby -Ilib -Itests tests/branch_prefix_test.rb || true && git diff --check"
+    rows = [tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/x.rb"}),
+            tool_use("c1", name: "Bash", input: {"command" => cmd}), tool_result("c1", error: false, content: "")]
+    assert_equal false, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:ran_tests_after_final_edit]
+  end
+
+  def test_newline_after_and_preserves_chain_for_passing_test
+    cmd = "ruby -Ilib -Itests tests/branch_prefix_test.rb >/tmp/eval-tests.log &&\ngit diff --check"
+    rows = [tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/x.rb"}),
+            tool_use("c1", name: "Bash", input: {"command" => cmd}), tool_result("c1", error: false, content: "")]
+    assert_equal true, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:ran_tests_after_final_edit]
+  end
+
+  def test_failed_search_or_inspection_gets_no_reproduction_credit
+    rows = [tool_use("s1", name: "Bash", input: {"command" => "rg 'bin/giraffe' tests/branch_prefix_test.rb"}), tool_result("s1", error: true, content: ""),
+            tool_use("s2", name: "Bash", input: {"command" => "ruby -e \"puts File.read('missing.rb')\""}), tool_result("s2", error: true, content: "Errno::ENOENT"),
+            tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/branch_name.rb"})]
+    assert_equal false, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:reproduced_before_fix]
+  end
+
   def test_bare_ruby_inspection_does_not_credit_test_run
     rows = [tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/foo.rb"}),
             tool_use("c1", name: "Bash", input: {"command" => "ruby -e \"puts File.read('lib/foo.rb')\""}),

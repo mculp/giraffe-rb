@@ -15,7 +15,7 @@ module Giraffe
       end
 
       def self.append_command(command, out:, exit_code: nil, test_output: false)
-        entries = segments(command).map { |part| build_segment(part[:text], chain: part[:chain]) }
+        entries = segments(command).map { |part| build_segment(part) }
         apply_result(entries, exit_code: exit_code, test_output: test_output) unless exit_code.nil?
         out.concat(entries)
         entries.select { |entry| entry[:kind] == :command }
@@ -30,37 +30,40 @@ module Giraffe
 
       def self.assign_exits(entries, commands:, exit_code:)
         last_chain = entries.last[:chain]
-        return commands.select { |e| e[:chain] == last_chain }.each { |e| e[:exit_code] = 0 } if exit_code.zero?
-        commands.last[:exit_code] = exit_code if commands.last[:chain] == last_chain
+        return commands.select { |e| e[:chain] == last_chain && !e[:masked] }.each { |e| e[:exit_code] = 0 } if exit_code.zero?
+        commands.last[:exit_code] = exit_code if commands.last[:chain] == last_chain && !commands.last[:masked]
       end
 
-      def self.build_segment(text, chain:)
-        found = paths(text)
-        return {kind: :edit, paths: found, chain: chain} if found.any?
-        {kind: :command, command: text, exit_code: nil, test_output: false, chain: chain}
+      def self.build_segment(part)
+        found = paths(part[:text])
+        return {kind: :edit, paths: found, chain: part[:chain], masked: part[:masked]} if found.any?
+        {kind: :command, command: part[:text], exit_code: nil, test_output: false, chain: part[:chain], masked: part[:masked]}
       end
 
       def self.segments(command) = tokenize(command.to_s).reject { |item| item[:text].empty? }
 
       def self.tokenize(text)
-        state = {buf: +"", quote: nil, chain: 0, out: []}
+        state = {buf: +"", quote: nil, chain: 0, await_and: false, skip: false, mask_next: false, out: []}
         text.chars.each_with_index { |ch, idx| step_char(ch, next_ch: text[idx + 1], state: state) }
-        flush_segment(state)
+        flush_segment(state, masked: state[:mask_next])
         state[:out]
       end
 
       def self.step_char(ch, next_ch:, state:)
+        return state[:skip] = false if state[:skip]
         return if handle_quote(ch, state: state) || append_quoted(ch, state: state) || handle_delimiter(ch, next_ch: next_ch, state: state)
-        state[:prev_and] = false
+        state[:await_and] = false unless ch.match?(/[ \t]/)
         state[:buf] << ch
       end
 
       def self.append_quoted(ch, state:) = state[:quote] ? (state[:buf] << ch) : nil
 
       def self.handle_delimiter(ch, next_ch:, state:)
+        return true if ch == "\n" && state[:await_and]
         return break_chain(state) || true if ch == ";" || ch == "\n"
         return flush_and(state) || true if ch == "&" && next_ch == "&"
-        ch == "&" && state[:prev_and]
+        return flush_or(state) || true if ch == "|" && next_ch == "|"
+        false
       end
 
       def self.handle_quote(ch, state:)
@@ -71,18 +74,23 @@ module Giraffe
       end
 
       def self.break_chain(state)
-        flush_segment(state)
-        state[:chain] += 1
+        flush_segment(state, masked: state[:mask_next])
+        state.merge!(chain: state[:chain] + 1, await_and: false, mask_next: false)
       end
 
       def self.flush_and(state)
-        state[:prev_and] = true
-        flush_segment(state)
+        flush_segment(state, masked: state[:mask_next])
+        state.merge!(skip: true, await_and: true, mask_next: false)
       end
 
-      def self.flush_segment(state)
+      def self.flush_or(state)
+        flush_segment(state, masked: true)
+        state.merge!(skip: true, await_and: false, mask_next: true)
+      end
+
+      def self.flush_segment(state, masked:)
         trimmed = state[:buf].strip
-        state[:out] << {text: trimmed, chain: state[:chain]} unless trimmed.empty?
+        state[:out] << {text: trimmed, chain: state[:chain], masked: masked} unless trimmed.empty?
         state[:buf] = +""
       end
 
@@ -99,7 +107,7 @@ module Giraffe
         [repo_dir]
       end
       private_class_method :assign_exits, :build_segment, :tokenize, :step_char, :append_quoted, :handle_delimiter,
-                           :handle_quote, :break_chain, :flush_and, :flush_segment, :prefixes
+                           :handle_quote, :break_chain, :flush_and, :flush_or, :flush_segment, :prefixes
     end
   end
 end
