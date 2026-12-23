@@ -15,18 +15,32 @@ module Giraffe
       def code = "stale_remote_head"
     end
 
+    # Detached replay needs no project setup. Suppress hooks for the entire checkout lifecycle,
+    # including add/remove inside Git#at_commit, without changing the run's own checkout policy.
+    class StackGitCommand
+      def initialize(command: Command.new) = @command = command
+
+      def run!(argv, **options) = command.run!(without_hooks(argv), **options)
+      def capture(argv, **options) = command.capture(without_hooks(argv), **options)
+
+      private
+
+      attr_reader :command
+
+      def without_hooks(argv) = [argv.first, *Git::Checkouts::NO_HOOKS, *argv.drop(1)]
+    end
+
     # Use the repository's retrying transport, but never check out a local branch or run its hooks.
     class StackRebaseGit
-      NO_HOOKS = Git::Checkouts::NO_HOOKS
       REBASE_FLAGS = %w[-c rebase.updateRefs=false -c rerere.enabled=false].freeze
 
-      def initialize(repo, git: Git.new(checkout_hooks: "refuse"))
+      def initialize(repo, git: Git.new(command: StackGitCommand.new))
         @repo, @git = repo, git
       end
 
       def fetch(branch, target:)
         refs = [target, branch].map { |name| refspec(name) }
-        git.call(repo, *NO_HOOKS, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "origin", *refs)
+        git.call(repo, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "origin", *refs)
         StackRange.new(remote(target), remote(branch))
       end
 
@@ -44,7 +58,7 @@ module Giraffe
 
       def push(branch, head:, expected:)
         ref = "refs/heads/#{branch}"
-        git.call(repo, *NO_HOOKS, "push", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease=#{ref}:#{expected}", "origin", "#{head}:#{ref}")
+        git.call(repo, "push", "--no-follow-tags", "--recurse-submodules=no", "--force-with-lease=#{ref}:#{expected}", "origin", "#{head}:#{ref}")
       end
 
       private
@@ -66,7 +80,7 @@ module Giraffe
 
       # Pin both endpoints. HEAD is detached at the fetched child tip, even if the run still has its branch checked out.
       def rebase(tree, base:, onto:)
-        git.call(tree, *NO_HOOKS, *REBASE_FLAGS, "rebase", "--no-gpg-sign", "--onto", onto, base)
+        git.call(tree, *REBASE_FLAGS, "rebase", "--merge", "--reapply-cherry-picks", "--empty=keep", "--no-gpg-sign", "--onto", onto, base)
       rescue Error
         raise unless abort_rebase(tree)
         raise RebaseConflict, "rebase conflicts with the new base"
@@ -74,7 +88,7 @@ module Giraffe
 
       def abort_rebase(tree)
         conflicts = !git.call(tree, "ls-files", "--unmerged").empty?
-        git.call(tree, *NO_HOOKS, *REBASE_FLAGS, "rebase", "--abort")
+        git.call(tree, *REBASE_FLAGS, "rebase", "--abort")
         conflicts
       rescue Error
         # A failure before rebase starts has nothing to abort. Git#at_commit always removes the worktree.

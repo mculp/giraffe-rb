@@ -63,8 +63,8 @@ module Giraffe
     class StackRebaser
       SHA = /\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z/
 
-      def initialize(project, entry:, live:, target:)
-        @project, @entry, @live, @target = project, entry, live, target
+      def initialize(project, entry:, live:, route:)
+        @project, @entry, @live, @route = project, entry, live, route
       end
 
       def call
@@ -77,8 +77,9 @@ module Giraffe
 
       private
 
-      attr_reader :project, :entry, :live, :target
+      attr_reader :project, :entry, :live, :route
 
+      def target = route.target
       def branch = live["headRefName"]
       def git = @git ||= StackRebaseGit.new(Config::RepoLocation.git_root(project.config))
       def journal = @journal ||= StackRebaseJournal.new(project, entry: entry, branch: branch, target: target)
@@ -89,6 +90,7 @@ module Giraffe
       end
 
       def verified_source(remote)
+        raise StaleStackHead, "rewritten upstream branch has moved" if route.rewritten_tip && remote.base != route.rewritten_tip
         source = journal.source(remote)
         raise StaleStackHead, "remote head differs from the recorded child head" unless remote.head == source.head && live["headRefOid"] == source.head
         raise Error, "missing recorded child base SHA" unless SHA.match?(source.base.to_s)

@@ -370,15 +370,17 @@ module ProjectStackOrigin
 
   private
 
-  attr_reader :project, :client, :upstream, :child, :old_base, :published_head, :origin, :checkout
+  attr_reader :project, :client, :upstream, :child, :old_base, :published_head, :origin, :checkout, :grandchild, :merge_kind
 
   def build_stack(merge: :squash, third: false)
     configure_origin
-    data = third ? sample_project : sample_project.merge("issues" => sample_issues.first(2))
-    @project = start_project("giraffe-project-stack", data: data).last
+    @merge_kind, @project = merge, start_project("giraffe-project-stack", data: stack_data(third)).last
     publish_branches
+    publish_third if third == :published
     land(merge)
   end
+
+  def stack_data(third) = third ? sample_project : sample_project.merge("issues" => sample_issues.first(2))
 
   def configure_origin
     @origin = File.join(dir, "origin.git")
@@ -396,6 +398,12 @@ module ProjectStackOrigin
     @client = fake(1 => merged_pr("main"), 2 => open_pr(upstream).merge("headRefName" => child, "headRefOid" => published_head, "isCrossRepository" => false))
   end
 
+  def publish_third
+    advance(project)
+    @grandchild, head = publish_branch(3)
+    client.prs[3] = open_pr(child).merge("headRefName" => grandchild, "headRefOid" => head, "isCrossRepository" => false)
+  end
+
   def publish_branch(number)
     run = child_run(spawned.last.last)
     branch = "giraffe/#{run.id}"
@@ -406,6 +414,8 @@ module ProjectStackOrigin
 
   def commit_issue(number)
     write_commit("one", file: "first") if number == 1
+    write_commit("shared change", file: "common") if number == 2 && merge_kind == :redundant
+    return write_commit("issue 3", file: "third") if number == 3
     write_commit("issue #{number}")
   end
 
@@ -427,13 +437,14 @@ module ProjectStackOrigin
     git("checkout", "-q", "main")
     merge == :regular ? git("merge", "--no-ff", "-m", "merge", upstream) : squash
     write_commit("incompatible upstream edit") if merge == :conflict
-    git("push", "-q", "origin", "main", child)
+    git("push", "-q", "origin", "main", child, *Array(grandchild))
     preserve_checkout
   end
 
   def squash
     git("merge", "--squash", upstream)
     git("commit", "-q", "-m", "squash")
+    write_commit("shared change", file: "common") if merge_kind == :redundant
   end
 
   def preserve_checkout
@@ -636,5 +647,99 @@ class ProjectStackRebaseSafetyTest < Minitest::Test
     assert_empty client.edits
     assert_nil project.reload!.state.dig("runtime", "stack_retargets", "ISS-2")
     assert_isolated
+  end
+end
+
+class ProjectStackRebaseHistoryTest < Minitest::Test
+  include ProjectStackOrigin
+
+  def test_already_published_descendants_follow_the_rewritten_branch_without_a_base_edit
+    build_stack(third: :published)
+    assert_equal [[2, upstream, "main"]], moves(reconcile)
+    assert_equal [["example/app", 2, "main"]], client.edits
+    assert_descendant
+    assert_isolated
+  end
+
+  def test_unfinished_descendant_follows_the_new_tip_only_after_delivery
+    build_stack(third: :published)
+    run = child_run(spawned.last.last)
+    defer_third(run)
+    assert_equal [], moves(reconcile)
+    assert_descendant
+  end
+
+  def test_a_second_squash_uses_the_previously_rewritten_range
+    build_stack(third: :published)
+    squash_middle_after_replay
+    assert_equal [[3, child, "main"]], moves(reconcile)
+    assert_equal "issue 3", git_in(origin, "log", "--format=%s", "main..#{grandchild}").strip
+    assert_equal git_in(origin, "rev-parse", "main"), git_in(origin, "rev-parse", "#{grandchild}^")
+  end
+
+  def test_a_human_update_to_the_rewritten_parent_blocks_a_deferred_replay
+    build_stack(third: :published)
+    defer_third(child_run(spawned.last.last))
+    advance_branch(child, parent: tip)
+    assert_equal "stale_remote_head", reconcile.dig("retarget_errors", 0, "code")
+    assert_equal client.prs[3]["headRefOid"], git_in(origin, "rev-parse", grandchild).strip
+  end
+
+  def test_a_redundant_commit_is_kept_alongside_remaining_child_work
+    build_stack(merge: :redundant)
+    assert_equal [[2, upstream, "main"]], moves(reconcile)
+    assert_equal ["issue 2", "shared change"], git_in(origin, "log", "--format=%s", "main..#{child}").lines.map(&:strip)
+    assert_equal "shared", git_in(origin, "diff", "--name-only", "main...#{child}").strip
+    assert_isolated
+  end
+
+  def test_an_executable_checkout_hook_is_neither_invoked_nor_a_blocker
+    build_stack
+    marker = install_checkout_hook
+    assert_equal [[2, upstream, "main"]], moves(reconcile)
+    refute File.exist?(marker)
+    assert_isolated
+  end
+
+  private
+
+  def squash_middle_after_replay
+    reconcile
+    client.prs[3]["headRefOid"] = git_in(origin, "rev-parse", grandchild).strip
+    client.merge!(2)
+    advance_branch("main", parent: "main")
+  end
+
+  def advance_branch(branch, parent:)
+    sha = git("commit-tree", "#{tip}^{tree}", "-p", parent, "-m", "advance #{branch}").strip
+    git("push", "origin", "#{sha}:refs/heads/#{branch}")
+  end
+
+  def assert_descendant
+    assert_equal tip, git_in(origin, "rev-parse", "#{grandchild}^").strip
+    assert_equal "issue 3", git_in(origin, "log", "--format=%s", "#{child}..#{grandchild}").strip
+    assert_equal "third", git_in(origin, "diff", "--name-only", "#{child}...#{grandchild}").strip
+    assert_no_repeat
+  end
+
+  def assert_no_repeat
+    revision = project.reload!.state["revision"]
+    assert_equal [[], nil], reconcile.values_at("retargeted", "retarget_errors")
+    assert_equal revision, project.reload!.state["revision"]
+    assert_equal 2, git_in(origin, "reflog", "show", "--format=%H", grandchild).lines.size
+  end
+
+  def defer_third(run)
+    run.update(status: "paused")
+    assert_match(/child run is paused/, reconcile.dig("retarget_errors", 0, "error"))
+    assert_equal client.prs[3]["headRefOid"], git_in(origin, "rev-parse", grandchild).strip
+    run.update(status: "delivered")
+  end
+
+  def install_checkout_hook
+    hook = File.join(repo, ".git", "hooks", "post-checkout")
+    git("config", "core.hooksPath", File.dirname(hook))
+    File.write(hook, "#!/bin/sh\ntouch \"$0.ran\"\nexit 1\n", perm: 0o755)
+    "#{hook}.ran"
   end
 end
