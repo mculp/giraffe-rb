@@ -436,9 +436,13 @@ class HarnessMirrorExtrasRegressionTest < Minitest::Test
   end
 
   def assert_colliding_path_keys_preserved
-    raw = {"/checkout/api/test.rb" => "api_ok", "/checkout/web/test.rb" => "web_ok", "test.rb (redacted 2)" => "lit_ok"}
-    scrubbed = Giraffe::MirrorScrubValues.tree(raw)
-    assert_equal %w[api_ok web_ok lit_ok].sort, scrubbed.values.sort
+    raw = {"/checkout/api/test.rb" => "api_failed", "/checkout/web/test.rb" => "web_ok", "test.rb" => "lit_passed", "test.rb (redacted 2)" => "lit_suffix"}
+    [raw, raw.to_a.reverse.to_h].each { |input| assert_literal_keys_kept(Giraffe::MirrorScrubValues.tree(input)) }
+  end
+
+  def assert_literal_keys_kept(scrubbed)
+    assert_equal ["lit_passed", "lit_suffix"], scrubbed.values_at("test.rb", "test.rb (redacted 2)")
+    assert_equal %w[api_failed lit_passed lit_suffix web_ok], scrubbed.values.sort
     refute_match(%r{/checkout/}, JSON.generate(scrubbed))
   end
 

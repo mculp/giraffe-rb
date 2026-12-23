@@ -51,21 +51,21 @@ module Giraffe
     end
 
     def scrub_hash(hash)
-      seen = {}
-      hash.each_with_object({}) { |(key, item), out| out[unique_key(key, seen: seen)] = tree(item) }
+      mapped = hash.map { |key, item| [key, key.is_a?(String) ? text(key) : key, item] }
+      taken = mapped.each_with_object({}) { |(key, base, _), set| set[key] = true if base == key }
+      mapped.each_with_object({}) { |(key, base, item), out| out[assign_key(key, base: base, taken: taken)] = tree(item) }
     end
 
-    def unique_key(key, seen:)
-      base = key.is_a?(String) ? text(key) : key
-      return base unless base.is_a?(String)
-      candidate = seen.key?(base) ? next_key(base, seen: seen) : base
-      seen[candidate] = true
+    def assign_key(key, base:, taken:)
+      return key if base == key || !base.is_a?(String)
+      candidate = taken.key?(base) ? next_key(base, taken: taken) : base
+      taken[candidate] = true
       candidate
     end
 
-    def next_key(base, seen:)
+    def next_key(base, taken:)
       suffix = 2
-      suffix += 1 while seen.key?("#{base} (redacted #{suffix})")
+      suffix += 1 while taken.key?("#{base} (redacted #{suffix})")
       "#{base} (redacted #{suffix})"
     end
 
