@@ -69,7 +69,7 @@ module Giraffe
         progress = Steps::Build::RoundProgress.read(run, attempt: attempt["attempt_id"])
         node["build_round"] = progress if progress
         attach_build_details(node, attempt_id: attempt["attempt_id"])
-        return unless node["status"] == "paused" && error == Steps::Build::RoundProgress::LIMIT_REASON
+        return unless node["status"] == "paused" && Steps::Build::RoundProgress::STOP_REASONS.include?(error)
         node["build_recovery"] = {"reason" => "fix_round_limit", "worktree" => local_worktree}.compact
       end
 

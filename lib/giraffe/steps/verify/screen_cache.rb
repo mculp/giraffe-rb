@@ -46,7 +46,7 @@ module Giraffe
           Array(shots).all? { |shot| shot.is_a?(Hash) && File.file?(shot["path"].to_s) }
         end
 
-        def view_paths(mode) = ViewPaths.new(patterns: run.config["screen_check_paths"], mode: mode)
+        def view_paths(mode) = ViewPaths.configured(run.config, mode: mode)
       end
     end
   end

@@ -57,7 +57,7 @@ module Giraffe
           triage = scope.inputs(context.artifact("triage_brief"))
           diff = context.git.diff(context.worktree, base: context.base_sha)
           evidence = { "diff" => diff, "checks" => content["checks"], "screenshots" => content["screenshots"].to_a }
-          triage.merge(evidence, repro_report ? { "repro_report" => repro_report } : {})
+          triage.merge(evidence, content.slice("screen_check_provenance"), repro_report ? { "repro_report" => repro_report } : {})
         end
 
         def audit_record(output, candidate:)

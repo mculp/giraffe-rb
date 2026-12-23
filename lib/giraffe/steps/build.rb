@@ -3,6 +3,7 @@
 require_relative "build/batches"
 require_relative "build/recovery"
 require_relative "build/repo_checks"
+require_relative "build/review_inputs"
 require_relative "build/rounds"
 require_relative "../workflows/skipped_inputs"
 
@@ -80,8 +81,7 @@ module Giraffe
       end
 
       def ask_final_review(plan, index:, checks:)
-        inputs = {"plan" => plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
-        context.ask("review", inputs: inputs, unit: "review-#{index}")
+        context.ask("review", inputs: ReviewInputs.new(context).for(plan, checks: checks), unit: "review-#{index}")
       end
 
       def completed_reviews(latest)

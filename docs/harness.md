@@ -102,7 +102,8 @@ plugin can make it run a step it skipped.
 1. Load the run from Temper and take its lease (Open questions).
 2. Ask the coordinator what is runnable (`coordinate.rb check`). The coordinator policy, red edges,
    and fix-round limit stay as they are. BUILD checks and reviews the final fix before it decides
-   it hit the fix-round limit.
+   it hit the fix-round limit. A fix that changes nothing stops BUILD at once, because the same commit
+   would only get the same review.
 3. Start every runnable step. Code steps run as subprocesses. Model calls go to the runner, and a
    step may make several.
 4. Record each outcome with `finish` or `fail`, and write it to Temper as the Temper store section
@@ -116,7 +117,7 @@ plugin can make it run a step it skipped.
 | WORKTREE | Creates the worktree, branch, and test DB | Nothing |
 | TRIAGE | Fetches the ticket | Reads it, names a stacked base and any proof beyond specs, and raises questions (triage) |
 | INVESTIGATE | Fetches the ticket's links, linked PRs, the Temper read block, and the knowledge blocks (`docs/knowledge.md`) before any model runs | Three calls: the ticket and prior art on Haiku, the codebase on Sonnet (investigation) |
-| REPRODUCE | Reruns the probe on the base, fails the step if the result differs from the report, and checks the worktree is unchanged | Writes and runs a throwaway probe in the run's state directory (repro) |
+| REPRODUCE | Reruns the probe on the base, fails the step if the result differs from the report, and checks the worktree is unchanged | Writes a throwaway probe, in the language `spec_command`, the manifests or the checks show (Ruby, Node or Python), for the run's state directory (repro) |
 | PLAN | Posts the plan to the Linear ticket; a failed post leaves it in the run record and the DONE report | The test plan and the grounded plan, with the surveyed `ui` and the outcome clauses (outcome, plan) |
 | BUILD | Runs autocorrecting lint and the specs, commits, and finishes only with `build_manifest` and `self_review` for HEAD | A fresh writer call per batch (build); review and simplify (review); judging their findings (judgment) |
 | VERIFY | Runs specs and lint, the screen checks with their screenshots kept, the regression spec on base and on the fix, and the mutation audit | The acceptance audit against the ticket, without the plan, with a look at every screenshot, and the spec audit (audit); judging their findings (judgment) |
@@ -151,7 +152,7 @@ exception: a change people can see with nothing to look at it waits for a person
 | A `review-bot` label | Adds no label, and DONE does not wait for a Review Bot review |
 | `.github/PULL_REQUEST_TEMPLATE.md` | Has PUBLISH write Description (the change, with the ticket link) and Notes (proof and steps to exercise it) |
 | A linter, or the test command the app uses | Runs the repo's own test command, and records that no linter ran |
-| `screen_checks` | Asks a person to look at each candidate of a ticket marked `ui` before its audit |
+| `screen_checks` | Asks a person to look at each candidate of a ticket marked `ui` before its audit, unless `screen_check_paths` is set and the candidate changes no file it names |
 | A `review-app` label or deploy | Skips REVIEW-APP |
 | The main app repo as the run's repo | Searches prior art in the repo the run is in |
 

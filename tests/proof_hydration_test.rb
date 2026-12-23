@@ -68,7 +68,7 @@ class ProofCheckoutHydrationUnitTest < Minitest::Test
 
   def assert_probe_succeeds_in_proof_checkout(repo:, git:, cfg:)
     probe = Giraffe::Steps::Reproduce::Probe.new(git: git, checks: Giraffe::Checks.new(cfg),
-                                                 directory: File.join(tmp, "probe"), subdir: "apps/ledger")
+                                                 directory: File.join(tmp, "probe"), config: {"repo_subdir" => "apps/ledger"})
     result = probe.run(PROBE_SOURCE, repo: repo, sha: git.head(repo))
     assert_equal [0, "7", "node stored-probe.mjs"], [result["exit_code"], result["excerpt"].strip, result["command"]]
   end

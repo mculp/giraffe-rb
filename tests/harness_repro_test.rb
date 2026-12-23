@@ -229,7 +229,7 @@ class HarnessReproductionRecoveryTest < Minitest::Test
       "status" => "reproduced", "base_sha" => run.state.dig("runtime", "base_sha"), "rerun" => "test/greeting_test.rb",
       "evidence" => [{"command" => "ruby stored-probe.rb", "excerpt" => "wrong greeting\n"}]), kept_artifact(run, family: "repro_report")
     assert_equal [{"ticket" => ticket, "investigation" => kept_artifact(run, family: "investigation_report"), "outcomes" => clauses,
-                   "base_sha" => run.state.dig("runtime", "base_sha")}] * 3, inputs_of_calls_to("reproduce")
+                   "base_sha" => run.state.dig("runtime", "base_sha"), "probe" => {"language" => "Ruby", "file" => "probe.rb", "run_with" => "ruby"}}] * 3, inputs_of_calls_to("reproduce")
   end
 
   def test_a_reproduction_reported_before_a_crash_is_finished_without_running_its_probe_again

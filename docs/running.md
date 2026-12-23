@@ -224,7 +224,10 @@ text ends past the screen's edge. [The fixture's check](../tests/fixtures/screen
 A ticket that TRIAGE or PLAN marks `ui` goes red if the commands leave no screenshot.
 
 With no `screen_checks` declared, a `ui` ticket asks a person to look at each candidate before its audit, and their
-answer is the audit's evidence. Pictures stay on the execution host: only their digests reach Temper or a restored run.
+answer is the audit's evidence. `screen_check_paths` names the files that draw a screen, as globs or path prefixes such
+as `["panel/**"]`. When it is set and no file changed since the base matches, a ticket marked `ui` gets no such question:
+VERIFY goes on, and the verification artifact's `screen_check_provenance` and the journal say why. Paths may be written
+from the git root or from the configured package. Without `screen_check_paths`, the question is always asked. Pictures stay on the execution host: only their digests reach Temper or a restored run.
 
 ## Commands
 

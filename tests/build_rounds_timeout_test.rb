@@ -81,9 +81,16 @@ class BuildRoundsTimeoutTest < Minitest::Test
     assert_cached_failure(rounds: rounds, context: context)
   end
 
+  def test_a_last_round_that_changes_nothing_has_reached_the_limit
+    context = FakeContext.new(check_sequence: FAILURE_SEQUENCE)
+    context.run.config["max_fix_rounds"] = 1
+    rounds = Giraffe::Steps::Build::Rounds.new(context, plan: {"steps" => []}, batch: NoEditBatch)
+    assert_equal Giraffe::Steps::Build::RoundProgress::LIMIT_REASON, assert_raises(Giraffe::Error) { rounds.call }.message
+  end
+
   private def assert_cached_failure(rounds:, context:)
     error = assert_raises(Giraffe::Error) { rounds.call }
-    assert_equal Giraffe::Steps::Build::RoundProgress::LIMIT_REASON, error.message
+    assert_equal Giraffe::Steps::Build::RoundProgress::NO_CHANGE_REASON, error.message
     assert_equal 1, context.check_runs
     assert_equal 1, context.review_calls.size
   end

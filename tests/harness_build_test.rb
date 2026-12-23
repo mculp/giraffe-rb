@@ -481,7 +481,7 @@ class HarnessRepairEvidenceTest < Minitest::Test
     execute(run, data: data)
     assert_equal "draft_pr", run.state["status"]
     reviews = calls_to("review").map { |call| build_inputs(call) }
-    assert_equal %w[ticket plan diff checks], reviews.first.keys
+    assert_equal %w[ticket plan diff checks verified_after_build], reviews.first.keys
     reviews
   end
 
@@ -634,7 +634,7 @@ class HarnessFixRoundLimitTest < Minitest::Test
   include HarnessFixture
   extend HarnessSharding
 
-  def test_build_gives_up_when_its_fixes_run_out_of_rounds_and_a_fix_that_changed_nothing_is_not_reviewed
+  def test_build_stops_at_the_first_fix_that_changed_nothing
     data, blocking = read_blocking_for_build_gives_up_when
     assert_build_gives_up(data)
     assert_findings(blocking)
@@ -651,14 +651,14 @@ class HarnessFixRoundLimitTest < Minitest::Test
   private def assert_build_gives_up(data)
     run = start(max_fix_rounds: 2)
     error = assert_raises(Giraffe::Error) { execute(run, data: data) }
-    assert_equal "BUILD reached its fix-round limit; the writer remains open for inspection", error.message
+    assert_equal Giraffe::Steps::Build::RoundProgress::NO_CHANGE_REASON, error.message
     assert_equal [error.message, "paused"], run.state.values_at("error", "status")
     assert_equal 1, calls_to("review").length, "a fix that changed nothing leaves nothing new to review"
   end
 
   private def assert_findings(blocking)
-    assert_equal 3, calls_to("build").length, "the unit, and then a fix for each round"
-    assert_equal [[blocking]] * 2, calls_to("build").last(2).map { |call| build_inputs(call)["findings"] }
+    assert_equal 2, calls_to("build").length, "the unit, and then one fix"
+    assert_equal [blocking], build_inputs(calls_to("build").last)["findings"]
     assert_empty github.calls
   end
 

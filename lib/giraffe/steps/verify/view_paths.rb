@@ -11,6 +11,13 @@ module Giraffe
         VIEW_EXT = ScreenChecks::ViewDiff::VIEW_EXT
         VIEW_DIR = ScreenChecks::ViewDiff::VIEW_DIR
 
+        # Git names files from its root, but a package's configuration may name them from the package.
+        def self.configured(config, mode:)
+          patterns, subdir = Array(config["screen_check_paths"]), config["repo_subdir"]
+          nested = subdir ? patterns.map { |pattern| File.join(subdir, pattern.strip.delete_prefix("./")) } : []
+          new(patterns: patterns + nested, mode: mode)
+        end
+
         def initialize(patterns: [], mode: "screen_checks")
           @diff = ScreenChecks::ViewDiff.new(patterns: patterns, mode: mode)
         end

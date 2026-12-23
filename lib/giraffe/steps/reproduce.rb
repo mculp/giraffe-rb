@@ -32,7 +32,10 @@ module Giraffe
         context.ask("reproduce", inputs: inputs) { |output| save(output) }
       end
 
-      def inputs = {"investigation" => optional_artifact("investigation_report"), "outcomes" => context.clause_ids, "base_sha" => context.base_sha}.compact
+      def inputs
+        {"investigation" => optional_artifact("investigation_report"), "outcomes" => context.clause_ids, "base_sha" => context.base_sha,
+         "probe" => ProbeStack.resolve(context.workdir, config: context.run.config).to_input}.compact
+      end
 
       def optional_artifact(family)
         context.artifact(family)
@@ -54,7 +57,7 @@ module Giraffe
         context.put("repro_report", content: report(output: output, result: result))
       end
 
-      def probe = Probe.new(git: context.git, checks: context.checks, directory: File.join(context.run.directory, "probe"), subdir: context.run.config["repo_subdir"])
+      def probe = Probe.new(git: context.git, checks: context.checks, directory: File.join(context.run.directory, "probe"), config: context.run.config)
 
       def confirm!(output:, result:)
         return if result["exit_code"] == output["expected_exit"] && result["excerpt"].include?(output["expected_output"])
