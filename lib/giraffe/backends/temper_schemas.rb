@@ -8,18 +8,20 @@ module Giraffe
       def load_pin(map)
         @pin = map
         @legacy = map && KindMap.pre_activity?(map, current)
-        raise Temper::Error, KindMap::MISMATCH unless map.nil? || map == current || legacy
+        @legacy_extras = map && KindMap.pre_extras?(map, current)
+        raise Temper::Error, KindMap::MISMATCH unless map.nil? || KindMap.compatible?(map, current)
       end
 
       def pin_current = @pin = current
+      def holds?(kind) = pin.nil? || pin.key?(kind)
       def physical(kind) = pin ? pin.fetch(kind) : kind
-      def schemas = legacy ? PrGraph::Shapes.build(activity: false) : shapes
+      def schemas = PrGraph::Shapes.build(activity: !legacy, extras: !legacy_extras)
       def encode(kind, content:) = legacy_event?(kind) ? LegacyActivity.encode(content) : content
       def decode(kind, content:) = legacy_event?(kind) ? LegacyActivity.decode(content) : content
 
       private
 
-      attr_reader :legacy
+      attr_reader :legacy, :legacy_extras
 
       def shapes = @shapes ||= PrGraph::Shapes.build
       def current = KindMap.current(shapes)

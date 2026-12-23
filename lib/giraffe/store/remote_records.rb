@@ -11,6 +11,7 @@ module PrGraph
 
     def open! = backend.open!
     def contents(kind) = backend.contents(kind)
+    def supports_kind?(kind) = backend.respond_to?(:supports_kind?) ? backend.supports_kind?(kind) : true
     def to_s = backend.to_s
 
     def commit(kind:, content:, precedence:, correlation:)
@@ -36,12 +37,29 @@ module PrGraph
              correlation: manifest.name[Store::MANIFEST_NAME, :attempt] || run_id)
     end
 
+    def commit_tool_output(name, sha256:, text:)
+      content = {"name" => name, "sha256" => sha256, "text" => text}
+      commit(kind: Store::TOOL_OUTPUT, content: content, precedence: 0, correlation: name.delete_suffix(".json"))
+    end
+
+    def commit_call(seq, digest:, entry:)
+      commit(kind: Store::CALL_LOG, content: {"seq" => seq, "digest" => digest, "entry" => entry}, precedence: seq, correlation: run_id)
+    end
+
     def read_records(kind)
       raise Store::Error, "#{backend} holds no run #{run_id}" unless backend.holds_run?
       contents(kind)
     end
 
-    def latest_checkpoint = read_records(Shapes::HARNESS).max_by { |row| row.fetch("revision") }
+    def latest_checkpoint
+      read_records(Shapes::HARNESS).each_with_index.max_by { |row, index| checkpoint_rank(row, index: index) }&.first
+    end
+
+    def checkpoint_rank(row, index:)
+      cp = row.dig("runtime", "sync_checkpoint")
+      enriched = cp.is_a?(Hash) && (cp.key?("tool_outputs") || cp.key?("calls")) ? 1 : 0
+      [row.fetch("revision"), enriched, index]
+    end
 
     def evidence
       Shapes.family_kinds.flat_map { |kind| contents(kind) }.to_h do |content|

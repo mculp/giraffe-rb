@@ -46,25 +46,30 @@ module Giraffe
       end
 
       def commit(kind:, content:, precedence:, correlation:)
-        physical = resource.physical_kind(kind)
-        calls.with_file(JSON.generate(resource.kinds.encode(kind, content: content))) do |path|
-          calls.call("data-artifact", "commit", resource.id, "--kind", physical, "--intent", "member", "--precedence", precedence.to_s,
-                     "--content", "@#{path}", "--correlation", correlation).fetch("artifact_id")
-        end
+        raise Error, "remote run predates #{kind} storage" unless resource.holds_kind?(kind)
+        encoded = JSON.generate(resource.kinds.encode(kind, content: content))
+        calls.with_file(encoded) { |path| commit_file(kind, path: path, precedence: precedence, correlation: correlation) }
       end
 
       def contents(kind)
+        return [] unless resource.holds_kind?(kind)
         rows = calls.call("data-artifact", "list", resource.id, "--kind", resource.physical_kind(kind))
         rows.map { |row| resource.kinds.decode(kind, content: row.fetch("content")) }
       end
 
       def holds_run? = resource.holds_run?
+      def supports_kind?(kind) = resource.holds_kind?(kind)
       def to_s = context
       def settings = {"backend" => "temper", "context" => context}
 
       private
 
       attr_reader :context, :calls, :resource
+
+      def commit_file(kind, path:, precedence:, correlation:)
+        calls.call("data-artifact", "commit", resource.id, "--kind", resource.physical_kind(kind), "--intent", "member",
+                   "--precedence", precedence.to_s, "--content", "@#{path}", "--correlation", correlation).fetch("artifact_id")
+      end
 
       def call_options(options)
         clock = options.fetch(:clock, Kernel)

@@ -31,6 +31,7 @@ module Giraffe
 
     def status = status_file.read(default: unsynced)
     def read_records(kind) = remote.read_records(kind)
+    def supports_kind?(kind) = remote.supports_kind?(kind)
     def commit_evidence(*evidence) = remote.commit_evidence(*evidence)
     def destination = backend
 
@@ -53,6 +54,8 @@ module Giraffe
     end
 
     def publish_manifest(name, text:) = remote.commit_manifest(name, text)
+    def publish_tool_output(name, sha256:, text:) = remote.commit_tool_output(name, sha256: sha256, text: text)
+    def commit_call(seq, digest:, entry:) = remote.commit_call(seq, digest: digest, entry: entry)
     def sync = guarded { status_file.write(yield) }
 
     def publish_checkpoint(content, revision:)

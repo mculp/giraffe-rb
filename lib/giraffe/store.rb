@@ -23,13 +23,17 @@ module PrGraph
     UUID = Shapes::PATTERNS.fetch("uuid").delete_prefix("^").delete_suffix("$")
     ARTIFACT_ID = /\A#{UUID}\z/
     MANIFEST_NAME = /\A(?<attempt>#{UUID})\.[a-z_]+\.json\z/i
+    TOOL_OUTPUT_NAME = /\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json\z/
     EVENT_LOG = Shapes::EVENT_LOG
     ARTIFACT_LOG = Shapes::ARTIFACT_LOG
     FAILURE_LOG = Shapes::FAILURE_LOG
     MANIFEST = Shapes::MANIFEST
+    TOOL_OUTPUT = Shapes::TOOL_OUTPUT
+    CALL_LOG = Shapes::CALL_LOG
 
     attr_reader :run_id
-    def_delegators :records, :commit, :commit_evidence, :commit_manifest, :read_records, :latest_checkpoint
+    def_delegators :records, :commit, :commit_evidence, :commit_manifest, :commit_tool_output, :commit_call,
+                   :read_records, :supports_kind?, :latest_checkpoint
 
     def initialize(backend:, run_id:)
       @run_id = run_id

@@ -3,6 +3,7 @@
 require "digest"
 require "fileutils"
 require "set"
+require_relative "hydration_extras"
 require_relative "hydration_stage"
 
 module PrGraph
@@ -37,10 +38,11 @@ module PrGraph
   end
 
   class HydrationRecords
-    Snapshot = Data.define(:journals, :blobs, :manifests) do
+    Snapshot = Data.define(:journals, :blobs, :manifests, :tool_outputs, :calls) do
       def counts
         {"events" => journals.fetch(".jsonl").length, "artifacts" => journals.fetch(".artifacts.jsonl").length,
-         "failures" => journals.fetch(".failures.jsonl").length, "blobs" => blobs.length, "manifests" => manifests.length}
+         "failures" => journals.fetch(".failures.jsonl").length, "blobs" => blobs.length, "manifests" => manifests.length,
+         "tool_outputs" => tool_outputs.length, "calls" => calls.length}
       end
     end
 
@@ -52,8 +54,9 @@ module PrGraph
     def read
       checkpoint = records.latest_checkpoint&.dig("runtime", "sync_checkpoint")
       journals = read_journals(checkpoint)
+      tool_outputs, calls = HydrationExtras.new(records).read(checkpoint)
       Snapshot.new(journals: journals, blobs: blobs_for(journals.fetch(".artifacts.jsonl")),
-                   manifests: manifests_for(journals.fetch(".jsonl"), checkpoint: checkpoint))
+                   manifests: manifests_for(journals.fetch(".jsonl"), checkpoint: checkpoint), tool_outputs: tool_outputs, calls: calls)
     end
 
     private
