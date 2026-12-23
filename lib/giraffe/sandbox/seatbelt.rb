@@ -40,7 +40,7 @@ module Giraffe
         tools = tools_in(home)
         # A linked configuration file is read through its link, so both are named.
         configuration = GIT_CONFIGURATION.map { |path| File.join(home, path) }.flat_map { |path| File.exist?(path) ? [path, File.realpath(path)].uniq : [path] }
-        extra = git_dirs.nil? ? linked_git_dirs(checkout, home: home) : git_dirs
+        extra = git_dirs.nil? ? linked_git_metadata(checkout, home: home).git_dirs : git_dirs
         [checkout, *configuration, *tools, *libraries_beside(tools), *extra]
       end
 
@@ -72,30 +72,36 @@ module Giraffe
       # Paths are named as they really are: a rule about a link would not cover what it points at.
       def profile(cwd:, network:, writes: true)
         checkout, home = File.realpath(cwd), File.realpath(Dir.home)
-        git_dirs = linked_git_dirs(checkout, home: home)
+        meta = linked_git_metadata(checkout, home: home)
         # Lint and builds need to write in the checkout and the temporary directories, and tools write to the devices.
         # A read-only tool cannot change the checkout or the engine, even when either sits inside a temp dir.
         writable = [(checkout if writes), File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
         # The credentials come after the network's rules, so they stay out of whatever those leave readable.
-        [*PREAMBLE, *network_rules(network: network, home: home, checkout: checkout, git_dirs: git_dirs),
-         *write_rules(places: writable, checkout: checkout, writes: writes, git_dirs: git_dirs), *credential_rules(home), *keychain_rules].join("\n")
+        [*PREAMBLE, *network_rules(network: network, home: home, checkout: checkout, meta: meta),
+         *write_rules(places: writable, checkout: checkout, writes: writes, meta: meta), *credential_rules(home), *keychain_rules].join("\n")
       end
 
-      def network_rules(network:, home:, checkout:, git_dirs:) = network ? home_with_the_network(home: home, checkout: checkout, git_dirs: git_dirs) : ["(deny network*)"]
-      def write_rules(places:, checkout:, writes:, git_dirs:)
+      def network_rules(network:, home:, checkout:, meta:) = network ? home_with_the_network(home: home, checkout: checkout, meta: meta) : ["(deny network*)"]
+      def write_rules(places:, checkout:, writes:, meta:)
         rules = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})"]
-        denied = [*(writes ? [] : [checkout, ToolEnv::ROOT]), *git_dirs].uniq
-        denied.empty? ? rules : rules + ["(deny file-write* #{subpaths(denied)})"]
+        denied = [*subpaths_list(writes: writes, checkout: checkout, git_dirs: meta.git_dirs), *literals(meta.dot_git ? [meta.dot_git] : [])]
+        denied.empty? ? rules : rules + ["(deny file-write* #{denied.join(' ')})"]
+      end
+      def subpaths_list(writes:, checkout:, git_dirs:)
+        paths = [*(writes ? [] : [checkout, ToolEnv::ROOT]), *git_dirs].uniq
+        paths.empty? ? [] : [subpaths(paths)]
       end
       def credential_rules(home) = ["(deny file-read* #{subpaths(CREDENTIALS.map { |path| File.join(home, path) })})"]
       def keychain_rules = ["(deny mach-lookup #{KEYCHAIN.map { |name| "(global-name #{name.inspect})" }.join(' ')})"]
 
-      def home_with_the_network(home:, checkout:, git_dirs:)
-        reads = [*readable_with_the_network(checkout, home: home, git_dirs: git_dirs), *ToolEnv.readable(home)]
-        ["(deny file-read* #{subpaths([home])})", "(allow file-read-metadata)", "(allow file-read* #{subpaths(reads)})"]
+      def home_with_the_network(home:, checkout:, meta:)
+        reads = [*readable_with_the_network(checkout, home: home, git_dirs: meta.git_dirs), *ToolEnv.readable(home)]
+        allows = [subpaths(reads), *literals(meta.read_literals)].join(" ")
+        ["(deny file-read* #{subpaths([home])})", "(allow file-read-metadata)", "(allow file-read* #{allows})"]
       end
 
-      def linked_git_dirs(checkout, home:) = GitWorktreePaths.new(checkout, home: home, credentials: CREDENTIALS).call
+      def linked_git_metadata(checkout, home:) = GitWorktreePaths.new(checkout, home: home, credentials: CREDENTIALS).metadata
+      def literals(paths) = paths.map { |path| "(literal #{path.inspect})" }
 
       def tools_in(home) = path_directories.select { |dir| dir.start_with?("#{home}/") }
       def path_directories = ENV["PATH"].to_s.split(File::PATH_SEPARATOR).select { |dir| File.directory?(dir) }.map { |dir| File.realpath(dir) }

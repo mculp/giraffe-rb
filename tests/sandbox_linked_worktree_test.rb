@@ -112,7 +112,18 @@ class GitWorktreePathsTest < Minitest::Test
   def test_cyclic_commondir_terminates_safely
     cycle = File.join(root, "cycle")
     write_fake_git_dir(cycle, commondir_value: ".")
-    assert_equal [cycle], resolve_paths(worktree_pointing_to(cycle))
+    assert_equal [], resolve_paths(worktree_pointing_to(cycle))
+  end
+
+  def test_unrelated_repo_without_backlink_is_refused
+    assert_equal [], resolve_paths(worktree_pointing_to(commondir))
+  end
+
+  def test_forged_gitdir_with_external_commondir_is_refused
+    forged = File.join(root, "forged")
+    wt_dir = worktree_pointing_to(forged)
+    write_fake_git_dir(forged, commondir_value: commondir, backlink: File.join(wt_dir, ".git"))
+    assert_equal [], resolve_paths(wt_dir)
   end
 
   def test_mismatched_worktree_backlink_is_refused
@@ -176,6 +187,15 @@ class SeatbeltLinkedWorktreeTest < Minitest::Test
   def test_linked_worktree_allows_checkout_write_and_denies_parent_writes
     assert_write_allowed(File.join(worktree, "allowed-write.txt"))
     [gitdir, commondir, main_repo].each { |dir| assert_write_denied(dir, cwd: worktree, network: true) }
+    assert_file_write_denied(File.join(worktree, ".git"))
+  end
+
+  def test_git_commands_succeed_from_monorepo_package_inside_linked_worktree
+    pkg = make_package("apps/billing")
+    assert_git_ok("rev-parse", "--is-inside-work-tree", cwd: pkg, expected: "true\n")
+    assert_git_ok("status", "--short", cwd: pkg, expected: " M ../../a.txt\n")
+    assert_read_denied(File.join(worktree, "secret.txt"), cwd: pkg)
+    assert_read_denied(File.join(main_repo, "parent-secret.txt"), cwd: pkg)
   end
 
   def test_linked_worktree_denies_reading_parent_repo_working_tree_with_network
@@ -212,8 +232,26 @@ class SeatbeltLinkedWorktreeTest < Minitest::Test
     refute File.exist?(target)
   end
 
-  private def assert_git_ok(*args, expected:)
-    out, err, status = run_in_seatbelt(["git", *args], network: true, writes: true)
+  private def make_package(rel_path)
+    File.write(File.join(worktree, "a.txt"), "modified\n")
+    File.write(File.join(worktree, "secret.txt"), "do-not-read\n")
+    File.join(worktree, rel_path).tap { |dir| FileUtils.mkdir_p(dir) }
+  end
+
+  private def assert_read_denied(path, cwd:)
+    _out, err, status = run_in_seatbelt(["/bin/cat", path], cwd: cwd, network: true)
+    refute status.success?, "expected Seatbelt to deny reading #{path}"
+    assert_includes err, "Operation not permitted"
+  end
+
+  private def assert_file_write_denied(target)
+    _out, err, status = run_in_seatbelt([RbConfig.ruby, "-e", "File.write(ARGV[0], 'nope')", target])
+    refute status.success?, "expected Seatbelt to deny overwriting #{target}"
+    assert_includes err, "Operation not permitted"
+  end
+
+  private def assert_git_ok(*args, expected:, cwd: worktree)
+    out, err, status = run_in_seatbelt(["git", *args], cwd: cwd, network: true, writes: true)
     assert status.success?, "git #{args.join(' ')} failed: #{err}"
     assert_includes out, expected
   end
