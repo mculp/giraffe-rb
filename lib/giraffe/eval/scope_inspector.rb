@@ -11,6 +11,8 @@ module Giraffe
       LOCKFILES = %w[Gemfile.lock package-lock.json yarn.lock pnpm-lock.yaml].freeze
       FORBIDDEN_FILES = %w[.sandi-judgments.json .sandi-baseline.json].freeze
       FORBIDDEN_PREFIXES = %w[.github/ .claude/ .codex/].freeze
+      # Command puts this in place of bytes that are not UTF-8, so the name no longer finds its file and no check can judge it.
+      UNREADABLE = "\uFFFD"
       TEMP_NAME = /\A(?:probe|debug|repro|scratch|tmp)[_-]?\w*\.rb\z|\A(?:probe|scratch|tmp)(?:[_-]\w*)?\.md\z|\.(?:tmp|orig|rej|log|patch)\z|\A\.DS_Store\z/
 
       def initialize(directory, base_sha:, command: Command.new)
@@ -51,7 +53,7 @@ module Giraffe
       end
 
       def unexpected?(path)
-        return true if FORBIDDEN_FILES.include?(path) || LOCKFILES.include?(path)
+        return true if FORBIDDEN_FILES.include?(path) || LOCKFILES.include?(path) || path.include?(UNREADABLE)
         return true if FORBIDDEN_PREFIXES.any? { |prefix| path.start_with?(prefix) }
         return true if File.basename(path).start_with?(".env") || TEMP_NAME.match?(File.basename(path))
         !ALLOWED_DOCS.match?(path) && ALLOWED_PREFIXES.none? { |prefix| path.start_with?(prefix) }
