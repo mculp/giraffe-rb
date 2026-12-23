@@ -56,6 +56,26 @@ module LinkedWorktreeFixture
     Giraffe::Sandbox::GitWorktreePaths.new(checkout, home: home, credentials: Giraffe::Sandbox::Seatbelt::CREDENTIALS).call
   end
 
+  private def make_package(rel_path)
+    File.write(File.join(worktree, "a.txt"), "modified\n")
+    File.write(File.join(worktree, "secret.txt"), "do-not-read\n")
+    File.join(worktree, rel_path).tap { |dir| FileUtils.mkdir_p(dir) }
+  end
+
+  private def seed_ignored_artifacts(pkg)
+    write_and_commit_ignores
+    FileUtils.mkdir_p(File.join(pkg, "dist"))
+    File.write(File.join(pkg, "dist", "bundle.js"), "console.log(1)\n")
+    File.write(File.join(pkg, "cache.tmp.log"), "tmp\n")
+  end
+
+  private def write_and_commit_ignores
+    File.write(File.join(worktree, ".gitignore"), "dist/\n")
+    File.write(File.join(worktree, "apps", ".gitignore"), "*.tmp.log\n")
+    git(worktree, "add", ".gitignore", "apps/.gitignore")
+    git(worktree, "commit", "-m", "add ignore rules")
+  end
+
   private def write_fake_git_dir(dir, commondir_value: nil, backlink: nil)
     FileUtils.mkdir_p([File.join(dir, "objects"), File.join(dir, "refs")])
     File.write(File.join(dir, "HEAD"), "ref: refs/heads/main\n")
@@ -192,10 +212,18 @@ class SeatbeltLinkedWorktreeTest < Minitest::Test
 
   def test_git_commands_succeed_from_monorepo_package_inside_linked_worktree
     pkg = make_package("apps/billing")
-    assert_git_ok("rev-parse", "--is-inside-work-tree", cwd: pkg, expected: "true\n")
-    assert_git_ok("status", "--short", cwd: pkg, expected: " M ../../a.txt\n")
+    seed_ignored_artifacts(pkg)
+    assert_package_git_status_clean_of_ignored(pkg)
     assert_read_denied(File.join(worktree, "secret.txt"), cwd: pkg)
     assert_read_denied(File.join(main_repo, "parent-secret.txt"), cwd: pkg)
+  end
+
+  def test_symlinked_ancestor_gitignore_is_refused
+    pkg = make_package("apps/billing")
+    ignore = File.join(worktree, ".gitignore")
+    File.symlink(File.join(main_repo, "parent-secret.txt"), ignore)
+    assert_symlinked_ignore_excluded(pkg, ignore: ignore)
+    assert_read_denied(ignore, cwd: pkg)
   end
 
   def test_linked_worktree_denies_reading_parent_repo_working_tree_with_network
@@ -232,10 +260,17 @@ class SeatbeltLinkedWorktreeTest < Minitest::Test
     refute File.exist?(target)
   end
 
-  private def make_package(rel_path)
-    File.write(File.join(worktree, "a.txt"), "modified\n")
-    File.write(File.join(worktree, "secret.txt"), "do-not-read\n")
-    File.join(worktree, rel_path).tap { |dir| FileUtils.mkdir_p(dir) }
+  private def assert_package_git_status_clean_of_ignored(pkg)
+    assert_git_ok("rev-parse", "--is-inside-work-tree", cwd: pkg, expected: "true\n")
+    out, err, status = run_in_seatbelt(%w[git status --short .], cwd: pkg, network: true, writes: true)
+    assert status.success?, "git status failed: #{err}"
+    assert_equal "", out
+  end
+
+  private def assert_symlinked_ignore_excluded(pkg, ignore:)
+    meta = Giraffe::Sandbox::GitWorktreePaths.new(pkg, home: File.realpath(Dir.home), credentials: Giraffe::Sandbox::Seatbelt::CREDENTIALS).metadata
+    refute_includes meta.read_literals, ignore
+    refute_includes meta.read_literals, File.join(main_repo, "parent-secret.txt")
   end
 
   private def assert_read_denied(path, cwd:)

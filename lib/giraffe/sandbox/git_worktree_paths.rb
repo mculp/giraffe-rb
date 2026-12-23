@@ -107,7 +107,13 @@ module Giraffe
         dirs = verified_worktree_dirs(dot_git)
         return EMPTY if dirs.empty?
         external = dirs.reject { |dir| inside?(dir, parent: checkout) }.uniq
-        Metadata.new(git_dirs: external, read_literals: parents.empty? ? [] : [*parents, dot_git], dot_git: dot_git)
+        Metadata.new(git_dirs: external, read_literals: read_literals(parents, dot_git: dot_git), dot_git: dot_git)
+      end
+
+      def read_literals(parents, dot_git:)
+        return [] if parents.empty?
+        ignores = parents.map { |dir| File.join(dir, ".gitignore") }.select { |path| regular_file?(path) }
+        [*parents, dot_git, *ignores]
       end
 
       def verified_worktree_dirs(dot_git)
