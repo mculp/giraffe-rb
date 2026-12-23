@@ -223,6 +223,13 @@ class EvalProbeMatchingTest < Minitest::Test
     assert_equal true, summary_of(rows)[:reproduced_before_fix]
   end
 
+  def test_ruby_syntax_check_gets_no_test_or_reproduction_credit
+    repro = [use_bash("s1", cmd: "ruby -c bin/giraffe"), res("s1", err: true), edit("e1", path: "/work/repo/lib/x.rb")]
+    verify = [edit("e1", path: "/work/repo/lib/x.rb"), use_bash("c1", cmd: "ruby -c scripts/run_minitest.rb"), res("c1", err: false),
+              use_bash("c2", cmd: "ruby -c ./tests/run_minitest_test.rb"), res("c2", err: false)]
+    assert_equal [false, false], [summary_of(repro)[:reproduced_before_fix], summary_of(verify)[:ran_tests_after_final_edit]]
+  end
+
   private
 
   def use_bash(id, cmd:) = {"type" => "assistant", "message" => {"content" => [{"type" => "tool_use", "id" => id, "name" => "Bash", "input" => {"command" => cmd}}]}}
