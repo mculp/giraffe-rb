@@ -28,19 +28,19 @@ module Giraffe
 
       def self.reads?(program) = LANGUAGES.keys.any? { |name| name.match?(program) }
 
-      def initialize(stage, body:)
-        @stage, @body = stage, body
+      def initialize(stage, body:, directory: nil)
+        @stage, @body, @directory = stage, body, directory
         @calls, @flag = LANGUAGES.find { |name, _| name.match?(stage.program) }.last
       end
 
       def writes
         targets = calls.flat_map { |call| code.scan(call).flatten }
-        targets.flat_map { |target| ScriptTarget.new(target, code: code, arguments: stage.arguments).paths }.uniq
+        targets.flat_map { |target| ScriptTarget.new(target, code: code, arguments: stage.arguments, directory: directory).paths }.uniq
       end
 
       private
 
-      attr_reader :stage, :body, :calls, :flag
+      attr_reader :stage, :body, :directory, :calls, :flag
 
       def code = @code ||= [*QUOTED_TEXT.map { |text| [text, '""'] }, [RUBY_HEREDOC, '\1']].reduce(given) { |text, (quoted, kept)| text.gsub(quoted, kept) }
 

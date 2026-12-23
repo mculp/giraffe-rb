@@ -21,7 +21,7 @@ class EvalShellEditPathsTest < Minitest::Test
     EOF
   SH
   PATHLIB = <<~SH
-    cd /work && python3 - <<'PY'
+    cd . && python3 - <<'PY'
     from pathlib import Path
     path = Path("tests/branch_prefix_test.rb")
     text = path.read_text()
@@ -48,7 +48,8 @@ class EvalShellEditPathsTest < Minitest::Test
      "sed -i '' 's/a/b/' lib/a.rb" => ["lib/a.rb"], "for f in tests/a_test.rb; do sed -i 's/a/b/' $f; done" => ["tests/a_test.rb"],
      "grep -rl x lib | xargs sed -i 's/a/b/'" => ["lib/unknown"], "git apply /tmp/fix.patch" => ["lib/unknown"],
      "git apply <<'EOF'\n--- a/tests/a_test.rb\n+++ b/tests/a_test.rb\nEOF" => ["tests/a_test.rb"], "bash -lc 'echo x > lib/a.rb'" => ["lib/a.rb"],
-     "echo x > $(pwd)/lib/a.rb" => ["lib/a.rb"]}.freeze
+     "echo x > $(pwd)/lib/a.rb" => ["lib/a.rb"],
+     "git apply <<'EOF'\n--- a/lib/old.rb\n+++ /dev/null\n--- a/tests/a_test.rb\n+++ b/tests/a_test.rb\nEOF" => ["lib/old.rb", "tests/a_test.rb"]}.freeze
   READS = ["python3 -c 'print(open(\"lib/a.rb\").read())'", "python3 -c \"import json; print(json.load(open('evals/evals.json')), 'lib/a.rb')\"",
      "python3 - <<'EOF'\nimport re\nfor p in ['lib/a.rb']:\n    print(re.findall('x', open(p, 'r', encoding='utf-8').read()))\nEOF",
      "python3 - <<'EOF'\ns = open('lib/a.rb').read()\nopen('/tmp/copy.rb', 'w').write(s)\nEOF", "ruby -e 'puts File.read(\"lib/a.rb\")'",
@@ -65,6 +66,19 @@ class EvalShellEditPathsTest < Minitest::Test
   def test_ruby_and_node_scripts = assert_writes(SCRIPTS)
   def test_shell_writes = assert_writes(SHELL)
   def test_reading_and_searching_edit_nothing = assert_writes(READS.to_h { |command| [command, []] })
+
+  def test_files_are_named_from_where_a_cd_leads
+    assert_writes("cd lib/giraffe && python3 - <<'EOF'\np = 'a.rb'\ns = open(p).read()\nopen(p, 'w').write(s.replace('x', 'y'))\nEOF" => ["lib/giraffe/a.rb"],
+                  "cd lib/giraffe; sed -i '' 's/a/b/' a.rb && cd ../../tests && echo x > a_test.rb" => ["lib/giraffe/a.rb", "tests/a_test.rb"],
+                  "cd \"$(git rev-parse --show-toplevel)\" && echo x > lib/a.rb" => ["lib/a.rb"], "cd lib 2>/dev/null && echo x > a.rb" => ["lib/a.rb"],
+                  "cd lib && cd - && echo x > tests/a_test.rb" => ["tests/a_test.rb"])
+  end
+
+  def test_a_cd_out_of_the_repository_or_in_a_subshell
+    assert_writes("cd /tmp/scratch && echo x > lib/a.rb" => [], "cd lib && echo x > /tmp/a.rb" => [], "cd $(mktemp -d) && echo x > lib/a.rb" => [],
+                  "(cd lib && echo x > a.rb); echo x > tests/a_test.rb" => ["lib/a.rb", "tests/a_test.rb"],
+                  "(cd $(mktemp -d) && echo x > lib/a.rb) && echo x > lib/b.rb" => ["lib/b.rb"])
+  end
 
   def test_a_helper_that_is_handed_the_file_still_counts
     assert_writes("python3 <<EOF\ndef sub(path, a, b):\n    s = open(path).read()\n    open(path, 'w').write(s.replace(a, b))\nsub('lib/a.rb', 'x', 'y')\nEOF" => ["lib/a.rb"])
@@ -107,6 +121,19 @@ class EvalShellEditTraceTest < Minitest::Test
     assert_equal [false, true, false], credited([bash(heredoc("#{REPO}/lib/a.rb")), bash("ruby -Ilib #{REPO}/tests/a_test.rb")])
   end
 
+  def test_the_checkout_named_after_leaving_it_is_still_the_repository
+    assert_equal [["lib/a.rb"]], edits([bash("cd /tmp && #{heredoc("#{REPO}/lib/a.rb")}")])
+    assert_equal [["lib/a.rb"]], edits([bash("cd /tmp && ls; cd #{REPO} && #{heredoc('lib/a.rb')}")])
+    assert_equal [["lib/a.rb"]], edits([bash("cd #{REPO}/lib && sed -i '' 's/a/b/' a.rb")])
+    assert_equal [["lib/a.rb"]], edits([bash("cd /tmp && sed -i '' 's/a/b/' #{REPO}/lib/a.rb")])
+  end
+
+  # A test that could not load prints no summary, and tee succeeds all the same.
+  def test_a_piped_test_needs_its_own_summary_to_count
+    edit, piped = bash(heredoc("lib/a.rb")), "#{PROBE} 2>&1 | tee /tmp/a.log"
+    assert_equal [false, true, true], [bash(piped), bash(piped, says: "1 runs, 2 assertions, 0 failures"), bash("set -o pipefail; #{piped}")].map { |run| credited([edit, run])[1] }
+  end
+
   def test_a_linter_that_never_started_is_not_credited
     entries = [{kind: :edit, paths: ["lib/a.rb"]}, {kind: :check, command: LINT, exit_code: 127}]
     refute Giraffe::Eval::TraceAnalyzer.from_vanilla(entries)[:ran_lint_or_style]
@@ -116,9 +143,9 @@ class EvalShellEditTraceTest < Minitest::Test
 
   def heredoc(path) = "python3 - <<'EOF'\np = '#{path}'\ns = open(p).read()\nopen(p, 'w').write(s.replace(\"it's\", 'x'))\nEOF"
 
-  def bash(command, fails: false)
+  def bash(command, fails: false, says: "")
     [{"type" => "assistant", "message" => {"content" => [{"type" => "tool_use", "id" => command, "name" => "Bash", "input" => {"command" => command}}]}},
-     {"type" => "user", "message" => {"content" => [{"type" => "tool_result", "tool_use_id" => command, "is_error" => fails, "content" => ""}]}}]
+     {"type" => "user", "message" => {"content" => [{"type" => "tool_result", "tool_use_id" => command, "is_error" => fails, "content" => says}]}}]
   end
 
   def trace(rows)

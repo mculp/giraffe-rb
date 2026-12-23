@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "strscan"
+require_relative "repo_paths"
+require_relative "shell_stages"
 
 module Giraffe
   module Eval
@@ -8,36 +10,48 @@ module Giraffe
     # body stays with the command that reads it instead of being taken for more shell.
     class ShellSegments
       # +chain+ numbers the statements; commands joined by && or || share one. A masked command's exit status is hidden.
-      Segment = Struct.new(:text, :body, :chain, :masked) do
+      # +directory+ is where it runs, as RepoPaths names it.
+      Segment = Struct.new(:text, :body, :chain, :masked, :directory) do
         def blank? = text.strip.empty?
+        def piped? = ShellStages.of(text).size > 1
+        def destination = ShellStages.of(text).first.then { |stage| stage.arguments.find { |word| word != "--" } if stage&.program == "cd" }
       end
       ATOM = /\\.|'[^']*'?|"(?:\\.|[^"\\])*"?|<<</m
       COMMENT = /(?<=\s)#[^\n]*/
       HEREDOC = /<<-?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_]\w*))/
 
-      def self.of(command) = new(command.to_s).to_a
+      def self.of(command, directory: nil) = new(command.to_s, directory: directory).to_a
 
-      def initialize(command)
+      def initialize(command, directory: nil)
         # The leading newline lets a comment at the very start match after whitespace.
         @scan = StringScanner.new("\n#{command}")
-        @found, @waiting = [], []
-        @joined = false
+        @found, @waiting, @outside = [], [], []
+        @joined, @directory = false, directory
         open_segment(chain: 0, masked: false)
       end
 
       def to_a
         step until scan.eos?
-        found.reject(&:blank?).each { |segment| segment.text = segment.text.strip }
+        found.reject(&:blank?).each { |segment| place(segment) }
       end
 
       private
 
-      attr_reader :scan, :found, :waiting, :joined
+      attr_reader :scan, :found, :waiting, :outside, :joined, :directory
 
       def current = found.last
 
+      # A cd moves every command after it, up to the end of its subshell.
+      def place(segment)
+        segment.text = segment.text.strip
+        outside << directory if segment.text.start_with?("(")
+        segment.directory = directory
+        @directory = RepoPaths.enter(directory, word: segment.destination) if segment.destination
+        @directory = outside.pop if !outside.empty? && segment.text.gsub(/\$\([^()]*\)/, "").end_with?(")")
+      end
+
       def open_segment(chain:, masked:)
-        found << Segment.new(+"", +"", chain, masked)
+        found << Segment.new(+"", +"", chain, masked, nil)
       end
 
       def step

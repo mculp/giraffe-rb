@@ -7,6 +7,8 @@ module Giraffe
       ROOT = %r{\A(?:lib|scripts|bin|tests)(?:/|\z)}
       # A checkout named through a variable, a command or an interpolation: $ROOT/lib, $(pwd)/lib, {root}/lib, #{root}/lib.
       CHECKOUT = %r{\A(?:\$(?!TMP|HOME)\w+|\$?\#?\{(?!TMP|HOME)[^{}/]*\}|\$\([^()]*\))/}
+      ELSEWHERE = /\A(?:[\/~]|\$\{?(?:TMP|HOME)|\$\(mktemp)/
+      FILE = %r{\A[\w.@+/-]*[\w-]\.\w+\z}
       TOKEN = %r{(?:\$\([^()\s]*\)|[\w.~$\#{}@+*-])*(?:/[\w.$\#{}@+*-]+)+}
 
       module_function
@@ -17,11 +19,26 @@ module Giraffe
         path if ROOT.match?(path)
       end
 
+      # The path +word+ names from +directory+: nil for the checkout's root, "" for a directory outside it. There, only what
+      # looks like a file is taken for one.
+      def from(directory, word:)
+        return locate(word) if directory.nil? || word.match?(%r{\A[/$]})
+        locate(File.expand_path(word, "/#{directory}").delete_prefix("/")) if !directory.empty? && word.match?(FILE)
+      end
+
+      # Where a cd leads.
+      def enter(directory, word:)
+        return "" if word.match?(ELSEWHERE)
+        return locate(word) if word.start_with?("$")
+        return if word == "-"
+        directory == "" ? "" : File.expand_path(word, "/#{directory}").delete_prefix("/").then { |path| path unless path.empty? }
+      end
+
       def scan(text) = text.to_s.scan(TOKEN).filter_map { |token| locate(token.sub(/\.\z/, "")) }.uniq
 
-      # A command with the checkout's own absolute path taken off every file it names.
+      # A command with the checkout's own absolute path written as $PWD, so that it means the same after a cd.
       def localize(command, repo_dir:)
-        prefixes(repo_dir).reduce(command.to_s) { |text, prefix| text.gsub(%r{(?<![\w./-])#{Regexp.escape(prefix)}/(?=\w)}, "") }
+        prefixes(repo_dir).reduce(command.to_s) { |text, prefix| text.gsub(%r{(?<![\w./-])#{Regexp.escape(prefix)}(?![\w.-])}) { "$PWD" } }
       end
 
       def relative(path, repo_dir:)

@@ -72,8 +72,8 @@ A shallow clone does not hold the pinned commits. Run `git fetch --unshallow` fi
 1. A temporary repository is made holding `base_sha` and its history only, so the model cannot read the solution from
    git. The source repository gets no worktree, branch or ref.
 2. Either `bin/giraffe start` (Giraffe arms) or `claude`/`codex` directly (vanilla arms) runs the ticket in that
-   checkout with scrubbed environment and process-group timeout termination. Both arms get the same checks: `git diff
-   --check`, the ticket's test files, and RuboCop and Sandi's offline rules on only the Ruby files changed since
+   checkout with scrubbed environment and process-group timeout termination. Both arms get the same checks: git's whitespace
+   check, the ticket's test files, and RuboCop and Sandi's offline rules on only the Ruby files changed since
    `base_sha`. Giraffe runs them at BUILD's review and at VERIFY. The vanilla prompt lists the same commands, and says as
    BUILD's does to run targeted tests and never the whole suite.
 3. Before overlaying held-out tests, the deterministic step-compliance grader inspects the process trace (`run.jsonl`
@@ -95,7 +95,7 @@ A shallow clone does not hold the pinned commits. Run `git fetch --unshallow` fi
 
 Edits are read from edit tools and from shell commands: redirects, `sed -i`, `cp`, `mv`, `tee`, patches, and Python, Ruby
 or Node programs given inline or in a heredoc that open a repository file for writing. Programs that only read are not
-edits. A script saved outside the repository and run later is not followed.
+edits. File names are followed through a `cd` in the same command. A script saved outside the repository and run later is not followed.
 
 ### `base_tests_clean` is not `passed`
 

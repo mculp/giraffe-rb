@@ -9,7 +9,7 @@ module Giraffe
     # VERIFY runs the task's test files as the candidate leaves them, and the repository's own style tools on the Ruby
     # it changed; the solution's tests are only for grading.
     class TrialSettings
-      # Each style tool a pinned commit may be set up for, by the configuration it needs.
+      # Each style tool a pinned commit may be set up for, by the configuration it needs. Both run from its bundle.
       STYLE = {"rubocop" => ".rubocop.yml", "sandi" => ".sandi.yml"}.freeze
 
       def initialize(task, workspace:)
@@ -31,7 +31,7 @@ module Giraffe
       end
 
       def commands
-        {"checks" => [["git", "diff", "--check", task.base_sha], *test_checks, *style_checks],
+        {"checks" => [["ruby", workspace.style_script, "whitespace", task.base_sha], *test_checks, *style_checks],
          "spec_command" => task.test_argv("{spec}", ruby: RbConfig.ruby)}
       end
 
@@ -41,6 +41,7 @@ module Giraffe
 
       # Offline by construction, and said so on the evidence.
       def style_checks
+        return [] unless file?("Gemfile")
         STYLE.select { |_tool, settings| file?(settings) }.keys.map do |tool|
           ["env", "-u", "OPENROUTER_API_KEY", "bundle", "exec", "ruby", workspace.style_script, tool, task.base_sha]
         end

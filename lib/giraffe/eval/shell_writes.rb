@@ -16,21 +16,22 @@ module Giraffe
       SHELLS = %w[sh bash zsh].freeze
       DRY_PATCH = /\A--(?:check|stat|numstat|summary|dry-run)\z/
 
-      # +whole+ is the command it is part of, where a loop names the files.
-      def initialize(text, body: "", whole: text)
-        @text, @body, @whole = text, body, whole
+      # +whole+ is the command it is part of, where a loop names the files. +directory+ is where a cd left it, as RepoPaths
+      # names it.
+      def initialize(text, body: "", whole: text, directory: nil)
+        @text, @body, @whole, @directory = text, body, whole, directory
       end
 
-      def paths = ShellStages.of(text).flat_map { |stage| stage.outputs.filter_map { |file| RepoPaths.locate(file) } + written_by(stage) }.uniq
+      def paths = ShellStages.of(text).flat_map { |stage| located(stage.outputs) + written_by(stage) }.uniq
 
       private
 
-      attr_reader :text, :body, :whole
+      attr_reader :text, :body, :whole, :directory
 
       def written_by(stage)
         return edited(stage) if in_place?(stage)
         return nested(stage) if SHELLS.include?(stage.program)
-        return InlineScript.new(stage, body: body).writes if InlineScript.reads?(stage.program)
+        return InlineScript.new(stage, body: body, directory: directory).writes if InlineScript.reads?(stage.program)
         utility(stage)
       end
 
@@ -42,7 +43,7 @@ module Giraffe
         stage.program == "find" ? executed(stage) : []
       end
 
-      def located(words) = words.filter_map { |word| RepoPaths.locate(word) }
+      def located(words) = words.filter_map { |word| RepoPaths.from(directory, word: word) }
 
       def in_place?(stage)
         flag = EDITORS[stage.program]
@@ -52,12 +53,12 @@ module Giraffe
       # The files may come from a loop, a glob or xargs; only files that are plainly elsewhere are not the repository's.
       def edited(stage)
         found = located(stage.operands)
-        return found if found.any? || stage.operands.last.to_s.match?(%r{\A(?:/|~)})
+        return found if found.any? || directory == "" || stage.operands.last.to_s.match?(%r{\A(?:/|~)})
         known(RepoPaths.scan(whole))
       end
 
       def patched(stage)
-        stage.arguments.any? { |word| DRY_PATCH.match?(word) } ? [] : known(RepoPaths.scan(body.scan(%r{^\+\+\+ (?:b/)?(\S+)}).join("\n")))
+        stage.arguments.any? { |word| DRY_PATCH.match?(word) } ? [] : known(RepoPaths.scan(body.scan(%r{^(?:\+\+\+|---|rename (?:from|to)) (?:[ab]/)?(\S+)}).join("\n")))
       end
 
       def git(stage)
@@ -73,7 +74,7 @@ module Giraffe
       def nested(stage)
         flag = stage.arguments.index { |word| word.match?(/\A-[a-z]*c\z/) }
         script = flag ? stage.arguments[flag + 1] : (body if stage.operands.empty?)
-        ShellSegments.of(script).flat_map { |segment| self.class.new(segment.text, body: segment.body, whole: script).paths }
+        ShellSegments.of(script, directory: directory).flat_map { |segment| self.class.new(segment.text, body: segment.body, whole: script, directory: segment.directory).paths }
       end
 
       def known(paths) = paths.empty? ? UNKNOWN : paths

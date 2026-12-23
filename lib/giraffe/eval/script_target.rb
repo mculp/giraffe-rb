@@ -10,21 +10,27 @@ module Giraffe
       VALUE = /\[[^\]]*\]|\{[^}]*\}|[^\n;]+/
       DEPTH = 4
 
-      def initialize(expression, code:, arguments:)
-        @expression, @code, @arguments = expression, code, arguments
+      # +directory+ is where the program runs, as RepoPaths names it.
+      def initialize(expression, code:, arguments:, directory: nil)
+        @expression, @code, @arguments, @directory = expression, code, arguments, directory
       end
 
       # Every repository file the program names, when its own names do not say which one it writes.
-      def paths = resolve(expression, depth: DEPTH) || RepoPaths.scan([code, *arguments].join("\n"))
+      def paths = resolve(expression, depth: DEPTH) || anywhere
 
       private
 
-      attr_reader :expression, :code, :arguments
+      attr_reader :expression, :code, :arguments, :directory
+
+      def anywhere
+        return RepoPaths.scan([code, *arguments].join("\n")) if directory.nil?
+        (literals(code) + arguments).filter_map { |name| RepoPaths.from(directory, word: name) }.uniq
+      end
 
       # The files; none, when the expression names only files elsewhere; or nil, when it does not say.
       def resolve(text, depth:)
         named = literals(text)
-        found = named.filter_map { |name| RepoPaths.locate(name) }
+        found = named.filter_map { |name| RepoPaths.from(directory, word: name) }
         return found if found.any?
         return [] if named.any? { |name| name.match?(%r{[/.]\w}) }
         follow(text, depth: depth - 1) if depth.positive?

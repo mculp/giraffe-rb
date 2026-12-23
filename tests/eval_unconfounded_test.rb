@@ -14,10 +14,23 @@ class EvalStyleChecksTest < Minitest::Test
   GUARDED = "class A\n  def initialize(b) = @b = b\n  def c = @b.to_s\nend\n"
 
   def test_only_a_repository_set_up_for_a_style_tool_gets_its_check
-    assert_empty style_commands
     configure_style
     assert_equal %w[rubocop sandi], style_commands.map { |argv| argv[-2] }
     assert(style_commands.all? { |argv| argv.first(3) == %w[env -u OPENROUTER_API_KEY] })
+    FileUtils.rm(File.join(repo, "Gemfile"))
+    assert_empty style_commands
+  end
+
+  def test_the_whitespace_check_sees_files_git_does_not_track_yet
+    base = styled_base
+    assert_equal 0, whitespace_status(base)
+    write_file(File.join(repo, "notes.md"), body: "trailing \n")
+    assert_equal 1, whitespace_status(base)
+  end
+
+  def test_a_whitespace_check_that_git_could_not_run_is_not_clean
+    styled_base
+    assert_equal 1, whitespace_status("0" * 40)
   end
 
   def test_each_tool_judges_only_the_changed_ruby_files
@@ -48,12 +61,12 @@ class EvalStyleChecksTest < Minitest::Test
   def task = Giraffe::Eval::Suite.new(suite_data).tasks.first
   def workspace = Giraffe::Eval::Workspace.new(root: tmp, repo: repo, runs_dir: File.join(tmp, "runs"))
 
-  def style_commands(pin = task)
-    Giraffe::Eval::TrialSettings.new(pin, workspace: workspace).to_h(budget: 1.0).fetch("checks").select { |argv| argv.include?(workspace.style_script) }
-  end
+  def commands(pin) = Giraffe::Eval::TrialSettings.new(pin, workspace: workspace).to_h(budget: 1.0).fetch("checks")
+  def style_commands(pin = task) = commands(pin).select { |argv| argv.include?("bundle") }
+  def whitespace_status(base) = Dir.chdir(repo) { system(*commands(task.with(base_sha: base)).first, out: File::NULL) } ? 0 : Process.last_status.exitstatus
 
   def configure_style
-    FileUtils.cp([".rubocop.yml", ".sandi.yml"].map { |name| File.join(ROOT, name) }, repo)
+    FileUtils.cp([".rubocop.yml", ".sandi.yml", "Gemfile"].map { |name| File.join(ROOT, name) }, repo)
     File.write(File.join(repo, ".sandi-judgments.json"), "{}\n")
     FileUtils.cp(Giraffe::Eval::Workspace::STYLE_SCRIPT, workspace.style_script)
   end
