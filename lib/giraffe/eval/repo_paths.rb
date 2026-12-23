@@ -19,11 +19,13 @@ module Giraffe
         path if ROOT.match?(path)
       end
 
-      # The path +word+ names from +directory+: nil for the checkout's root, "" for a directory outside it. There, only what
-      # looks like a file is taken for one.
+      # The path +word+ names from +directory+: nil for the checkout's root, "" for a directory outside it, where only the
+      # checkout's own path is the repository. Below the root, only what looks like a file is taken for one.
       def from(directory, word:)
-        return locate(word) if directory.nil? || word.match?(%r{\A[/$]}) || CHECKOUT.match?(word)
-        locate(File.expand_path(word, "/#{directory}").delete_prefix("/")) if !directory.empty? && word.match?(FILE)
+        return locate(word) if directory.nil? || word.start_with?("$PWD/")
+        return if directory.empty?
+        return locate(word) if CHECKOUT.match?(word)
+        locate(File.expand_path(word, "/#{directory}").delete_prefix("/")) if word.match?(FILE)
       end
 
       # Where a cd leads.

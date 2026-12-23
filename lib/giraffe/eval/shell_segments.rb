@@ -13,13 +13,15 @@ module Giraffe
       # +directory+ is where it runs, as RepoPaths names it.
       Segment = Struct.new(:text, :body, :chain, :masked, :directory) do
         def blank? = text.strip.empty?
-        def parentheses(side) = text.gsub(ShellSegments::QUIET, "").count(side)
+        def bare = text.gsub(ShellSegments::QUIET, "")
         def piped? = ShellStages.of(text).size > 1
         def destination = ShellStages.of(text).first.then { |stage| stage.arguments.find { |word| word != "--" } if stage&.program == "cd" }
       end
       ATOM = /\\.|'[^']*'?|"(?:\\.|[^"\\])*"?|<<</m
       # Where a parenthesis opens no subshell that outlives it.
       QUIET = /\\.|'[^']*'?|"(?:\\.|[^"\\])*"?|\$\([^()]*\)/m
+      CASE = /(?:\A|[({]\s*|\b(?:do|then|else)\s+)case\b.*\bin\b/m
+      ESAC = /(?:\A|\s)esac\b/
       COMMENT = /(?<=\s)#[^\n]*/
       HEREDOC = /<<-?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_]\w*))/
 
@@ -28,7 +30,7 @@ module Giraffe
       def initialize(command, directory: nil)
         # The leading newline lets a comment at the very start match after whitespace.
         @scan = StringScanner.new("\n#{command}")
-        @found, @waiting, @outside = [], [], []
+        @found, @waiting, @outside, @cases = [], [], [], []
         @joined, @directory = false, directory
         open_segment(chain: 0, masked: false)
       end
@@ -40,7 +42,7 @@ module Giraffe
 
       private
 
-      attr_reader :scan, :found, :waiting, :outside, :joined, :directory
+      attr_reader :scan, :found, :waiting, :outside, :cases, :joined, :directory
 
       def current = found.last
 
@@ -48,9 +50,16 @@ module Giraffe
       def place(segment)
         segment.text = segment.text.strip
         segment.directory = directory
-        outside.concat([directory] * segment.parentheses("("))
+        outside.concat([directory] * segment.bare.count("("))
         @directory = RepoPaths.enter(directory, word: segment.destination) if segment.destination
-        segment.parentheses(")").times { @directory = outside.pop unless outside.empty? }
+        leave(segment.bare)
+      end
+
+      # The parenthesis after a case's pattern closes no subshell, so none opened before the case ends inside it.
+      def leave(bare)
+        cases << outside.size if bare.match?(CASE)
+        cases.pop if bare.match?(ESAC)
+        bare.count(")").times { @directory = outside.pop if outside.size > cases.last.to_i }
       end
 
       def open_segment(chain:, masked:)

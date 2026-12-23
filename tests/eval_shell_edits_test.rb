@@ -82,6 +82,15 @@ class EvalShellEditPathsTest < Minitest::Test
                   "(cd lib && (cd /tmp; ls) | tail; echo x > a.rb) 2>&1 | tail -3 && echo x > bin/b" => ["lib/a.rb", "bin/b"])
   end
 
+  def test_a_case_inside_a_subshell_does_not_end_it
+    assert_writes("(cd lib; case \"$1\" in\na)\n  (cd /tmp; ls)\n  echo x > a.rb;;\n*) echo x > b.rb;;\nesac); echo x > bin/c" => ["lib/a.rb", "lib/b.rb", "bin/c"])
+  end
+
+  def test_an_unknown_directory_after_leaving_the_checkout_is_scratch
+    assert_writes("cd /tmp && python3 -c \"open(f'{scratch}/lib/a.rb', 'w').write('x')\"" => [], "cd /tmp && echo x > $SCRATCH/lib/a.rb" => [],
+                  "cd /tmp && python3 -c \"open('$PWD/lib/a.rb', 'w').write('x')\"" => ["lib/a.rb"])
+  end
+
   def test_a_checkout_named_by_the_script_after_a_cd
     assert_writes("cd lib && python3 -c \"open(f'{root}/tests/a_test.rb', 'w').write('x')\"" => ["tests/a_test.rb"],
                   "cd lib && ruby -e 'File.write(\"\#{root}/lib/a.rb\", \"x\")'" => ["lib/a.rb"])
