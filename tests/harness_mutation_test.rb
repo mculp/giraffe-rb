@@ -200,7 +200,7 @@ class HarnessSpecAuditProposalTest < Minitest::Test
 
   def test_proposal_check_refuses_a_duplicate_ref_before_any_proof
     error = proposal_error([spec_proposal("spec/a_spec.rb:1"), spec_proposal("spec/a_spec.rb:1"), spec_proposal("spec/b_spec.rb:1")])
-    assert_match(/spec\/a_spec\.rb:1 more than once/, error.message)
+    assert_match(/spec\/a_spec\.rb:1 more than once; give each path:line one entry/, error.message)
   end
 
   def test_proposal_check_refuses_a_blank_patch_before_any_proof

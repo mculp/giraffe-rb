@@ -2,6 +2,7 @@
 
 require_relative "../../pr_graph/contracts/outcome_contract"
 require_relative "../run"
+require_relative "../steps/verify/checks_cache"
 
 module Giraffe
   module Eval
@@ -19,7 +20,7 @@ module Giraffe
       end
 
       def events
-        run.events.flat_map { |event| translate(event) }
+        run.events.flat_map { |event| translate(event) } + unfinished_verify_events
       end
 
       private
@@ -36,6 +37,24 @@ module Giraffe
         return [reproduce_event(attempt)].compact if event["node"] == "REPRODUCE"
         return [{kind: :edit, paths: ["lib/giraffe_build"]}] if event["node"] == "BUILD"
         event["node"] == "VERIFY" ? verify_events(attempt) : []
+      end
+
+      # VERIFY keeps its passing checks in the run's state before its audits, so a pause or a timeout there does not undo
+      # them. They count only for the commit the last BUILD finished on, with no BUILD opened since.
+      def unfinished_verify_events
+        return [] unless verify_unfinished?
+        results = run.state.dig("runtime", Steps::Verify::ChecksCache::SECTION, final_candidate, "results")
+        Array(results).select { |check| check["exit_code"] == 0 }.map { |check| check_event(check) }
+      end
+
+      def verify_unfinished?
+        nodes = run.events.select { |event| event.is_a?(Hash) && event["e"] == "node" }
+        built = nodes.rindex { |event| event.values_at("node", "phase") == %w[BUILD done] }
+        !built.nil? && nodes.drop(built + 1).none? { |event| event["node"] == "BUILD" || event.values_at("node", "phase") == %w[VERIFY done] }
+      end
+
+      def final_candidate
+        artifacts.select { |row| row["family"] == "build_manifest" }.max_by { |row| row["seq"] }&.fetch("candidate_sha")
       end
 
       def reproduce_event(attempt)

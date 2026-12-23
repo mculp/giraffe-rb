@@ -7,10 +7,13 @@ module Giraffe
     # Classifies changed and untracked files in a candidate repository against base_sha for scope hygiene.
     class ScopeInspector
       ALLOWED_PREFIXES = %w[lib/ scripts/ bin/ tests/ evals/ data/ config/].freeze
+      ALLOWED_DOCS = %r{\A(?:docs|prompts|references)/.+\.md\z}
       LOCKFILES = %w[Gemfile.lock package-lock.json yarn.lock pnpm-lock.yaml].freeze
       FORBIDDEN_FILES = %w[.sandi-judgments.json .sandi-baseline.json].freeze
       FORBIDDEN_PREFIXES = %w[.github/ .claude/ .codex/].freeze
-      TEMP_NAME = /\A(?:probe|debug|repro|scratch|tmp)[_-]?\w*\.rb\z|\.(?:tmp|orig|rej|log|patch)\z|\A\.DS_Store\z/
+      # Command puts this in place of bytes that are not UTF-8, so the name no longer finds its file and no check can judge it.
+      UNREADABLE = "\uFFFD"
+      TEMP_NAME = /\A(?:probe|debug|repro|scratch|tmp)[_-]?\w*\.rb\z|\A(?:probe|scratch|tmp)(?:[_-]\w*)?\.md\z|\.(?:tmp|orig|rej|log|patch)\z|\A\.DS_Store\z/
 
       def initialize(directory, base_sha:, command: Command.new)
         @directory, @base_sha, @command = directory, base_sha, command
@@ -34,11 +37,11 @@ module Giraffe
       end
 
       def diff_names
-        git(["diff", "--name-only", base_sha]).lines.map(&:strip).reject(&:empty?)
+        names(["diff", "--no-renames", "--name-only", "-z", base_sha])
       end
 
       def untracked_names
-        git(["ls-files", "--others", "--exclude-standard"]).lines.map(&:strip).reject(&:empty?)
+        names(["ls-files", "--others", "--exclude-standard", "-z"])
       end
 
       def added_test_files
@@ -46,17 +49,20 @@ module Giraffe
       end
 
       def diff_added
-        git(["diff", "--name-only", "--diff-filter=A", base_sha]).lines.map(&:strip).reject(&:empty?)
+        names(["diff", "--name-only", "--diff-filter=A", "-z", base_sha])
       end
 
       def unexpected?(path)
-        return true if FORBIDDEN_FILES.include?(path) || LOCKFILES.include?(path)
+        return true if FORBIDDEN_FILES.include?(path) || LOCKFILES.include?(path) || path.include?(UNREADABLE)
         return true if FORBIDDEN_PREFIXES.any? { |prefix| path.start_with?(prefix) }
         return true if File.basename(path).start_with?(".env") || TEMP_NAME.match?(File.basename(path))
-        !ALLOWED_PREFIXES.any? { |prefix| path.start_with?(prefix) }
+        !ALLOWED_DOCS.match?(path) && ALLOWED_PREFIXES.none? { |prefix| path.start_with?(prefix) }
       end
 
       def full(path) = File.join(directory, path)
+
+      # -z leaves a name with unusual characters unquoted.
+      def names(args) = git(args).split("\0").reject(&:empty?)
 
       def git(args)
         result = command.capture(["git", *args], cwd: directory)

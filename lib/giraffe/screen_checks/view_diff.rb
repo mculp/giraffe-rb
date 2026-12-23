@@ -8,6 +8,10 @@ module Giraffe
     class ViewDiff
       VIEW_EXT = /\.(?:erb|haml|slim|html|htm|css|scss|sass|less|styl|jsx|tsx|vue|svelte|heex|leex|ejs|hbs|mustache|liquid|twig|pug|jade|astro|svg)\z/i
       VIEW_DIR = %r{(?:\A|/)(?:views|frontend|ui|panel|components|assets|stylesheets|styles|templates|layouts|pages|screens|public|static|web|client|javascript|javascripts|packs)/}i
+      BACKEND_RUBY = %r{\Alib/.+\.rb\z}
+      # Ruby named for what it draws, by its file or any directory above it, may be a screen.
+      SCREEN_NAME = %r{(?:\A|[/_])(?:views?|components?|helpers?|panels?|pages?|layouts?|templates?|screens?|themes?|styles?|html|css|ui|render(?:er)?)(?:[_/]|\.rb\z)}i
+      UNSEEN = %r{\A(?:tests?|spec)/.+\.rb\z|\Adocs/.+\.md\z}
 
       GLOB = File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH
 
@@ -21,6 +25,15 @@ module Giraffe
         any_path?(changed_files(git: git, worktree: worktree, from: from, to: to))
       rescue StandardError
         true
+      end
+
+      # Whether every changed file is Ruby under lib/ that draws no screen, a Ruby test or a page of docs. An empty or
+      # unreadable diff says nothing, so it is not.
+      def backend_only?(git:, worktree:, from:, to:)
+        files = changed_files(git: git, worktree: worktree, from: from, to: to)
+        files.any? && files.all? { |path| UNSEEN.match?(path) || backend_file?(path) }
+      rescue StandardError
+        false
       end
 
       def any_path?(paths)
@@ -37,6 +50,8 @@ module Giraffe
       private
 
       attr_reader :patterns, :mode
+
+      def backend_file?(path) = BACKEND_RUBY.match?(path) && !VIEW_DIR.match?(path) && !SCREEN_NAME.match?(path)
 
       # Both sides of a rename count, and -z leaves a name with unusual characters unquoted.
       def changed_files(git:, worktree:, from:, to:)

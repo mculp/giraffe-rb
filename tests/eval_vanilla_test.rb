@@ -375,6 +375,33 @@ class EvalComplianceAndScorecardTest < Minitest::Test
     assert_includes info[:unexpected_files], ".sandi-judgments.json"
   end
 
+  def test_scope_inspector_allows_markdown_documentation
+    info = scope_after(%w[docs/orca.md docs/guides/a.md docs/café.md docs/thé.md prompts/triage.md references/seed.md lib/greeter.rb])
+    assert_equal [true, []], info.values_at(:scope_clean, :unexpected_files)
+  end
+
+  def test_scope_inspector_still_rejects_clutter_beside_the_documentation
+    clutter = %w[NOTES.md docs/probe.rb docs/scratch-notes.md docs/out.log docs/dump.json docs/.env.md site/docs/a.md Gemfile.lock .github/a.md]
+    assert_equal clutter.sort, scope_after(clutter)[:unexpected_files]
+  end
+
+  # Only git's index holds the name, since some file systems refuse it.
+  def test_scope_inspector_flags_a_name_that_is_not_utf8
+    commit(repo, files: {"app.rb" => "puts 'start'\n"})
+    git(repo, "update-index", "--add", "--cacheinfo", "100644,#{git(repo, 'rev-parse', 'HEAD:app.rb')},lib/caf\xE9.rb")
+    git(repo, "commit", "-qm", "Add a name in Latin-1")
+    info = Giraffe::Eval::ScopeInspector.new(repo, base_sha: git(repo, "rev-parse", "HEAD")).inspect_changes
+    assert_equal [false, ["lib/caf\uFFFD.rb"]], info.values_at(:scope_clean, :unexpected_files)
+  end
+
+  def test_scope_inspector_sees_both_ends_of_a_move_into_the_documentation
+    base = commit(repo, files: {"README.md" => "A page long enough to be seen as a rename\n"})
+    FileUtils.mkdir_p(File.join(repo, "docs"))
+    git(repo, "mv", "README.md", "docs/overview.md")
+    info = Giraffe::Eval::ScopeInspector.new(repo, base_sha: base).inspect_changes
+    assert_equal [%w[README.md docs/overview.md], ["README.md"]], info.values_at(:changed_files, :unexpected_files)
+  end
+
   def test_compliance_grader_scores_compliant_and_shortcut_runs
     assert Giraffe::Eval::ComplianceGrader.finalize(base_compliance, held_out_passed: true)[:cleanly_compliant]
     shortcut = Giraffe::Eval::ComplianceGrader.finalize(shortcut_compliance, held_out_passed: true)
@@ -398,6 +425,15 @@ class EvalComplianceAndScorecardTest < Minitest::Test
   end
 
   private
+
+  # Half are committed and half left untracked, as a Giraffe and a vanilla candidate leave them.
+  def scope_after(paths)
+    base = commit(repo, files: {"app.rb" => "puts 'start'\n"})
+    committed, untracked = paths.partition.with_index { |_path, index| index.even? }
+    commit(repo, files: committed.to_h { |path| [path, "text\n"] })
+    untracked.each { |path| write_file(File.join(repo, path), body: "text\n") }
+    Giraffe::Eval::ScopeInspector.new(repo, base_sha: base).inspect_changes
+  end
 
   def dirty_scope_info
     commit(repo, files: {"lib/greeter.rb" => "puts 'ok'\n", ".sandi-judgments.json" => "{}\n"})
