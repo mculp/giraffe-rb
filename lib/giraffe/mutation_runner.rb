@@ -17,7 +17,7 @@ module Giraffe
       @production = options.fetch(:production) { default_production(target) }
       @subdir = options.fetch(:subdir, nil)
       @tracked = Once.new { git.tracked_paths(target.worktree) }
-      @baselines, @lock = {}, Mutex.new
+      @baselines, @passed, @lock = {}, {}, Mutex.new
     end
 
     def default_production(target)
@@ -38,12 +38,16 @@ module Giraffe
     # The command's result with no mutation applied. It runs once however many proofs need it, and a command that
     # fails here fails every one of them.
     def baseline(command)
-      lock.synchronize { baselines[command] ||= Once.new(keep: [BaselineFailed]) { unmutated!(command) } }.value
+      once = lock.synchronize { baselines[command] ||= Once.new(keep: [BaselineFailed]) { unmutated!(command) } }
+      once.value.tap { |result| lock.synchronize { passed[command] = result } }
     end
+
+    # The full check result of each command that passed on a clean checkout of the candidate, by command.
+    def passed_baselines = lock.synchronize { passed.dup }
 
     private
 
-    attr_reader :git, :checks, :target, :production, :subdir, :tracked, :baselines, :lock
+    attr_reader :git, :checks, :target, :production, :subdir, :tracked, :baselines, :passed, :lock
 
     def run_mutation(patch, command:)
       git.at_commit(target.worktree, sha: target.candidate) do |tree|

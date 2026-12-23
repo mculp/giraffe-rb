@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../ordered_pool"
+require_relative "../../proof_concurrency"
 require_relative "../../safe_path"
 
 module Giraffe
@@ -14,13 +15,12 @@ module Giraffe
       # failure is the one the earliest failing spec would have raised, whichever finishes first.
       class MutationProofs
         DETAIL_LIMIT = 300
-        MAX_CONCURRENCY = 4
 
         # `concurrency` is how many run at once, and 1 runs them in turn.
         def initialize(runner:, worktree:, paths:, **options)
           @runner, @worktree, @paths = runner, worktree, paths
           @spec_command = options.fetch(:spec_command)
-          @concurrency = options.fetch(:concurrency, MAX_CONCURRENCY)
+          @concurrency = options.fetch(:concurrency, ProofConcurrency::MAX)
         end
 
         # The runner's result for each spec, in order. What costs nothing to refuse is refused before anything runs, and

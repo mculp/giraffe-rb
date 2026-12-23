@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../proof_concurrency"
 require_relative "verify/acceptance_audit"
 require_relative "verify/candidate_checks"
 require_relative "verify/checks_cache"
@@ -22,16 +23,16 @@ module Giraffe
 
       private
 
-      attr_reader :context, :screen_result
+      attr_reader :context, :concurrency, :screen_result
 
       def git = context.git
       def worktree = context.worktree
       def run = context.run
 
       def verify_candidate(candidate)
-        @screen_result = nil
+        @screen_result, @concurrency = nil, ProofConcurrency.resolve(config: run.config)
         audit = AcceptanceAudit.new(context)
-        checks = ChecksCache.new(run).fetch_or_run(candidate) { CandidateChecks.new(context).call }
+        checks = ChecksCache.new(run).fetch_or_run(candidate) { CandidateChecks.new(context, concurrency: concurrency).call }
         content = {"candidate_sha" => candidate, "checks" => checks}
         save_verification(content, reason: rejection(content, audit: audit), covered: audit.required_outcomes)
       end
@@ -83,7 +84,7 @@ module Giraffe
 
       # The spec audit's model call may run beside the acceptance audit's, but its answer counts only once that one passes.
       def audit_candidate(content, audit:, screen:)
-        spec_audit = SpecAudit.new(context, candidate: content.fetch("candidate_sha"))
+        spec_audit = SpecAudit.new(context, candidate: content.fetch("candidate_sha"), concurrency: concurrency)
         spec_audit.alongside { acceptance_rejection(content, audit: audit, screen: screen) || prove_candidate(content, spec_audit: spec_audit) }
       rescue BaselineFailed => error
         error.message
@@ -110,7 +111,8 @@ module Giraffe
 
       def prove_candidate(content, spec_audit:)
         content["spec_audit"], content["mutation_proofs"] = spec_audit.call
-        regression = RegressionProof.new(context).call(content.fetch("candidate_sha"))
+        proof = RegressionProof.new(context, candidate_baselines: spec_audit.candidate_baselines, concurrency: concurrency)
+        regression = proof.call(content.fetch("candidate_sha"))
         content["regression"] = regression if regression
         contract_rejection(content)
       end
