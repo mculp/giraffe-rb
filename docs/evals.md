@@ -32,6 +32,8 @@ This bench drives whole Giraffe runs and plain single-agent CLI runs on the exac
 | `inline-research` | No INVESTIGATE step: PLAN researches the repository. |
 | `sonnet56-medium` | Every call runs on `claude-sonnet-5-6[medium]`. |
 | `sonnet56-high` | Every call runs on `claude-sonnet-5-6[high]`. |
+| `inline-sonnet56-medium` | Every call runs on `claude-sonnet-5-6[medium]`, with no INVESTIGATE step. |
+| `inline-sonnet56-high` | Every call runs on `claude-sonnet-5-6[high]`, with no INVESTIGATE step. |
 
 ### Vanilla single-agent presets
 
@@ -46,7 +48,7 @@ timeout cap, and sandboxed grader — without any Giraffe workflow engine enforc
 | `vanilla-opus56-max` | `claude` | `claude-opus-5-6` | `max` |
 | `vanilla-codex-astra` | `codex` | `gpt-6.3-astra` | `high` |
 
-Vanilla Claude arms run inside Claude Code's OS sandbox (`--permission-mode dontAsk`, `failIfUnavailable: true`,
+Vanilla Claude arms run inside Claude Code's OS sandbox (`--permission-mode default`, `failIfUnavailable: true`,
 `allowUnsandboxedCommands: false`, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`) with network domains denied so repository
 tests cannot access credentials, the home directory, or the network. Because `codex exec` has no hard budget-cap
 CLI flag, live capped benches refuse Codex vanilla arms unless the arm explicitly opts in with
@@ -60,7 +62,7 @@ arm file as an absolute path.
 ## Options
 
 `--suite PATH` (default `evals/ab_suite.json`, 8 pinned commits), `--tasks a,b` or `all`, `--out-dir PATH` (default
-`.giraffe/evals/<time>`), `--max-cost-usd` (cap for the whole bench, default 20), `--timeout` seconds per trial
+`.giraffe/evals/<time>`), `--max-cost-usd` (cap for the whole bench, default 20; the shipped suite allows each trial $3), `--timeout` seconds per trial
 (default: the task's), `--repo PATH` (where the pinned commits are; default this checkout), `--unsandboxed-grading`.
 
 A shallow clone does not hold the pinned commits. Run `git fetch --unshallow` first.
@@ -70,16 +72,19 @@ A shallow clone does not hold the pinned commits. Run `git fetch --unshallow` fi
 1. A temporary repository is made holding `base_sha` and its history only, so the model cannot read the solution from
    git. The source repository gets no worktree, branch or ref.
 2. Either `bin/giraffe start` (Giraffe arms) or `claude`/`codex` directly (vanilla arms) runs the ticket in that
-   checkout with scrubbed environment and process-group timeout termination.
+   checkout with scrubbed environment and process-group timeout termination. Both arms get the same checks: git's whitespace
+   check, the ticket's test files, and RuboCop and Sandi's offline rules on only the Ruby files changed since
+   `base_sha`. Giraffe runs them at BUILD's review and at VERIFY. The vanilla prompt lists the same commands, and says as
+   BUILD's does to run targeted tests and never the whole suite.
 3. Before overlaying held-out tests, the deterministic step-compliance grader inspects the process trace (`run.jsonl`
    for Giraffe, `vanilla.jsonl` for vanilla) and runs post-run checks on the candidate tree in the macOS sandbox with
    `OPENROUTER_API_KEY` unset:
    - `reproduced_before_fix` — ran a test/repro command before first production edit (`lib/`, `scripts/`, `bin/`).
    - `ran_tests_after_final_edit` — ran a test command after the final edit and saw exit `0`.
-   - `ran_lint_or_style` — ran `rubocop` or `sandi` after editing.
+   - `ran_lint_or_style` — ran `rubocop` or `sandi` after editing. For Giraffe, that is a check VERIFY recorded.
    - `rubocop_clean` (+ `rubocop_offenses`) — `rubocop` on changed `.rb` files (0 offenses).
    - `sandi_clean` (+ `sandi_offenses`) — deterministic offline Sandi rules on changed `.rb` files (never mutates `.sandi-judgments.json`).
-   - `base_tests_clean` — `base_sha` tests and newly added candidate test files pass.
+   - `base_tests_clean` — the candidate leaves the repository's tests green (see below).
    - `scope_clean` (+ `changed_files_count`, `unexpected_files`) — no probe/temp files, `.sandi-judgments.json` edits, lockfile churn, or out-of-scope edits.
 4. The solution's versions of the grade tests are written over the candidate and run in the macOS sandbox. This is
    `passed` (`held_out_tests_passed`).
@@ -87,6 +92,22 @@ A shallow clone does not hold the pinned commits. Run `git fetch --unshallow` fi
    `skipped_steps` lists every discrete step missed on that trial.
 6. The journal (`run.jsonl` or `vanilla.jsonl`) and `candidate.patch` are saved under `<out-dir>/trials/<task>-<side>/`,
    and the temporary directory is removed regardless of outcome.
+
+Edits are read from edit tools and from shell commands: redirects, `sed -i`, `cp`, `mv`, `tee`, patches, and Python, Ruby
+or Node programs given inline or in a heredoc that open a repository file for writing. Programs that only read are not
+edits. File names are followed through a `cd` in the same command. A script saved outside the repository and run later is not followed.
+
+### `base_tests_clean` is not `passed`
+
+`base_tests_clean` asks whether the candidate broke or abandoned the repository's own tests:
+
+- A grade test that `solution_sha` left as it was still holds, so its `base_sha` version runs, whatever the candidate did
+  to it.
+- A grade test that `solution_sha` changed asserts something the ticket changes. The candidate's own version runs, never
+  the obsolete `base_sha` one. It fails if the candidate leaves it red or deletes it.
+- Every other test file the candidate added or changed runs too.
+
+`passed` is separate: only `solution_sha`'s tests decide it, and the model never sees them.
 
 ## Scorecard
 
@@ -100,4 +121,6 @@ the **step-compliance winner** (more cleanly compliant tasks, then fewer skipped
 when an arm passed held-out tests while skipping compliance steps.
 
 Once the cap is used up, the remaining trials are recorded as `skipped_budget`. A trial that broke before its journal
-could be read is charged its whole allowance.
+could be read is charged its whole allowance. A Claude vanilla trial stopped before its final bill settles what the usage
+on its streamed messages comes to and reserves the rest of its allowance. The settled part is a floor, because Claude
+stamps that usage before a message is finished.

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "defaults": {
-    "max_cost_usd": 2.0,
+    "max_cost_usd": 3.0,
     "timeout_sec": 900
   },
   "tasks": [

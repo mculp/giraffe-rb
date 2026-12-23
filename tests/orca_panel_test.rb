@@ -4,6 +4,7 @@ require "fileutils"
 require "open3"
 require "socket"
 require_relative "fixtures/screens/fit_check"
+require_relative "support/panel_browser"
 
 # Load the shipped ES modules without installing anything in Orca. The fake
 # bridge gives the panel a live answer, a failed read, then a metadata-only edit.
@@ -653,14 +654,15 @@ Dir.mktmpdir("giraffe-panel") do |dir|
   # The panel reports directly when its last assertion settles. Sampling it
   # on a timer in the parent can miss a late module import in the frame.
   File.write(wrapper, '<!doctype html><body><iframe src="panel/index.html" width="270" height="780"></iframe>', encoding: "UTF-8")
-  flags = %W[--headless=new --mute-audio --disable-gpu --no-first-run --no-default-browser-check --user-data-dir=#{dir}/profile
-             --allow-file-access-from-files --virtual-time-budget=6000 --dump-dom]
+  flags = %W[--headless=new --mute-audio --disable-gpu --no-first-run --no-default-browser-check
+             --allow-file-access-from-files --virtual-time-budget=6000]
   begin
-    dom, errors, status = ScreenFit.run_chrome([*flags, "file://#{wrapper}"])
+    dom = PanelBrowser.new(ScreenFit.chrome, directory: dir).dump([*flags, "file://#{wrapper}"], timeout: ScreenFit.chrome_timeout)
   rescue ScreenFit::TimeoutError => e
     abort("Chrome timed out: #{e.message}")
+  rescue PanelBrowser::Failed => e
+    abort("Chrome failed: #{e.message}")
   end
-  abort("Chrome failed: #{errors}") unless status&.success?
   result = dom[/<body data-result="(.*?)">/, 1]
   abort("Orca panel check failed: #{result || 'no response from the frame'}") unless result == "pass"
   puts "ok: 270px Orca sidebar supports inspection, artifact reads, Studio, preview, launch, retry, answers, approval, resume, cancellation and draft PRs"

@@ -21,7 +21,12 @@ module Giraffe
       WRITING = %w[Edit Write].freeze
       # Neither the engineer's settings nor any connector reaches a call. A sandboxed profile's settings come with
       # --settings, which Claude Code loads whatever the setting sources.
-      ISOLATION = ["--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk"].freeze
+      ISOLATION = ["--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'].freeze
+      # Both refuse whatever --allowedTools does not name, since a -p call has nobody to ask. A call with a shell runs
+      # under CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, where Claude Code allows only "default": asked for "dontAsk" it changes
+      # the mode itself and warns on stderr, which then passes for the reason of any call that fails.
+      PERMISSION_MODE = "dontAsk"
+      SCRUBBED_PERMISSION_MODE = "default"
       # What no call may use, and the paths a writer may not edit.
       DENIED = ["--disallowedTools", "Bash", "Agent", "Task", "WebFetch", "WebSearch", "mcp__*",
                 "Edit(/**/.git/**)", "Edit(/.git)", "Edit(/**/.claude/**)", "Edit(/**/.cursor/**)",
@@ -42,7 +47,7 @@ module Giraffe
       attr_reader :model, :effort
 
       def to_a
-        [config["claude_bin"], "-p", "--output-format", "json", "--json-schema", JSON.generate(enveloped), *ISOLATION,
+        [config["claude_bin"], "-p", "--output-format", "json", "--json-schema", JSON.generate(enveloped), *ISOLATION, "--permission-mode", permission_mode,
          "--tools", tools.join(","), "--allowedTools", *allowed, *denied, *sandbox, *STATELESS,
          "--max-turns", max_turns.to_s, "--max-budget-usd", task.budget_usd.to_s, "--model", model, *effort_flag]
       end
@@ -70,6 +75,7 @@ module Giraffe
       def opened = [*("Bash" if profile.shell?), *("Agent" if profile.subagents?)]
       def sandbox = profile.sandboxed? ? ["--settings", JSON.generate({"sandbox" => profile.sandbox})] : []
       def effort_flag = effort ? ["--effort", effort] : []
+      def permission_mode = profile.shell? ? SCRUBBED_PERMISSION_MODE : PERMISSION_MODE
       def profile = task.profile
       # The task's turn limit wins over the pinned config, which is never changed; no call exceeds the cap.
       def max_turns = [Integer(task.max_turns || config["max_turns"]), MAX_TURNS].min

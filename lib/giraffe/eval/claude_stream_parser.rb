@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../runners/claude_usage"
+require_relative "claude_partial_spend"
 require_relative "shell_edit_detector"
 
 module Giraffe
@@ -42,9 +43,11 @@ module Giraffe
          error: error_of(doc), usage: usage}
       end
 
+      # Killed before its bill: what its messages show it used is spent, and the rest of the allowance stays held.
       def unknown_metrics
-        {status: assistant_turns.positive? ? "incomplete" : "not_started", settled_usd: 0.0,
-         reserved_usd: spec.allowance, model_calls: assistant_turns, refusals: 0, verify_attempts: 0, error: nil, usage: {}}
+        spent = ClaudePartialSpend.new(events, model: spec.model).usd
+        {status: assistant_turns.positive? ? "incomplete" : "not_started", settled_usd: spent,
+         reserved_usd: [spec.allowance - spent, 0.0].max.round(8), model_calls: assistant_turns, refusals: 0, verify_attempts: 0, error: nil, usage: {}}
       end
 
       def collect(event, state:)
@@ -68,7 +71,7 @@ module Giraffe
       end
 
       def record_bash(id, command:, state:)
-        entries = ShellEditDetector.append_command(command, out: state[:out])
+        entries = ShellEditDetector.append_command(ShellEditDetector.localize(command, repo_dir: spec.repo_dir), out: state[:out])
         state[:pending][id] = entries if id && entries.any?
       end
 

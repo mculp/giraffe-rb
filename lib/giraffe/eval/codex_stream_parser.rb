@@ -63,7 +63,8 @@ module Giraffe
       def record_command(item, out:)
         output = item["aggregated_output"].to_s
         has_test_output = ShellEditDetector::TEST_OUTPUT.match?(output)
-        ShellEditDetector.append_command(item["command"].to_s, out: out, exit_code: item["exit_code"], test_output: has_test_output)
+        command = ShellEditDetector.localize(item["command"], repo_dir: spec.repo_dir)
+        ShellEditDetector.append_command(command, out: out, exit_code: item["exit_code"], test_output: has_test_output)
       end
 
       def record_change(item, out:)

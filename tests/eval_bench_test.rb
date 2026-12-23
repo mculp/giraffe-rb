@@ -12,7 +12,7 @@ class EvalBenchSuiteTest < Minitest::Test
   def test_the_shipped_suite_pins_eight_public_tasks
     tasks = Giraffe::Eval::Suite.load(File.join(ROOT, "evals", "ab_suite.json")).tasks
     assert_equal 8, tasks.size
-    assert tasks.all? { |task| task.max_cost_usd <= 2.0 && task.timeout_sec <= 900 && task.base_sha != task.solution_sha }
+    assert tasks.all? { |task| task.max_cost_usd <= 3.0 && task.timeout_sec <= 900 && task.base_sha != task.solution_sha }
   end
 
   def test_a_bad_task_row_is_refused_before_anything_runs

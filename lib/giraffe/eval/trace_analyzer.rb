@@ -7,13 +7,16 @@ module Giraffe
     # Reads chronological process evidence from either a Vanilla JSONL trace or a Giraffe run journal.
     class TraceAnalyzer
       PROD_PATH = %r{\A(?:lib|scripts|bin)/}
-      PREFIX = %r{\A(?:\S+=\S+\s+)*(?:bundle\s+exec\s+)?}
+      PREFIX = %r{\A(?:env\s+(?:-u\s+\S+\s+)*)?(?:\S+=\S+\s+)*(?:bundle\s+exec\s+)?(?:/\S+/(?=ruby\s))?}
       RUBY_OPT = /(?:-(?:[IrW]\S*|[wv])\s+)*/
       INLINE_RUBY = /#{PREFIX}ruby\s+#{RUBY_OPT}-e\b/
       TEST_CMD = %r{#{PREFIX}(?:(?:ba)?sh\s+\.?/?bin/test\b|\.?/?bin/test\b|rake\s+test\b|minitest\b|sh\s+\S*test\.sh\b|ruby\s+#{RUBY_OPT}(?:\.?/?tests/[A-Za-z0-9_/]+_test\.rb\b|\.?/?scripts/run_minitest\.rb\b|-Ilib\s+-Itests\b))}
       CLI_PROBE = %r{#{PREFIX}(?:ruby\s+#{RUBY_OPT})?\.?/?bin/giraffe\b}
       PROBE_BODY = %r{\b(?:assert\w*|abort|raise|exit|fail|flunk)\b|(?:Giraffe|PrGraph)::|-r(?:giraffe|pr_graph)/|require\s+["'](?:giraffe|pr_graph)/}
       LINT_CMD = /\b(?:rubocop|sandi)\b/
+      RUNS = %i[command check].freeze
+      # What a shell or launcher exits with when the command itself never ran.
+      NOT_RUN = [126, 127].freeze
 
       def self.from_vanilla(events) = new(events).summary
       def self.from_giraffe(journal_path) = new(GiraffeTrace.events(journal_path)).summary
@@ -62,11 +65,11 @@ module Giraffe
 
       def test_command?(event)
         return true if event[:kind] == :verify
-        event[:kind] == :command && (TEST_CMD.match?(event[:command].to_s) || event[:test_output] == true)
+        RUNS.include?(event[:kind]) && (TEST_CMD.match?(event[:command].to_s) || event[:test_output] == true)
       end
 
       def lint_command?(event)
-        %i[verify command].include?(event[:kind]) && LINT_CMD.match?(event[:command].to_s)
+        [:verify, *RUNS].include?(event[:kind]) && !NOT_RUN.include?(event[:exit_code]) && LINT_CMD.match?(event[:command].to_s)
       end
     end
   end
