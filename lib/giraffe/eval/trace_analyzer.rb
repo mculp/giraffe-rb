@@ -12,7 +12,7 @@ module Giraffe
       INLINE_RUBY = /#{PREFIX}ruby\s+#{RUBY_OPT}-e\b/
       TEST_CMD = %r{#{PREFIX}(?:(?:ba)?sh\s+\.?/?bin/test\b|\.?/?bin/test\b|rake\s+test\b|minitest\b|sh\s+\S*test\.sh\b|ruby\s+#{RUBY_OPT}(?:\.?/?tests/[A-Za-z0-9_/]+_test\.rb\b|\.?/?scripts/run_minitest\.rb\b|-Ilib\s+-Itests\b))}
       CLI_PROBE = %r{#{PREFIX}(?:ruby\s+#{RUBY_OPT})?\.?/?bin/giraffe\b}
-      ASSERT_HINT = /\b(?:assert\w*|abort|raise|exit|fail|flunk)\b/
+      PROBE_BODY = %r{\b(?:assert\w*|abort|raise|exit|fail|flunk)\b|(?:Giraffe|PrGraph)::|-r(?:giraffe|pr_graph)/|require\s+["'](?:giraffe|pr_graph)/}
       LINT_CMD = /\b(?:rubocop|sandi)\b/
 
       def self.from_vanilla(events) = new(events).summary
@@ -57,7 +57,7 @@ module Giraffe
         cmd = event[:command].to_s
         return false unless event[:kind] == :command && event[:exit_code].is_a?(Integer) && event[:exit_code] != 0
         return true if CLI_PROBE.match?(cmd)
-        INLINE_RUBY.match?(cmd) && ASSERT_HINT.match?(cmd)
+        INLINE_RUBY.match?(cmd) && PROBE_BODY.match?(cmd)
       end
 
       def test_command?(event)

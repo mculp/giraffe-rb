@@ -232,9 +232,10 @@ class EvalProbeMatchingTest < Minitest::Test
 
   def test_ruby_warning_and_verbose_flags_share_consistent_matching
     bad = [use_bash("s1", cmd: "ruby -W0 -e 'puts File.read(\"missing.rb\")'"), res("s1", err: true), edit("e1", path: "/work/repo/lib/x.rb")]
+    app = [use_bash("a1", cmd: "ruby -W0 -Ilib -e 'require \"giraffe/cli_options\"; Giraffe::CliOptions.new(%w[resume --max-run-seconds 300]).parse'"), res("a1", err: true), edit("e1", path: "/work/repo/lib/x.rb")]
     good = [use_bash("p1", cmd: "ruby -W0 -e 'abort \"bad\"'"), res("p1", err: true), edit("e1", path: "/work/repo/lib/x.rb")]
     verbose = [edit("e1", path: "/work/repo/lib/x.rb"), use_bash("t1", cmd: "ruby -v ./tests/branch_prefix_test.rb >/tmp/t.log"), res("t1", err: false)]
-    assert_equal [false, true, true], [summary_of(bad)[:reproduced_before_fix], summary_of(good)[:reproduced_before_fix], summary_of(verbose)[:ran_tests_after_final_edit]]
+    assert_equal [false, true, true, true], [summary_of(bad)[:reproduced_before_fix], summary_of(app)[:reproduced_before_fix], summary_of(good)[:reproduced_before_fix], summary_of(verbose)[:ran_tests_after_final_edit]]
   end
 
   private
