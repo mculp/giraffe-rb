@@ -7,8 +7,8 @@ module ThreadedCallsFixture
   class ThreadedRunner
     attr_reader :tasks
 
-    def initialize(concurrent: true, **entries)
-      @concurrent, @entries, @tasks = concurrent, entries, Queue.new
+    def initialize(concurrent: true, costs: {}, **entries)
+      @concurrent, @costs, @entries, @tasks = concurrent, costs, entries, Queue.new
     end
 
     def concurrent? = concurrent
@@ -16,25 +16,40 @@ module ThreadedCallsFixture
 
     def call(task)
       tasks << task
-      {"output" => entries.fetch(task.step.to_sym).call(task), "usage" => {"cost_usd" => 0.25, "turns" => 1}}
+      {"output" => entries.fetch(task.step.to_sym).call(task), "usage" => {"cost_usd" => costs.fetch(task.step, 0.25), "turns" => 1}}
     end
 
     def limits = Array.new(tasks.size) { tasks.pop }.to_h { |task| [task.step, task.budget_usd] }
 
     private
 
-    attr_reader :concurrent, :entries
+    attr_reader :concurrent, :costs, :entries
   end
 
   private
 
-  def audits(review: 0.25, spec_audit: 0.25, concurrent: true)
-    ThreadedRunner.new(concurrent: concurrent, review: slow(CoreModelRunnerFixture::REVIEW, delay: review), spec_audit: slow(SPEC_AUDIT, delay: spec_audit))
+  def audits(review: 0.25, spec_audit: 0.25, **options)
+    ThreadedRunner.new(**options, review: slow(CoreModelRunnerFixture::REVIEW, delay: review), spec_audit: slow(SPEC_AUDIT, delay: spec_audit))
   end
 
   def slow(output, delay: 0.25) = ->(_task) { sleep(delay) && output }
-  def model(run, runner:) = Giraffe::Model.new(run, runner: runner, git: CoreModelRunnerFixture::StillGit.new)
+  def model(run, runner:, guard: nil) = Giraffe::Model.new(run, runner: runner, git: CoreModelRunnerFixture::StillGit.new, guard: guard)
   def both(model) = model.alongside(asked("spec_audit")) { [model.call(asked("review")), model.call(asked("spec_audit"))] }
+
+  # Both calls, with the review's first answer refused.
+  def refused_once(model)
+    seen = 0
+    accept = ->(_) { (seen += 1) == 1 ? raise(Giraffe::InvalidOutput, "try again") : :accepted }
+    model.alongside(asked("spec_audit")) { [model.call(asked("review"), &accept), model.call(asked("spec_audit"))] }
+  end
+
+  def in_threads(count, &work) = Array.new(count) { |index| Thread.new(index, &work) }.each(&:join)
+
+  def settle(ledger, writer:, number:)
+    request = asked("review", unit: "#{writer}-#{number}")
+    reservation = ledger.reserve("#{writer}-#{number}", request: request, limit: 3.0, model: "stub")
+    ledger.finished(reservation, usage: {"cost_usd" => 0.5})
+  end
 
   def seconds
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)

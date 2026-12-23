@@ -70,6 +70,7 @@ module Giraffe
 
     def paid_call(request, key:)
       active_guard.check_call!(role: request.role)
+      release_early
       task, selection = dispatch(request, key: key, limit: budget)
       guarded(request) { billed(key, request: request, limit: task.budget_usd, selection: selection) { runner.call(task) } }
     end

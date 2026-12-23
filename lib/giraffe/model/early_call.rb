@@ -27,15 +27,20 @@ module Giraffe
         thread.join
       end
 
+      def ended? = !thread.alive?
+
       # What the runner returned, or raises what it raised.
-      def result
-        outcome = thread.value
-        outcome.is_a?(StandardError) ? raise(outcome) : outcome
-      end
+      def result = reveal(thread.value)
+
+      # The block's value, or raises what it raised. The block runs once, so a call is billed once however often its
+      # outcome is asked for.
+      def settled(&bill) = reveal(@settled ||= attempt(&bill))
 
       private
 
       attr_reader :thread
+
+      def reveal(outcome) = outcome.is_a?(StandardError) ? raise(outcome) : outcome
 
       def attempt
         yield

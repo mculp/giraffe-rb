@@ -44,29 +44,45 @@ module Giraffe
         EarlyCall::Claim.new(key: key, request: request, reservation: reservation, before: before)
       end
 
-      def room_alongside?
-        concurrent? && active_guard.room_for?(CALLS) && budget_left / 2 >= [*budget_caps, SHARE_USD].min
-      end
+      def room_alongside? = concurrent? && active_guard.room_for?(CALLS) && budget_left / 2 >= share_floor
+      def share_floor = [*budget_caps, SHARE_USD].min
 
-      # The call stays ours to stop until it has ended, in case the wait is interrupted.
+      # Using the answer is held to the run's deadline, as asking for it now would be. The call stays ours to stop until
+      # it has ended, in case the wait is interrupted.
       def early_result(key)
         return unless early&.for?(key)
+        active_guard.check_elapsed!(step: early.claim.request.role)
         early.wait
         @paid_calls = 1
-        claim = early.claim
-        settle_early.tap { guard_repository!(claim.request, repo: repository_of(claim.request), before: claim.before) }
+        take_early
       end
 
-      def settle_early
-        ended, @early = early, nil
-        settle(ended.claim.reservation) { ended.result }
+      def take_early
+        taken, @early = early, nil
+        claim = taken.claim
+        bill_early(taken).tap { guard_repository!(claim.request, repo: repository_of(claim.request), before: claim.before) }
       end
 
-      # Bills a call whose result is not wanted. Its own failure is not the caller's.
+      def bill_early(call) = call.settled { settle(call.claim.reservation) { call.result } }
+
+      # Another call is about to be budgeted. An early call that has ended holds only what it cost, and one still under
+      # way is waited for when its reservation leaves too little. Its answer or failure is kept for whoever asks.
+      def release_early
+        return unless early && (early.ended? || budget_left < share_floor)
+        early.wait
+        bill_quietly(early)
+      end
+
       def drop_early(grace:)
         return unless early
         early.wait(grace: grace)
-        settle_early
+        dropped, @early = early, nil
+        bill_quietly(dropped)
+      end
+
+      # Bills a call for someone who did not ask for its answer. Its failure is not theirs.
+      def bill_quietly(call)
+        bill_early(call)
       rescue Error, SystemCallError
         nil
       end

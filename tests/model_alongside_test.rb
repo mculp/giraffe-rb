@@ -45,6 +45,22 @@ class ModelAlongsideTest < Minitest::Test
     assert_equal [2, 2, 2], [seen, auditor.paid_calls, runner.tasks.size]
   end
 
+  def test_an_early_answer_is_not_used_once_the_run_is_out_of_time
+    run, clock = start(max_run_seconds: 10), [0.0]
+    auditor = model(run, runner: audits(spec_audit: 0), guard: Giraffe::RunGuard.new(run, clock: -> { clock.last }))
+    error = assert_raises(Giraffe::RunLimitExceeded) { auditor.alongside(asked("spec_audit")) { clock.push(11.0) && auditor.call(asked("spec_audit")) } }
+    assert_match(/stopped at spec_audit: reached max_run_seconds/, error.message)
+    assert_equal ["spec_audit"], ended(run).map(&:first)
+  end
+
+  def test_a_retry_is_budgeted_after_the_early_call_is_billed_and_its_answer_is_kept
+    [0, 0.25].each do |delay|
+      runner = audits(review: 0.05, spec_audit: delay, costs: {"review" => 1.4995})
+      assert_equal [:accepted, SPEC_AUDIT], refused_once(model(start(run_budget_usd: 3.0, call_budget_usd: 3.0), runner: runner))
+      assert_in_delta 1.2505, runner.limits["review"]
+    end
+  end
+
   def test_a_kept_answer_is_replayed_without_an_early_call
     run, runner = start, audits(spec_audit: 0)
     model(run, runner: runner).call(asked("spec_audit"))
@@ -95,14 +111,6 @@ class ModelAlongsideTest < Minitest::Test
     assert_raises(kind) { auditor.alongside(asked("spec_audit")) { await(pid_file) && raise(kind, "stop") } }
     assert_raises(Errno::ESRCH) { Process.kill(0, Integer(File.read(pid_file))) }
     assert_equal [["spec_audit", "interrupted"]], ended(run)
-  end
-
-  def in_threads(count, &work) = Array.new(count) { |index| Thread.new(index, &work) }.each(&:join)
-
-  def settle(ledger, writer:, number:)
-    request = asked("review", unit: "#{writer}-#{number}")
-    reservation = ledger.reserve("#{writer}-#{number}", request: request, limit: 3.0, model: "stub")
-    ledger.finished(reservation, usage: {"cost_usd" => 0.5})
   end
 
   def assert_ledger(run)
