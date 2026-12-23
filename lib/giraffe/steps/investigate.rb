@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../investigation_scope"
+require_relative "../scope_guidance"
 require_relative "../workflows/adopt_pr"
 
 module Giraffe
@@ -29,7 +30,8 @@ module Giraffe
       end
 
       def investigate(perspective)
-        inputs = {"perspective" => perspective, "triage" => context.artifact("triage_brief")}
+        triage = context.artifact("triage_brief")
+        inputs = {"perspective" => perspective, "triage" => triage}.merge(ScopeGuidance.new(triage.fetch("outcome_register")).inputs)
         inputs["diff"] = diff if diff
         context.ask("investigate", inputs: inputs, unit: perspective)
       end

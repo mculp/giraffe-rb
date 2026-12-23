@@ -325,6 +325,38 @@ class ClaudeHardeningTest < Minitest::Test
     assert_equal({"cost_usd" => 0.0, "turns" => 0}, error.usage)
   end
 
+  # What claude 2.1.354 prints on every call that may use a shell, whatever the call comes to.
+  SCRUB_WARNING = "⚠ Permission mode forced to default — CLAUDE_CODE_SUBPROCESS_ENV_SCRUB is set\n"
+
+  def test_a_permission_warning_on_stderr_does_not_hide_a_budget_or_turn_stop
+    %w[error_max_budget_usd error_max_turns error_max_structured_output_retries].each do |subtype|
+      assert_equal "Claude review did not return a successful structured result: #{subtype}", failure(subtype, stderr: SCRUB_WARNING).message
+    end
+    assert_instance_of Giraffe::MaxTurns, failure("error_max_turns", stderr: SCRUB_WARNING)
+  end
+
+  def test_claudes_own_result_comes_before_the_subtype
+    assert_match(/: Reached the limit\z/, failure("error_max_budget_usd", stderr: SCRUB_WARNING, result: "Reached the limit").message)
+  end
+
+  def test_a_generic_subtype_keeps_what_stderr_says_without_the_warning
+    message = failure("error_during_execution", stderr: "#{SCRUB_WARNING}#{'x' * 600} connection reset").message
+    assert_match(/: error_during_execution \(stderr: x{483} connection reset\)\z/, message)
+    assert_match(/: error_during_execution\z/, failure("error_during_execution", stderr: SCRUB_WARNING).message)
+    assert_match(/: connection reset\z/, failure(nil, stderr: "connection reset").message)
+  end
+
+  def test_a_secret_on_stderr_is_redacted
+    message = failure("error_during_execution", stderr: "bad key ghp_#{'a' * 36}").message
+    assert_includes message, "[REDACTED]"
+    refute_includes message, "ghp_"
+  end
+
+  private def failure(subtype, stderr:, **fields)
+    doc = {"type" => "result", "subtype" => subtype, "is_error" => true, "total_cost_usd" => 2.01, "num_turns" => 9}.merge(fields.transform_keys(&:to_s)).compact
+    assert_raises(Giraffe::Error) { call(doc, status: 1, stderr: stderr) }
+  end
+
   def test_verbose_array_rate_limit_failure_preserves_message_and_usage
     events = [{"type" => "system"}, success.merge("is_error" => true, "result" => "Rate limit reached")]
     error = assert_raises(Giraffe::Error) { call(events, status: 1) }

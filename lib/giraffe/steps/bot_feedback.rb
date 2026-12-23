@@ -89,7 +89,25 @@ module Giraffe
         context.fire_wake(manifest.fetch("wake_id"), kind: "bot")
         open = RepairHandoff.for(manifest)
         Build::BotRepairs.record(context, findings: open)
-        manifest.fetch("overall") == "clean" ? context.finish : send_to_build(open)
+        manifest.fetch("overall") == "clean" ? finish_clean : send_to_build(open)
+      end
+
+      def finish_clean
+        clear_queued_repair
+        context.finish
+      end
+
+      # A gate that turns clean on the candidate it once failed leaves BUILD nothing to repair.
+      def clear_queued_repair
+        queued = context.run.state.dig("runtime", "post_publication_feedback")
+        return unless queued && queued.values_at("node", "candidate_sha") == [context.node, candidate]
+        context.checkpoint("post_publication_feedback", value: nil)
+        note_cleared_repair
+      end
+
+      def note_cleared_repair
+        note = "No open bot findings on #{candidate[0, 7]} · queued BUILD repair cleared"
+        context.run.coordinator.partial(context.node, attempt_id: context.attempt, note: note)
       end
 
       def send_to_build(open)
@@ -108,3 +126,4 @@ require_relative "bot_feedback/judgment"
 require_relative "bot_feedback/error_notice"
 require_relative "bot_feedback/reviewer_warning"
 require_relative "bot_feedback/reviewer_wait"
+require_relative "bot_feedback/resume_recheck"

@@ -84,6 +84,11 @@ append-only.
 If GitHub publishes new CI results or bot feedback while the run is finishing,
 Done asks the runner to refresh the affected gate on the same candidate.
 
+When a run stops after Bot Feedback queued findings and before Build started on
+them, resume reads the threads from GitHub first. If none of those findings is
+still open, Bot Feedback runs again on the same candidate instead of Build. If
+one is still open, or GitHub cannot be read, Build repairs them as before.
+
 After an interruption, resume reads the PR back with no effects, then repeats
 only the saved command. A rerun or replay cannot duplicate a deployment, a
 reply or a PR description edit. Bot Feedback judges automated comments against

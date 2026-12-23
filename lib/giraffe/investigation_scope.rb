@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "scope_guidance"
+
 module Giraffe
   # Scope can change only through explicit directives in an operator's INVESTIGATE answer.
   # Keep the directive and its attribution in the same state revision as the answer itself.
@@ -64,14 +66,11 @@ module Giraffe
     end
 
     def clause!(id)
-      clauses.find { |row| row["id"] == id } || raise(Error, "unknown scope clause #{id}")
+      guidance.clauses.find { |row| row["id"] == id } || raise(Error, "unknown scope clause #{id}; #{guidance.explain(id)}")
     end
 
-    def clauses
-      @clauses ||= begin
-        register = PrGraph::OutcomeContract.new.read_artifact!(current_triage, artifact_path: run.path).fetch("outcome_register")
-        register.fetch("positive_postconditions") + register.fetch("negative_face")
-      end
+    def guidance
+      @guidance ||= ScopeGuidance.new(PrGraph::OutcomeContract.new.read_artifact!(current_triage, artifact_path: run.path).fetch("outcome_register"))
     end
 
     def snapshot = @snapshot ||= run.coordinator.snapshot

@@ -40,9 +40,22 @@ module Giraffe
         coordinator.start(gate, worktree: File.join(run.directory, "worktree"), refresh: true)
       end
 
+      # Whether a resume opened BOT-FEEDBACK again, in place of the BUILD its findings had queued.
+      def feedback_rechecked?(projection) = feedback_recheck.call(projection)
+
+      # Runs a red delivery gate again on the same candidate, in place of the repair it queued.
+      def recheck_delivery(gate, note:)
+        attempt = run.coordinator.start(gate, worktree: File.join(run.directory, "worktree"), refresh: true).fetch("attempt_id")
+        run.coordinator.partial(gate, attempt_id: attempt, note: note)
+      end
+
       private
 
       attr_reader :run, :services
+
+      def feedback_recheck
+        @feedback_recheck ||= Steps::BotFeedback::ResumeRecheck.new(run: run, services: services, schedule: self)
+      end
 
       # A draft alone never completes the delivery graph; DONE itself must have completed.
       def delivered? = run.coordinator.snapshot.fetch("terminal")

@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require_relative "../schema"
 require_relative "../runners/task"
+require_relative "../scope_guidance"
 
 module Giraffe
   class Model
@@ -26,8 +27,9 @@ module Giraffe
       end
 
       def questions(output:, key:)
+        guidance = ScopeGuidance.for_request(role, inputs: inputs)
         output.fetch("questions").each_with_index.map do |text, index|
-          {"id" => "#{key[0, 12]}-#{index + 1}", "text" => text, "role" => role, "attempt_id" => attempt}
+          {"id" => "#{key[0, 12]}-#{index + 1}", "text" => guidance ? guidance.correct(text) : text, "role" => role, "attempt_id" => attempt}
         end
       end
     end

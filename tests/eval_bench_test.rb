@@ -253,6 +253,13 @@ class EvalBenchScoringTest < Minitest::Test
 
   def pinned_places = Giraffe::Eval::Workspace.new(root: tmp, repo: repo, runs_dir: File.join(tmp, "runs"))
 
+  def test_a_stopped_run_with_a_passing_candidate_is_not_verified_and_passed
+    outcomes = [[true, "verified"], [true, "timeout"], [true, "paused"], [false, "verified"]].map do |passed, status|
+      Giraffe::Eval::Row.build(task_id: "greet", side: "a", arm: "a", passed: passed, status: status).verified_and_passed
+    end
+    assert_equal [true, false, false, false], outcomes
+  end
+
   def row(side, **fields) = Giraffe::Eval::Row.build(task_id: "greet", side: side, arm: side, status: "verified", **fields)
 
   def winner(a:, b:)

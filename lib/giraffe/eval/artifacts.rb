@@ -7,7 +7,7 @@ require_relative "../errors"
 
 module Giraffe
   module Eval
-    # What is kept of a trial after its workspace goes: the run's journal (or vanilla transcript) and the candidate's diff.
+    # What is kept of a trial after its workspace goes: the run's journals (or vanilla transcript) and the candidate's diff.
     class Artifacts
       def initialize(out_dir, command: Command.new)
         @out_dir, @command = out_dir, command
@@ -39,6 +39,7 @@ module Giraffe
         keep_diff(metrics.worktree, target: target, base_sha: base_sha)
       end
 
+      # The state journal holds the calls, reviews, gate results and questions behind the row.
       def copy_siblings(journal, target:)
         dir = File.dirname(journal)
         %w[run.state.jsonl run.calls.jsonl].each do |filename|

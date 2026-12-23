@@ -35,7 +35,8 @@ batch item. The lease claims each occurrence exactly once.
 
 Queue state is derived by replay:
 
-- `pending`: journaled but not claimed by a BUILD lease;
+- `pending`: journaled but not claimed by a BUILD lease, nor settled by a later green BOT-FEEDBACK
+  attempt on the same candidate;
 - `processing`: claimed by an open BUILD attempt;
 - `processed`: claimed by a completed BUILD attempt.
 
