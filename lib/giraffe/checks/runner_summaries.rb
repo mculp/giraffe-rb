@@ -11,6 +11,7 @@ module Giraffe
       NODE_SIBLINGS = %w[pass fail cancelled skipped todo].freeze
       NODE_ASSERTION = /\b(?:AssertionError|ERR_ASSERTION)\b/
       NODE_HOOK_FAILURE = /failureType:\s*'hookFailed'|at (?:TestHook|Suite\.runHook)\b/
+      NODE_DIAGNOSTIC = /^(?:[ \t]*not ok \d+\b|test at \S)/
       JEST_TESTS = /^Tests:[ \t]+((?:\d+ (?:failed|skipped|pending|todo|passed), )*\d+ total)[ \t]*$/
       VITEST_TESTS = /^[ \t]*Tests[ \t]{2,}(\d+ (?:failed|skipped|pending|todo|passed)(?: \| \d+ (?:failed|skipped|pending|todo|passed))*) \((\d+)\)[ \t]*$/
       PYTEST_ITEM = /\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|warnings?|deselected|reruns?)/
@@ -47,7 +48,11 @@ module Giraffe
         counts.merge("assertion_failure" => false)
       end
 
-      def self.node_assertion_failure?(text) = text.match?(NODE_ASSERTION) && !text.match?(NODE_HOOK_FAILURE)
+      def self.node_assertion_failure?(text)
+        text.each_line.slice_before(NODE_DIAGNOSTIC).any? { |lines| diagnostic_assertion?(lines.join) }
+      end
+
+      def self.diagnostic_assertion?(block) = block.match?(NODE_ASSERTION) && !block.match?(NODE_HOOK_FAILURE)
 
       def self.jest_vitest(text)
         jest = text.scan(JEST_TESTS).map { |(body)| js_row(tokens(body)) }
@@ -117,7 +122,7 @@ module Giraffe
 
       def self.sum(rows) = rows.empty? ? {} : KEYS.to_h { |key| [key, rows.sum { |entry| entry[key] }] }
 
-      private_class_method :rspec, :node_test, :node_assertion_failure?, :jest_vitest, :pytest, :node_blocks, :same_node_block?,
+      private_class_method :rspec, :node_test, :node_assertion_failure?, :diagnostic_assertion?, :jest_vitest, :pytest, :node_blocks, :same_node_block?,
                            :node_counters, :node_row, :js_row, :pytest_entries, :pytest_line_row,
                            :pytest_row, :pytest_zero_row, :python_row, :tokens, :row, :sum
     end

@@ -81,6 +81,13 @@ class TestSummaryNodeTest < Minitest::Test
     assert_node_assertion(Summary.read("ℹ tests 1\nℹ pass 0\nℹ fail 1\n"), expected: false)
   end
 
+  def test_mixed_assertion_and_hook_diagnostics_preserve_assertion_evidence
+    tap_mixed = "not ok 1 - eq\n  failureType: 'testCodeFailure'\n  code: 'ERR_ASSERTION'\nnot ok 2 - setup\n  failureType: 'hookFailed'\n# tests 2\n# pass 0\n# fail 2\n"
+    spec_mixed = "test at a.test.mjs:3:1\n  AssertionError [ERR_ASSERTION]: 1 !== 2\ntest at a.test.mjs:6:3\n  at Suite.runHook\nℹ tests 2\nℹ pass 0\nℹ fail 2\n"
+    assert Summary.failed_assertion?("test_summary" => Summary.read(tap_mixed))
+    assert Summary.failed_assertion?("test_summary" => Summary.read(spec_mixed))
+  end
+
   def test_cancelled_and_zero_tests_and_ansi_preserve_semantics
     cancelled = {"test_summary" => Summary.read("\e[34mℹ tests 2\e[39m\n\e[32mℹ pass 1\e[39m\n\e[31mℹ cancelled 1\e[39m\n")}
     zero = {"test_summary" => Summary.read("# tests 0\n# pass 0\n# fail 0\n")}
