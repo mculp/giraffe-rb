@@ -17,7 +17,8 @@ class ScopeGuidanceTest < Minitest::Test
 
   def test_directives_for_registered_clauses_and_mentions_of_the_syntax_are_left_alone
     ["Reply with:\nscope choose P1 A", "Use `scope waive constraint:input -- REASON`.", "The form is `scope waive CLAUSE -- REASON`.",
-     "The scope choose syntax is optional.", "Neither scope waive nor `scope choose` applies.", "Use scope waive or scope choose.", "Which scope should this run use?", "The scope waive syntax is optional."].each { |text| assert_equal text, guidance.correct(text) }
+     "The scope choose syntax is optional.", "Neither scope waive nor `scope choose` applies.", "Use scope waive or scope choose.",
+     "Use the scope choose format below:\nscope choose P1 A", "Pick one with a scope choose reply.", "Each `scope waive` needs a reason.", "Which scope should this run use?", "The scope waive syntax is optional."].each { |text| assert_equal text, guidance.correct(text) }
   end
 
   def test_a_directive_for_a_declared_gap_becomes_a_plain_answer
@@ -43,6 +44,12 @@ class ScopeGuidanceTest < Minitest::Test
     assert_match(/\AReply a plain-text answer about copy A\.\n\ncopy is not/, guidance.correct("Reply scope choose copy A."))
     assert_match(/\AReply a plain-text answer about copy short\.\n\ncopy is not/, guidance.correct("Reply scope choose copy short."))
     assert_equal "Reply scope choose P1 A.", guidance.correct("Reply scope choose P1 A.")
+  end
+
+  def test_an_article_does_not_hide_a_directive_that_names_an_id
+    ["Use the scope choose COPY A", "Send this scope waive copy -- not needed", "Send the scope waive gap:copy", "Send the `scope waive copy`", "Option A scope choose copy"].each do |text|
+      assert_match(/ a plain-text answer about (?:gap:)?copy/i, guidance.correct(text))
+    end
   end
 
   def test_an_id_the_brief_does_not_have_is_named_too

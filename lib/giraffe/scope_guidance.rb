@@ -15,9 +15,13 @@ module Giraffe
     DIRECTIVE = /#{QUOTED}|#{LEADING}|#{INLINE}/
     # Words that follow a mention of the syntax in a sentence. Any other word is taken for the ID someone would copy.
     PROSE = %w[
-      a an and answer answers any are as at because but by can command commands directive directives does example for form here if in instead is
+      a an and answer answers any are as at because but by can command commands directive directives does example for form format here if in instead is
       it line lines may nor not of on option options or ruling rulings should syntax than that the then this to too was when will with would
     ].freeze
+    # "The scope choose format" is about the syntax; "reply scope choose copy" is an answer to copy.
+    NAMED = /\b(?:a|(?i:the|an|this|that|these|those|each|every|either|any|which|your|its)) \z/
+    # No English word after the syntax looks like this.
+    ID_SHAPED = /[A-Z0-9:_]/
     # The syntax itself, as the prompt and the documentation write it.
     PLACEHOLDERS = %w[CLAUSE CLAUSE_ID ID].freeze
 
@@ -67,7 +71,12 @@ module Giraffe
     def refused?(match)
       id = match[:id]
       return false if clause_ids.include?(id) || PLACEHOLDERS.include?(id)
-      gap_ids.include?(id) || !PROSE.include?(id)
+      gap_ids.include?(id) || !mention?(match)
+    end
+
+    def mention?(match)
+      return true if PROSE.include?(match[:id])
+      match[:detail].nil? && !match[:id].match?(ID_SHAPED) && match.pre_match.match?(NAMED)
     end
   end
 end
