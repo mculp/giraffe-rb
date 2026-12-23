@@ -85,9 +85,31 @@ bound to the candidate commit and gate.
 `giraffe observe --runs-dir DIR` returns schema version 1, a newest-first `runs`
 array and the number of unreadable summaries skipped. Each entry identifies the
 run, ticket ID and title, created time, revision and status. The observer reads
-only the last state record for each summary. Treat a listed `draft_pr` as
-reported metadata until opening the run. A selected run's entry uses its
-validated status and revision.
+only the last state record for each summary, plus the journals and stored output
+of a run whose test selector has recorded an attempt. Each of those reads has a
+size limit. Treat a listed `draft_pr` as reported metadata until opening the run.
+A selected run's entry uses its validated status and revision.
+
+An entry also has these fields. A field that does not apply, or that a damaged
+record leaves unreadable, is absent. None is ever null.
+
+| Field | Runs | Value |
+| --- | --- | --- |
+| `charged_usd`, `settled_usd`, `reserved_usd` | All | Conservative total, settled spend and held reservations at the entry's `revision` |
+| `kind`, `parent_run_id` | Project, milestone and issue runs; `parent_run_id` only on a child | `project`, `milestone` or `issue`, and the parent's run ID |
+| `project_mode` | Project runs from a preset | `stack` or `prototype` |
+| `children_total`, `children_delivered` | Project runs | Children launched or still pending, and those whose own entry says `delivered` |
+| `child_launch_errors_count` | Project runs | Children with a recorded launch error. The error text is only in the selected run. |
+| `selector_summary` | Runs with a current test selection | The object below |
+
+`selector_summary` has `role`, `tool`, `total_count` (every selected test),
+`selected_count` (how many of them the selected run's preview lists) and
+`truncated` (whether the preview leaves any out). Show `total_count` to a reader.
+It can also have `fallback`, only if the tool reported it or selected nothing;
+`reason`, one line of up to 200 characters without secrets or host paths; and
+`ran_count`, how many tests the tool that read the selection and finished last
+says it ran, absent if that tool gave no list. The selected paths are never
+listed. A selection made before a repair is not current.
 
 `giraffe observe UUID --runs-dir DIR [--after N]` includes the selected `run`.
 The ID selects an indexed child directory. An unknown or ambiguous ID is refused.

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../model_usage"
+require_relative "../observer/selector_summary"
 require_relative "hierarchy"
 
 module Giraffe
@@ -57,9 +58,8 @@ module Giraffe
       end
 
       def selection(result)
-        count = result.dig("truncated", "outputs.tests") || result.fetch("tests").size
         code = result["reason"].to_s[/\A[a-z][a-z0-9_]{0,47}(?=:|\z)/] if result["fallback"]
-        {test_count: count, fallback: result["fallback"], reason_code: code}.compact
+        {test_count: Observer::SelectorSummary.total(result), fallback: result["fallback"], reason_code: code}.compact
       end
 
       def updated(snapshot) = Array(snapshot["events"]).last&.fetch("ts", nil) || created_at
