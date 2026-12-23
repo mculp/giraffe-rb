@@ -38,9 +38,19 @@ module Giraffe
         end
       end
 
-      # git writes the file itself: a patch can be larger than a command's captured output may be.
+      # Streamed, since a patch can be larger than a command's captured output may be, and written here because
+      # git can exit 0 after a failed write. Only a whole patch gets the final name.
       def write_patch(worktree, to:, args:, env:)
-        git(worktree, args: ["diff", "--cached", "--no-color", "--no-ext-diff", "--binary", "--output=#{to}", *args], env: env)
+        partial = "#{to}.partial"
+        stream(worktree, argv: ["git", "diff", "--cached", "--no-color", "--no-ext-diff", "--binary", *args], env: env, path: partial)
+        File.rename(partial, to)
+      ensure
+        FileUtils.rm_f(partial)
+      end
+
+      def stream(worktree, argv:, env:, path:)
+        IO.popen(env, argv, chdir: worktree) { |pipe| File.open(path, "wb") { |file| IO.copy_stream(pipe, file) } }
+        raise Error, "git diff failed" unless Process.last_status.success?
       end
 
       # A copy of the worktree's index, so tracked files stay tracked, new files can be added, and the

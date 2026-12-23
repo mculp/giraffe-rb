@@ -124,6 +124,20 @@ class EvalBenchGraderTest < Minitest::Test
     assert_match(/--unsandboxed-grading/, error.message)
   end
 
+  def test_readiness_is_only_asked_when_something_will_be_graded
+    bench = Giraffe::Eval::Bench.new(plan_with_cap("0.01"), source: source, io: StringIO.new, grader: unready)
+    assert bench.call
+    assert_raises(Giraffe::Error) { Giraffe::Eval::Bench.new(plan_with_cap("5"), source: source, io: StringIO.new, grader: unready).call }
+  end
+
+  private def unready = Object.new.tap { |grader| def grader.ready! = raise(Giraffe::Error, "cannot grade") }
+
+  private def plan_with_cap(cap)
+    argv = ["--suite", write_json("suite.json", data: suite_data), "--arm-a", "self-review", "--arm-b", "self-review",
+            "--repo", repo, "--out-dir", out_dir, "--max-cost-usd", cap]
+    Giraffe::Eval::Plan.from(Giraffe::Eval::Options.parse(argv))
+  end
+
   def test_grading_leaves_the_operators_git_settings_behind
     test = "require 'minitest/autorun'\nclass G < Minitest::Test\n  def test_git = assert_equal('/dev/null', ENV['GIT_CONFIG_GLOBAL'])\nend\n"
     Giraffe::Eval::Workspace.open(source, sha: base_sha) { |workspace| assert_graded(workspace.repo, test: test) }
@@ -178,6 +192,12 @@ class EvalBenchArtifactsTest < Minitest::Test
     commit(repo, files: {".gitignore" => ".env*\n"})
     File.binwrite(File.join(repo, "blob.bin"), Random.new(1).bytes(3_000_000))
     assert_patch_includes ".env.example", "blob.bin"
+  end
+
+  def test_a_patch_that_was_not_written_whole_is_not_left_behind
+    _out, err = capture_io { Giraffe::Eval::Artifacts.new(out_dir).keep(kept_run, name: "greet-a", base_sha: "0" * 40) }
+    assert_match(/could not keep greet-a/, err)
+    assert_empty Dir[File.join(out_dir, "trials", "greet-a", "candidate.patch*")]
   end
 
   private def assert_patch_includes(*names)
