@@ -59,8 +59,18 @@ module PrGraph
         trigger = declared["trigger"]
         writer = runtime.run_policy.writer_node
         triggers = [trigger, attempt.node]
-        used = attempt.state.fetch("edges").count { |recorded| triggers.include?(recorded["from"]) && recorded["to"] == writer }
-        error!("#{trigger} repair loop to #{writer} exhausted its retry budget of #{declared['retries']}") if used >= declared["retries"]
+        edges = attempt.state.fetch("edges").select { |recorded| triggers.include?(recorded["from"]) && recorded["to"] == writer }
+        error!("#{trigger} repair loop to #{writer} exhausted its retry budget of #{declared['retries']}") if spent(edges, state: attempt.state) >= declared["retries"]
+      end
+
+      # A re-check of bot feedback can queue a repair in place of one no BUILD began, so those edges share one retry.
+      def spent(edges, state:)
+        edges.filter_map { |edge| edge["from"] == FailureQueue::RECHECKED_NODE ? next_build(edge, state: state) : edge }.uniq.size
+      end
+
+      def next_build(edge, state:)
+        builds = state.fetch("attempts").values.select { |attempt| attempt["node"] == runtime.run_policy.writer_node }
+        builds.map { |attempt| attempt.fetch("start_seq") }.select { |seq| seq > edge.fetch("seq") }.min
       end
     end
   end

@@ -4,13 +4,16 @@ module Giraffe
   # Every return to BUILD, read from the run's edge events: the loop, its trigger, which attempt it was, how much
   # of the declared budget is left, and the reason the edge already must carry. A retry with no reason is never listed.
   module RetryHistory
+    # Its findings can be settled and queued again on resume, in place of a repair no BUILD began: one retry, not two.
+    RECHECKED = "BOT-FEEDBACK"
+
     module_function
 
     def call(events, plan:)
       held, seen = budgets(plan), Hash.new(0)
       returns(events).filter_map do |event|
         entry = budget_for(held, trigger: event["from"], plan: plan)
-        row(event, entry: entry, attempt: seen[entry ? entry["trigger"] : event["from"]] += 1)
+        row(event, entry: entry, attempt: seen[entry ? entry["trigger"] : event["from"]] += replaces?(event, events: events) ? 0 : 1)
       end
     end
 
@@ -27,6 +30,13 @@ module Giraffe
 
     def returns(events)
       Array(events).select { |event| event["e"] == "edge" && event["to"] == "BUILD" }
+    end
+
+    def replaces?(event, events:)
+      return false unless event["from"] == RECHECKED
+      earlier = events.take_while { |row| !row.equal?(event) }
+      last = earlier.rindex { |row| row["e"] == "edge" && row["from"] == RECHECKED && row["to"] == "BUILD" }
+      last && earlier.drop(last).none? { |row| row.values_at("e", "node", "phase") == %w[node BUILD start] }
     end
 
     def row(event, entry:, attempt:)

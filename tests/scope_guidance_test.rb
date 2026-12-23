@@ -9,15 +9,27 @@ class ScopeGuidanceTest < Minitest::Test
 
   def test_directives_for_registered_clauses_and_mentions_of_the_syntax_are_left_alone
     ["Reply with:\nscope choose P1 A", "Use `scope waive constraint:input -- REASON`.", "The form is `scope waive CLAUSE -- REASON`.",
-     "Which scope should this run use?", "The scope waive syntax is optional."].each { |text| assert_equal text, guidance.correct(text) }
+     "The scope choose syntax is optional.", "Which scope should this run use?", "The scope waive syntax is optional."].each { |text| assert_equal text, guidance.correct(text) }
   end
 
   def test_a_directive_for_a_declared_gap_becomes_a_plain_answer
-    ["Reply `scope waive gap:copy -- leave it out`", "Reply scope waive gap:copy", "Reply scope waive gap:copy -- REASON"].each do |text|
+    ["Reply `scope waive gap:copy`", "Reply scope waive gap:copy", "Reply scope waive gap:copy -- REASON"].each do |text|
       assert_equal "Reply a plain-text answer about gap:copy\n\n#{NOTE}", guidance.correct(text)
     end
-    assert_equal "Either:\n- scope choose P1 A\n- a plain-text answer about gap:copy\n\n#{NOTE}",
+    assert_equal "Either:\n- scope choose P1 A\n- a plain-text answer about gap:copy: leave it out\n\n#{NOTE}",
                  guidance.correct("Either:\n- scope choose P1 A\n- scope waive gap:copy -- leave it out")
+  end
+
+  def test_the_reasons_offered_for_a_gap_stay_apart_as_choices
+    text = "Which?\n- scope waive gap:copy -- Keep the greeting\n- `scope waive gap:copy -- Leave it blank`\nOr reply scope waive gap:copy -- Ask again later."
+    assert_equal ["Which?", *["- ", "- ", "Or reply "].zip(["Keep the greeting", "Leave it blank", "Ask again later."]).map { |lead, choice| "#{lead}a plain-text answer about gap:copy: #{choice}" }],
+                 guidance.correct(text).lines(chomp: true).first(4)
+  end
+
+  def test_a_choice_inside_a_sentence_for_an_unknown_clause_is_corrected
+    assert_match(/\AFor the shorter label, reply a plain-text answer about COPY A\n\nCOPY is not a scope clause/, guidance.correct("For the shorter label, reply scope choose COPY A"))
+    assert_match(/\AReply a plain-text answer about copy A\.\n\ncopy is not/, guidance.correct("Reply scope choose copy A."))
+    assert_equal "Reply scope choose P1 A.", guidance.correct("Reply scope choose P1 A.")
   end
 
   def test_an_id_the_brief_does_not_have_is_named_too

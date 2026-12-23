@@ -6,7 +6,9 @@ module Giraffe
   class ScopeGuidance
     ID = %r{[A-Za-z0-9](?:[A-Za-z0-9._:/-]*[A-Za-z0-9])?}
     # A directive in backticks, on a line of its own (or a list item), or inside a sentence.
-    DIRECTIVE = /`scope (?:waive|choose) (?<id>#{ID})[^`\n]*`|^(?<lead>[ \t]*(?:[-*]|\d+[.)])?[ \t]*)scope (?:waive|choose) (?<id>#{ID}).*$|\bscope (?:waive|choose) (?<id>#{ID})(?<reason> -- \S+)?/
+    DIRECTIVE = /`scope (?:waive|choose) (?<id>#{ID})(?<detail>[^`\n]*)`|^(?<lead>[ \t]*(?:[-*]|\d+[.)])?[ \t]*)scope (?:waive|choose) (?<id>#{ID})(?<detail>.*)$|\bscope (?:waive|choose) (?<id>#{ID})(?:(?<detail> -- \S+)|(?= (?<option>#{ID})))?/
+    # What tells an ID from a word in a sentence that only mentions the syntax.
+    ID_SHAPED = /[A-Z0-9:_]/
     # The syntax itself, as the prompt and the documentation write it.
     PLACEHOLDERS = %w[CLAUSE CLAUSE_ID ID].freeze
 
@@ -42,13 +44,22 @@ module Giraffe
     def clause_ids = clauses.map { |row| row["id"] }
     def gap_ids = register.fetch("declared_gaps", []).map { |row| row["id"] }
 
-    def replacement(match) = refused?(match) ? "#{match[:lead]}a plain-text answer about #{match[:id]}" : match[0]
+    def replacement(match)
+      return match[0] unless refused?(match)
+      "#{match[:lead]}a plain-text answer about #{match[:id]}#{choice(match[:detail])}"
+    end
+
+    # The reason or option a directive carried can be the choice being offered, so it stays in the question.
+    def choice(detail)
+      words = detail.to_s.sub(/\A\s*(?:--)?\s*/, "").rstrip
+      words.empty? || words == "REASON" ? "" : ": #{words}"
+    end
 
     # Prose that only mentions scope directives names no ID, so a bare word in a sentence is left alone.
     def refused?(match)
       id = match[:id]
       return false if clause_ids.include?(id) || PLACEHOLDERS.include?(id)
-      gap_ids.include?(id) || match[:lead] || match[:reason] || match[0].start_with?("`")
+      gap_ids.include?(id) || match[:lead] || match[:detail] || id.match?(ID_SHAPED) || match[:option]&.match?(ID_SHAPED)
     end
   end
 end

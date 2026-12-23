@@ -1,32 +1,12 @@
 # frozen_string_literal: true
 
 require_relative "support/harness_fixture"
-require_relative "support/review_thread_transport"
-
-# GitHub is up while the run is, and can be made to fail for the first read of a resume.
-class RecheckFlakyTransport
-  attr_accessor :failures
-
-  def initialize(transport)
-    @transport, @failures = transport, 0
-  end
-
-  def capture(*args)
-    return transport.capture(*args) unless failures.positive?
-    self.failures -= 1
-    raise PrGraph::ContractError, "GitHub is unreachable"
-  end
-
-  private
-
-  attr_reader :transport
-end
+require_relative "support/feedback_recheck_fixture"
 
 # A run stopped with bot findings queued for BUILD, resumed after a person has dealt with the threads, or has not.
 class BotFeedbackResumeRecheckTest < Minitest::Test
   include HarnessFixture
-
-  FINDING = "🔴 **Normalize the greeting**"
+  include FeedbackRecheckFixture
 
   def test_threads_resolved_before_a_resume_deliver_without_another_build
     resumed = resume(stopped_run.tap { resolve_all })
@@ -82,10 +62,6 @@ class BotFeedbackResumeRecheckTest < Minitest::Test
 
   private
 
-  attr_reader :transport, :flaky, :judged, :scripted
-
-  def resolve_all = transport.threads.each { |thread| thread.resolved = true }
-
   def assert_stopped_at_build(run)
     assert_raises(Giraffe::RunLimitExceeded) { resume(run, cap: nil) }
     assert_equal [1, 2], attempts(run, nodes: %w[BUILD BOT-FEEDBACK])
@@ -97,52 +73,11 @@ class BotFeedbackResumeRecheckTest < Minitest::Test
     assert_equal [nil, []], run.state["runtime"].values_at("post_publication_feedback", "bot_feedback_repairs")
   end
 
-  def setup_reviewer(*threads)
-    @judged, @github = [], PostGitHub.new
-    @transport = ReviewThreadTransport.new { live_head if github.calls.any? }
-    @flaky = RecheckFlakyTransport.new(transport)
-    threads.each { |id| transport.add_thread(id, body: FINDING) }
-    @scripted = Giraffe::Runners::Scripted.new(red_then_green_script.merge("bot_feedback" => [method(:judge)] * 6))
-  end
-
-  # The cap on BUILD attempts stops the run between BOT-FEEDBACK's red edge and the repair.
-  def stopped_run(*threads)
-    setup_reviewer(*(threads.empty? ? ["ONLY"] : threads))
-    run = start(workflow: {"finish" => "DONE"}, max_build_attempts: 1)
-    assert_raises(Giraffe::RunLimitExceeded) { execute(run, data: scripted, feedback: feedback) }
-    assert_equal ["BOT-FEEDBACK"], queue(run).map { |finding| finding["source_node"] }
-    run
-  end
-
-  def resume(run, cap: 3)
-    loaded = Giraffe::Run.load(run.path)
-    Giraffe::ResumeRecovery.new(loaded, options: {max_build_attempts: cap}).call if cap
-    execute(loaded, data: scripted, feedback: feedback)
-    Giraffe::Run.load(run.path)
-  end
-
-  def judge(request)
-    inputs = JSON.parse(request[:prompt].lines.last).fetch("inputs")
-    judged << (inputs["repair_diff"].to_s.include?("# ci fix") ? "fixed" : "finding")
-    {"questions" => [], "decision" => judged.last, "reason" => "judged"}
-  end
-
   def assert_journaled(run)
     last = run.coordinator.snapshot["attempts"].values.select { |row| row["node"] == "BOT-FEEDBACK" }.max_by { |row| row["start_seq"] }
     notes = run.events.select { |event| event["phase"] == "partial" && event["attempt_id"] == last["attempt_id"] }.map { |event| event["note"] }
     assert_equal 2, notes.length
     assert_match(/no queued bot finding is still open.*instead of BUILD/, notes.first)
     assert_match(/queued BUILD repair cleared/, notes.last)
-  end
-
-  def feedback = PrGraph::GitHubFeedback.new(runner: flaky)
-  def recheck(run) = run.state["runtime"]["bot_feedback_recheck"]
-  def queue(run) = Giraffe::Run.load(run.path).coordinator.snapshot.dig("failure_queue", "pending")
-  def live_head = github.reconcile_pr(repo: "example/app", pr_number: 12).dig("pull_request", "head_sha")
-  def build_evidence = inputs_of_calls_to("build").last.dig("post_publication_feedback", "evidence").map { |row| row["thread_id"] }.sort
-
-  def attempts(run, nodes: %w[BUILD])
-    tally = Giraffe::Run.load(run.path).coordinator.snapshot["attempts"].values.map { |row| row["node"] }.tally
-    nodes.map { |node| tally.fetch(node, 0) }
   end
 end

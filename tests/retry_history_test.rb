@@ -20,6 +20,13 @@ class RetryHistoryTest < Minitest::Test
     assert_equal [["CI-WATCH", nil, 1], ["VERIFY", 0, 2]], rows.map { |row| [row["trigger"], row["remaining"], row["attempt"]] }
   end
 
+  def test_bot_findings_queued_again_before_a_build_share_one_retry
+    plan = {"loops" => [PLAN["loops"].first.merge("trigger" => "BOT-FEEDBACK")]}
+    build = {"e" => "node", "node" => "BUILD", "phase" => "start", "seq" => 3}
+    events = [edge("BOT-FEEDBACK", seq: 1, reason: "A"), edge("BOT-FEEDBACK", seq: 2, reason: "B"), build, edge("BOT-FEEDBACK", seq: 4, reason: "C")]
+    assert_equal [["A", 1, 1], ["B", 1, 1], ["C", 2, 0]], Giraffe::RetryHistory.call(events, plan: plan).map { |row| row.values_at("reason", "attempt", "remaining") }
+  end
+
   private
 
   def edge(from, seq:, reason:)
