@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "monitor"
 require "fileutils"
 require "securerandom"
 require "time"
@@ -58,6 +59,7 @@ module Giraffe
 
     def initialize(path, store:, state: nil)
       @path, @store, @state = File.expand_path(path), store, state
+      @writes = Monitor.new
       @adapters = {}
       @delivery_targets = []
     end
@@ -88,9 +90,10 @@ module Giraffe
 
     def save!(proposed = state)
       check_writable!
-      @state = activity.append_state(proposed)
-      @config = nil
-      state.tap { |saved| activity.flush(saved) }
+      writes.synchronize do
+        @state, @config = activity.append_state(proposed), nil
+        state.tap { |saved| activity.flush(saved) }
+      end
     end
 
     def check_writable!
@@ -99,15 +102,15 @@ module Giraffe
       raise Error, "restored run is read-only and cannot be resumed here"
     end
 
-    def update(**fields) = save!(state.merge(fields.transform_keys(&:to_s)))
+    # Each of these reads the state it writes back, so no other thread may save in between.
+    def update(**fields) = writes.synchronize { save!(state.merge(fields.transform_keys(&:to_s))) }
 
-    def checkpoint(key, value:)
-      companion = block_given? ? yield : {}
-      update(runtime: state.fetch("runtime").merge(companion, key => value))
+    def checkpoint(key, value:, &companion)
+      writes.synchronize { update(runtime: state.fetch("runtime").merge(companion ? companion.call : {}, key => value)) }
     end
 
     def checkpoint_entry(section, key:, value:)
-      checkpoint(section, value: state.fetch("runtime").fetch(section, {}).merge(key => value))
+      writes.synchronize { checkpoint(section, value: state.fetch("runtime").fetch(section, {}).merge(key => value)) }
     end
 
     def lock(expected_revision: nil, &block) = WriterLock.new(self).synchronize(expected_revision, &block)
@@ -133,7 +136,7 @@ module Giraffe
 
     private
 
-    attr_reader :adapters, :delivery_targets
+    attr_reader :adapters, :delivery_targets, :writes
 
     def activity = @activity ||= RunActivity.new(self)
 

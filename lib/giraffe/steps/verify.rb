@@ -80,12 +80,18 @@ module Giraffe
                                           revision: "#{content.fetch('candidate_sha')}:#{context.attempt}")
       end
 
+      # The spec audit's model call may run beside the acceptance audit's, but its answer counts only once that one passes.
       def audit_candidate(content, audit:, screen:)
-        candidate = content.fetch("candidate_sha")
-        audit.call(content, candidate: candidate) { |output| content["screens"] = screen.rulings(output, shots: content["screenshots"].to_a) }
-        screen_or_audit_rejection(content, audit: audit, screen: screen, candidate: candidate) || prove_candidate(content, candidate: candidate)
+        spec_audit = SpecAudit.new(context, candidate: content.fetch("candidate_sha"))
+        spec_audit.alongside { acceptance_rejection(content, audit: audit, screen: screen) || prove_candidate(content, spec_audit: spec_audit) }
       rescue BaselineFailed => error
         error.message
+      end
+
+      def acceptance_rejection(content, audit:, screen:)
+        candidate = content.fetch("candidate_sha")
+        audit.call(content, candidate: candidate) { |output| content["screens"] = screen.rulings(output, shots: content["screenshots"].to_a) }
+        screen_or_audit_rejection(content, audit: audit, screen: screen, candidate: candidate)
       end
 
       def screen_or_audit_rejection(content, audit:, screen:, candidate:)
@@ -101,9 +107,9 @@ module Giraffe
         screen.record_passed(candidate, checks: screen_result.checks, screenshots: content["screenshots"].to_a)
       end
 
-      def prove_candidate(content, candidate:)
-        content["spec_audit"], content["mutation_proofs"] = SpecAudit.new(context, candidate: candidate).call
-        regression = RegressionProof.new(context).call(candidate)
+      def prove_candidate(content, spec_audit:)
+        content["spec_audit"], content["mutation_proofs"] = spec_audit.call
+        regression = RegressionProof.new(context).call(content.fetch("candidate_sha"))
         content["regression"] = regression if regression
         contract_rejection(content)
       end

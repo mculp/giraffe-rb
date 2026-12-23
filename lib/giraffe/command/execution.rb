@@ -53,7 +53,7 @@ module Giraffe
 
       # What ends a wait by raising: the caller's cancellation, the child's time running out, or a pipe that failed.
       def end_early!(pipes:, started:)
-        raise Cancelled, "run cancelled" if cancelled.call
+        raise Cancelled, "run cancelled" if Command.stopped? || cancelled.call
         raise CommandLimit, "#{invocation.label} timed out after #{invocation.timeout}s" if now - started > invocation.timeout
         pipes.check!
       end

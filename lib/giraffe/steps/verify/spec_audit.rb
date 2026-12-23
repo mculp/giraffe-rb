@@ -23,6 +23,13 @@ module Giraffe
           audited_section(section)
         end
 
+        # Runs the block while the model already works on this audit, where the runner can make two calls at once. Only the
+        # model call overlaps the block: `call` proves the mutations, so none runs before the block asks for it.
+        def alongside(&)
+          return yield unless context.services.model.concurrent? && paths.any?
+          context.alongside("spec_audit", inputs: inputs, &)
+        end
+
         private
 
         attr_reader :context, :candidate, :changed_paths
