@@ -11,7 +11,9 @@ module Giraffe
     Arm = Data.define(:name, :overrides) do
       # What the bench sets for every trial. An arm that set one could publish, outspend its budget or grade itself.
       const_set(:FIXED, %w[repo git_root repo_subdir runs_dir base pr_base store backend database context github_repo
-                           run_budget_usd max_run_seconds checks lint verify_checks spec_command workflow_snapshot].freeze)
+                           run_budget_usd call_budget_usd max_run_seconds checks lint verify_checks spec_command workflow_snapshot
+                           screen_checks screen_check_paths workflow_checks workflow_tools ignored_checks unsandboxed_checks
+                           check_env check_timeout setup_commands].freeze)
 
       def self.resolve(choice)
         return new(name: choice, overrides: Presets::ALL[choice]) if Presets::ALL.key?(choice)

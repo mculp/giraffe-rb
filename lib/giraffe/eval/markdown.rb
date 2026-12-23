@@ -10,7 +10,7 @@ module Giraffe
                  ["Reserved USD", "reserved_usd"], ["Median wall (s)", "median_wall_seconds"],
                  ["Model calls", "model_calls"], ["VERIFY attempts", "verify_attempts"], ["Refusals", "refusals"]].freeze
       TRIAL = %w[task_id side passed status settled_usd reserved_usd model_calls wall_seconds verify_attempts refusals error].freeze
-      CHECK = %w[task_id base_sha base_resolves solution_resolves tests_exist base_passed solution_passed verified].freeze
+      CHECK = %w[task_id base_sha base_resolves solution_resolves tests_exist base_tests solution_tests verified].freeze
 
       def initialize(data) = @data = data
 

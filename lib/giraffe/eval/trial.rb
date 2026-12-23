@@ -13,9 +13,9 @@ module Giraffe
   module Eval
     # One arm's run of one task in a fresh workspace, graded before the workspace goes.
     class Trial
-      def initialize(source, out_dir:, timeout: nil, engine: Engine.new)
-        @source, @timeout, @engine = source, timeout, engine
-        @artifacts, @grader = Artifacts.new(out_dir), Grader.new(source)
+      def initialize(source, grader:, out_dir:, timeout: nil)
+        @source, @grader, @timeout = source, grader, timeout
+        @artifacts, @engine = Artifacts.new(out_dir), Engine.new
       end
 
       # +seat+ is the side ("a" or "b") and its arm.
@@ -40,7 +40,7 @@ module Giraffe
         settings = arm.settings(TrialSettings.new(task, workspace: workspace).to_h(budget: limits.fetch(:allowance), timeout: timeout))
         started = now
         error = engine.start(settings, ticket: task.ticket, directory: workspace.root)
-        measure(task, workspace: workspace, name: limits.fetch(:name)).merge(ending(error, seconds: now - started))
+        measure(task, workspace: workspace, limits: limits).merge(ending(error, seconds: now - started))
       end
 
       # A run the bench had to stop says so, whatever its journal last recorded.
@@ -48,12 +48,15 @@ module Giraffe
         {wall_seconds: seconds.round(3), error: error, status: ("timeout" if error == "timeout")}.compact
       end
 
-      def measure(task, workspace:, name:)
+      # With no journal the spend is unknown, so the whole allowance counts.
+      def measure(task, workspace:, limits:)
         metrics = RunMetrics.find(workspace.runs_dir)
-        return {status: "not_started"} unless metrics
-        artifacts.keep(metrics, name: name, base_sha: task.base_sha)
-        metrics.to_h.merge(passed: File.directory?(metrics.worktree) && grader.passed?(metrics.worktree, task: task))
+        return {status: "not_started", reserved_usd: limits.fetch(:allowance)} unless metrics
+        artifacts.keep(metrics, name: limits.fetch(:name), base_sha: task.base_sha)
+        metrics.to_h.merge(passed: solved?(task, directory: metrics.worktree))
       end
+
+      def solved?(task, directory:) = File.directory?(directory) && grader.outcome(directory, task: task) == "passed"
 
       def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end

@@ -11,7 +11,8 @@ module Giraffe
       def self.build(**fields) = new(**self::EMPTY, **fields)
 
       def cost_usd = (settled_usd + reserved_usd).round(8)
-      def ran? = status != "skipped_budget"
+      # Whether this says anything about the arm: a trial that never produced a run does not.
+      def compared? = !%w[skipped_budget not_started error].include?(status)
     end
   end
 end

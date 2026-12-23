@@ -2,43 +2,37 @@
 
 require "fileutils"
 require "rbconfig"
-require_relative "../command"
-require_relative "../errors"
+require_relative "../checks"
+require_relative "verdict"
 
 module Giraffe
   module Eval
-    # Puts the solution's tests over a candidate and runs them. They replace whatever the candidate wrote at
-    # those paths, and get no credential from the environment.
+    # Puts the solution's tests over a candidate and runs them as Giraffe runs checks: no credential in the
+    # environment and, unless told otherwise, in the macOS sandbox, because they execute what a model wrote.
     class Grader
       TIMEOUT = 60
-      RAN = /[1-9]\d* runs, /
 
-      def initialize(source, command: Command.new)
-        @source, @command = source, command
+      def initialize(source, sandbox: true)
+        @source = source
+        @checks = Checks.new({"sandbox_checks" => sandbox, "check_timeout" => TIMEOUT})
       end
 
-      def passed?(directory, task:)
+      # "passed", "failed" (tests ran and some did not pass) or "inconclusive" (no such evidence either way).
+      def outcome(directory, task:)
         task.grade_tests.each { |path| overlay(directory, path: path, sha: task.solution_sha) }
-        task.grade_tests.all? { |path| green?(directory, argv: task.test_argv(path, ruby: RbConfig.ruby)) }
+        commands = task.grade_tests.map { |path| task.test_argv(path, ruby: RbConfig.ruby) }
+        Verdict.of(checks.run(directory, commands: commands))
       end
 
       private
 
-      attr_reader :source, :command
+      attr_reader :source, :checks
 
       def overlay(directory, path:, sha:)
         target = File.join(directory, path)
         FileUtils.mkdir_p(File.dirname(target))
         FileUtils.rm_f(target)
         File.binwrite(target, source.file(path, sha: sha))
-      end
-
-      def green?(directory, argv:)
-        env = ENV.slice(*Command::PROJECT_ENV).merge("GIT_CONFIG_GLOBAL" => "/dev/null")
-        result = command.capture(argv, cwd: directory, env: env, clean_env: true, timeout: TIMEOUT)
-        result["status"].zero? && result["stdout"].match?(RAN)
-      rescue CommandLimit
-        false
       end
     end
   end

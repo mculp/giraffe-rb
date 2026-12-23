@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require "tmpdir"
 require_relative "../command"
 
 module Giraffe
@@ -24,9 +25,19 @@ module Giraffe
 
       def keep_diff(worktree, target:, base_sha:)
         return unless File.directory?(worktree)
-        diff = command.capture(["git", "diff", "--no-color", "--no-ext-diff", base_sha], cwd: worktree)
-        File.write(File.join(target, "candidate.patch"), diff["stdout"])
+        File.write(File.join(target, "candidate.patch"), patch(worktree, base_sha: base_sha))
       end
+
+      # Through an index of its own, so new files are in the patch and the worktree's index is left alone.
+      def patch(worktree, base_sha:)
+        Dir.mktmpdir("giraffe-eval-index-") do |scratch|
+          env = {"GIT_INDEX_FILE" => File.join(scratch, "index")}
+          [["read-tree", base_sha], ["add", "-A"]].each { |args| git(worktree, args: args, env: env) }
+          git(worktree, args: ["diff", "--cached", "--no-color", "--no-ext-diff", "--binary", base_sha], env: env)
+        end
+      end
+
+      def git(worktree, args:, env:) = command.run!(["git", *args], cwd: worktree, env: env)
     end
   end
 end

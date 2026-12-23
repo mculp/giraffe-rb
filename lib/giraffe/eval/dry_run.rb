@@ -5,11 +5,11 @@ require_relative "workspace"
 
 module Giraffe
   module Eval
-    # Checks every pin without a model call: the commits resolve, the grade tests exist, and they fail at
+    # Checks every pin without a model call: the commits resolve, the grade tests exist, and they run and fail at
     # base_sha and pass at solution_sha, so a pass in a live trial means something.
     class DryRun
-      def initialize(source)
-        @source, @grader = source, Grader.new(source)
+      def initialize(source, grader:)
+        @source, @grader = source, grader
       end
 
       def call(tasks) = tasks.map { |task| check(task) }
@@ -31,15 +31,15 @@ module Giraffe
       end
 
       def grades(task)
-        {"base_passed" => grade(task, sha: task.base_sha), "solution_passed" => grade(task, sha: task.solution_sha)}
+        {"base_tests" => grade(task, sha: task.base_sha), "solution_tests" => grade(task, sha: task.solution_sha)}
       end
 
       def grade(task, sha:)
-        Workspace.open(source, sha: sha) { |workspace| grader.passed?(workspace.repo, task: task) }
+        Workspace.open(source, sha: sha) { |workspace| grader.outcome(workspace.repo, task: task) }
       end
 
       def verified?(found)
-        found["descends"] && found["solution_passed"] == true && found["base_passed"] == false
+        found["descends"] && found["solution_tests"] == "passed" && found["base_tests"] == "failed"
       end
     end
   end

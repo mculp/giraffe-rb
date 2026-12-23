@@ -7,11 +7,11 @@ require_relative "suite"
 module Giraffe
   module Eval
     # What the command line asked for, with its files read.
-    Plan = Data.define(:suite_name, :tasks, :arms, :dry_run, :out_dir, :max_cost_usd, :timeout) do
+    Plan = Data.define(:suite_name, :tasks, :arms, :dry_run, :out_dir, :max_cost_usd, :timeout, :sandbox) do
       def self.from(options)
         new(suite_name: File.basename(options[:suite]), tasks: Suite.read(options[:suite]).select(options[:tasks]),
             arms: {"a" => Arm.resolve(options[:arm_a]), "b" => Arm.resolve(options[:arm_b])}, out_dir: out_dir(options),
-            **options.slice(:dry_run, :max_cost_usd), timeout: options[:timeout])
+            **options.slice(:dry_run, :max_cost_usd, :sandbox), timeout: options[:timeout])
       end
 
       # A default out directory ignores itself, so results do not dirty the repository.

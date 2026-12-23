@@ -97,7 +97,7 @@ module EvalBenchFixture
   end
 
   def bench(*args, suite: write_json("suite.json", data: suite_data))
-    Giraffe::Eval::Cli.call(["--repo", repo, "--suite", suite, "--out-dir", out_dir, *args], io: StringIO.new)
+    Giraffe::Eval::Cli.call(["--repo", repo, "--suite", suite, "--out-dir", out_dir, "--unsandboxed-grading", *args], io: StringIO.new)
   end
 
   def capture_refusal

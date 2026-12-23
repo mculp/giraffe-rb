@@ -2,6 +2,7 @@
 
 require_relative "budget"
 require_relative "dry_run"
+require_relative "grader"
 require_relative "row"
 require_relative "scorecard"
 require_relative "trial"
@@ -28,7 +29,7 @@ module Giraffe
       attr_reader :plan, :source, :io, :budget
 
       def scorecard = Scorecard.new(plan.header)
-      def dry = scorecard.dry(DryRun.new(source).call(plan.tasks))
+      def dry = scorecard.dry(DryRun.new(source, grader: grader).call(plan.tasks))
       def live = scorecard.live(plan.tasks.flat_map { |task| plan.arms.map { |side, arm| trial(task, seat: [side, arm]) } })
 
       def validate(arm, task:)
@@ -50,7 +51,8 @@ module Giraffe
       end
 
       def skipped(task, seat:) = Row.build(task_id: task.id, side: seat.first, arm: seat.last.name, status: "skipped_budget")
-      def runner = @runner ||= Trial.new(source, out_dir: plan.out_dir, timeout: plan.timeout)
+      def runner = @runner ||= Trial.new(source, grader: grader, out_dir: plan.out_dir, timeout: plan.timeout)
+      def grader = @grader ||= Grader.new(source, sandbox: plan.sandbox)
     end
   end
 end

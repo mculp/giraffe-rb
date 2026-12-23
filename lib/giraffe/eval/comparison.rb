@@ -4,7 +4,7 @@ require_relative "side_summary"
 
 module Giraffe
   module Eval
-    # Arm A against arm B, over the tasks both of them ran: more passes wins, then less spend, then a shorter
+    # Arm A against arm B, over the tasks both of them produced a run for: more passes wins, then less spend, then a shorter
     # median wall time.
     class Comparison
       # A field, whether more of it is better, and how to say so.
@@ -23,7 +23,7 @@ module Giraffe
       attr_reader :rows
 
       def paired(side)
-        both = rows.select(&:ran?).group_by(&:task_id).select { |_id, pair| pair.size == 2 }.keys
+        both = rows.select(&:compared?).group_by(&:task_id).select { |_id, pair| pair.size == 2 }.keys
         rows.select { |row| row.side == side && both.include?(row.task_id) }
       end
 

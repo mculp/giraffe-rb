@@ -11,7 +11,7 @@ module Giraffe
       FLAGS = {"--suite PATH" => [:suite, String], "--arm-a ARM" => [:arm_a, String], "--arm-b ARM" => [:arm_b, String],
                "--tasks IDS" => [:tasks, Array], "--out-dir PATH" => [:out_dir, String], "--repo PATH" => [:repo, String],
                "--max-cost-usd USD" => [:max_cost_usd, Float], "--timeout SEC" => [:timeout, Integer]}.freeze
-      DEFAULTS = {suite: File.join(ROOT, "evals", "ab_suite.json"), repo: ROOT, max_cost_usd: 20.0, dry_run: false}.freeze
+      DEFAULTS = {suite: File.join(ROOT, "evals", "ab_suite.json"), repo: ROOT, max_cost_usd: 20.0, dry_run: false, sandbox: true}.freeze
       USAGE = "usage: eval_bench.rb --arm-a ARM --arm-b ARM [options]"
 
       def self.parse(argv) = new.parse(argv)
@@ -33,8 +33,13 @@ module Giraffe
       def parser
         OptionParser.new(USAGE) do |spec|
           FLAGS.each { |flag, (key, type)| spec.on(flag, type) { |value| options[key] = value } }
-          spec.on("--dry-run", "Verify the pins and arms without a model call") { options[:dry_run] = true }
+          switches(spec)
         end
+      end
+
+      def switches(spec)
+        spec.on("--dry-run", "Verify the pins and arms without a model call") { options[:dry_run] = true }
+        spec.on("--unsandboxed-grading", "Run the grade tests without the macOS sandbox") { options[:sandbox] = false }
       end
 
       def check!(rest)

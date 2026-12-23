@@ -2,12 +2,12 @@
 
 module Giraffe
   module Eval
-    # One arm's totals over the trials that ran.
+    # One arm's totals over the trials that produced a run.
     class SideSummary
       SUMS = %w[model_calls verify_attempts refusals].freeze
       MONEY = %w[settled_usd reserved_usd cost_usd].freeze
 
-      def initialize(rows) = @rows = rows.select(&:ran?)
+      def initialize(rows) = @rows = rows.select(&:compared?)
 
       def to_h
         counts.merge(totals).merge("median_wall_seconds" => median(rows.map(&:wall_seconds)))
