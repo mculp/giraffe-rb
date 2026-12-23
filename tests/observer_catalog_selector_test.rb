@@ -53,7 +53,7 @@ module CatalogSelectorHelpers
   def finish_run(run, outputs:, listed:, node: "w-run")
     id = SecureRandom.uuid
     stored = Giraffe::Workflows::ToolStore.store(run.directory, attempt_id: id, outputs: outputs)
-    record(run, node: node, fields: stored.merge("attempt_id" => id, "selection" => {"ran" => listed}))
+    record(run, node: node, fields: stored.merge("attempt_id" => id, "selection" => {"ran" => listed}, "finished_at" => Time.now.utc.iso8601(6)))
   end
 end
 
@@ -96,6 +96,13 @@ class ObserverCatalogSelectorTest < Minitest::Test
     assert_equal 2, summary["ran_count"]
     finish_run(run, outputs: {"pass" => true}, listed: %w[a b c], node: "w-later")
     refute summary.key?("ran_count")
+  end
+
+  def test_the_last_step_is_the_one_that_finished_last_whatever_the_plan_order
+    run = select_tests({"tests" => paths(3), "fallback" => false})
+    finish_run(run, outputs: {"pass" => true}, listed: %w[a b c], node: "w-later")
+    finish_run(run, outputs: {"ran" => %w[a b]}, listed: %w[a b])
+    assert_equal 2, summary["ran_count"]
   end
 
   def test_a_run_count_reads_an_offloaded_list
