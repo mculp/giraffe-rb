@@ -8,7 +8,7 @@ module Giraffe
   module Project
     # Reads and retargets stacked pull requests through the retrying GitHub transport.
     class StackPrClient
-      FIELDS = "state,baseRefName,headRefOid"
+      FIELDS = "state,baseRefName,headRefOid,headRefName,isCrossRepository"
 
       def initialize(transport = nil)
         @transport = transport || PrGraph::GitHub::Transport.new(PrGraph::CommandRunner.new)

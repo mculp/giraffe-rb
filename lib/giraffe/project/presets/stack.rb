@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require_relative "../../git"
-require_relative "../child_launcher"
 require_relative "../stack_retargeter"
 
 module Giraffe
@@ -10,51 +9,41 @@ module Giraffe
     class Stack < PresetBase
       def tick(preview)
         issues = ordered_issues(preview)
-        state = stack_run(issues)
-        with_retargets(issues, result: state == :continue ? finish_project : state)
+        @retargets = StackRetargeter.new(project, pr_client: pr_client).call(issues)
+        stack_run(issues).merge(retargets)
       end
 
       private
 
-      def with_retargets(issues, result:)
-        out = StackRetargeter.new(project, pr_client: pr_client).call(issues)
-        errors = out["retarget_errors"]
-        result.merge("retargeted" => out["retargeted"]).merge(errors.to_a.empty? ? {} : {"retarget_errors" => errors})
-      end
+      attr_reader :retargets
+
+      def subject = "stack issue"
 
       def stack_run(issues, previous: nil)
         issue, *rest = issues
-        return :continue unless issue
-        outcome = stack_step(issue, record: children[issue["id"]], previous: previous)
-        return outcome unless outcome == :continue
-        stack_run(rest, previous: children.fetch(issue["id"], nil) || previous)
+        return finish_project unless issue
+        status = child_status(issue["id"])
+        return start_issue(issue, previous: previous) unless status
+        status == "delivered" ? stack_run(rest, previous: issue["id"]) : result(waiting_on: waiting(issue["id"], status: status))
       end
 
-      def stack_step(issue, record:, previous:)
-        return wait_for_issue(issue, record: record) if record
-        return wait_for_previous(issue, previous: previous) if previous && !delivered?(previous)
-        launch_issue(issue, previous: previous)
+      def start_issue(issue, previous:)
+        problem = previous && blocker(previous)
+        return result(waiting_on: {issue["id"] => [problem]}) if problem
+        launch_issue(issue["id"], ticket: issue_ticket(issue), overrides: previous && base_for(previous))
       end
 
-      def wait_for_issue(issue, record:)
-        return :continue if delivered?(record)
-        result(waiting_on: {issue["id"] => [stack_wait_message(issue, record: record)]})
+      def blocker(previous)
+        status = child_status(previous)
+        return "previous stack pull request is #{status || 'not started'}" unless status == "delivered"
+        "waiting for #{previous} to retarget" if retargets["retarget_errors"].to_a.any? { |error| error["issue"] == previous }
       end
 
-      def stack_wait_message(issue, record:)
-        return "stack issue is #{child_status(record) || 'not started'}" unless project.state.dig("child_launches", issue["id"]) == "failed"
-        error = project.state.dig("child_launch_errors", issue["id"])
-        error.is_a?(String) && !error.empty? ? "stack issue launch failed: #{error}" : "stack issue launch failed"
-      end
-
-      def wait_for_previous(issue, previous:)
-        result(waiting_on: {issue["id"] => ["previous stack pull request is #{child_status(previous) || 'not started'}"]})
-      end
-
-      def launch_issue(issue, previous:)
-        overrides = previous && {"base" => delivered_sha(previous), "pr_base" => branch_for(previous["child_run_id"])}
-        outcome = ChildLauncher.new(project, launcher: launcher).launch(node: issue["id"], ticket: issue_ticket(issue), kind: "issue", config_overrides: overrides)
-        result(decisions: [{"action" => "start_issue", "issue" => issue["id"], "milestone" => nil}], launched: [outcome])
+      def base_for(previous)
+        record = children.fetch(previous)
+        rebased = StackRebaseJournal.pushed(project, node: previous, run_id: record["child_run_id"])
+        return {"base" => rebased["head_sha"], "pr_base" => rebased["branch"]} if rebased
+        {"base" => delivered_sha(record), "pr_base" => branch_for(record["child_run_id"])}
       end
 
       def delivered_sha(record)

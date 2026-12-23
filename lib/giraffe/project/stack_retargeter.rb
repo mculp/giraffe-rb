@@ -6,11 +6,17 @@ require_relative "../run"
 require_relative "../workflows/promotion"
 require_relative "../../pr_graph/content/content_scan"
 require_relative "stack_pr_client"
+require_relative "stack_rebaser"
 
 module Giraffe
   module Project
     # Stacked child with its recorded publication; branches are the names a downstream PR may target.
-    StackEntry = Data.define(:node, :run_id, :config, :pub, :branches, :status, :promotable) do
+    StackEntry = Data.define(:node, :child, :pub, :branches, :promotable) do
+      def run_id = child.id
+      def config = child.config
+      def status = child.state["status"]
+      def base_sha = child.state.dig("runtime", "base_sha") || config["base"]
+
       # An unfinished or promotable run checks its pull request against the published base, so moving it would pause that run.
       def finished? = %w[delivered draft_pr cancelled].include?(status) && !promotable
     end
@@ -41,7 +47,7 @@ module Giraffe
       def stack_entry(node, child:)
         pub = publication(child)
         promotable = Workflows::Promotion.eligible?(child, view: {"publication" => pub})
-        StackEntry.new(node, child.id, child.config, pub, branches(child.id), child.state["status"], promotable)
+        StackEntry.new(node, child, pub, branches(child.id), promotable)
       end
 
       def branches(run_id)
@@ -63,6 +69,11 @@ module Giraffe
       end
     end
 
+    # A rewritten open sibling keeps its name. Only replay its descendants onto the tip we pushed.
+    StackRoute = Data.define(:target, :path, :rewritten_tip) do
+      def changes_base? = path.first != target
+    end
+
     # Finds the base an open stacked PR should now target, given which upstream sibling PRs merged.
     class StackRetargetPlan
       def initialize(project:, entries:, pr_client:)
@@ -74,14 +85,13 @@ module Giraffe
         recorded || entry.config.fetch("pr_base") { entry.pub&.dig("base_ref") }
       end
 
-      def target(entry)
-        route(entry)&.first
-      end
+      def target(entry) = route(entry)&.target
 
       def route(entry)
         base = base_of(entry)
         up = upstream(entry, base: base)
-        return nil unless up
+        return unless up
+        return follow_rewrite(entry, up: up, base: base) unless merged?(up)
         walk(base: base, up: up, seen: [entry.node], path: [base])
       end
 
@@ -91,10 +101,24 @@ module Giraffe
 
       attr_reader :project, :entries, :pr_client, :views
 
+      def follow_rewrite(entry, up:, base:)
+        return unless up.pub && view(up)["state"] == "OPEN" && entry.pub["head_sha"]
+        pushed = rewrite(up)
+        return unless pushed && pushed["branch"] == base
+        current = rewrite(entry)&.dig("base_sha") || entry.base_sha
+        StackRoute.new(base, [base], pushed["head_sha"]) unless current == pushed["head_sha"]
+      end
+
+      def rewrite(entry) = StackRebaseJournal.pushed(project, node: entry.node, run_id: entry.run_id)
+
       def walk(base:, up:, seen:, path:)
-        return [base, path.uniq] unless up && !seen.include?(up.node) && merged?(up)
+        return destination(base, path: path) unless up && !seen.include?(up.node) && merged?(up)
         nxt = merged_base(up)
         walk(base: nxt, up: upstream(up, base: nxt), seen: seen + [up.node], path: path + [nxt])
+      end
+
+      def destination(base, path:)
+        StackRoute.new(base, path.uniq, nil) unless base == path.first
       end
 
       def merged_base(entry)
@@ -139,18 +163,18 @@ module Giraffe
       end
 
       def attempt(entry, plan:)
-        target, expected = plan.route(entry)
-        target && target != expected.first ? retarget(entry, live: plan.view(entry), expected: expected, target: target) : {}
+        route = plan.route(entry)
+        route ? retarget(entry, live: plan.view(entry), route: route) : {}
       rescue *ERRORS => e
-        {"error" => error_record(entry, from: expected&.first || plan.base_of(entry), target: target, error: e)}
+        {"error" => error_record(entry, from: plan.base_of(entry), target: route&.target, error: e)}
       end
 
-      def retarget(entry, live:, expected:, target:)
+      def retarget(entry, live:, route:)
         return {} unless live["state"] == "OPEN"
         from = live["baseRefName"]
-        return {} unless from == target || expected.include?(from)
-        return skip(entry, from: from, target: target) unless entry.finished? || from == target
-        {"moved" => move(entry, from: from, target: target)}
+        return {} unless route.path.include?(from)
+        return skip(entry, from: from, target: route.target) unless entry.finished?
+        {"moved" => reconcile(entry, live: live, route: route)}
       end
 
       def skip(entry, from:, target:)
@@ -158,23 +182,24 @@ module Giraffe
         {"error" => error_record(entry, from: from, target: target, error: reason)}
       end
 
+      def reconcile(entry, live:, route:)
+        project.lock(expected_revision: project.state["revision"]) do
+          project.check_cancelled!
+          StackRebaser.new(project, entry: entry, live: live, route: route).call
+          move(entry, from: live["baseRefName"], target: route.target) if route.changes_base?
+        end
+      end
+
       def move(entry, from:, target:)
-        number = entry.pub["number"]
-        pr_client.edit_base(repo, number, base: target) unless from == target
-        checkpoint(entry.node, record: {"pr" => number, "from" => from, "to" => target})
-        from == target ? nil : report(entry, from: from, target: target)
-      end
-
-      def report(entry, from:, target:)
-        {"issue" => entry.node, "child_run_id" => entry.run_id, "pr" => entry.pub["number"], "from" => from, "to" => target}
-      end
-
-      def checkpoint(node, record:)
-        project.lock { project.reload!.checkpoint_entry("stack_retargets", key: node, value: record) }
+        record = {"pr" => entry.pub["number"], "from" => from, "to" => target}
+        pr_client.edit_base(repo, record["pr"], base: target) unless from == target
+        project.checkpoint_entry("stack_retargets", key: entry.node, value: record)
+        record.merge("issue" => entry.node, "child_run_id" => entry.run_id) unless from == target
       end
 
       def error_record(entry, from:, target:, error:)
-        {"issue" => entry.node, "pr" => entry.pub["number"], "from" => from, "to" => target, "error" => PrGraph::ContentScan.redact(error.message)}
+        record = {"issue" => entry.node, "pr" => entry.pub["number"], "from" => from, "to" => target, "error" => PrGraph::ContentScan.redact(error.message)}
+        error.respond_to?(:code) ? record.merge("code" => error.code) : record
       end
     end
   end

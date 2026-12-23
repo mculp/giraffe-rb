@@ -3,6 +3,7 @@
 require "securerandom"
 require "fileutils"
 require_relative "scheduler"
+require_relative "child_launch"
 
 module Giraffe
   module Project
@@ -91,19 +92,13 @@ module Giraffe
         launcher.call(child, nil, initial: true)
         mark_started(node, launched: true)
       rescue StandardError => error
-        mark(node, result: "failed", error: PrGraph::ContentScan.redact(error.message))
+        ChildLaunch.new(parent, node: node).record("failed", error: PrGraph::ContentScan.redact(error.message))
         false
       end
 
       def mark_started(node, launched:)
-        mark(node, result: "started")
+        ChildLaunch.new(parent, node: node).record("started")
         launched
-      end
-
-      def mark(node, result:, error: nil)
-        fields = {child_launches: launches.merge(node => result)}
-        fields[:child_launch_errors] = parent.state.fetch("child_launch_errors", {}).merge(node => error) if error
-        parent.update(**fields)
       end
 
       def child_run(id, ticket:, kind:, overrides:)
