@@ -137,6 +137,12 @@ function optionInput(catalog, decl, own, inherited) {
   const { limits } = decl
   const name = optionName(decl.key)
   let input
+  if (limits.explicit_off) {
+    input = select(name, inherited === true || own === undefined ? '' : String(own),
+      inherited === true ? [['', 'On · Required']] : [['', 'Default'], ['true', 'On'], ['false', 'Off']])
+    input.disabled = inherited === true
+    return input
+  }
   if (limits.boolean) {
     input = el('input', '')
     input.type = 'checkbox'
@@ -271,6 +277,7 @@ export function settingsFrom(data, decls) {
       continue
     }
     const raw = data.get(name)
+    if (limits.explicit_off) { if (raw) options[key] = raw === 'true'; continue }
     if (limits.boolean) { if (raw !== null) options[key] = true; continue }
     if (!raw?.trim()) continue
     if (limits.budget) options[key] = Number(raw)
@@ -385,7 +392,7 @@ export function flowFields(studio) {
       area.append(el('fieldset', 'wf-links wf-skip', el('legend', 'caption', 'Skip'),
         el('label', '', box, 'Skip this stage'), reason,
         el('p', 'wf-help', 'A skipped stage stays in the graph and is recorded in the run history with this reason.')))
-      if (byDefault) area.append(lockedNote('Skipped by default. Turn on “Run this step” in its settings to run it.'))
+      if (byDefault) area.append(lockedNote('Skipped by default. Set “Run this step” to On in its settings to run it.'))
       else if (inheritedSkip) area.append(lockedNote('This skip comes from a parent workflow.'))
       if (!skipped) area.append(...[dropNote(catalog, plan, id)].filter(Boolean))
       if (origins.steps?.[id] === 'inherited') area.append(lockedNote('This stage is inherited from the parent workflow and cannot be removed.'))

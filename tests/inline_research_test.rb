@@ -40,9 +40,22 @@ class InlineResearchPlanTest < Minitest::Test
   def test_the_built_in_workflow_runs_the_stage_where_the_repository_workflow_ends
     plan = library.resolve("giraffe-deep-investigate")
     assert_equal [nil, "PUBLISH", {"enabled" => true}], [plan["skips"], plan["finish"], plan.dig("settings", "INVESTIGATE")]
+  end
+
+  def test_no_workflow_runs_a_stage_the_repository_drops_and_all_of_them_still_compile
     [{"removed" => ["INVESTIGATE"]}, {"skips" => [KNOWN]}].each do |workflow|
-      refute_includes library(workflow).choices.map { |entry| entry["id"] }, "giraffe-deep-investigate"
+      plans = [child_of({"parent" => "giraffe-deep-investigate"}, own: {}, repository: workflow), *built_ins.map { |id| library(workflow).resolve(id) }]
+      assert plans.none? { |plan| runs?(plan) }, workflow.inspect
     end
+  end
+
+  def test_a_repository_that_declines_the_stage_still_lets_a_workflow_ask_for_it
+    assert_equal [false, true, true], ["default", *built_ins].map { |id| runs?(library(OFF).resolve(id)) }
+  end
+
+  def test_a_child_owns_the_skip_it_writes_when_its_parent_only_has_the_engines
+    assert_equal({"INVESTIGATE" => "own"}, child_of({}, own: {"skips" => [KNOWN]}).dig("origins", "skips"))
+    assert_equal({"INVESTIGATE" => "inherited"}, child_of({"skips" => [KNOWN]}, own: {}).dig("origins", "skips"))
   end
 
   def test_adopting_a_pull_request_runs_the_stage
@@ -84,11 +97,14 @@ class InlineResearchPlanTest < Minitest::Test
 
   def compile(workflow = {}, **extra) = library(workflow, **extra).resolve
 
-  def child_of(parent, own:)
+  def built_ins = %w[giraffe-deep-investigate adopt-pr]
+  def runs?(plan) = plan["steps"].include?("INVESTIGATE") && plan.fetch("skips", []).none? { |skip| skip["node"] == "INVESTIGATE" }
+
+  def child_of(parent, own:, repository: {})
     base = Giraffe::Workflows::Compiler::BASE.merge("finish" => "PUBLISH", "version" => 0)
     forms = {"team" => base.merge("id" => "team", "name" => "Team", "scope" => "project").merge(parent),
              "mine" => base.merge("id" => "mine", "name" => "Mine", "scope" => "personal", "parent" => "team").merge(own)}
-    Giraffe::Workflows::Compiler.new(config: config, templates: forms).compile("mine")
+    Giraffe::Workflows::Compiler.new(config: config(workflow: {"finish" => "PUBLISH"}.merge(repository)), templates: forms).compile("mine")
   end
 end
 

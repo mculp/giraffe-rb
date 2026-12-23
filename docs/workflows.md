@@ -59,16 +59,19 @@ Investigate runs when any of these is true:
 
 | Opt in with | Where |
 | --- | --- |
-| `"settings": {"INVESTIGATE": {"enabled": true}}` | A repository, project or personal workflow. In the editor, select Investigate and turn on **Run this step**. |
+| `"settings": {"INVESTIGATE": {"enabled": true}}` | A repository, project or personal workflow. In the editor, select Investigate and set **Run this step** to On. |
 | Any other option on Investigate: `prompt`, `model` or `budget` | The same places. **Adopt PR** opts in this way. |
-| The built-in **Deep Investigate** workflow (`giraffe-deep-investigate`) | Choose it at launch, or extend it. It ends where the repository workflow ends. |
+| The built-in **Deep Investigate** workflow (`giraffe-deep-investigate`) | Choose it at launch, or extend it. It ends where the repository workflow ends, and drops the step if that workflow does. |
 | `"models": {"investigate": "haiku"}` | The configuration file. It applies to every workflow in the repository. |
 | A node with `"before": "INVESTIGATE"` | Any workflow. |
 
-- `"enabled": false` keeps the step off whatever else asks for it. A workflow
-  cannot set it when a saved parent workflow runs the step.
-- A workflow that lists Investigate in `removed`, or in `skips` with its own
-  reason, never runs it, whatever else asks for it.
+- `"enabled": false` declines the step whatever else in that workflow or the
+  configuration asks for it. It is a default, not a lock: a workflow built on it,
+  including **Deep Investigate** and **Adopt PR**, can still set `true`. A workflow
+  cannot set `false` when a saved parent workflow runs the step.
+- To keep the step off in every workflow, list Investigate in the repository
+  workflow's `removed`, or in its `skips` with your own reason. Nothing overrides
+  that.
 - Children inherit the choice to run Investigate. They do not inherit the default
   skip, so a child can opt in when its parent did not.
 - An edge that names Investigate does not opt in. A skipped step passes its

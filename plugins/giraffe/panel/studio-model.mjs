@@ -358,7 +358,7 @@ function originsOf(catalog, form, parent, graph) {
     nodes: Object.fromEntries(form.nodes.map(node => [node.id, tag(parent?.nodes.some(n => n.id === node.id))])),
     steps: Object.fromEntries(graph.steps.map(id => [id, tag(parent?.lineage?.length && parent.steps.includes(id))])),
     edges: Object.entries(graph.dependencies).flatMap(([to, deps]) => deps.map(from => ({ from, to, origin: tag(oldEdges.includes(from + '>' + to)) }))),
-    skips: Object.fromEntries((form.skips || []).map(skip => [skip.node, tag(parent?.skips?.some(p => p.node === skip.node))])),
+    skips: Object.fromEntries((form.skips || []).map(skip => [skip.node, tag(authored(catalog, parent?.skips).some(p => p.node === skip.node))])),
     loops: Object.fromEntries((form.loops || []).map(loop => [loop.trigger, tag(parent?.loops?.some(p => p.trigger === loop.trigger))]))
   }
 }
@@ -463,7 +463,7 @@ export function sampleLibrary() {
         { node, key: 'prompt', label: 'Instructions', type: 'instructions', limits: { max: 2000 }, merge: 'concat', additive: true },
         { node, key: 'model', label: 'Model', type: 'input', limits: { models: true }, merge: 'pin', additive: false },
         { node, key: 'budget', label: 'Budget (USD)', type: 'input', limits: { budget: true }, merge: 'cap', additive: false }]),
-      { node: 'INVESTIGATE', key: 'enabled', label: 'Run this step', type: 'input', limits: { boolean: true }, merge: 'or', additive: true },
+      { node: 'INVESTIGATE', key: 'enabled', label: 'Run this step', type: 'input', limits: { boolean: true, explicit_off: true }, merge: 'or', additive: true },
       { node: 'PLAN', key: 'required_sections', label: 'Required sections', type: 'validation_rule', limits: { max: 8, item_max: 80 }, merge: 'union', additive: true },
       { node: 'PLAN', key: 'output_format', label: 'Output format', type: 'output_format', limits: { choices: ['standard', 'detailed'] }, merge: 'pin', additive: false },
       { node: 'PLAN', key: 'tools', label: 'Registered tools', type: 'tool', limits: { tools: true, read_only: true, max: 4 }, merge: 'union', additive: true },

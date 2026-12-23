@@ -15,21 +15,18 @@ module Giraffe
       # The skips an author wrote.
       def self.authored(skips) = skips - [SKIP]
 
-      # `enabled: false` turns the stage off whatever else asks for it.
+      # `enabled: false` turns the stage off whatever else in the workflow or configuration asks for it.
       def self.declined?(form) = options(form)["enabled"] == false
 
       def self.options(form) = form.fetch("settings", {}).fetch(NODE, {})
 
-      # Also asked of a repository workflow that has not been validated yet.
       def self.dropped?(form)
-        skips = authored(Array(form["skips"])).grep(Hash)
-        Array(form["removed"]).include?(NODE) || skips.any? { |entry| entry["node"] == NODE }
+        form.fetch("removed", []).include?(NODE) || authored(form.fetch("skips", [])).any? { |entry| entry["node"] == NODE }
       end
 
-      # The built-in workflow that asks for the stage. It ends where the repository's workflow does, and is not offered
-      # when that workflow drops the stage.
+      # The built-in workflow that asks for the stage. It ends where the repository's workflow does. It stays available
+      # when that workflow drops the stage, which it then drops too, so workflows saved on top of it still compile.
       def self.preset(base, root:)
-        return {} if dropped?(root)
         {PRESET => base.merge("id" => PRESET, "name" => "Deep Investigate", "finish" => root["finish"], "settings" => {NODE => {"enabled" => true}})}
       end
 

@@ -174,6 +174,20 @@ test('duplicating the built-in default workflow keeps optional stages own while 
   assert.equal(childPlan.origins.steps.INVESTIGATE, 'inherited')
 })
 
+test('declining a step survives editing its other options, and a skip replacing the default one is the child’s own', () => {
+  const library = sampleLibrary()
+  const decls = library.catalog.declarations.filter(d => d.node === 'INVESTIGATE')
+  const form = values => new Map(Object.entries(values).map(([key, value]) => ['opt:' + key, value]))
+  const read = values => { const data = form(values); return settingsFrom({ get: key => data.get(key) ?? null }, decls) }
+  assert.deepEqual(read({ enabled: 'false', prompt: 'Later' }), { enabled: false, prompt: 'Later' })
+  assert.deepEqual(read({ enabled: 'true' }), { enabled: true })
+  assert.deepEqual(read({ enabled: '' }), {})
+  const skips = [{ node: 'INVESTIGATE', reason: 'Research complete' }]
+  const plan = layout(library, flow(library, { skips, settings: { INVESTIGATE: { enabled: true } } }))
+  assert.equal(plan.origins.skips.INVESTIGATE, 'own')
+  assert.deepEqual(plan.skips, skips)
+})
+
 test('server messages are located to the offending option', () => {
   const { catalog } = sampleLibrary()
   assert.deepEqual(locate(catalog, 'PLAN required_sections cannot be weakened: the override removes x.'), { node: 'PLAN', key: 'required_sections' })
