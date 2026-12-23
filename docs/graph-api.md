@@ -107,7 +107,7 @@ record leaves unreadable, is absent. None is ever null.
 `truncated` (whether the preview leaves any out). Show `total_count` to a reader.
 It can also have `fallback`, only if the tool reported it or selected nothing;
 `reason`, one line of up to 200 characters without secrets or host paths; and
-`ran_count`, how many tests the tool that read the selection says it ran, absent
+`ran_count`, how many tests the last tool to read the selection says it ran, absent
 if that tool gave no list. The selected paths are never listed. A selection made before a repair is not current.
 
 `giraffe observe UUID --runs-dir DIR [--after N]` includes the selected `run`.

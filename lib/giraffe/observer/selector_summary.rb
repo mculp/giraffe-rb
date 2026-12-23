@@ -45,13 +45,12 @@ module Giraffe
         line.size > MAX_REASON ? "#{line[0, MAX_REASON - 1]}…" : line
       end
 
-      # How many tests the step reading this selection says it ran. The step's own record fills in a list its tool did
-      # not give, so only the tool's stored output counts.
-      def ran_count(id) = consumers(id).reverse_each.lazy.filter_map { |node| reported(progress.current(node)) }.first&.size
-
-      def reported(record)
-        ran = ToolBlob.new(run.directory, record: record).outputs.to_h["ran"] if record
-        ran if ran.is_a?(Array) && ran.all?(String)
+      # How many tests the last step to read this selection says it ran. Its record fills in a list its tool did not
+      # give, so that list only marks the step as finished, and the count comes from the tool's stored output.
+      def ran_count(id)
+        last = consumers(id).filter_map { |node| progress.current(node) }.reverse.find { |record| record.dig("selection", "ran") }
+        ran = ToolBlob.new(run.directory, record: last).outputs.to_h["ran"] if last
+        ran.size if ran.is_a?(Array) && ran.all?(String)
       end
 
       def consumers(id)
