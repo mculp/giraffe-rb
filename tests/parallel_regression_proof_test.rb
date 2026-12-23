@@ -15,18 +15,35 @@ class ParallelRegressionProofTest < Minitest::Test
   BASELINE = {"command" => COMMAND, "exit_code" => 0, "excerpt" => "from the audit", "test_summary" => [{"runs" => 1, "skips" => 0}]}.freeze
 
   Run = Data.define(:config)
-  Context = Data.define(:git, :worktree, :run) do
+  Context = Data.define(:git, :worktree, :run, :checks) do
     def base_sha = "base"
-    def checks = Checks.new
     def artifact(_family) = {"status" => "reproduced", "rerun" => SPEC}
   end
 
-  # The base still has the defect, so a spec there fails.
+  # The base still has the defect, so an assertion fails there.
   class Checks
     def run(tree, commands:)
       sha = File.read(File.join(tree, "sha"))
-      commands.map { |command| {"command" => command, "exit_code" => sha == "base" ? 1 : 0, "excerpt" => "ran on #{sha}"} }
+      commands.map { |command| {"command" => command, "exit_code" => sha == "base" ? 1 : 0, "excerpt" => "ran on #{sha}", "test_summary" => [{"failures" => sha == "base" ? 1 : 0}]} }
     end
+  end
+
+  # One port for every checkout. The spec passes on both commits, and a run that finds the port taken cannot start.
+  class PortChecks
+    def initialize(taken_on:) = (@taken_on, @runs = taken_on, Queue.new)
+
+    def run(tree, commands:)
+      sha = File.read(File.join(tree, "sha"))
+      runs << sha
+      taken = sha == taken_on && runs.size <= 2
+      [{"command" => commands.first, "exit_code" => taken ? 1 : 0, "excerpt" => taken ? "port in use" : "passed"}]
+    end
+
+    def shas = Array.new(runs.size) { runs.pop }
+
+    private
+
+    attr_reader :taken_on, :runs
   end
 
   class SteppedGit
@@ -93,6 +110,27 @@ class ParallelRegressionProofTest < Minitest::Test
     assert_all_ended(git)
   end
 
+  def test_a_side_that_only_lost_a_fixture_to_the_other_is_run_again_alone
+    %w[base head].each do |loser|
+      proof = prove(SteppedGit.new({}), checks: checks = PortChecks.new(taken_on: loser))
+      assert_equal %w[pass pass], proof.values_at("base", "candidate").map { |side| side["result"] }
+      assert_equal loser, checks.shas.last
+    end
+  end
+
+  def test_a_failure_that_was_not_beside_another_run_is_not_repeated
+    [{concurrency: 1}, {candidate_baselines: {COMMAND => BASELINE}}].each do |options|
+      checks = PortChecks.new(taken_on: "base")
+      prove(SteppedGit.new({}), checks: checks, **options)
+      assert_equal 1, checks.shas.count("base")
+    end
+  end
+
+  def test_a_failed_assertion_is_not_repeated
+    prove(git = SteppedGit.new({}))
+    assert_equal 1, git.shas.count("base")
+  end
+
   def test_the_audits_run_of_the_same_command_stands_in_for_the_candidate
     [1, 4].each do |concurrency|
       proof = prove(git = SteppedGit.new({}), candidate_baselines: {COMMAND.dup => BASELINE}, concurrency: concurrency)
@@ -126,8 +164,8 @@ class ParallelRegressionProofTest < Minitest::Test
 
   def slow_sides = SteppedGit.new(%w[head base].to_h { |sha| [sha, -> { sleep 0.15 }] })
 
-  def prove(git, **options)
-    context = Context.new(git: git, worktree: root, run: Run.new(config: {"spec_command" => ["ruby", "{spec}"]}))
+  def prove(git, checks: Checks.new, **options)
+    context = Context.new(git: git, checks: checks, worktree: root, run: Run.new(config: {"spec_command" => ["ruby", "{spec}"]}))
     Giraffe::Steps::Verify::RegressionProof.new(context, **options).call("head")
   end
 

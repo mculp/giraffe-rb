@@ -319,7 +319,8 @@ reservation. The two calls split what is left of `run_budget_usd`, so near the b
 `max_run_seconds` limits VERIFY asks in turn instead, as it always does with the `scripted` runner.
 
 For reproduced bugs, it executes the new regression spec on the base and candidate, requiring red then
-green. The two run at once. If the spec audit already ran the very same command unmutated on the candidate, that result
+green. The two run at once, and a side that then fails without a failed assertion in its test summary is run again alone,
+so that losing a port to the other side is not taken for the bug. If the spec audit already ran the very same command unmutated on the candidate, that result
 is used and only the base runs. That needs a `spec_command` without `{line}`, and output with a test summary the
 harness reads, such as Minitest's. A candidate without that spec goes red too, and one a `.gitignore` would hide is refused when
 reproducing. A spec a clean checkout cannot run, for want of dependencies only the worktree has, also goes red;

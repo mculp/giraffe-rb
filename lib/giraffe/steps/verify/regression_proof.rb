@@ -50,10 +50,21 @@ module Giraffe
 
         def compare(path, candidate:)
           source, base = File.binread(SafePath.new(worktree).file(path)), base_sha
-          sides = [-> { baseline(path) || at_commit(candidate, path: path) }, -> { at_commit(base, path: path, source: source) }]
-          fixed, broken = OrderedPool.map(sides, limit: concurrency, &:call)
+          on_base = -> { at_commit(base, path: path, source: source) }
+          reused = baseline(path)
+          fixed, broken = reused ? [reused, on_base.call] : both([-> { at_commit(candidate, path: path) }, on_base])
           {"spec" => path, "base" => proof(base, result: broken), "candidate" => proof(candidate, result: fixed)}
         end
+
+        # Two runs of one spec can collide over something outside their checkouts, such as a port, and a base that failed
+        # for that would pass for the bug. So a side that failed beside the other without a failed assertion runs again alone.
+        def both(sides)
+          return sides.map(&:call) unless concurrency > 1
+          results = OrderedPool.map(sides, limit: concurrency, &:call)
+          sides.zip(results).map { |side, result| unexplained?(result) ? side.call : result }
+        end
+
+        def unexplained?(result) = !result["exit_code"].zero? && !Checks::TestSummary.failed_assertion?(result)
 
         def baseline(path)
           result = candidate_baselines[command_for(path)]
