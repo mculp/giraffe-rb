@@ -12,9 +12,6 @@ module Giraffe
     class ToolSelection
       class InputUnavailable < Error; end
 
-      # Stands in for the names of the tests when a tool ran everything and did not list them.
-      FULL_SET = ["full configured test set"].freeze
-
       def initialize(run:, progress:, candidate_sha:, worktree:)
         @run, @progress, @candidate_sha, @worktree = run, progress, candidate_sha, worktree
       end
@@ -35,7 +32,7 @@ module Giraffe
       # Adds what actually ran: the tool's own report, else what was selected, else the full set.
       def finish(selection, outputs:)
         ran = outputs["ran"] if outputs["ran"].is_a?(Array) && outputs["ran"].all?(String)
-        ran ||= selection["status"] == "applied" ? selection["selected"].map { |row| row["path"] } : FULL_SET
+        ran ||= selection["status"] == "applied" ? selection["selected"].map { |row| row["path"] } : ["full configured test set"]
         selection.merge("ran" => ran)
       end
 

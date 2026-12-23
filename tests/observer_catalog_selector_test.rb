@@ -44,14 +44,20 @@ module CatalogSelectorHelpers
     run.checkpoint_entry("workflow_progress", key: node, value: base.merge(fields))
   end
 
-  def ran(run, status:, tests:) = record(run, node: "w-run", fields: {"selection" => {"status" => status, "ran" => tests}})
+  # The reading step as the engine records it: its tool's outputs, and a selection that lists tests either way.
+  def finish_run(run, outputs:, status:, listed:)
+    id = SecureRandom.uuid
+    stored = Giraffe::Workflows::ToolStore.store(run.directory, attempt_id: id, outputs: outputs)
+    record(run, node: "w-run", fields: stored.merge("attempt_id" => id, "selection" => {"status" => status, "ran" => listed}))
+  end
 end
 
 class ObserverCatalogSelectorTest < Minitest::Test
   include CatalogSelectorHelpers
 
   def test_a_narrowed_selection_is_counted_without_its_paths
-    ran(select_tests({"tests" => paths(3), "fallback" => false, "reason" => "selected 3 tests"}), status: "applied", tests: %w[a b])
+    run = select_tests({"tests" => paths(3), "fallback" => false, "reason" => "selected 3 tests"})
+    finish_run(run, outputs: {"ran" => %w[a b]}, status: "applied", listed: %w[a b])
     assert_equal({"role" => "selector", "tool" => "Selector", "selected_count" => 3, "total_count" => 3, "truncated" => false,
                   "fallback" => false, "reason" => "selected 3 tests", "ran_count" => 2}, summary)
     refute_includes JSON.generate(read), "test/case_"
@@ -65,10 +71,26 @@ class ObserverCatalogSelectorTest < Minitest::Test
   end
 
   def test_a_fallback_keeps_its_reason_and_claims_no_count_for_a_full_run
-    ran(select_tests({"tests" => [], "fallback" => true, "reason" => "audit_invalid: audit missing"}), status: "fallback",
-        tests: Giraffe::Workflows::ToolSelection::FULL_SET)
+    run = select_tests({"tests" => [], "fallback" => true, "reason" => "audit_invalid: audit missing"})
+    finish_run(run, outputs: {"pass" => true}, status: "fallback", listed: ["full configured test set"])
     assert_equal [0, 0, true, "audit_invalid: audit missing"], summary.values_at("selected_count", "total_count", "fallback", "reason")
     refute summary.key?("ran_count")
+  end
+
+  def test_a_run_count_needs_the_tool_to_name_the_tests_it_ran
+    run = select_tests({"tests" => paths(3), "fallback" => false})
+    [{"pass" => true}, {"ran" => 3}, {"ran" => [1, 2]}].each do |outputs|
+      finish_run(run, outputs: outputs, status: "applied", listed: %w[a b c])
+      assert_equal [3, nil], summary.values_at("total_count", "ran_count")
+    end
+  end
+
+  def test_a_run_count_reads_an_offloaded_list
+    names = Array.new(900) { |i| "test/a_long_enough_name_#{i}_test.rb" }
+    run = select_tests({"tests" => paths(3), "fallback" => false})
+    finish_run(run, outputs: {"ran" => names}, status: "applied", listed: names)
+    refute run.state.dig("runtime", "workflow_progress", "w-run").key?("outputs")
+    assert_equal 900, summary["ran_count"]
   end
 
   def test_a_selector_that_never_answered_is_a_fallback_with_its_code
