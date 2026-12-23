@@ -9,9 +9,9 @@ require_relative "support/eval_bench_fixture"
 class EvalBenchSuiteTest < Minitest::Test
   include EvalBenchFixture
 
-  def test_the_shipped_suite_pins_five_public_tasks
+  def test_the_shipped_suite_pins_eight_public_tasks
     tasks = Giraffe::Eval::Suite.load(File.join(ROOT, "evals", "ab_suite.json")).tasks
-    assert_equal 5, tasks.size
+    assert_equal 8, tasks.size
     assert tasks.all? { |task| task.max_cost_usd <= 2.0 && task.timeout_sec <= 900 && task.base_sha != task.solution_sha }
   end
 
@@ -125,9 +125,9 @@ class EvalBenchGraderTest < Minitest::Test
   end
 
   def test_readiness_is_only_asked_when_something_will_be_graded
-    bench = Giraffe::Eval::Bench.new(plan_with_cap("0.01"), source: source, io: StringIO.new, grader: unready)
+    bench = Giraffe::Eval::Bench.new(plan_with_cap("0.01"), source: source, io: StringIO.new, collaborators: {grader: unready})
     assert bench.call
-    assert_raises(Giraffe::Error) { Giraffe::Eval::Bench.new(plan_with_cap("5"), source: source, io: StringIO.new, grader: unready).call }
+    assert_raises(Giraffe::Error) { Giraffe::Eval::Bench.new(plan_with_cap("5"), source: source, io: StringIO.new, collaborators: {grader: unready}).call }
   end
 
   private def unready = Object.new.tap { |grader| def grader.ready! = raise(Giraffe::Error, "cannot grade") }

@@ -7,7 +7,7 @@ require_relative "../errors"
 
 module Giraffe
   module Eval
-    # What is kept of a trial after its workspace goes: the run's journal and the candidate's diff.
+    # What is kept of a trial after its workspace goes: the run's journal (or vanilla transcript) and the candidate's diff.
     class Artifacts
       def initialize(out_dir, command: Command.new)
         @out_dir, @command = out_dir, command
@@ -20,6 +20,14 @@ module Giraffe
         warn("eval_bench: could not keep #{name}: #{e.message}")
       end
 
+      def keep_vanilla(worktree, name:, base_sha:)
+        target = File.join(out_dir, "trials", name)
+        FileUtils.mkdir_p(target)
+        keep_diff(worktree, target: target, base_sha: base_sha)
+      rescue Error, SystemCallError => e
+        warn("eval_bench: could not keep #{name}: #{e.message}")
+      end
+
       private
 
       attr_reader :out_dir, :command
@@ -27,7 +35,16 @@ module Giraffe
       def save(metrics, target:, base_sha:)
         FileUtils.mkdir_p(target)
         FileUtils.cp(metrics.journal, File.join(target, "run.jsonl"))
+        copy_siblings(metrics.journal, target: target)
         keep_diff(metrics.worktree, target: target, base_sha: base_sha)
+      end
+
+      def copy_siblings(journal, target:)
+        dir = File.dirname(journal)
+        %w[run.state.jsonl run.calls.jsonl].each do |filename|
+          path = File.join(dir, filename)
+          FileUtils.cp(path, File.join(target, filename)) if File.file?(path)
+        end
       end
 
       def keep_diff(worktree, target:, base_sha:)

@@ -24,7 +24,8 @@ module Giraffe
       end
 
       def header
-        {"suite" => suite_name, "arms" => arms.transform_values { |arm| {"name" => arm.name, "overrides" => arm.overrides} },
+        {"suite" => suite_name,
+         "arms" => arms.transform_values { |arm| {"name" => arm.name, "mode" => arm.mode, "overrides" => arm.overrides} },
          "max_cost_usd" => max_cost_usd}
       end
     end
