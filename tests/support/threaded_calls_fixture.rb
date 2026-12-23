@@ -32,6 +32,16 @@ module ThreadedCallsFixture
     ThreadedRunner.new(**options, review: slow(CoreModelRunnerFixture::REVIEW, delay: review), spec_audit: slow(SPEC_AUDIT, delay: spec_audit))
   end
 
+  # Each call returns only once the other has started, so calls made in turn time out.
+  def meeting_runner
+    review, spec_audit = Queue.new, Queue.new
+    ThreadedRunner.new(review: meet(CoreModelRunnerFixture::REVIEW, arrived: review, other: spec_audit), spec_audit: meet(SPEC_AUDIT, arrived: spec_audit, other: review))
+  end
+
+  def meet(output, arrived:, other:)
+    ->(_task) { arrived.push(true) && other.pop(timeout: 10) ? output : raise(Giraffe::CommandLimit, "the other call never started") }
+  end
+
   def slow(output, delay: 0.25) = ->(_task) { sleep(delay) && output }
   def model(run, runner:, guard: nil) = Giraffe::Model.new(run, runner: runner, git: CoreModelRunnerFixture::StillGit.new, guard: guard)
   def both(model) = model.alongside(asked("spec_audit")) { [model.call(asked("review")), model.call(asked("spec_audit"))] }

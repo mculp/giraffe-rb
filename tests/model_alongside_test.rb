@@ -11,10 +11,13 @@ class ModelAlongsideTest < Minitest::Test
   include CoreModelRunnerFixture
   include ThreadedCallsFixture
 
-  def test_two_quarter_second_calls_take_about_a_quarter_second
-    together, alone = [true, false].map { |concurrent| seconds { both(model(start, runner: audits(concurrent: concurrent))) } }
-    assert_operator together, :<, 0.45
-    assert_operator alone, :>=, 0.5
+  def test_each_call_starts_before_the_other_ends
+    assert_equal [REVIEW, SPEC_AUDIT], both(model(start, runner: meeting_runner))
+  end
+
+  def test_two_calls_at_once_save_the_time_of_one
+    together, alone = [true, false].map { |concurrent| seconds { both(model(start, runner: audits(review: 0.6, spec_audit: 0.6, concurrent: concurrent))) } }
+    assert_operator together, :<, alone - 0.3
   end
 
   def test_the_answers_belong_to_the_calls_that_asked_whichever_ends_first
@@ -97,13 +100,6 @@ class ModelAlongsideTest < Minitest::Test
     assert_equal 0, Giraffe::Command.new.capture(["true"], cwd: tmp)["status"]
   end
 
-  def test_threads_writing_one_ledger_lose_nothing_and_leave_a_readable_journal
-    run = start(run_budget_usd: 1000.0)
-    ledger = Giraffe::CallLedger.new(run)
-    in_threads(6) { |writer| 10.times { |n| settle(ledger, writer: writer, number: n) && run.checkpoint_entry("notes", key: "#{writer}-#{n}", value: n) } }
-    assert_ledger(Giraffe::Run.load(run.path))
-  end
-
   private
 
   # The roles whose reservations exist once the block runs, before anything in it asks.
@@ -119,6 +115,21 @@ class ModelAlongsideTest < Minitest::Test
     assert_raises(Errno::ESRCH) { Process.kill(0, Integer(File.read(pid_file))) }
     assert_equal [["spec_audit", "interrupted"]], ended(run)
   end
+end
+
+# Every save reads the state it writes back, so writers on several threads must not undo each other.
+class SharedLedgerTest < Minitest::Test
+  include CoreModelRunnerFixture
+  include ThreadedCallsFixture
+
+  def test_threads_writing_one_ledger_lose_nothing_and_leave_a_readable_journal
+    run = start(run_budget_usd: 1000.0)
+    ledger = Giraffe::CallLedger.new(run)
+    in_threads(6) { |writer| 10.times { |n| settle(ledger, writer: writer, number: n) && run.checkpoint_entry("notes", key: "#{writer}-#{n}", value: n) } }
+    assert_ledger(Giraffe::Run.load(run.path))
+  end
+
+  private
 
   def assert_ledger(run)
     ledger = Giraffe::CallLedger.new(run)
