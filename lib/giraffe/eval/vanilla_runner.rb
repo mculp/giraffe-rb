@@ -13,8 +13,8 @@ module Giraffe
     class VanillaRunner
       GRACE = 30
 
-      def initialize(out_dir:, executor: VanillaStream.new, artifacts: Artifacts.new(out_dir))
-        @out_dir, @executor, @artifacts = out_dir, executor, artifacts
+      def initialize(out_dir:, executor: VanillaStream.new, artifacts: Artifacts.new(out_dir), grace: GRACE)
+        @out_dir, @executor, @artifacts, @grace = out_dir, executor, artifacts, grace
       end
 
       def call(task, settings:, workspace:, name:)
@@ -27,16 +27,17 @@ module Giraffe
 
       private
 
-      attr_reader :out_dir, :executor, :artifacts
+      attr_reader :out_dir, :executor, :artifacts, :grace
 
       def build_argv(task, settings:, repo:)
-        VanillaArgv.new(settings, prompt: VanillaPrompt.build(task), budget_usd: settings.fetch("run_budget_usd"), cwd: repo)
+        prompt = VanillaPrompt.build(task, checks: settings.fetch("checks", []))
+        VanillaArgv.new(settings, prompt: prompt, budget_usd: settings.fetch("run_budget_usd"), cwd: repo)
       end
 
       def build_request(argv, settings:, repo:, name:)
         transcript = File.join(out_dir, "trials", name, "vanilla.jsonl")
         VanillaStream::Request.new(argv: argv.to_a, cwd: repo, env: argv.env, input: argv.input,
-                                   transcript_path: transcript, timeout: settings.fetch("max_run_seconds") + GRACE)
+                                   transcript_path: transcript, timeout: settings.fetch("max_run_seconds") + grace)
       end
 
       def finish(task, info:)

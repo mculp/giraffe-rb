@@ -56,10 +56,11 @@ module Giraffe
         checks.map { |check| check_event(check) }
       end
 
+      # Each check speaks only for itself: a clean RuboCop run is not a passing test, nor the other way round.
       def check_event(check)
         label = check.fetch("command") { check.fetch("label", "verify") }
         command = label.is_a?(Array) ? label.join(" ") : label.to_s
-        {kind: :verify, command: command, exit_code: check["exit_code"].to_i}
+        {kind: :check, command: command, exit_code: check["exit_code"].to_i, test_output: check.key?("test_summary")}
       end
 
       def fallback_verify(attempt)

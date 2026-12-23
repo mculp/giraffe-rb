@@ -19,7 +19,10 @@ module Giraffe
         # No INVESTIGATE step: PLAN researches the repository itself.
         "inline-research" => {"workflow" => {"removed" => ["INVESTIGATE"]}},
         "sonnet56-medium" => {"model" => "claude-sonnet-5-6[medium]"},
-        "sonnet56-high" => {"model" => "claude-sonnet-5-6[high]"}
+        "sonnet56-high" => {"model" => "claude-sonnet-5-6[high]"},
+        # The lean factory: one model throughout, and no INVESTIGATE step.
+        "inline-sonnet56-medium" => {"model" => "claude-sonnet-5-6[medium]", "workflow" => {"removed" => ["INVESTIGATE"]}},
+        "inline-sonnet56-high" => {"model" => "claude-sonnet-5-6[high]", "workflow" => {"removed" => ["INVESTIGATE"]}}
       }.freeze
 
       VANILLA = {

@@ -41,7 +41,7 @@ class ToolProfileTest < Minitest::Test
     line = argv(builder)
     assert_equal "Read,Grep,Glob,Edit,Write,Bash,Agent", line[line.index("--tools") + 1]
     assert_builder_permissions(line: line)
-    assert_equal "dontAsk", line[line.index("--permission-mode") + 1]
+    assert_equal "default", line[line.index("--permission-mode") + 1]
   end
 
   private def assert_builder_permissions(line:)
@@ -130,6 +130,26 @@ class ToolProfileTest < Minitest::Test
     profile = Profile.from(JSON.parse('{"bash":["node tools/check.mjs"],"subagents":"sonnet","effort":"medium"}'))
     assert_equal ["Bash(node tools/check.mjs:*)"], profile.bash_rules
     assert_equal Profile::NONE, Profile.from({})
+  end
+end
+
+# Under the scrub, claude 2.1.354 allows only its default mode. Asked for another it warns on every call, and the warning
+# then hides why a call failed.
+class ScrubbedPermissionModeTest < Minitest::Test
+  Profile = Giraffe::Runners::ToolProfile
+
+  def test_a_call_with_a_shell_asks_for_the_mode_claude_will_give_it
+    shells = [Profile.new(bash: ["git status"]), Profile.sandboxed(writes: [], domains: [], hidden: []), Profile.unsandboxed]
+    assert_equal %w[default default default], shells.map { |profile| mode(profile) }
+    assert_equal "dontAsk", mode(Profile::NONE)
+  end
+
+  private
+
+  def mode(profile)
+    task = Giraffe::Runners::Task.new(step: "build", prompt: "p", schema: {}, cwd: Dir.pwd, writable: true, budget_usd: 2, profile: profile)
+    line = Giraffe::Runners::ClaudeArgv.new(config: {"claude_bin" => "claude", "max_turns" => 10, "model" => "opus"}, task: task).to_a
+    line[line.index("--permission-mode") + 1]
   end
 end
 

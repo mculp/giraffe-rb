@@ -232,6 +232,9 @@ version older than 2.1.312, where probe 1 passed. Each call runs with:
   those tools, and a shell command outside them is denied without a prompt. On their own they
   restrict nothing: under the engineer's auto mode, a call given only `--allowedTools Read` ran a
   shell command.
+- `--permission-mode dontAsk`, or `default` for a call with a shell. Claude Code forces `default` under
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` and warns if another mode was asked for. Either way, a `-p` call is refused what
+  `--allowedTools` does not name.
 - `--settings` with a `sandbox` block for a call whose role has a sandboxed shell (`"standard"` or
   `"strict"`). Claude Code loads it whatever `--setting-sources` says; `"build_sandbox": "off"` omits
   it while keeping tool restrictions, credential scrubbing, and `Git::WriterState` checks intact.

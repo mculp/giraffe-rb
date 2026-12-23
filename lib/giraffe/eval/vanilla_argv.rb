@@ -5,6 +5,7 @@ require_relative "../../pr_graph/claude_model"
 require_relative "../command"
 require_relative "../errors"
 require_relative "../runners/claude"
+require_relative "../runners/claude_argv"
 require_relative "../runners/tool_profile"
 require_relative "../sandbox/cache_env"
 require_relative "../sandbox/claude_shell"
@@ -18,7 +19,7 @@ module Giraffe
       CLAUDE_TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
       CLAUDE_ALLOWED = ["Read", "Grep", "Glob", "Edit(/**)", "Write(/**)", "Bash"].freeze
       CLAUDE_ISOLATION = ["--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-                          "--permission-mode", "dontAsk", "--tools", CLAUDE_TOOLS, "--allowedTools", *CLAUDE_ALLOWED,
+                          "--permission-mode", Runners::ClaudeArgv::SCRUBBED_PERMISSION_MODE, "--tools", CLAUDE_TOOLS, "--allowedTools", *CLAUDE_ALLOWED,
                           "--disable-slash-commands", "--no-session-persistence"].freeze
       SAFE_ENV = (Runners::Claude::SHELL_ENV - %w[CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY]).freeze
       CODEX_ENV = %w[OPENAI_API_KEY CODEX_HOME].freeze

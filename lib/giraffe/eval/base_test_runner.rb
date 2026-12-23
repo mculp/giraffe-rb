@@ -7,28 +7,42 @@ require_relative "verdict"
 
 module Giraffe
   module Eval
-    # Runs pinned base_sha tests against a disposable copy of the candidate, and candidate-authored tests separately.
+    # Says whether a candidate left the repository's tests green. That is not whether it solved the ticket: Grader
+    # decides that with solution_sha's tests, and nothing here reads those as a verdict.
+    #
+    # A test the solution left alone still holds, so its base_sha version runs over whatever the candidate did to it. A
+    # test the solution rewrote asserts what the ticket changes, so the candidate's own version runs, never base_sha's.
     class BaseTestRunner
       def initialize(checks) = @checks = checks
 
       def clean?(directory, task:, scope:, source:)
-        pinned_ok?(directory, task: task, source: source) && candidate_ok?(directory, task: task, scope: scope)
+        pinned, own = existing_tests(directory, task: task, source: source).partition { |path| kept_by_solution?(path, task: task, source: source) }
+        pinned_ok?(directory, task: task, paths: pinned, source: source) && own_ok?(directory, task: task, own: own, scope: scope)
       end
 
       private
 
       attr_reader :checks
 
-      def pinned_ok?(directory, task:, source:)
-        return run_paths?(directory, task: task, paths: existing(directory, paths: task.grade_tests)) unless source
-        paths = task.grade_tests.select { |path| source.file?(path, sha: task.base_sha) }
+      # The grade tests the repository had before the ticket. Without a source, the ones the candidate has must do.
+      def existing_tests(directory, task:, source:)
+        task.grade_tests.select { |path| source ? source.file?(path, sha: task.base_sha) : File.file?(File.join(directory, path)) }
+      end
+
+      def kept_by_solution?(path, task:, source:)
+        source && source.file(path, sha: task.base_sha) == source.file(path, sha: task.solution_sha)
+      end
+
+      def pinned_ok?(directory, task:, paths:, source:)
         return true if paths.empty?
         with_base_copy(directory, paths: paths, source: source, sha: task.base_sha) { |copy| run_paths?(copy, task: task, paths: paths) }
       end
 
-      def candidate_ok?(directory, task:, scope:)
+      # Deleting a test is no way to pass it.
+      def own_ok?(directory, task:, own:, scope:)
+        return false unless own.all? { |path| File.file?(File.join(directory, path)) }
         changed = scope[:changed_files].select { |path| path.match?(%r{\Atests/.+_test\.rb\z}) && File.file?(File.join(directory, path)) }
-        run_paths?(directory, task: task, paths: (changed + scope[:new_test_files]).uniq)
+        run_paths?(directory, task: task, paths: own | changed | scope[:new_test_files])
       end
 
       def with_base_copy(directory, paths:, source:, sha:)
@@ -63,8 +77,6 @@ module Giraffe
         return true if paths.empty?
         Verdict.of(checks.run(directory, commands: paths.map { |path| task.test_argv(path, ruby: RbConfig.ruby) })) == "passed"
       end
-
-      def existing(directory, paths:) = paths.select { |path| File.file?(File.join(directory, path)) }
     end
   end
 end

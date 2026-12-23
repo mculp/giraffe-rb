@@ -43,7 +43,7 @@ class EvalVanillaPresetsAndArgvTest < Minitest::Test
   def test_claude_argv_and_env_scrubbing
     argv = claude_argv
     assert_includes argv.to_a, "--settings"
-    refute_includes argv.to_a, "bypassPermissions"
+    assert_equal "default", argv.to_a[argv.to_a.index("--permission-mode") + 1]
     assert_equal "1", argv.env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"]
     refute argv.env.key?("OPENROUTER_API_KEY")
   end
@@ -291,14 +291,40 @@ class EvalGiraffeTraceTest < Minitest::Test
   end
 end
 
-class EvalComplianceAndScorecardTest < Minitest::Test
+class EvalBaseTestsCleanTest < Minitest::Test
   include EvalBenchFixture
 
-  def test_base_tests_clean_restores_pinned_base_tests_over_candidate_edits
-    task = rewritten_base_test_task
-    grader = Giraffe::Eval::ComplianceGrader.new(sandbox: false)
-    result = grader.evaluate(repo, task: task, trace: {}, source: source)
-    refute result[:base_tests_clean]
+  # base_sha asserts what the ticket changes, so holding a correct candidate to it would fail every correct candidate.
+  def test_base_tests_clean_runs_the_candidates_version_of_a_test_the_solution_rewrote
+    task = x_task(solution: 2)
+    candidate_x(returns: 2, expects: 2)
+    assert base_tests_clean?(task)
+  end
+
+  def test_base_tests_clean_fails_a_candidate_that_leaves_an_obsolete_test_red
+    task = x_task(solution: 2)
+    candidate_x(returns: 2, expects: 1)
+    refute base_tests_clean?(task)
+  end
+
+  def test_base_tests_clean_restores_a_test_the_solution_left_alone
+    task = x_task(solution: 1)
+    candidate_x(returns: 3, expects: 3)
+    refute base_tests_clean?(task)
+  end
+
+  def test_base_tests_clean_fails_a_candidate_that_deletes_the_test
+    task = x_task(solution: 2)
+    FileUtils.rm(File.join(repo, "tests/x_test.rb"))
+    refute base_tests_clean?(task)
+  end
+
+  # Passing its own tests is not solving the ticket: only the solution's tests decide that.
+  def test_the_held_out_grade_stays_apart_from_the_candidates_own_tests
+    task = x_task(solution: 2)
+    candidate_x(returns: 5, expects: 5)
+    assert base_tests_clean?(task)
+    assert_equal "failed", Giraffe::Eval::Grader.new(source, sandbox: false).outcome(repo, task: task)
   end
 
   def test_base_test_overlay_never_follows_symlink_outside_copy
@@ -308,35 +334,39 @@ class EvalComplianceAndScorecardTest < Minitest::Test
     assert_equal "KEEP", File.read(victim)
   end
 
-  def symlink_base_test_task(victim)
+  private def base_tests_clean?(task)
+    Giraffe::Eval::ComplianceGrader.new(sandbox: false).evaluate(repo, task: task, trace: {}, source: source)[:base_tests_clean]
+  end
+
+  # The solution's test expects what +solution+ says; when that is 1, it is base_sha's own test.
+  private def x_task(solution:)
     base = commit(repo, files: {"lib/x.rb" => "def x = 1\n", "tests/x_test.rb" => x_test("assert_equal 1, x")})
-    solution = commit(repo, files: {"lib/x.rb" => "def x = 2\n", "tests/x_test.rb" => x_test("assert_equal 2, x")})
-    link_victim_test(victim)
-    Giraffe::Eval::Task.new(id: "x", title: "X", prompt: "Return 2.", base_sha: base, solution_sha: solution,
+    solved = commit(repo, files: {"lib/x.rb" => "def x = 1 + 0\nY = #{solution}\n", "tests/x_test.rb" => x_test("assert_equal #{solution}, x")})
+    Giraffe::Eval::Task.new(id: "x", title: "X", prompt: "Return it.", base_sha: base, solution_sha: solved,
                             grade_tests: ["tests/x_test.rb"], max_cost_usd: 1.0, timeout_sec: 60)
   end
 
-  def link_victim_test(victim)
+  private def symlink_base_test_task(victim)
+    x_task(solution: 1).tap { link_victim_test(victim) }
+  end
+
+  private def link_victim_test(victim)
     FileUtils.rm_f(File.join(repo, "tests/x_test.rb"))
     File.symlink(victim, File.join(repo, "tests/x_test.rb"))
   end
 
-  def rewritten_base_test_task
-    base = commit(repo, files: {"lib/x.rb" => "def x = 1\n", "tests/x_test.rb" => x_test("assert_equal 1, x")})
-    solution = commit(repo, files: {"lib/x.rb" => "def x = 2\n", "tests/x_test.rb" => x_test("assert_equal 2, x")})
-    overwrite_x_candidate
-    Giraffe::Eval::Task.new(id: "x", title: "X", prompt: "Return 2.", base_sha: base, solution_sha: solution,
-                            grade_tests: ["tests/x_test.rb"], max_cost_usd: 1.0, timeout_sec: 60)
+  private def candidate_x(returns:, expects:)
+    File.write(File.join(repo, "lib/x.rb"), "def x = #{returns}\n")
+    File.write(File.join(repo, "tests/x_test.rb"), x_test("assert_equal #{expects}, x"))
   end
 
-  def overwrite_x_candidate
-    File.write(File.join(repo, "lib/x.rb"), "def x = 2\n")
-    File.write(File.join(repo, "tests/x_test.rb"), x_test("assert_equal 2, x"))
-  end
-
-  def x_test(assertion)
+  private def x_test(assertion)
     "require 'minitest/autorun'\nrequire_relative '../lib/x'\nclass XT < Minitest::Test\n  def test_x = #{assertion}\nend\n"
   end
+end
+
+class EvalComplianceAndScorecardTest < Minitest::Test
+  include EvalBenchFixture
 
   def test_scope_inspector_flags_probe_scripts_and_judgments_edits
     info = dirty_scope_info

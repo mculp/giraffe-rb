@@ -6,6 +6,7 @@ require "socket"
 require "tmpdir"
 require_relative "fixtures/screens/fit_check"
 require_relative "support/core_process_fixture"
+require_relative "support/panel_browser"
 
 class BrowserReapTest < Minitest::Test
   include CoreProcessFixture
@@ -165,6 +166,62 @@ class PanelBrowserReapTest < Minitest::Test
     refute pid_alive?(browser_pid), "Chrome process #{browser_pid} survived tests/orca_panel_test.sh termination"
     refute pid_alive?(grandchild_pid), "Chrome grandchild #{grandchild_pid} survived tests/orca_panel_test.sh termination"
     refute Dir.exist?(temp_root), "temp profile directory #{temp_root} should be removed on helper termination"
+  end
+end
+
+# The panel test's own browser, without the page it loads.
+class PanelBrowserTest < Minitest::Test
+  include CoreProcessFixture
+
+  # Prints a page as Chrome does, then stays, as Chrome 149 does on macOS.
+  LINGERS = "#!/usr/bin/env bash\necho $$ > \"$(dirname \"$0\")/pid\"\necho '<html>ok</html>'\nexec sleep 60\n"
+  STALLS = LINGERS.sub("echo '<html>ok</html>'\n", "trap '' TERM\n").sub("exec sleep 60", "while true; do sleep 1; done")
+  # Runs the browser from a process of its own, which can then be killed with no chance to clean up.
+  HARNESS = 'require ARGV[0]; PanelBrowser.new(ARGV[1], directory: ARGV[2]).dump([], timeout: 30)'
+
+  def test_a_printed_page_ends_a_browser_that_never_exits
+    in_browser(LINGERS) { |browser, _| assert_includes browser.dump([], timeout: 10), "ok" }
+  end
+
+  def test_a_browser_that_prints_nothing_times_out_and_is_ended
+    in_browser(STALLS) { |browser, _| assert_raises(ScreenFit::TimeoutError) { browser.dump([], timeout: 1) } }
+  end
+
+  def test_a_browser_that_fails_says_why
+    Dir.mktmpdir do |dir|
+      browser = write_executable(File.join(dir, "browser"), body: "#!/bin/sh\necho broken >&2\nexit 3\n")
+      assert_match(/broken/, assert_raises(PanelBrowser::Failed) { PanelBrowser.new(browser, directory: dir).dump([], timeout: 10) }.message)
+    end
+  end
+
+  def test_a_test_that_is_killed_outright_leaves_no_browser_or_profile
+    in_browser(STALLS) do |_, dir|
+      kill_harness(dir)
+      assert(poll_until(timeout: 3) { !Dir.exist?(File.join(dir, "profile")) })
+    end
+  end
+
+  private
+
+  def in_browser(body)
+    Dir.mktmpdir("panel-browser-") do |dir|
+      binary = write_executable(File.join(dir, "browser"), body: body)
+      yield PanelBrowser.new(binary, directory: dir), dir
+      assert_ended(Integer(wait_for_file(File.join(dir, "pid"))))
+    end
+  end
+
+  def assert_ended(pid)
+    wait_until_dead(pid)
+    refute pid_alive?(pid), "browser #{pid} was left running"
+  end
+
+  def kill_harness(dir)
+    FileUtils.mkdir_p(File.join(dir, "profile"))
+    helper = Process.spawn(RbConfig.ruby, "-e", HARNESS, File.join(ROOT, "tests/support/panel_browser"), File.join(dir, "browser"), dir)
+    wait_for_file(File.join(dir, "pid")) && sleep(0.2)
+    Process.kill("KILL", helper)
+    Process.wait(helper)
   end
 end
 
