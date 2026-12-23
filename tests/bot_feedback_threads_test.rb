@@ -145,6 +145,11 @@ class BotFeedbackThreadFilterTest < Minitest::Test
     assert_equal [["T1-1"], "ignored_human"], [handoff(result).map { |row| row["comment_id"] }, current(result, id: "T1-3")["decision"]]
   end
 
+  def test_a_finding_that_quotes_a_resolved_reply_stays_open
+    github.add_thread("T1", body: "<!-- id: 1 -->\n\n🔴 The template always prints\n\n<!-- status -->\n✅ Resolved")
+    assert_equal "findings", settle("finding")["overall"]
+  end
+
   def test_a_finding_repeated_after_a_resolved_reply_is_open_again
     thread = github.add_thread("T1", body: RED)
     ["✅ **Resolved**: fixed", "🔴 The row is lost again."].each { |body| github.say(thread, body: body) }

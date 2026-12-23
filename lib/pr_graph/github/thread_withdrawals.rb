@@ -5,7 +5,8 @@ module PrGraph
     # The bots whose latest comment in a review thread says that their finding is resolved. They withdraw only their own
     # comments, and only while that comment stands: when it is deleted or followed up, the finding is open again.
     class ThreadWithdrawals
-      MARKER = /\A(?:\s*<!--.*?-->)*\s*✅\s*\**\s*resolved\b/mi
+      # Each leading HTML comment ends at its first close, so the marker is never found past the finding's own text.
+      MARKER = /\A(?:\s*(?><!--.*?-->))*\s*✅\s*\**\s*resolved\b/mi
 
       def initialize(authors) = @authors = authors
 
