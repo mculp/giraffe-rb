@@ -293,6 +293,24 @@ order the specs were cited. VERIFY also runs up to four `lint` commands at once,
 `checks` and `verify_checks` still run one at a time. With sandboxed checks, a proof can write to its own checkout but
 not to another proof's. With `"sandbox_checks": false` nothing keeps them apart.
 
+If the specs cannot run beside each other, because they share one test database or a fixed port, set
+`GIRAFFE_PROOF_CONCURRENCY` to `1`. VERIFY then runs the spec proofs, both sides of the regression proof and the
+`lint` commands one at a time. Set it in the shell for one run:
+
+```sh
+GIRAFFE_PROOF_CONCURRENCY=1 bin/giraffe resume /absolute/path/to/run.jsonl
+```
+
+or for the repository, in the configuration's existing `check_env` map, where the value is a string:
+
+```yaml
+check_env:
+  GIRAFFE_PROOF_CONCURRENCY: "1"
+```
+
+The shell wins over `check_env`. The value is how many may run at once, from `1` to `4`; the default is `4`, and a larger
+number means `4`. Anything else, such as `0`, `abc` or an empty value, stops VERIFY with an error before its checks run.
+
 VERIFY starts the spec audit's model call together with the acceptance audit's once the checks and screens pass. Only
 the model calls overlap. Mutations run after both, and the artifact is what asking in turn would give, whichever call
 ends first. If the acceptance audit rejects the candidate, the spec audit's answer is dropped but still paid for: it
@@ -301,7 +319,10 @@ reservation. The two calls split what is left of `run_budget_usd`, so near the b
 `max_run_seconds` limits VERIFY asks in turn instead, as it always does with the `scripted` runner.
 
 For reproduced bugs, it executes the new regression spec on the base and candidate, requiring red then
-green; a candidate without that spec goes red too, and one a `.gitignore` would hide is refused when
+green. The two run at once, and a side that then fails without a failed assertion in its test summary is run again alone,
+so that losing a port to the other side is not taken for the bug. If the spec audit already ran the very same command unmutated on the candidate, that result
+is used and only the base runs. That needs a `spec_command` without `{line}`, and output with a test summary the
+harness reads, such as Minitest's. A candidate without that spec goes red too, and one a `.gitignore` would hide is refused when
 reproducing. A spec a clean checkout cannot run, for want of dependencies only the worktree has, also goes red;
 BUILD can ask a question about that, and if the same verification failure cause recurs across three consecutive
 repair cycles without human intervention, the stop message carries the reason. Answering via `bin/giraffe answer`

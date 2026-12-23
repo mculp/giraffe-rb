@@ -14,6 +14,8 @@ module Giraffe
         check["test_summary"].to_a.any? { |suite| suite["skips"].to_i.positive? || suite["runs"] == 0 }
       end
 
+      def self.failed_assertion?(check) = check["test_summary"].to_a.any? { |suite| suite["failures"].to_i.positive? }
+
       def self.read(output)
         text = output.scrub
         suites = text.scan(SUITE).first(200).map { |name, *values| FIELDS.zip([name, *values.map { |value| Integer(value, exception: false) }]).to_h }

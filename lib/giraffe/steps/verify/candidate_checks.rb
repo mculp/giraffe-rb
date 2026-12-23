@@ -1,23 +1,25 @@
 # frozen_string_literal: true
 
+require_relative "../../proof_concurrency"
+
 module Giraffe
   module Steps
     class Verify
       # Runs everything the repository asks of a candidate and returns the results in the configured order. Lint commands
-      # only read the checkout, so several run at once. Checks may share fixtures or ports, so they run in turn.
+      # only read the checkout, so up to `concurrency` run at once. Checks may share fixtures or ports, so they run in turn.
       class CandidateChecks
-        def initialize(context)
-          @context = context
+        def initialize(context, concurrency: ProofConcurrency::MAX)
+          @context, @concurrency = context, concurrency
         end
 
-        def call = lint.length > 1 ? with_parallel_lint : context.read_only_checks(checks + lint + verify_checks)
+        def call = lint.length > 1 && concurrency > 1 ? with_parallel_lint : context.read_only_checks(checks + lint + verify_checks)
 
         private
 
-        attr_reader :context
+        attr_reader :context, :concurrency
 
         def with_parallel_lint
-          context.recorded_checks { run(checks) + run(lint, parallel: true) + run(verify_checks) }
+          context.recorded_checks { run(checks) + run(lint, concurrency: concurrency) + run(verify_checks) }
         end
 
         def run(commands, **options)
