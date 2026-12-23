@@ -4,6 +4,7 @@ require_relative "progress"
 require_relative "settings"
 require_relative "validation"
 require_relative "../run_state"
+require_relative "../state_delta"
 
 module Giraffe
   module Workflows
@@ -30,7 +31,7 @@ module Giraffe
 
       def self.latest(path, id:)
         raw = read_journal(path)
-        cached_state([id, raw]) { RunState.latest(raw.each_line.map { |line| JSON.parse(line) }, id: id) }
+        cached_state([id, raw]) { RunState.latest(StateDelta.decode_lines(raw), id: id) }
       end
 
       def self.read_journal(path)

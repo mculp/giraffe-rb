@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require_relative "state_delta"
 
 module Giraffe
   # Incrementally reads and caches lines by file offset to avoid replaying the journal on each append.
@@ -46,7 +47,7 @@ module Giraffe
     def read_from_offset(file, stat:)
       file.seek(position.offset, IO::SEEK_SET)
       added = file.each_line.map { |line| JSON.parse(line) }
-      rows.concat(added)
+      rows.concat(StateDelta.decode_rows(added, base: rows.last))
       @position = Position.at(stat, offset: file.pos)
     end
   end

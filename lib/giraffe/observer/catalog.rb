@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../run"
+require_relative "../state_delta"
 require_relative "row_summary"
 require_relative "../runs/hierarchy"
 
@@ -66,8 +67,15 @@ module Giraffe
       def last_record(path)
         File.open(path, "rb") do |file|
           file.flock(File::LOCK_SH)
-          JSON.parse(tail(file, size: 8192))
+          latest_from(file)
         end
+      end
+
+      def latest_from(file)
+        record = JSON.parse(tail(file, size: 8192))
+        return record unless StateDelta.delta?(record)
+        file.rewind
+        StateJournal.new.read(file).last
       end
 
       def tail(file, size:)
