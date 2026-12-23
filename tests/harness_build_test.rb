@@ -481,7 +481,7 @@ class HarnessRepairEvidenceTest < Minitest::Test
     execute(run, data: data)
     assert_equal "draft_pr", run.state["status"]
     reviews = calls_to("review").map { |call| build_inputs(call) }
-    assert_equal %w[ticket plan diff checks], reviews.first.keys
+    assert_equal %w[ticket plan diff checks verified_after_build], reviews.first.keys
     reviews
   end
 
