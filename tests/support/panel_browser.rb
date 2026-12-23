@@ -10,7 +10,8 @@ class PanelBrowser
   class Failed < StandardError; end
 
   POLL = 0.05
-  WATCHER = 'read -r _ || { kill -KILL -- "-$1"; sleep 0.2; rm -rf -- "$2"; }'
+  # dash, the sh of most Linux systems, takes a group only after -s KILL, never after -KILL.
+  WATCHER = 'read -r _ || { kill -s KILL -- "-$1"; sleep 0.2; rm -rf -- "$2"; }'
 
   def initialize(binary, directory:)
     @binary, @directory = binary, directory
