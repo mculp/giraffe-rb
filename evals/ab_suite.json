@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "defaults": {
+    "max_cost_usd": 2.0,
+    "timeout_sec": 900
+  },
+  "tasks": [
+    {
+      "id": "reject_head_branch_name",
+      "title": "Reject the reserved branch name HEAD",
+      "base_sha": "771402312389fc21e53fb37cc5674d7c3654dda1",
+      "solution_sha": "2fc11f84dedbc0da627f8fb1f82ecfedc7672898",
+      "grade_tests": [
+        "tests/branch_prefix_test.rb"
+      ],
+      "prompt": "Giraffe::BranchName accepts the exact name \"HEAD\", which git reserves, so a ticket whose branchName is HEAD is used as a branch name instead of falling back to the prefixed run name. Make Giraffe::BranchName.reason_for_name give a reason for exactly \"HEAD\" (so valid_name?(\"HEAD\") is false) without changing how other names are judged."
+    },
+    {
+      "id": "fetch_explicit_branch_ref",
+      "title": "Fetch the stacked parent branch by its full ref",
+      "base_sha": "7659b776ea0043569662ff642bd3f7d2656fc911",
+      "solution_sha": "c51dfac9661ea0327a630a13fb91ba98fc11f2e9",
+      "grade_tests": [
+        "tests/cross_clone_worktree_fetch_test.rb"
+      ],
+      "prompt": "When a run's base commit is missing locally, Giraffe::Git::Checkouts::BaseResolver fetches the parent branch from origin by its short name. If a tag of the same name exists, git fetches the tag instead and the worktree cannot be cut from the delivered commit. Make the fetch name the branch unambiguously."
+    },
+    {
+      "id": "project_mode_only_for_projects",
+      "title": "Emit workflow project_mode only for project runs",
+      "base_sha": "05c873d6354a19c6f3c8854aa94e05374837893c",
+      "solution_sha": "f1100ef9a5cef6092a8d2a0030555d25802860aa",
+      "grade_tests": [
+        "tests/observer_project_cost_snapshot_test.rb"
+      ],
+      "prompt": "A single-ticket run whose workflow was resolved from a project preset (for example giraffe-project-stack) reports workflow.project_mode in both the observer's run snapshot and Giraffe::GraphView#snapshot. Only a run whose state kind is \"project\" should carry project_mode in either view. Project runs keep their current output, including omitting a nil project_mode, and both views should derive the workflow summary the same way."
+    },
+    {
+      "id": "retain_reservation_on_incomplete_bill",
+      "title": "Keep the reservation when a Claude bill is incomplete or ambiguous",
+      "base_sha": "2d117c0a09c4bc055c92e7da8de7abac48a1e1c9",
+      "solution_sha": "b16cb8b79a77634ca9fe8166405899737e731cf8",
+      "grade_tests": [
+        "tests/claude_model_test.rb",
+        "tests/claude_usage_test.rb"
+      ],
+      "prompt": "Claude usage accounting can settle a call below what it cost. (1) Per-model costUSD rows with no total_cost_usd are summed even when they do not account for all the tokens in the result's aggregate usage; such a bill must yield no cost_usd. Missing cache-lifetime detail matters only when a price has to be estimated, not when every row reports costUSD. (2) Claude 5 Haiku's price depends on whether a single prompt exceeds 100,000 tokens, but it is applied to aggregates. Change PrGraph::ClaudeModel#cost to cost(tokens, requests:): at or under 100,000 prompt tokens use the low rate; above it use the high rate only when requests == 1, otherwise the cost is unknown (nil). Pass the request count from every caller: the runner knows it from the result's num_turns when there is one model, and PrGraph::Metrics::Usage from its calls."
+    },
+    {
+      "id": "withhold_private_key_tool_results",
+      "title": "Withhold tool results that carry private key material",
+      "base_sha": "53a6ad27daf88bf506dbfd2ac4b72aa0e54fbda9",
+      "solution_sha": "5ff971708694255f2c8c5f403f5292a9f4bb724f",
+      "grade_tests": [
+        "tests/observer_tool_result_test.rb"
+      ],
+      "prompt": "The observer shows a workflow tool's outputs after redacting secrets, but redaction only covers a private key's header, so the key body or footer can still be shown. When the outputs carry private key material (a PRIVATE KEY marker line, or a redacted header followed by a long base64 body), Giraffe::Observer must not serve the document at all: the tool result's response is nil, its refusal method returns \"artifact_private\" (otherwise \"artifact_unavailable\"), and the artifact command raises Unavailable with that code. The artifact is still listed as verified."
+    }
+  ]
+}
