@@ -6,6 +6,12 @@ class ScopeGuidanceTest < Minitest::Test
   REGISTER = {"positive_postconditions" => [{"id" => "P1", "alternatives" => [{"id" => "A"}, {"id" => "B"}]}],
               "negative_face" => [{"id" => "constraint:input"}], "declared_gaps" => [{"id" => "gap:copy", "reason" => "Unknown"}]}.freeze
   NOTE = "gap:copy is a declared gap, not a scope clause: answer it in plain text, without a scope directive. Scope clauses: P1, constraint:input."
+  PLAIN = "a plain-text answer about gap:copy"
+  SHARED_LINES = {"scope choose gap:copy A or `scope choose gap:copy B`" => "#{PLAIN}: A or #{PLAIN}: B",
+                  "- scope waive gap:copy -- Keep it, or scope waive gap:copy -- Drop it" => "- #{PLAIN}: Keep it, or #{PLAIN}: Drop it",
+                  "scope choose P1 A or `scope waive gap:copy`" => "scope choose P1 A or #{PLAIN}",
+                  "Use `scope choose gap:copy A or scope choose P1 B`" => "Use `#{PLAIN} A or scope choose P1 B`",
+                  "scope waive gap:copy -- Use `puts` here" => "#{PLAIN}: Use `puts` here"}.freeze
 
   def test_directives_for_registered_clauses_and_mentions_of_the_syntax_are_left_alone
     ["Reply with:\nscope choose P1 A", "Use `scope waive constraint:input -- REASON`.", "The form is `scope waive CLAUSE -- REASON`.",
@@ -24,6 +30,10 @@ class ScopeGuidanceTest < Minitest::Test
     text = "Which?\n- scope waive gap:copy -- Keep the greeting\n- `scope waive gap:copy -- Leave it blank`\nOr reply scope waive gap:copy -- Ask again later."
     assert_equal ["Which?", *["- ", "- ", "Or reply "].zip(["Keep the greeting", "Leave it blank", "Ask again later."]).map { |lead, choice| "#{lead}a plain-text answer about gap:copy: #{choice}" }],
                  guidance.correct(text).lines(chomp: true).first(4)
+  end
+
+  def test_every_directive_on_one_line_is_judged_on_its_own
+    SHARED_LINES.each { |text, expected| assert_equal expected, guidance.correct(text).lines(chomp: true).first }
   end
 
   def test_a_choice_inside_a_sentence_for_an_unknown_clause_is_corrected

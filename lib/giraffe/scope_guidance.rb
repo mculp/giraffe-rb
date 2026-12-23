@@ -5,8 +5,14 @@ module Giraffe
   # suggests a directive `giraffe answer` would refuse is corrected before a person reads it.
   class ScopeGuidance
     ID = %r{[A-Za-z0-9](?:[A-Za-z0-9._:/-]*[A-Za-z0-9])?}
-    # A directive in backticks, on a line of its own (or a list item), or inside a sentence.
-    DIRECTIVE = /`scope (?:waive|choose) (?<id>#{ID})(?<detail>[^`\n]*)`|^(?<lead>[ \t]*(?:[-*]|\d+[.)])?[ \t]*)scope (?:waive|choose) (?<id>#{ID})(?<detail>.*)$|\bscope (?:waive|choose) (?<id>#{ID})(?:(?<detail> -- \S+)|(?= (?<option>#{ID})))?/
+    COMMAND = /scope (?:waive|choose) /
+    # The rest of a directive, up to another one on the same line.
+    REST = /(?:(?!`?#{COMMAND})[^`\n])*/
+    # A directive in backticks, at the start of a line (or list item), or inside a sentence.
+    QUOTED = /`#{COMMAND}(?<id>#{ID})(?<detail>#{REST})`/
+    LEADING = /^(?<lead>[ \t]*(?:[-*]|\d+[.)])?[ \t]*)#{COMMAND}(?<id>#{ID})(?<detail>#{REST})/
+    INLINE = /\b#{COMMAND}(?<id>#{ID})(?:(?<detail> -- (?!`?#{COMMAND})[^\s`]+)|(?= (?<option>#{ID})))?/
+    DIRECTIVE = /#{QUOTED}|#{LEADING}|#{INLINE}/
     # What tells an ID from a word in a sentence that only mentions the syntax.
     ID_SHAPED = /[A-Z0-9:_]/
     # The syntax itself, as the prompt and the documentation write it.
@@ -51,8 +57,8 @@ module Giraffe
 
     # The reason or option a directive carried can be the choice being offered, so it stays in the question.
     def choice(detail)
-      words = detail.to_s.sub(/\A\s*(?:--)?\s*/, "").rstrip
-      words.empty? || words == "REASON" ? "" : ": #{words}"
+      words, space = detail.to_s.sub(/\A\s*(?:--\s*)?(?=\S)/, "").match(/\A(.*?)(\s*)\z/).captures
+      ["", "REASON"].include?(words) ? space : ": #{words}#{space}"
     end
 
     # Prose that only mentions scope directives names no ID, so a bare word in a sentence is left alone.
