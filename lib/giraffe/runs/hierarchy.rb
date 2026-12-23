@@ -21,14 +21,15 @@ module Giraffe
       def self.project(snapshot, catalog:)
         children = snapshot.fetch("children")
         {project_mode: snapshot["project_mode"], child_count: children.size,
-         delivered_count: delivered(children, catalog: catalog), child_launch_error_count: snapshot["child_launch_errors"].to_h.size}.compact
+         delivered_count: delivered(children, ids: delivered_ids(catalog)), child_launch_error_count: snapshot["child_launch_errors"].to_h.size}.compact
       end
 
       # Presets wait for each child's delivered status. The full catalog includes children outside --limit.
-      def self.delivered(children, catalog:)
-        delivered = catalog.filter_map { |row| row["run_id"] if row["status"] == "delivered" }.to_set
-        children.count { |child| child["run_state"] != "not_started" && delivered.include?(child["child_run_id"]) }
+      def self.delivered(children, ids:)
+        children.count { |child| child["run_state"] != "not_started" && ids.include?(child["child_run_id"]) }
       end
+
+      def self.delivered_ids(catalog) = catalog.filter_map { |row| row["run_id"] if row["status"] == "delivered" }.to_set
     end
   end
 end

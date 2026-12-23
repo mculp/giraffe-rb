@@ -21,27 +21,30 @@ module Giraffe
   # Polling returns metadata only. An explicit request to Observer::Artifact
   # reads a selected record without loading its backend.
   class Observer
-    def initialize(directory)
-      @directory = directory
+    def initialize(directory, catalog: nil)
+      @directory, @catalog = directory, catalog
     end
 
+    # An observer whose reads share one scan of the directory, for a caller that opens many runs in one pass.
+    def scanned = self.class.new(directory, catalog: Catalog.new(directory))
+
     def read(id = nil, after: nil, &decorate)
-      catalog = Catalog.new(directory)
-      result = {"schema_version" => 1, "runs" => catalog.rows, "skipped" => catalog.skipped}
-      result["run"] = details_for(catalog, id: id, after: after, &decorate) if id
-      result
+      scan = catalog || Catalog.new(directory)
+      result = {"schema_version" => 1, "runs" => scan.rows, "skipped" => scan.skipped}
+      id ? result.merge(details_for(scan, id: id, after: after, &decorate)) : result
     end
 
     private
 
-    attr_reader :directory
+    attr_reader :directory, :catalog
 
-    def details_for(catalog, id:, after:)
-      run = catalog.open(id)
-      data = RunSnapshot.new(run, catalog: catalog).snapshot(after: after)
-      catalog.rows.find { |row| row["run_id"] == id }.merge!(data.slice("status", "revision"))
+    # The selected row comes from the same state as its details, so its costs belong to the revision it reports.
+    def details_for(scan, id:, after:)
+      run = scan.open(id)
+      data = RunSnapshot.new(run, catalog: scan).snapshot(after: after)
+      selected = scan.row_for(run).merge(data.slice("status", "revision"))
       yield(run, data) if block_given?
-      data
+      {"runs" => scan.rows.map { |row| row["run_id"] == id ? selected : row }, "run" => data}
     end
   end
 end

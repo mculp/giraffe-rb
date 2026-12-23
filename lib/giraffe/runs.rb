@@ -29,7 +29,7 @@ module Giraffe
     end
 
     def call
-      observer = Observer.new(runs_dir)
+      observer = Observer.new(runs_dir).scanned
       catalog = observer.read
       rows = catalog.fetch("runs").first(options.fetch(:limit, DEFAULT_LIMIT)).map { |row| Row.build(row, observer: observer) }
       Listing.new(runs_dir: runs_dir, rows: rows, skipped: catalog.fetch("skipped"))

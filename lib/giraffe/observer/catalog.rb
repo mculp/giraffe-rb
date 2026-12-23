@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "../run"
+require_relative "row_summary"
+require_relative "../runs/hierarchy"
 
 module Giraffe
   class Observer
@@ -8,6 +10,10 @@ module Giraffe
     # candidates. Restores can have arbitrary directory names. Never interpolate
     # a client's choice into a path, and never load a backend from a journal.
     class Catalog
+      # A run's own fields, and the children a project still has to count against every other run.
+      Entry = Data.define(:row, :children)
+      private_constant :Entry
+
       attr_reader :skipped
 
       def initialize(directory)
@@ -18,9 +24,11 @@ module Giraffe
 
       def rows
         return [] unless File.directory?(root)
-        @rows ||= candidates.filter_map { |dir| summary(dir) }
-                     .sort_by { |row| [row["created_at"], row["run_id"]] }.reverse
+        @rows ||= entries.map { |entry| rolled_up(entry) }
+                         .sort_by { |row| [row["created_at"], row["run_id"]] }.reverse
       end
+
+      def row_for(run) = rolled_up(entry(run.state, directory: run.directory))
 
       def open(id)
         path = paths.fetch(id) { raise Error, "run not found in this directory" }
@@ -34,6 +42,16 @@ module Giraffe
 
       attr_reader :root, :paths
       attr_writer :skipped
+
+      def entries = @entries ||= candidates.filter_map { |dir| summary(dir) }
+
+      def rolled_up(entry)
+        return entry.row unless entry.children
+        entry.row.merge("children_total" => entry.children.size, "children_delivered" => Runs::Hierarchy.delivered(entry.children, ids: delivered_ids))
+      end
+
+      # Two directories that claim one ID leave its path nil. Neither copy can be opened, so neither counts.
+      def delivered_ids = @delivered_ids ||= Runs::Hierarchy.delivered_ids(entries.map(&:row)).select { |id| paths[id] }
 
       def summary(dir)
         return if File.symlink?(dir) || !File.directory?(dir)
@@ -70,9 +88,15 @@ module Giraffe
       def register(dir, state:)
         id = state.fetch("run_id")
         raise Error unless id.is_a?(String) && id.match?(PrGraph::EventLog::UUID) && state["version"] == 1
-        row = metadata(state, directory: dir)
+        found = entry(state, directory: dir)
         paths[id] = paths.key?(id) ? nil : File.join(dir, "run.jsonl")
-        row
+        found
+      end
+
+      def entry(state, directory:)
+        row = metadata(state, directory: directory)
+        summary = RowSummary.new(Run.new(File.join(directory, "run.jsonl"), store: nil, state: state))
+        Entry.new(row: row.merge(summary.fields), children: summary.children)
       end
 
       def metadata(state, directory:)
@@ -80,9 +104,10 @@ module Giraffe
         fields = [ticket["id"], ticket["title"], state["created_at"], state["status"]]
         raise Error unless fields.all?(String) && state["revision"].is_a?(Integer)
         restored = Run.inspected?(File.join(directory, "run.jsonl")) ? {"restored" => true} : {}
-        state.slice("run_id", "created_at", "status", "revision", "kind", "parent_run_id").compact.merge("ticket" => ticket, **restored)
+        state.slice("run_id", "created_at", "status", "revision", "kind").compact.merge("ticket" => ticket, **restored, **parent(state))
       end
 
+      def parent(state) = {"parent_run_id" => Runs::Hierarchy.parent_id(state)}.compact
       def journals?(dir) = %w[run.state.jsonl run.jsonl].all? { |name| regular?(File.join(dir, name)) }
       def regular?(file) = !File.symlink?(file) && File.file?(file)
 
