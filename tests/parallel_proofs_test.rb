@@ -7,6 +7,7 @@ require "timeout"
 require "tmpdir"
 require_relative "../lib/giraffe/git"
 require_relative "../lib/giraffe/mutation_runner"
+require_relative "../lib/giraffe/steps/verify/failure_identity"
 require_relative "../lib/giraffe/steps/verify/mutation_proofs"
 require_relative "../lib/giraffe/steps/verify/spec_command"
 require_relative "../lib/giraffe/worktree/hydrator"
@@ -141,6 +142,17 @@ class ParallelMutationRunnerTest < Minitest::Test
     messages = in_threads(8) { |index| assert_raises(Giraffe::BaselineFailed) { runner.prove(patch("puts #{index}"), command: ["spec"]) }.message }
     assert_equal 1, messages.uniq.length
     assert_equal [["spec"]], checks.baselines
+  end
+
+  # VERIFY stops asking for repairs once one failure keeps coming back, so where it was seen must not make it a new one.
+  def test_a_failure_that_names_its_checkout_is_the_same_failure_in_the_next_one
+    trees = Array.new(2) { git.at_commit(repo, sha: head) { |tree| tree } } << "/tmp/giraffe-proof-1/tree"
+    assert_equal 1, trees.map { |tree| failure_id("#{tree}/app.rb:3") }.uniq.length
+    refute_equal failure_id("#{trees.first}/app.rb:3"), failure_id("#{trees.first}/other.rb:3")
+  end
+
+  private def failure_id(place)
+    Giraffe::Steps::Verify::FailureIdentity.for("reason" => "spec fails from a clean checkout with no mutation applied (exit 1): #{place}: boom")
   end
 
   def test_tracked_files_are_listed_once

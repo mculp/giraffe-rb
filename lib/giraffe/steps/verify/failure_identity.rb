@@ -12,7 +12,8 @@ module Giraffe
       class FailureIdentity
         HEX = /\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b/i
         UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i
-        PROOF_PATH = %r{(?:[^\s"'(=]*/)?giraffe-proof-[^/\s]+/tree(?=/|\s|\z|['":])}
+        # A proof checkout is named after the directory it is in. Older runs recorded one that was always named tree.
+        PROOF_PATH = %r{(?:[^\s"'(=]*/)?(?<proof>giraffe-proof-[^/\s]+)/(?:tree|\k<proof>)(?=/|\s|\z|['":])}
         SEED = /(?<![\w-])--?seed[= ]\d+\b/i
         TIMING = /\b\d+(?:\.\d+)?\s*(?:ms|s|sec|secs|seconds?|(?:runs|assertions|examples|tests)\/s)\b/i
         TIMESTAMP = /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/
