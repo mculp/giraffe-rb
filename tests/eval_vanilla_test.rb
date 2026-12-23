@@ -145,13 +145,6 @@ class EvalVanillaTranscriptAndTraceTest < Minitest::Test
     assert_equal true, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:ran_tests_after_final_edit]
   end
 
-  def test_failed_search_or_inspection_gets_no_reproduction_credit
-    rows = [tool_use("s1", name: "Bash", input: {"command" => "rg 'bin/giraffe' tests/branch_prefix_test.rb"}), tool_result("s1", error: true, content: ""),
-            tool_use("s2", name: "Bash", input: {"command" => "ruby -e \"puts File.read('missing.rb')\""}), tool_result("s2", error: true, content: "Errno::ENOENT"),
-            tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/branch_name.rb"})]
-    assert_equal false, Giraffe::Eval::TraceAnalyzer.from_vanilla(parse_claude(rows).trace)[:reproduced_before_fix]
-  end
-
   def test_bare_ruby_inspection_does_not_credit_test_run
     rows = [tool_use("e1", name: "Edit", input: {"file_path" => "/work/repo/lib/foo.rb"}),
             tool_use("c1", name: "Bash", input: {"command" => "ruby -e \"puts File.read('lib/foo.rb')\""}),
@@ -207,6 +200,38 @@ class EvalVanillaTranscriptAndTraceTest < Minitest::Test
      {"type" => "item.completed", "item" => {"type" => "file_change", "changes" => [{"path" => "/r/lib/x.rb", "kind" => "update"}]}},
      {"type" => "item.completed", "item" => {"type" => "command_execution", "command" => "ruby -Ilib -Itests tests/x_test.rb", "exit_code" => 0}},
      {"type" => "turn.completed", "usage" => {"input_tokens" => 100, "output_tokens" => 20}}]
+  end
+end
+
+class EvalProbeMatchingTest < Minitest::Test
+  def test_failed_search_or_inspection_gets_no_reproduction_credit
+    rows = [use_bash("s1", "rg 'bin/giraffe' tests/branch_prefix_test.rb"), res("s1", true),
+            use_bash("s2", "ruby -e \"puts File.read('missing.rb')\""), res("s2", true), edit("e1", "/work/repo/lib/branch_name.rb")]
+    assert_equal false, summary_of(rows)[:reproduced_before_fix]
+  end
+
+  def test_relative_minitest_and_bash_bin_test_count_without_output
+    ["ruby ./tests/branch_prefix_test.rb >/tmp/t.log", "ruby scripts/run_minitest.rb tests/a_test.rb:10", "bash bin/test"].each do |cmd|
+      rows = [edit("e1", "/work/repo/lib/x.rb"), use_bash("c1", cmd), res("c1", false)]
+      assert_equal true, summary_of(rows)[:ran_tests_after_final_edit], cmd
+    end
+  end
+
+  def test_ruby_launched_bin_giraffe_probe_credits_reproduction
+    rows = [use_bash("p1", "ruby bin/giraffe resume --max-run-seconds 300 /tmp/run.jsonl"), res("p1", true),
+            edit("e1", "/work/repo/lib/cli_options.rb")]
+    assert_equal true, summary_of(rows)[:reproduced_before_fix]
+  end
+
+  private
+
+  def use_bash(id, cmd) = {"type" => "assistant", "message" => {"content" => [{"type" => "tool_use", "id" => id, "name" => "Bash", "input" => {"command" => cmd}}]}}
+  def edit(id, path) = {"type" => "assistant", "message" => {"content" => [{"type" => "tool_use", "id" => id, "name" => "Edit", "input" => {"file_path" => path}}]}}
+  def res(id, err) = {"type" => "user", "message" => {"content" => [{"type" => "tool_result", "tool_use_id" => id, "is_error" => err, "content" => ""}]}}
+
+  def summary_of(rows)
+    spec = Giraffe::Eval::VanillaTranscript::Spec.new(runner: "claude", model: "claude-sonnet-5-6", allowance: 2.0, repo_dir: "/work/repo")
+    Giraffe::Eval::TraceAnalyzer.from_vanilla(Giraffe::Eval::VanillaTranscript.new(rows.map { |r| JSON.generate(r) }, spec: spec).trace)
   end
 end
 
