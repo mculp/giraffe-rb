@@ -5,6 +5,7 @@ require "rbconfig"
 require "tmpdir"
 require_relative "../errors"
 require_relative "git_worktree_paths"
+require_relative "proof_rules"
 require_relative "tool_env"
 
 module Giraffe
@@ -83,7 +84,7 @@ module Giraffe
 
       def network_rules(network:, home:, checkout:, meta:) = network ? home_with_the_network(home: home, checkout: checkout, meta: meta) : ["(deny network*)"]
       def write_rules(places:, checkout:, writes:, meta:)
-        rules = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})"]
+        rules = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})", *ProofRules.for(checkout)]
         denied = [*subpaths_list(writes: writes, checkout: checkout, git_dirs: meta.git_dirs), *literals(meta.dot_git ? [meta.dot_git] : [])]
         denied.empty? ? rules : rules + ["(deny file-write* #{denied.join(' ')})"]
       end

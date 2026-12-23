@@ -283,7 +283,7 @@ class GitProofCheckoutTest < Minitest::Test
   private def assert_historical_checkout(first:, seen:)
     name = File.basename(seen[:tree])
     assert_equal({source: "puts 'base'\n", head: first, branch: "", entries: [name]}, seen.slice(:source, :head, :branch, :entries))
-    assert_equal File.join(scratch, name, name), seen[:tree]
+    assert_match %r{\A#{Regexp.escape(scratch)}/giraffe-proofs-[^/]+/#{name}/#{name}\z}, seen[:tree]
     assert name.start_with?("giraffe-proof-")
   end
 

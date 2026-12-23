@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 require "fileutils"
-require "tmpdir"
 require_relative "../branch_name"
 require_relative "../command"
 require_relative "../config/repo_location"
+require_relative "../proof_root"
 
 module Giraffe
   class Git
@@ -66,7 +66,7 @@ module Giraffe
       # so a checkout stays inside the same limits, and is cancelled with the run.
       def initialize(git:, command:, checkout_hooks: nil, on_proof_checkout: nil)
         @git, @command, @checkout_hooks, @on_proof_checkout = git, command, checkout_hooks, on_proof_checkout
-        @registry = Mutex.new
+        @registry, @proof_root = Mutex.new, ProofRoot.new
       end
 
       def worktree(repo:, path:, branch:, **options)
@@ -80,7 +80,7 @@ module Giraffe
       # Proofs may run at once, so each checkout is named after its own directory: git files a worktree under its last
       # path component, and two of one name would race for the same place.
       def at_commit(repo, sha:, &block)
-        Dir.mktmpdir("giraffe-proof-") do |directory|
+        proof_root.directory do |directory|
           checked_out(repo: repo, target: File.join(directory, File.basename(directory)), sha: sha, &block)
         end
       end
@@ -90,7 +90,7 @@ module Giraffe
       # Held only while git adds or removes a worktree, and never while anything runs in one. That includes the
       # post-checkout hook, which git runs as part of adding.
       attr_reader :registry
-      attr_reader :git, :command, :checkout_hooks, :on_proof_checkout
+      attr_reader :git, :command, :checkout_hooks, :on_proof_checkout, :proof_root
 
       # Never adopt an unrelated pre-existing branch implicitly.
       def create(repo:, path:, branch:, base_sha:)

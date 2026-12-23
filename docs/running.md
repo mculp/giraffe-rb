@@ -290,7 +290,8 @@ Up to four of those specs run at once, each in a checkout of its own: first ever
 So `spec_command` has to stand running beside itself. If it needs something outside its checkout, such as a database or
 a port, derive the name from the checkout's directory, which is different for each run. The proofs are recorded in the
 order the specs were cited. VERIFY also runs up to four `lint` commands at once, so they should only read the checkout.
-`checks` and `verify_checks` still run one at a time.
+`checks` and `verify_checks` still run one at a time. With sandboxed checks, a proof can write to its own checkout but
+not to another proof's. With `"sandbox_checks": false` nothing keeps them apart.
 
 VERIFY starts the spec audit's model call together with the acceptance audit's once the checks and screens pass. Only
 the model calls overlap. Mutations run after both, and the artifact is what asking in turn would give, whichever call
