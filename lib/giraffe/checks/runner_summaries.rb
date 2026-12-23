@@ -9,11 +9,13 @@ module Giraffe
       RSPEC = /^(\d+) examples?, (\d+) failures?(?:, (\d+) pending)?(?:, (\d+) errors? occurred outside of examples)?[ \t]*$/
       NODE_LINE = /^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms) (\d+(?:\.\d+)?)[ \t]*$/
       NODE_SIBLINGS = %w[pass fail cancelled skipped todo].freeze
+      NODE_ASSERTION = /\b(?:AssertionError|ERR_ASSERTION)\b/
+      NODE_HOOK_FAILURE = /failureType:\s*'hookFailed'|at (?:TestHook|Suite\.runHook)\b/
       JEST_TESTS = /^Tests:[ \t]+((?:\d+ (?:failed|skipped|pending|todo|passed), )*\d+ total)[ \t]*$/
       VITEST_TESTS = /^[ \t]*Tests[ \t]{2,}(\d+ (?:failed|skipped|pending|todo|passed)(?: \| \d+ (?:failed|skipped|pending|todo|passed))*) \((\d+)\)[ \t]*$/
       PYTEST_ITEM = /\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|warnings?|deselected|reruns?)/
       PYTEST_SUMMARY = /^(?:=+ )?(no tests ran|#{PYTEST_ITEM.source}(?:, #{PYTEST_ITEM.source})*) in \d+(?:\.\d+)?s(?: \(\d+:\d+:\d+\))?(?: =+)?[ \t]*$/
-      PYTEST_OUTCOMES = %w[passed failed error errors skipped xfailed xpassed].freeze
+      PYTEST_OUTCOMES = %w[passed failed error errors skipped xfailed xpassed deselected].freeze
       PYTEST_ZERO = /^collected 0 items((?: \/ \d+ (?:errors?|skipped|deselected|selected))*)[ \t]*$/
       PYTHON_BLOCK = /^Ran (\d+) tests? in \d+(?:\.\d+)?s(?:\n+(?:OK|FAILED)(?: ?\(([^)\n]+)\))?)?[ \t]*$/
       PYTHON_RAN = /^Ran \d+ tests? in \d+(?:\.\d+)?s[ \t]*$/
@@ -40,8 +42,12 @@ module Giraffe
       end
 
       def self.node_test(text)
-        sum(node_blocks(text).filter_map { |counters| node_row(counters) })
+        counts = sum(node_blocks(text).filter_map { |counters| node_row(counters) })
+        return counts if counts.empty? || !counts["failures"].positive? || node_assertion_failure?(text)
+        counts.merge("assertion_failure" => false)
       end
+
+      def self.node_assertion_failure?(text) = text.match?(NODE_ASSERTION) && !text.match?(NODE_HOOK_FAILURE)
 
       def self.jest_vitest(text)
         jest = text.scan(JEST_TESTS).map { |(body)| js_row(tokens(body)) }
@@ -111,7 +117,7 @@ module Giraffe
 
       def self.sum(rows) = rows.empty? ? {} : KEYS.to_h { |key| [key, rows.sum { |entry| entry[key] }] }
 
-      private_class_method :rspec, :node_test, :jest_vitest, :pytest, :node_blocks, :same_node_block?,
+      private_class_method :rspec, :node_test, :node_assertion_failure?, :jest_vitest, :pytest, :node_blocks, :same_node_block?,
                            :node_counters, :node_row, :js_row, :pytest_entries, :pytest_line_row,
                            :pytest_row, :pytest_zero_row, :python_row, :tokens, :row, :sum
     end

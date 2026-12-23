@@ -67,10 +67,18 @@ class TestSummaryNodeTest < Minitest::Test
   Summary = Giraffe::Checks::TestSummary
 
   def test_parses_spec_and_tap_footers
-    spec = "ℹ tests 14\nℹ suites 3\nℹ pass 10\nℹ fail 1\nℹ cancelled 0\nℹ skipped 1\nℹ todo 2\nℹ duration_ms 87.45\n"
+    spec = "ℹ tests 14\nℹ suites 3\nℹ pass 10\nℹ fail 1\nℹ cancelled 0\nℹ skipped 1\nℹ todo 2\nℹ duration_ms 87.45\nAssertionError [ERR_ASSERTION]: nope\n"
     tap = "# tests 8\n# suites 2\n# pass 6\n# fail 0\n# cancelled 1\n# skipped 1\n# todo 0\n# duration_ms 12.0\n"
     assert_equal [{"runs" => 14, "failures" => 1, "errors" => 0, "skips" => 3}], Summary.read(spec)
     assert_equal [{"runs" => 8, "failures" => 0, "errors" => 1, "skips" => 1}], Summary.read(tap)
+  end
+
+  def test_distinguishes_assertion_failures_from_hooks_and_footer_only
+    assert_node_assertion(Summary.read("AssertionError [ERR_ASSERTION]: 1 !== 2\nℹ tests 1\nℹ pass 0\nℹ fail 1\n"), expected: true)
+    assert_node_assertion(Summary.read("  failureType: 'testCodeFailure'\n  code: 'ERR_ASSERTION'\n# tests 1\n# pass 0\n# fail 1\n"), expected: true)
+    assert_node_assertion(Summary.read("  failureType: 'hookFailed'\n  error: 'listen EADDRINUSE'\n# tests 1\n# pass 0\n# fail 1\n"), expected: false)
+    assert_node_assertion(Summary.read("  at Suite.runHook (node:internal/test_runner/test:965:20)\nℹ tests 1\nℹ pass 0\nℹ fail 1\n"), expected: false)
+    assert_node_assertion(Summary.read("ℹ tests 1\nℹ pass 0\nℹ fail 1\n"), expected: false)
   end
 
   def test_cancelled_and_zero_tests_and_ansi_preserve_semantics
@@ -83,10 +91,17 @@ class TestSummaryNodeTest < Minitest::Test
 
   def test_sums_multiple_blocks_and_rejects_partial_or_mixed_comments
     glued = "# tests 2\n# pass 2\n# duration_ms 4.1\n# tests 3\n# fail 1\n# pass 2\n# duration_ms 5.2\n"
-    assert_equal [{"runs" => 5, "failures" => 1, "errors" => 0, "skips" => 0}], Summary.read(glued)
+    assert_equal [{"runs" => 5, "failures" => 1, "errors" => 0, "skips" => 0, "assertion_failure" => false}], Summary.read(glued)
     ["# tests 5\n", "# tests 5\nnoise\n# pass 5\n", "# tests 5\nℹ pass 5\n", "# tests 5\n# suites 1\n"].each do |bad|
       assert_equal [], Summary.read(bad), bad
     end
+  end
+
+  private
+
+  def assert_node_assertion(summary, expected:)
+    assert_equal 1, summary.first["failures"]
+    assert_equal expected, Summary.failed_assertion?("test_summary" => summary)
   end
 end
 
@@ -125,8 +140,9 @@ class TestSummaryPythonTest < Minitest::Test
   def test_pytest_zero_and_collection_errors_do_not_double_count
     assert_equal [{"runs" => 0, "failures" => 0, "errors" => 0, "skips" => 0}], Summary.read("collected 0 items\n\n=== no tests ran in 0.01s ===\n")
     assert_equal [{"runs" => 0, "failures" => 0, "errors" => 1, "skips" => 0}], Summary.read("collected 0 items / 1 error\n\n=== 1 error in 0.12s ===\n")
+    assert_equal [{"runs" => 0, "failures" => 0, "errors" => 0, "skips" => 0}], Summary.read("3 deselected in 0.01s\n")
     assert_equal [{"runs" => 0, "failures" => 0, "errors" => 2, "skips" => 0}], Summary.read("collected 0 items / 2 errors\n")
-    assert Summary.skipped?("test_summary" => Summary.read("collected 0 items\n"))
+    assert Summary.skipped?("test_summary" => Summary.read("3 deselected in 0.01s\n"))
   end
 
   def test_pytest_rejects_prose_warnings_only_and_unbalanced_framing
@@ -199,7 +215,8 @@ class TestSummaryIntegrationTest < Minitest::Test
   def test_regression_proof_reruns_outside_errors_and_cancelled_but_not_assertions
     assert_rerun_count("1 example, 1 failure", expected_base_runs: 1)
     assert_rerun_count("0 examples, 0 failures, 1 error occurred outside of examples", expected_base_runs: 2)
-    assert_rerun_count("ℹ tests 1\nℹ pass 0\nℹ fail 1\n", expected_base_runs: 1)
+    assert_rerun_count("ℹ tests 1\nℹ pass 0\nℹ fail 1\nAssertionError [ERR_ASSERTION]: 1 !== 2\n", expected_base_runs: 1)
+    assert_rerun_count("  failureType: 'hookFailed'\n# tests 1\n# pass 0\n# fail 1\n", expected_base_runs: 2)
     assert_rerun_count("ℹ tests 1\nℹ pass 0\nℹ cancelled 1\n", expected_base_runs: 2)
   end
 
