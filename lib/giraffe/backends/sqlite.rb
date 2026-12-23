@@ -61,6 +61,8 @@ module Giraffe
         true
       end
 
+      def supports_kind?(_kind) = true
+
       def to_s = path
       def settings = {"backend" => "sqlite", "database" => path}
 

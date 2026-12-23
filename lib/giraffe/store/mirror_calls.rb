@@ -16,6 +16,7 @@ module Giraffe
     end
 
     def publish
+      return nil unless supported?
       rows = read_rows
       return nil if rows.empty?
       sync_rows(rows, held: mirror.read_records(CALL_LOG))
@@ -25,6 +26,8 @@ module Giraffe
     private
 
     attr_reader :store, :mirror
+
+    def supported? = mirror.respond_to?(:supports_kind?) ? mirror.supports_kind?(CALL_LOG) : true
 
     def sync_rows(rows, held:)
       verify_prefix!(rows, held: held)

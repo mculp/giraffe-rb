@@ -11,6 +11,7 @@ module PrGraph
 
     def open! = backend.open!
     def contents(kind) = backend.contents(kind)
+    def supports_kind?(kind) = backend.respond_to?(:supports_kind?) ? backend.supports_kind?(kind) : true
     def to_s = backend.to_s
 
     def commit(kind:, content:, precedence:, correlation:)
@@ -50,7 +51,15 @@ module PrGraph
       contents(kind)
     end
 
-    def latest_checkpoint = read_records(Shapes::HARNESS).max_by { |row| row.fetch("revision") }
+    def latest_checkpoint
+      read_records(Shapes::HARNESS).each_with_index.max_by { |row, index| checkpoint_rank(row, index: index) }&.first
+    end
+
+    def checkpoint_rank(row, index:)
+      cp = row.dig("runtime", "sync_checkpoint")
+      enriched = cp.is_a?(Hash) && (cp.key?("tool_outputs") || cp.key?("calls")) ? 1 : 0
+      [row.fetch("revision"), enriched, index]
+    end
 
     def evidence
       Shapes.family_kinds.flat_map { |kind| contents(kind) }.to_h do |content|

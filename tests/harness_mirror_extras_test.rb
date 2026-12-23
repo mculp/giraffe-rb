@@ -294,6 +294,7 @@ end
 
 class HarnessLegacyExtrasPinTest < Minitest::Test
   include HarnessFixture
+  include MirrorExtrasTestHelpers
   extend HarnessSharding
 
   def test_sqlite_accepts_legacy_pins_without_tool_output_or_call_log_kinds
@@ -302,6 +303,13 @@ class HarnessLegacyExtrasPinTest < Minitest::Test
 
   def test_temper_accepts_legacy_pins_without_declaring_extra_kinds
     [true, false].each { |activity| assert_legacy_temper_pin(activity: activity) }
+  end
+
+  def test_legacy_temper_run_with_retained_tool_outputs_still_checkpoints
+    run = start_selector_run(backend: "temper")
+    attach_tool_outputs(run) && attach_calls(run)
+    rewrite_temper_pin(run.id, activity: true)
+    assert_legacy_temper_skips_extras(run)
   end
 
   def test_kind_map_still_rejects_partial_or_mismatched_extra_pins
@@ -355,11 +363,97 @@ class HarnessLegacyExtrasPinTest < Minitest::Test
     assert_match(/predates/, error.message)
   end
 
+  def assert_legacy_temper_skips_extras(run)
+    assert Giraffe::Run.load(run.path).sync["synced"]
+    checkpoint = remote_of(run).latest_checkpoint.dig("runtime", "sync_checkpoint")
+    refute checkpoint.key?("tool_outputs") || checkpoint.key?("calls")
+    restored, = Giraffe::Run.restore(run.id, where: {context: "+test/runs"}, destination: File.join(tmp, "legacy-extras-ok"), ticket: ticket["id"])
+    assert File.file?(restored)
+  end
+
   def reject_sqlite_pin(bad_pin)
     path = sqlite_path
     id = SecureRandom.uuid
     sqlite_mirror(path, id: id).open!
     sqlite_exec(path, sql: "UPDATE runs SET kind_map = ? WHERE run_id = ?", binds: [JSON.generate(bad_pin), id])
     sqlite_mirror(path, id: id).open!
+  end
+end
+
+class HarnessMirrorExtrasRegressionTest < Minitest::Test
+  include HarnessFixture
+  include MirrorExtrasTestHelpers
+  extend HarnessSharding
+
+  def test_sqlite_resync_at_same_revision_supersedes_pre_upgrade_checkpoint
+    path = sqlite_path
+    run = start_selector_run(backend: "sqlite", db_path: path)
+    sel_id, = attach_tool_outputs(run)
+    assert_resync_supersedes_legacy_checkpoint(run, db_path: path, sel_id: sel_id)
+  end
+
+  def test_tampered_output_with_host_path_is_omitted_and_stays_unverified
+    path = sqlite_path
+    run = start_selector_run(backend: "sqlite", db_path: path)
+    sel_id, = attach_tool_outputs(run, reason: "ok")
+    assert_tampered_scrubbed_output_omitted(run, db_path: path, sel_id: sel_id)
+  end
+
+  def test_scrubbing_colliding_path_keys_and_private_keys_protects_reports
+    assert_colliding_path_keys_preserved
+    assert_private_key_withheld_from_mirror
+  end
+
+  private
+
+  def assert_resync_supersedes_legacy_checkpoint(run, db_path:, sel_id:)
+    old_cp = {"logs" => {PrGraph::Shapes::EVENT_LOG => run.events.length, PrGraph::Shapes::ARTIFACT_LOG => 0, PrGraph::Shapes::FAILURE_LOG => 0}, "manifests" => {}}
+    old_state = run.state.merge("runtime" => run.state.fetch("runtime").merge("sync_checkpoint" => old_cp))
+    sqlite_exec(db_path, sql: "INSERT INTO records (run_id, kind, content, precedence, correlation) VALUES (?, ?, ?, ?, ?)",
+                binds: [run.id, PrGraph::Shapes::HARNESS, JSON.generate(old_state), run.state["revision"], run.id])
+    assert_enriched_checkpoint_restored(run, db_path: db_path, sel_id: sel_id)
+  end
+
+  def assert_enriched_checkpoint_restored(run, db_path:, sel_id:)
+    assert Giraffe::Run.load(run.path).sync["synced"]
+    root, = restore_run(run, backend: "sqlite", db_path: db_path, root: File.join(tmp, "resync-ok"))
+    artifact = Giraffe::Observer::Artifact.new(root).read(run.id, artifact_id: sel_id)
+    assert_equal sel_id, artifact["artifact_id"]
+  end
+
+  def assert_tampered_scrubbed_output_omitted(run, db_path:, sel_id:)
+    original_sha = run.state.dig("runtime", "workflow_progress", "w-select", "outputs_sha256")
+    File.write(File.join(run.directory, "tool_outputs", "#{sel_id}.json"), JSON.generate("tests" => [], "fallback" => false, "reason" => "tampered at #{HOST_AUDIT}"))
+    assert run.sync["synced"]
+    verify_tampered_output_not_verified(run, db_path: db_path, sel_id: sel_id, original_sha: original_sha)
+  end
+
+  def verify_tampered_output_not_verified(run, db_path:, sel_id:, original_sha:)
+    remote = PrGraph::Store.new(backend: Giraffe::Backends.reader(sqlite_settings(db_path), run_id: run.id, ticket: ticket["id"]), run_id: run.id)
+    assert_equal original_sha, remote.latest_checkpoint.dig("runtime", "workflow_progress", "w-select", "outputs_sha256")
+    root, = restore_run(run, backend: "sqlite", db_path: db_path, root: File.join(tmp, "tampered-omitted"))
+    assert_raises(Giraffe::Observer::Artifact::Unavailable) { Giraffe::Observer::Artifact.new(root).read(run.id, artifact_id: sel_id) }
+  end
+
+  def assert_colliding_path_keys_preserved
+    raw = {"/checkout/api/test.rb" => "api_ok", "/checkout/web/test.rb" => "web_ok", "test.rb (redacted 2)" => "lit_ok"}
+    scrubbed = Giraffe::MirrorScrubValues.tree(raw)
+    assert_equal %w[api_ok web_ok lit_ok].sort, scrubbed.values.sort
+    refute_match(%r{/checkout/}, JSON.generate(scrubbed))
+  end
+
+  def assert_private_key_withheld_from_mirror
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj" * 2
+    pad = Array.new(400) { |i| {"path" => "test/case_#{i}_test.rb", "reason" => "changed"} }
+    assert_private_case_withheld({"tests" => pad, "errors" => ["-----BEGIN RSA PRIVATE KEY-----\n#{body}\n-----END RSA PRIVATE KEY-----"]}, marker: body[0, 20], label: "pem")
+    assert_private_case_withheld({"tests" => [], "errors" => ["[REDACTED]", "Version: 1", body]}, marker: body[0, 20], label: "split")
+  end
+
+  def assert_private_case_withheld(outputs, marker:, label:)
+    db_path = File.join(tmp, "priv-#{label}.sqlite3")
+    run = start_selector_run(backend: "sqlite", db_path: db_path)
+    record_tool_progress(run, node: "w-select", outputs: outputs)
+    assert run.sync["synced"]
+    refute_includes sqlite_select(db_path, sql: "SELECT content FROM records WHERE run_id = ?", binds: [run.id]).map(&:first).join("\n"), marker
   end
 end

@@ -58,6 +58,7 @@ module Giraffe
       end
 
       def holds_run? = resource.holds_run?
+      def supports_kind?(kind) = resource.holds_kind?(kind)
       def to_s = context
       def settings = {"backend" => "temper", "context" => context}
 

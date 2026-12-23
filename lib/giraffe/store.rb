@@ -32,7 +32,8 @@ module PrGraph
     CALL_LOG = Shapes::CALL_LOG
 
     attr_reader :run_id
-    def_delegators :records, :commit, :commit_evidence, :commit_manifest, :commit_tool_output, :commit_call, :read_records, :latest_checkpoint
+    def_delegators :records, :commit, :commit_evidence, :commit_manifest, :commit_tool_output, :commit_call,
+                   :read_records, :supports_kind?, :latest_checkpoint
 
     def initialize(backend:, run_id:)
       @run_id = run_id

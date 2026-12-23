@@ -31,6 +31,7 @@ module Giraffe
 
     def status = status_file.read(default: unsynced)
     def read_records(kind) = remote.read_records(kind)
+    def supports_kind?(kind) = remote.supports_kind?(kind)
     def commit_evidence(*evidence) = remote.commit_evidence(*evidence)
     def destination = backend
 
