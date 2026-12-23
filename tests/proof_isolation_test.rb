@@ -18,6 +18,7 @@ class ProofIsolationTest < Minitest::Test
     "changing its source" => 'echo evil > "$1/app.rb"',
     "adding a file" => 'echo evil > "$1/new.rb"',
     "moving it away" => 'mv "$1" "$1-moved"',
+    "moving its own checkout" => 'mv "$PWD" "$PWD-moved"',
     "moving the directory they share" => 'root=$(dirname "$(dirname "$1")"); mv "$root" "$root-moved"',
     "moving the temporary directory" => 'tmp=$(dirname "$(dirname "$(dirname "$1")")"); mv "$tmp" "$tmp-moved"',
     "writing through a hard link" => 'ln "$1/app.rb" "$TMPDIR/link" && echo evil > "$TMPDIR/link"',
@@ -48,8 +49,25 @@ class ProofIsolationTest < Minitest::Test
   def test_only_a_path_inside_a_proof_has_a_place
     assert_nil Giraffe::ProofRoot.place_of(repo)
     assert_empty Giraffe::Sandbox::ProofRules.for(repo)
-    place = Giraffe::ProofRoot.place_of("/t/giraffe-proofs-1/giraffe-proof-2/giraffe-proof-2/apps/web")
-    assert_equal ["/t/giraffe-proofs-1", "/t/giraffe-proofs-1/giraffe-proof-2"], place.deconstruct_keys(nil).values
+    place = Giraffe::ProofRoot.place_of("#{scratch}/giraffe-proofs-1/giraffe-proof-2/giraffe-proof-2/giraffe-proofs-3/web/x")
+    assert_equal ["#{scratch}/giraffe-proofs-1", "#{scratch}/giraffe-proofs-1/giraffe-proof-2"], place.deconstruct_keys(nil).values
+  end
+
+  def test_a_proof_is_known_through_a_linked_temporary_directory
+    File.symlink(scratch, ENV["TMPDIR"] = File.join(tmp, "linked"))
+    git.at_commit(repo, sha: head) do |tree|
+      assert_equal 3, Giraffe::Sandbox::ProofRules.for(tree).length
+      assert_equal Giraffe::Sandbox::ProofRules.for(tree), Giraffe::Sandbox::ProofRules.for(File.realpath(tree))
+    end
+  end
+
+  # A candidate can commit its configured subdirectory as a link, which would run its code somewhere else.
+  def test_a_working_directory_that_leads_out_of_its_proof_is_refused
+    beside_another_proof do |own, other|
+      File.symlink(other, File.join(own, "web"))
+      error = assert_raises(Giraffe::Error) { Giraffe::Sandbox::ProofRules.for(File.join(own, "web")) }
+      assert_match(/leads outside its checkout/, error.message)
+    end
   end
 
   private

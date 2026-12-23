@@ -12,11 +12,18 @@ module Giraffe
     PREFIX = "giraffe-proofs-"
     Place = Data.define(:root, :own)
 
-    # The root and the proof's own directory for a path inside a proof checkout, or nil for any other path.
-    def self.place_of(path)
-      own, root = Pathname.new(path).ascend.each_cons(2).find { |_child, parent| parent.basename.to_s.start_with?(PREFIX) }
-      own && Place.new(root: root.to_s, own: own.to_s)
+    # The root and the proof's own directory for a path inside a proof checkout, or nil for any other path. Only a root
+    # directly in the temporary directory counts, so no directory a candidate names can pass for one. On macOS that
+    # directory is reached through a link, and a path may be written either way.
+    def self.place_of(path, tmp: Dir.tmpdir)
+      [tmp, File.realpath(tmp)].uniq.filter_map { |base| place_under(base, path: File.expand_path(path)) }.first
     end
+
+    def self.place_under(base, path:)
+      root, own = Pathname.new(path).relative_path_from(base).each_filename.first(2)
+      Place.new(root: File.join(base, root), own: File.join(base, root, own)) if own && root.start_with?(PREFIX)
+    end
+    private_class_method :place_under
 
     def initialize
       @lock, @users = Mutex.new, 0
