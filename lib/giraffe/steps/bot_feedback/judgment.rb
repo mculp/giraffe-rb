@@ -3,68 +3,64 @@
 module Giraffe
   module Steps
     class BotFeedback
-      # Uses GitHub's automatic decisions as a filter. The read-only model sees only the finding and code evidence.
+      # Uses GitHub's automatic decisions as a filter, and the record for a finding already judged under an earlier
+      # revision. The read-only model sees only the finding and code evidence.
       class Judgment
-        Finding = Data.define(:item, :prior) do
-          def identity = item.slice("feedback_id", "revision")
-        end
-        private_constant :Finding
-
         def initialize(context, manifest:, previous:)
-          @context = context
-          @manifest = manifest
-          @previous = previous
-        end
-
-        def self.open_findings(manifest)
-          decisions = manifest.fetch("ledger").to_h { |entry| [entry.values_at("feedback_id", "revision"), entry["decision"]] }
-          manifest.fetch("feedback").filter_map do |item|
-            item.slice("feedback_id", "revision", "body", "thread_id") if decisions[item.values_at("feedback_id", "revision")] == "finding"
-          end
+          @context, @manifest, @previous = context, manifest, previous
+          @precedents = Precedents.new(manifest, previous: previous)
+          @threads = ReviewThreads.new(manifest)
         end
 
         def decide
           return [] if manifest["overall"] == "blocked"
-          ledger = manifest.fetch("ledger").to_h { |entry| [entry.values_at("feedback_id", "revision"), entry["decision"]] }
-          manifest.fetch("feedback").filter_map { |item| decision(Finding.new(item: item, prior: ledger[item.values_at("feedback_id", "revision")])) }
+          manifest.fetch("feedback").filter_map { |item| decision(item) }
         end
 
         private
 
-        attr_reader :context, :manifest, :previous
+        attr_reader :context, :manifest, :previous, :precedents, :threads
 
-        def decision(finding)
-          prior = finding.prior
-          return unless prior.nil? || (prior == "finding" && newer_candidate?)
-          output = assess(finding)
-          materialize(finding, output: output) unless output["decision"] == prior
+        def decision(item)
+          recorded = precedents.recorded(item)
+          return unless [nil, "finding"].include?(recorded)
+          choice = known(item) || judged(item)
+          item.slice("feedback_id", "revision").merge(choice) unless choice["decision"] == recorded
         end
 
-        def materialize(finding, output:)
-          entry = finding.identity.merge(output.slice("decision", "reason"))
-          output["decision"] == "fixed" ? entry.merge("candidate_sha" => manifest.fetch("candidate_sha")) : entry
+        # An earlier finding is judged again once there is a newer candidate that may have fixed it.
+        def known(item)
+          return if precedents.prior(item) == "finding" && newer_candidate?
+          precedents.recorded(item) ? {"decision" => "finding"} : precedents.carried(item)
+        end
+
+        def judged(item)
+          output = assess(item).slice("decision", "reason")
+          output["decision"] == "fixed" ? output.merge("candidate_sha" => manifest.fetch("candidate_sha")) : output
         end
 
         def newer_candidate? = previous && previous["candidate_sha"] != manifest["candidate_sha"]
 
-        def assess(finding)
-          unit = Digest::SHA256.hexdigest(JSON.generate([finding.identity, finding.prior, previous&.dig("candidate_sha")]))
-          context.ask("bot_feedback", inputs: evidence(finding), unit: unit) { |output| validate(output, prior: finding.prior) }
+        def assess(item)
+          prior = precedents.prior(item)
+          unit = Digest::SHA256.hexdigest(JSON.generate([item.slice("feedback_id", "revision"), prior, previous&.dig("candidate_sha")]))
+          context.ask("bot_feedback", inputs: evidence(item, prior: prior), unit: unit) { |output| validate(output, prior: prior) }
         end
 
         def validate(output, prior:)
           return output unless output["decision"] == "fixed"
-          return output if prior == "finding" && newer_candidate? && !repair_diff.empty?
+          return output if repaired?(prior) && !repair_diff.empty?
           raise InvalidOutput, "A fixed finding requires a previously recorded finding and a newer diff."
         end
 
-        def evidence(finding)
-          item = finding.item
-          thread = manifest.fetch("threads").find { |row| row["thread_id"] == item["thread_id"] }
-          {"feedback" => item.slice("kind", "body", "relevant_sha"), "location" => thread&.slice("path", "line"),
-           "prior_decision" => finding.prior, "previous_candidate" => previous&.dig("candidate_sha"),
-           "candidate" => manifest.fetch("candidate_sha"), "repair_diff" => (repair_diff if finding.prior == "finding")}
+        def evidence(item, prior:)
+          feedback = item.slice("kind", "relevant_sha").merge("body" => FindingText.redacted(item["body"]), "severity" => FindingText.severity(item["body"]))
+          {"feedback" => feedback, "location" => threads.location(item),
+           "prior_decision" => prior, "previous_candidate" => previous&.dig("candidate_sha"),
+           "candidate" => manifest.fetch("candidate_sha"), "repair_diff" => (repair_diff if repaired?(prior))}
         end
+
+        def repaired?(prior) = prior == "finding" && newer_candidate?
 
         def repair_diff
           @repair_diff ||= context.git.diff(context.worktree, base: previous.fetch("candidate_sha"))

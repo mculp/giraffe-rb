@@ -78,20 +78,22 @@ module Giraffe
         end
 
         def error_notice?(item, login:)
-          from?(item, login: login) && fresh_issue_comment?(item) && ErrorNotice.match?(item)
+          from?(item, login: login) && fresh_without_commit?(item) && ErrorNotice.match?(item)
         end
 
+        # A review names the commit it read, so one of an earlier head never counts, however late it arrives.
         def reviewed_by?(item, login:)
           return false unless from?(item, login: login)
-          item["relevant_sha"] == candidate || (fresh_issue_comment?(item) && !ErrorNotice.match?(item))
+          item["relevant_sha"] == candidate || (fresh_without_commit?(item) && !ErrorNotice.match?(item))
         end
 
         def from?(item, login:)
           item["remote_state"] == "active" && item.dig("author", "login").to_s.casecmp?(login)
         end
 
-        def fresh_issue_comment?(item)
-          item["kind"] == "issue_comment" && item["updated_at"].to_s >= since_at.to_s
+        # Issue comments, and some bots' reviews, name no commit. Only their time says which head they are about.
+        def fresh_without_commit?(item)
+          item["relevant_sha"].nil? && item["updated_at"].to_s >= since_at.to_s
         end
 
         def warning = ReviewerWarning.new(context, candidate: candidate)

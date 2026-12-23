@@ -9,8 +9,14 @@ display names, and timestamps alone never decide whether the gate is clean.
 Every reconciliation paginates GitHub issue comments, reviews, review comments, and review
 threads. A feedback item retains its GraphQL node ID, kind, intrinsic revision, body hash, exact
 author identity, thread identity when applicable, resolution and remote state, and the commit SHA
-GitHub supplies. General issue comments have no commit binding, so their `relevant_sha` is null;
-the manifest still binds the observation to one candidate SHA.
+GitHub supplies. For a review comment that is `original_commit_id`, the commit its author read: GitHub
+moves `commit_id` to every later head the comment still applies to, which would make an old finding look
+like a review of the new head. General issue comments have no commit binding, so their `relevant_sha` is
+null; the manifest still binds the observation to one candidate SHA.
+
+An automated comment in a thread is `resolved` when GitHub shows the thread as resolved, or when its own
+author's latest comment there starts with `✅ Resolved`. That is part of the comment's revision, so a
+deleted or superseded reply opens the finding again. It does not change the thread's `is_resolved`.
 
 Review-thread pagination is fail-closed. GitHub exposes nested comments separately from thread
 pages, so a thread with more nested comments than were returned cannot produce evidence. Duplicate
@@ -44,6 +50,17 @@ refused on it; it takes `fixed` (the ledger entry also carries the fixing `candi
 posts). A `finding` on the same revision may later be settled by `fixed`, `declined`, or
 `not_actionable`, which replaces that ledger entry. The manifest is `clean` only when every finding
 surface is settled or terminal.
+
+A bot often moves only the commit and lines of the source links in its old comment when it reviews a new
+head. The BOT-FEEDBACK step gives such a revision the decision and fix commit of the revision it replaced,
+without asking a model. Only an open `finding` is judged again, once there is a newer candidate. A fixed
+finding gets one reply for each commit that fixed it, whatever its revision.
+
+While it waits for `bot_reviewers`, the step counts a review only when its commit is the candidate. An
+item that names no commit counts when it is newer than the publication. BUILD receives each open finding
+as `feedback_id`, `revision`, `kind`, `thread_id`, `comment_id`, `path`, `line`, `reviewed_commit`,
+`severity` (`bug`, `advisory`, or `unspecified`, from the bot's marker), `assessment`, and the redacted
+`body`. Resolved and outdated threads are never among them.
 
 ## Reconciliation procedure
 
