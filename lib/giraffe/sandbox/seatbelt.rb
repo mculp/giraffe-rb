@@ -5,6 +5,7 @@ require "rbconfig"
 require "tmpdir"
 require_relative "../errors"
 require_relative "git_worktree_paths"
+require_relative "proof_rules"
 require_relative "tool_env"
 
 module Giraffe
@@ -78,12 +79,13 @@ module Giraffe
         writable = [(checkout if writes), File.realpath(Dir.tmpdir), darwin_temp, "/private/tmp", "/dev"].compact.uniq
         # The credentials come after the network's rules, so they stay out of whatever those leave readable.
         [*PREAMBLE, *network_rules(network: network, home: home, checkout: checkout, meta: meta),
-         *write_rules(places: writable, checkout: checkout, writes: writes, meta: meta), *credential_rules(home), *keychain_rules].join("\n")
+         *write_rules(allowed: allow_writes(writable, cwd: cwd), checkout: checkout, writes: writes, meta: meta), *credential_rules(home), *keychain_rules].join("\n")
       end
 
       def network_rules(network:, home:, checkout:, meta:) = network ? home_with_the_network(home: home, checkout: checkout, meta: meta) : ["(deny network*)"]
-      def write_rules(places:, checkout:, writes:, meta:)
-        rules = ["(deny file-write*)", "(allow file-write* #{subpaths(places)})"]
+      def allow_writes(places, cwd:) = ["(allow file-write* #{subpaths(places)})", *ProofRules.for(cwd)]
+      def write_rules(allowed:, checkout:, writes:, meta:)
+        rules = ["(deny file-write*)", *allowed]
         denied = [*subpaths_list(writes: writes, checkout: checkout, git_dirs: meta.git_dirs), *literals(meta.dot_git ? [meta.dot_git] : [])]
         denied.empty? ? rules : rules + ["(deny file-write* #{denied.join(' ')})"]
       end

@@ -39,10 +39,11 @@ module Giraffe
     def base_sha = runtime.fetch("base_sha") { Git::Checkouts::BaseResolver.for_run(git: git, config: run.config) }
     def clause_ids = state.dig("outcome_context", "clauses")
 
-    def read_only_checks(commands = run.config["checks"])
-      results = git.read_only(worktree) { checks.run(workdir, commands: commands) }
-      SandiStatus.record(run, attempt: attempt, reports: results.filter_map { |row| row["sandi"] })
-      results
+    def read_only_checks(commands = run.config["checks"]) = recorded_checks { checks.run(workdir, commands: commands) }
+
+    # The block's check results, once it is known to have left the candidate alone.
+    def recorded_checks(&)
+      git.read_only(worktree, &).tap { |results| SandiStatus.record(run, attempt: attempt, reports: results.filter_map { |row| row["sandi"] }) }
     end
 
     def artifact_record(family)

@@ -286,6 +286,13 @@ Unmet or unverifiable criteria cannot publish. Changed specs require mutations o
 source or view files, never data or config files such as YAML, or extensionless files outside tracked bin/ or exe/ executables; the harness runs each spec unmutated and then mutated in disposable candidate worktrees and
 records the command result in the verification artifact. A spec that fails unmutated sends VERIFY red.
 
+Up to four of those specs run at once, each in a checkout of its own: first every spec unmutated, then every mutation.
+So `spec_command` has to stand running beside itself. If it needs something outside its checkout, such as a database or
+a port, derive the name from the checkout's directory, which is different for each run. The proofs are recorded in the
+order the specs were cited. VERIFY also runs up to four `lint` commands at once, so they should only read the checkout.
+`checks` and `verify_checks` still run one at a time. With sandboxed checks, a proof can write to its own checkout but
+not to another proof's. With `"sandbox_checks": false` nothing keeps them apart.
+
 VERIFY starts the spec audit's model call together with the acceptance audit's once the checks and screens pass. Only
 the model calls overlap. Mutations run after both, and the artifact is what asking in turn would give, whichever call
 ends first. If the acceptance audit rejects the candidate, the spec audit's answer is dropped but still paid for: it
