@@ -7,8 +7,11 @@ module Giraffe
     # Reads chronological process evidence from either a Vanilla JSONL trace or a Giraffe run journal.
     class TraceAnalyzer
       PROD_PATH = %r{\A(?:lib|scripts|bin)/}
-      TEST_CMD = %r{\A(?:\S+=\S+\s+)*(?:bundle\s+exec\s+)?(?:(?:ba)?sh\s+\.?/?bin/test\b|\.?/?bin/test\b|rake\s+test\b|minitest\b|sh\s+\S*test\.sh\b|ruby\s+(?:-(?:[IrW]\S*|w)\s+)*(?:\.?/?tests/[A-Za-z0-9_/]+_test\.rb\b|\.?/?scripts/run_minitest\.rb\b|-Ilib\s+-Itests\b))}
-      PROBE_CMD = %r{\A(?:\S+=\S+\s+)*(?:bundle\s+exec\s+)?(?:ruby\s+(?:-(?:[IrW]\S*|w)\s+)*-e\b|(?:ruby\s+(?:-(?:[IrW]\S*|w)\s+)*)?\.?/?bin/giraffe\b)}
+      PREFIX = %r{\A(?:\S+=\S+\s+)*(?:bundle\s+exec\s+)?}
+      RUBY_OPT = /(?:-(?:[IrW]\S*|[wv])\s+)*/
+      INLINE_RUBY = /#{PREFIX}ruby\s+#{RUBY_OPT}-e\b/
+      TEST_CMD = %r{#{PREFIX}(?:(?:ba)?sh\s+\.?/?bin/test\b|\.?/?bin/test\b|rake\s+test\b|minitest\b|sh\s+\S*test\.sh\b|ruby\s+#{RUBY_OPT}(?:\.?/?tests/[A-Za-z0-9_/]+_test\.rb\b|\.?/?scripts/run_minitest\.rb\b|-Ilib\s+-Itests\b))}
+      CLI_PROBE = %r{#{PREFIX}(?:ruby\s+#{RUBY_OPT})?\.?/?bin/giraffe\b}
       ASSERT_HINT = /\b(?:assert\w*|abort|raise|exit|fail|flunk)\b/
       LINT_CMD = /\b(?:rubocop|sandi)\b/
 
@@ -53,8 +56,8 @@ module Giraffe
       def failing_probe?(event)
         cmd = event[:command].to_s
         return false unless event[:kind] == :command && event[:exit_code].is_a?(Integer) && event[:exit_code] != 0
-        return false unless PROBE_CMD.match?(cmd)
-        !cmd.match?(%r{\bruby\s+(?:-[Ir]\S+\s+)*-e\b}) || ASSERT_HINT.match?(cmd)
+        return true if CLI_PROBE.match?(cmd)
+        INLINE_RUBY.match?(cmd) && ASSERT_HINT.match?(cmd)
       end
 
       def test_command?(event)
