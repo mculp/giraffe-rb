@@ -37,8 +37,9 @@ module Giraffe
         skips.empty? ? form.except("skips") : form.merge("skips" => skips)
       end
 
-      # What the editor adds to a draft that does not ask for the stage.
-      def default_skips = model_named? ? [] : [SKIP]
+      # The skips the engine writes, for an editor to recognize and to add to a draft that does not ask for the stage.
+      # `requested` says that the configuration asks for it, so only a draft that declines it gets the skip.
+      def default_skips = [SKIP.merge("requested" => model_named?)]
 
       private
 

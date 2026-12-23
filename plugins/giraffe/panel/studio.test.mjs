@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reuseFrom, settingsFrom } from './studio-fields.mjs'
-import { combine, declared, droppedRequirements, duplicate, entry, layout, locate, optionState, prerequisiteChanges, prune, sampleLibrary, saveSample } from './studio-model.mjs'
+import { combine, declared, defaultSkip, droppedRequirements, duplicate, entry, layout, locate, optionState, prerequisiteChanges, prune, sampleLibrary, saveSample } from './studio-model.mjs'
 
 const child = (library, id, scope, parent, settings) =>
   ({ ...entry(library, 'default').template, id, name: id, scope, parent, version: 0, finish: 'DONE', settings, nodes: [] })
@@ -186,6 +186,15 @@ test('declining a step survives editing its other options, and a skip replacing 
   const plan = layout(library, flow(library, { skips, settings: { INVESTIGATE: { enabled: true } } }))
   assert.equal(plan.origins.skips.INVESTIGATE, 'own')
   assert.deepEqual(plan.skips, skips)
+})
+
+test('a configured model asks for the step, and declining it gives the skip the engine writes', () => {
+  const library = sampleLibrary()
+  library.catalog.default_skips[0].requested = true
+  assert.equal(layout(library, flow(library, {})).skips, undefined)
+  const plan = layout(library, flow(library, { settings: { INVESTIGATE: { enabled: false } } }))
+  assert.deepEqual(plan.skips, [{ node: 'INVESTIGATE', reason: 'PLAN researches the repository itself' }])
+  assert.ok(defaultSkip(library.catalog, plan.skips[0]))
 })
 
 test('server messages are located to the offending option', () => {

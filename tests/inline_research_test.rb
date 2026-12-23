@@ -83,8 +83,9 @@ class InlineResearchPlanTest < Minitest::Test
   end
 
   def test_the_catalog_tells_an_editor_which_skips_the_engine_adds
-    assert_equal [SKIP], library.index.dig("catalog", "default_skips")
-    assert_empty library(**investigating).index.dig("catalog", "default_skips")
+    assert_equal [SKIP.merge("requested" => false)], library.index.dig("catalog", "default_skips")
+    assert_equal [SKIP.merge("requested" => true)], library(**investigating).index.dig("catalog", "default_skips")
+    assert_equal [SKIP], compile(OFF, **investigating)["skips"]
   end
 
   private

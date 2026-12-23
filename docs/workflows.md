@@ -83,8 +83,8 @@ Investigate runs when any of these is true:
 The choice is compiled into the plan as an ordinary `skips` entry, and the plan is
 pinned at launch. A run started before this default existed has no such entry, so
 it still runs Investigate when it resumes. A client that compiles workflows itself
-reads the entries to add from `default_skips` in the catalog, which is empty when
-`models.investigate` is set.
+reads the entry to add from `default_skips` in the catalog. Its `requested` is true
+when `models.investigate` asks for the step; only `"enabled": false` adds it then.
 
 ### Step states
 

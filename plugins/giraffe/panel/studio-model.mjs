@@ -197,11 +197,11 @@ export const defaultSkip = (catalog, skip) => (catalog.default_skips || []).some
 const authored = (catalog, skips = []) => skips.filter(skip => !defaultSkip(catalog, skip))
 function defaultSkips(catalog, form, settings) {
   const dropped = [...(form.removed || []), ...(form.skips || []).map(skip => skip.node)]
-  return (catalog.default_skips || []).filter(({ node }) => {
+  return (catalog.default_skips || []).filter(({ node, requested }) => {
     const options = settings[node] || {}
-    const asked = options.enabled !== false && (Object.keys(options).length > 0 || form.nodes.some(item => item.before === node))
+    const asked = options.enabled !== false && (requested || Object.keys(options).length > 0 || form.nodes.some(item => item.before === node))
     return !asked && !dropped.includes(node)
-  })
+  }).map(({ node, reason }) => ({ node, reason }))
 }
 // Conditional gates are scheduled with their target; the policy decides at run time whether they execute.
 const gatesOf = (catalog, finish) => (catalog.conditional_gates || {})[finish] || []
@@ -455,7 +455,7 @@ export function sampleLibrary() {
       { stage: 'DONE', family: 'bot_feedback', pass_required: true, producers: ['BOT-FEEDBACK'] },
       { stage: 'PUBLISH', family: 'verification', pass_required: true, producers: ['VERIFY'] }
     ],
-    default_skips: [{ node: 'INVESTIGATE', reason: 'PLAN researches the repository itself' }],
+    default_skips: [{ node: 'INVESTIGATE', reason: 'PLAN researches the repository itself', requested: false }],
     conditional_gates: { DONE: ['VALIDATE', 'REVIEW-APP'] },
     models: ['sonnet', 'opus', 'haiku'], model_stages: core.filter(id => id !== 'WORKTREE'), call_budget_usd: 3,
     declarations: [
