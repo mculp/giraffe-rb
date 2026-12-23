@@ -8,6 +8,8 @@ module Giraffe
       # A checkout named through a variable, a command or an interpolation: $ROOT/lib, $(pwd)/lib, {root}/lib, #{root}/lib.
       CHECKOUT = %r{\A(?:\$(?!TMP|HOME)\w+|\$?\#?\{(?!TMP|HOME)[^{}/]*\}|\$\([^()]*\))/}
       ELSEWHERE = /\A(?:[\/~]|\$\{?(?:TMP|HOME)|\$\(mktemp)/
+      # Names that say they are the checkout, which holds from anywhere: $OLDPWD, $ROOT, {repo_root}.
+      NAMED = %r{\A[$\#\{]+(?:(?:OLD)?PWD|(?:REPO|CHECKOUT)(?:_?(?:ROOT|DIR|PATH))?|ROOT(?:_?DIR)?)\}?/}i
       FILE = %r{\A[\w.@+/-]*[\w-]\.\w+\z}
       TOKEN = %r{(?:\$\([^()\s]*\)|[\w.~$\#{}@+*-])*(?:/[\w.$\#{}@+*-]+)+}
 
@@ -19,10 +21,10 @@ module Giraffe
         path if ROOT.match?(path)
       end
 
-      # The path +word+ names from +directory+: nil for the checkout's root, "" for a directory outside it, where only the
-      # checkout's own path is the repository. Below the root, only what looks like a file is taken for one.
+      # The path +word+ names from +directory+: nil for the checkout's root, "" for a directory outside it, where only a
+      # path NAMED for the checkout is the repository. Below the root, only what looks like a file is taken for one.
       def from(directory, word:)
-        return locate(word) if directory.nil? || word.start_with?("$PWD/")
+        return locate(word) if directory.nil? || word.match?(NAMED)
         return if directory.empty?
         return locate(word) if CHECKOUT.match?(word)
         locate(File.expand_path(word, "/#{directory}").delete_prefix("/")) if word.match?(FILE)

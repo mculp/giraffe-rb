@@ -91,6 +91,11 @@ class EvalShellEditPathsTest < Minitest::Test
                   "cd /tmp && python3 -c \"open('$PWD/lib/a.rb', 'w').write('x')\"" => ["lib/a.rb"])
   end
 
+  def test_a_name_that_says_it_is_the_checkout_holds_from_anywhere
+    assert_writes("cd /tmp && echo x > $OLDPWD/lib/a.rb" => ["lib/a.rb"], "ROOT=$(pwd); cd /tmp && echo x > \"${ROOT}/tests/a_test.rb\"" => ["tests/a_test.rb"],
+                  "cd /tmp && python3 -c \"open(f'{repo_root}/lib/a.rb', 'w').write('x')\"" => ["lib/a.rb"], "cd /tmp && echo x > $scratch_root/lib/a.rb" => [])
+  end
+
   def test_a_checkout_named_by_the_script_after_a_cd
     assert_writes("cd lib && python3 -c \"open(f'{root}/tests/a_test.rb', 'w').write('x')\"" => ["tests/a_test.rb"],
                   "cd lib && ruby -e 'File.write(\"\#{root}/lib/a.rb\", \"x\")'" => ["lib/a.rb"])
