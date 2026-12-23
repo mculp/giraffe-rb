@@ -1,34 +1,18 @@
 # frozen_string_literal: true
 
-require_relative "../child_launcher"
-
 module Giraffe
   module Project
     # One issue run implements every project ticket and opens a single pull request.
     class Prototype < PresetBase
       def tick(preview)
-        record = children["project"]
-        record ? wait_for_prototype(record) : launch_prototype(preview)
+        status = child_status("project")
+        return launch_issue("project", ticket: project_ticket(preview)) unless status
+        status == "delivered" ? finish_project : result(waiting_on: waiting("project", status: status))
       end
 
       private
 
-      def wait_for_prototype(record)
-        status = child_status(record)
-        return finish_project if status == "delivered"
-        result(waiting_on: {"project" => [prototype_wait_message(status)]})
-      end
-
-      def prototype_wait_message(status)
-        return "project pull request is #{status || 'not started'}" unless project.state.dig("child_launches", "project") == "failed"
-        error = project.state.dig("child_launch_errors", "project")
-        error.is_a?(String) && !error.empty? ? "project pull request launch failed: #{error}" : "project pull request launch failed"
-      end
-
-      def launch_prototype(preview)
-        outcome = ChildLauncher.new(project, launcher: launcher).launch(node: "project", ticket: project_ticket(preview), kind: "issue")
-        result(decisions: [{"action" => "start_issue", "issue" => "project", "milestone" => nil}], launched: [outcome])
-      end
+      def subject = "project pull request"
 
       def project_ticket(preview)
         meta = preview["project"].is_a?(Hash) ? preview["project"] : {}

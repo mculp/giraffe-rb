@@ -6,11 +6,17 @@ require_relative "../run"
 require_relative "../workflows/promotion"
 require_relative "../../pr_graph/content/content_scan"
 require_relative "stack_pr_client"
+require_relative "stack_rebaser"
 
 module Giraffe
   module Project
     # Stacked child with its recorded publication; branches are the names a downstream PR may target.
-    StackEntry = Data.define(:node, :run_id, :config, :pub, :branches, :status, :promotable) do
+    StackEntry = Data.define(:node, :child, :pub, :branches, :promotable) do
+      def run_id = child.id
+      def config = child.config
+      def status = child.state["status"]
+      def base_sha = child.state.dig("runtime", "base_sha") || config["base"]
+
       # An unfinished or promotable run checks its pull request against the published base, so moving it would pause that run.
       def finished? = %w[delivered draft_pr cancelled].include?(status) && !promotable
     end
@@ -41,7 +47,7 @@ module Giraffe
       def stack_entry(node, child:)
         pub = publication(child)
         promotable = Workflows::Promotion.eligible?(child, view: {"publication" => pub})
-        StackEntry.new(node, child.id, child.config, pub, branches(child.id), child.state["status"], promotable)
+        StackEntry.new(node, child, pub, branches(child.id), promotable)
       end
 
       def branches(run_id)
@@ -149,8 +155,8 @@ module Giraffe
         return {} unless live["state"] == "OPEN"
         from = live["baseRefName"]
         return {} unless from == target || expected.include?(from)
-        return skip(entry, from: from, target: target) unless entry.finished? || from == target
-        {"moved" => move(entry, from: from, target: target)}
+        return skip(entry, from: from, target: target) unless entry.finished?
+        {"moved" => reconcile(entry, live: live, target: target)}
       end
 
       def skip(entry, from:, target:)
@@ -158,23 +164,24 @@ module Giraffe
         {"error" => error_record(entry, from: from, target: target, error: reason)}
       end
 
+      def reconcile(entry, live:, target:)
+        project.lock(expected_revision: project.state["revision"]) do
+          project.check_cancelled!
+          StackRebaser.new(project, entry: entry, live: live, target: target).call
+          move(entry, from: live["baseRefName"], target: target)
+        end
+      end
+
       def move(entry, from:, target:)
-        number = entry.pub["number"]
-        pr_client.edit_base(repo, number, base: target) unless from == target
-        checkpoint(entry.node, record: {"pr" => number, "from" => from, "to" => target})
-        from == target ? nil : report(entry, from: from, target: target)
-      end
-
-      def report(entry, from:, target:)
-        {"issue" => entry.node, "child_run_id" => entry.run_id, "pr" => entry.pub["number"], "from" => from, "to" => target}
-      end
-
-      def checkpoint(node, record:)
-        project.lock { project.reload!.checkpoint_entry("stack_retargets", key: node, value: record) }
+        record = {"pr" => entry.pub["number"], "from" => from, "to" => target}
+        pr_client.edit_base(repo, record["pr"], base: target) unless from == target
+        project.checkpoint_entry("stack_retargets", key: entry.node, value: record)
+        record.merge("issue" => entry.node, "child_run_id" => entry.run_id) unless from == target
       end
 
       def error_record(entry, from:, target:, error:)
-        {"issue" => entry.node, "pr" => entry.pub["number"], "from" => from, "to" => target, "error" => PrGraph::ContentScan.redact(error.message)}
+        record = {"issue" => entry.node, "pr" => entry.pub["number"], "from" => from, "to" => target, "error" => PrGraph::ContentScan.redact(error.message)}
+        error.respond_to?(:code) ? record.merge("code" => error.code) : record
       end
     end
   end
