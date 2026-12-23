@@ -233,8 +233,9 @@ class HarnessDeliveryContinuationTest < Minitest::Test
 
   private def assert_resumed_for_continuing_run_recorded_draft(resumed)
     skipped = resumed.state["runtime"]["skipped_steps"]
-    assert_equal({"VALIDATE" => "no proof command named", "REVIEW-APP" => "ui not required"}, skipped.transform_values { |row| row["reason"] })
-    %w[VALIDATE REVIEW-APP].each { |node| assert_equal "skipped", graph_row(resumed, node: node)["run_state"], node }
+    assert_equal({"VALIDATE" => "no proof command named", "REVIEW-APP" => "ui not required", "INVESTIGATE" => "PLAN researches the repository itself"},
+                 skipped.transform_values { |row| row["reason"] })
+    %w[INVESTIGATE VALIDATE REVIEW-APP].each { |node| assert_equal "skipped", graph_row(resumed, node: node)["run_state"], node }
   end
 end
 

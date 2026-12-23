@@ -122,7 +122,7 @@ class HarnessQuestionsTest < Minitest::Test
   end
 
   private def questions_read_runner
-    run = start
+    run = start(**investigating)
     data = {"triage" => [{"questions" => ["Which greeting?"]}, triage],
             "investigate" => [{"questions" => ["Which prior art should I use?"]}]}
     runner = Giraffe::Runners::Scripted.new(data)
@@ -156,7 +156,7 @@ class HarnessInvestigationScopeTest < Minitest::Test
 
   def test_investigate_selects_one_disjunctive_alternative_for_verify
     data, alternatives = read_alternatives
-    run, question = investigate_scope(start, data: data, directive: "scope choose outcome:greeting A") do |parked, open_question|
+    run, question = investigate_scope(start(**investigating), data: data, directive: "scope choose outcome:greeting A") do |parked, open_question|
       assert_answers(open_question: open_question, parked: parked)
     end
     assert_alternatives(run: run, alternatives: alternatives, question: question)
@@ -240,7 +240,7 @@ class HarnessInvestigationWaiverTest < Minitest::Test
   end
 
   private def investigation_scope_assert_failures(data:, reason:)
-    run, question = investigate_scope(start, data: data, directive: "scope waive constraint:input -- #{reason}")
+    run, question = investigate_scope(start(**investigating), data: data, directive: "scope waive constraint:input -- #{reason}")
     verification = verification_of(run)
     assert_equal "draft_pr", run.state["status"]
     assert_equal 0, verification["failures"]
@@ -473,7 +473,7 @@ class HarnessInputSafetyTest < Minitest::Test
   def test_dirty_primary_checkout_does_not_block_isolated_worktree_and_stays_untouched
     scratch = File.join(repo, "unrelated.txt").tap { |path| File.write(path, "private work") }
     run = start
-    assert_raises(Giraffe::Error) { execute(run, data: script.merge("investigate" => [Giraffe::Error.new("stopped after worktree")])) }
+    assert_raises(Giraffe::Error) { execute(run, data: script.merge("plan" => [Giraffe::Error.new("stopped after worktree")])) }
     assert_equal ["private work", false], [File.read(scratch), File.exist?(File.join(run.directory, "worktree", "unrelated.txt"))]
   end
 
@@ -509,7 +509,7 @@ class HarnessInputSafetyTest < Minitest::Test
   private def assert_steps_build_put(data)
     data["investigate"] = %w[ticket prior_art codebase].map { |perspective| {"questions" => [], "summary" => "Read the #{perspective}", "findings" => []} }
     data["build"] = [Giraffe::Error.new("stopped at BUILD")]
-    run = start(screen_checks: [["true"]])
+    run = start(screen_checks: [["true"]], **investigating)
     assert_equal "stopped at BUILD", assert_raises(Giraffe::Error) { execute(run, data: data) }.message
     run
   end

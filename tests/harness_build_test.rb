@@ -78,7 +78,7 @@ class HarnessBuildEvidenceTest < Minitest::Test
   private def build_evidence_start_run(data:, big:)
     data["review"][0]["summary"] = big
     data["audit"][0]["clauses"][0]["evidence"][0]["note"] = big
-    run = start
+    run = start(**investigating)
     execute(run, data: data)
     run
   end

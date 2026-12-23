@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "contract"
+require_relative "inline_research"
 
 module Giraffe
   module Workflows
@@ -21,6 +22,13 @@ module Giraffe
         raise Invalid, "#{kept} is inherited from the parent workflow and cannot be removed." if kept
         skipped = form.fetch("skips", []).find { |entry| entry.is_a?(Hash) && kept?(parent, id: entry["node"]) && !parent_skipped?(parent, id: entry["node"]) }
         raise Invalid, "#{skipped["node"]} is inherited from the parent workflow and cannot be skipped." if skipped
+        check_declined_research!(form: form, parent: parent)
+      end
+
+      def check_declined_research!(form:, parent:)
+        id = InlineResearch::NODE
+        return unless InlineResearch.declined?(form) && kept?(parent, id: id) && !parent_skipped?(parent, id: id)
+        raise Invalid, "#{id} is inherited from the parent workflow and cannot be skipped."
       end
 
       def parent_skipped?(parent, id:) = parent.fetch("skips", []).any? { |entry| entry["node"] == id }
@@ -40,7 +48,7 @@ module Giraffe
       end
 
       def skips(form:, parent:, stages:)
-        inherited = parent.fetch("skips", []).select { |entry| stages.include?(entry["node"]) }
+        inherited = InlineResearch.authored(parent.fetch("skips", [])).select { |entry| stages.include?(entry["node"]) }
         own = form.fetch("skips", [])
         return inherited + own unless own.is_a?(Array)
         # Only a restatement of an inherited skip is dropped; duplicates within the author's own list are kept

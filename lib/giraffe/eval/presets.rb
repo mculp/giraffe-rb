@@ -11,18 +11,26 @@ module Giraffe
       ADVERSARIAL_NODE = {"id" => "w-adversarial", "kind" => "review", "name" => "Adversarial review",
                           "before" => "VERIFY", "after" => [], "prompt" => ADVERSARIAL_PROMPT}.freeze
 
+      SONNET_MEDIUM = {"model" => "claude-sonnet-5-6[medium]"}.freeze
+      SONNET_HIGH = {"model" => "claude-sonnet-5-6[high]"}.freeze
+      # INVESTIGATE's three calls, which a workflow has to ask for.
+      DEEP = {"workflow" => {"settings" => {"INVESTIGATE" => {"enabled" => true}}}}.freeze
+      # What the default already does, kept for the arms that named it first: the stage is removed, not skipped.
+      INLINE = {"workflow" => {"removed" => ["INVESTIGATE"]}}.freeze
+
       ALL = {
-        # The engine's default: BUILD asks for its own review of the candidate.
+        # The engine's default: PLAN researches the repository, and BUILD asks for its own review of the candidate.
         "self-review" => {},
         "adversarial-review" => {"workflow" => {"nodes" => [ADVERSARIAL_NODE]}},
+        # Naming a model for INVESTIGATE runs it.
         "cheap-research" => {"models" => {"investigate" => "haiku"}},
-        # No INVESTIGATE step: PLAN researches the repository itself.
-        "inline-research" => {"workflow" => {"removed" => ["INVESTIGATE"]}},
-        "sonnet56-medium" => {"model" => "claude-sonnet-5-6[medium]"},
-        "sonnet56-high" => {"model" => "claude-sonnet-5-6[high]"},
-        # The lean factory: one model throughout, and no INVESTIGATE step.
-        "inline-sonnet56-medium" => {"model" => "claude-sonnet-5-6[medium]", "workflow" => {"removed" => ["INVESTIGATE"]}},
-        "inline-sonnet56-high" => {"model" => "claude-sonnet-5-6[high]", "workflow" => {"removed" => ["INVESTIGATE"]}}
+        "deep-investigate" => DEEP,
+        "deep-investigate-sonnet56-medium" => SONNET_MEDIUM.merge(DEEP),
+        "sonnet56-medium" => SONNET_MEDIUM,
+        "sonnet56-high" => SONNET_HIGH,
+        "inline-research" => INLINE,
+        "inline-sonnet56-medium" => SONNET_MEDIUM.merge(INLINE),
+        "inline-sonnet56-high" => SONNET_HIGH.merge(INLINE)
       }.freeze
 
       VANILLA = {

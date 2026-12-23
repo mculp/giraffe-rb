@@ -39,6 +39,16 @@ class EvalBenchArmTest < Minitest::Test
     end
   end
 
+  def test_only_the_arms_that_ask_for_investigate_run_it
+    running = Giraffe::Eval::Presets::ALL.keys.select { |name| investigates?(Giraffe::Eval::Arm.resolve(name).settings(places)) }
+    assert_equal %w[cheap-research deep-investigate deep-investigate-sonnet56-medium], running
+  end
+
+  private def investigates?(settings)
+    plan = Giraffe::Config.new(Giraffe::Config::DEFAULTS.merge(settings)).pinned["workflow_snapshot"]
+    plan["steps"].include?("INVESTIGATE") && plan.fetch("skips", []).none? { |skip| skip["node"] == "INVESTIGATE" }
+  end
+
   def test_claude_effort_presets_pin_their_level
     models = %w[sonnet56-medium sonnet56-high].map { |name| Giraffe::Eval::Arm.resolve(name).settings(places)["model"] }
     assert_equal ["claude-sonnet-5-6[medium]", "claude-sonnet-5-6[high]"], models

@@ -71,8 +71,10 @@ class RunGraphTest < Minitest::Test
   end
 
   def config
+    # Naming a model for INVESTIGATE runs it, so the plan is the contract's graph with no stage skipped.
     Giraffe::Config.new(Giraffe::Config::DEFAULTS.merge(
       "store" => "local", "repo" => repo, "runs_dir" => File.join(tmp, "runs"), "github_repo" => "example/app",
-      "checks" => [[RbConfig.ruby, "-e", "exit 0"]], "spec_command" => [RbConfig.ruby, "{spec}"], "runner" => "scripted"))
+      "checks" => [[RbConfig.ruby, "-e", "exit 0"]], "spec_command" => [RbConfig.ruby, "{spec}"], "runner" => "scripted",
+      "models" => {"investigate" => "haiku"}))
   end
 end

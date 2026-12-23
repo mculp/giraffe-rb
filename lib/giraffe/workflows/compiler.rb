@@ -4,6 +4,7 @@ require_relative "validation"
 require_relative "graph"
 require_relative "merge_rules"
 require_relative "inherited_graph"
+require_relative "inline_research"
 require_relative "origins"
 require_relative "project_presets"
 
@@ -16,13 +17,13 @@ module Giraffe
       BASE = {"id" => "default", "name" => "Giraffe", "scope" => "repository", "parent" => "default",
               "version" => 1, "finish" => "DONE", "settings" => {}, "nodes" => []}.freeze
       DRAFT_PRESET = "giraffe-draft-pr"
-      BUILTINS = ([DRAFT_PRESET, Contract::ADOPT_PR_ID] + Contract::PROJECT_PRESETS.keys).freeze
+      BUILTINS = ([DRAFT_PRESET, Contract::ADOPT_PR_ID, InlineResearch::PRESET] + Contract::PROJECT_PRESETS.keys).freeze
       ADOPT_PR = {
         "id" => Contract::ADOPT_PR_ID, "name" => "Adopt PR", "scope" => "project", "parent" => "default",
         "version" => 1, "finish" => "PLAN", "nodes" => [],
         "settings" => {
           "TRIAGE" => {"prompt" => "Review the adopted pull request from its title, description, comments, and reviews. Establish the outcomes the pull request should deliver and constraints it must preserve. Set bug=false because this review adopts an existing pull request rather than reproducing a reported defect."},
-          "INVESTIGATE" => {"prompt" => "Inspect the actual pull request diff against its base commit in the pinned worktree. Cite exact file:line references for defects, edge cases, risks, and missing or weak tests. Distinguish findings already raised in existing pull request comments or reviews from new findings."},
+          "INVESTIGATE" => {"enabled" => true, "prompt" => "Inspect the actual pull request diff against its base commit in the pinned worktree. Cite exact file:line references for defects, edge cases, risks, and missing or weak tests. Distinguish findings already raised in existing pull request comments or reviews from new findings."},
           "PLAN" => {"prompt" => "Plan concrete takeover edits and verification steps from the pull request diff and review findings. If the pull request is already sound and verified, record an explicit clean handoff plan noting no further edits are required."}
         }
       }.freeze
@@ -30,6 +31,7 @@ module Giraffe
       def initialize(config:, templates:)
         @validation = Validation.new(config)
         @execution = Contract.execution(config)
+        @research = InlineResearch.new(config)
         @root = repository(config["workflow"].is_a?(Hash) ? config["workflow"] : {})
         @templates = builtins.merge(Contract::ADOPT_PR_ID => ADOPT_PR).merge(templates.except(*Contract::RESERVED))
       end
@@ -50,12 +52,12 @@ module Giraffe
 
       private
 
-      attr_reader :validation, :execution, :root, :templates
+      attr_reader :validation, :execution, :research, :root, :templates
 
       def compiled = @compiled ||= {}
 
       def builtins
-        forms = {"default" => root}
+        forms = {"default" => root}.merge(InlineResearch.preset(BASE, root: root))
         return forms unless root["finish"] == "DONE" && !publish_dropped?(root)
         forms[DRAFT_PRESET] = BASE.merge("id" => DRAFT_PRESET, "name" => "Draft PR", "finish" => "PUBLISH")
         forms.merge(ProjectPresets.forms(BASE))
@@ -67,7 +69,7 @@ module Giraffe
         validation.template!(form)
         effective = form["id"] == "default" ? form : extend_parent(form)
         validation.template!(effective, merged: true) unless BUILTINS.include?(form["id"])
-        pin(form: effective, graph: Graph.new(effective))
+        pin(form: research.apply(effective), graph: Graph.new(effective))
       end
 
       def extend_parent(form)

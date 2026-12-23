@@ -1,5 +1,5 @@
 // Runs graph fixtures through the browser's mirror of the graph rules. Input on stdin: { fixtures: [{ ...template fields }] }.
-// Output: { catalog: the panel sample's graph limits, results: one { ok, steps, dependencies | message, location } each }.
+// Output: { catalog: the panel sample's graph limits, results: one { ok, steps, dependencies, skips | message, location } each }.
 import { entry, layout, sampleLibrary } from '../../plugins/giraffe/panel/studio-model.mjs'
 
 let text = ''
@@ -13,10 +13,10 @@ const { catalog } = library
 const results = fixtures.map(fixture => {
   try {
     const plan = layout(library, { ...base, ...fixture })
-    return { ok: true, steps: plan.steps, dependencies: plan.dependencies }
+    return { ok: true, steps: plan.steps, dependencies: plan.dependencies, skips: plan.skips || [] }
   } catch (error) {
     return { ok: false, message: error.message, location: error.location || null }
   }
 })
-const { optional_stages, requirements, max_edges, max_loops } = catalog
-process.stdout.write(JSON.stringify({ catalog: { optional_stages, requirements, max_edges, max_loops }, results }))
+const { optional_stages, requirements, max_edges, max_loops, default_skips } = catalog
+process.stdout.write(JSON.stringify({ catalog: { optional_stages, requirements, max_edges, max_loops, default_skips }, results }))

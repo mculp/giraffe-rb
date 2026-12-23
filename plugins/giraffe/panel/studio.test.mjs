@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reuseFrom, settingsFrom } from './studio-fields.mjs'
-import { combine, declared, droppedRequirements, duplicate, entry, layout, locate, optionState, prerequisiteChanges, prune, sampleLibrary, saveSample } from './studio-model.mjs'
+import { combine, declared, defaultSkip, droppedRequirements, duplicate, entry, layout, locate, optionState, prerequisiteChanges, prune, sampleLibrary, saveSample } from './studio-model.mjs'
 
 const child = (library, id, scope, parent, settings) =>
   ({ ...entry(library, 'default').template, id, name: id, scope, parent, version: 0, finish: 'DONE', settings, nodes: [] })
@@ -137,7 +137,7 @@ test('a loop needs a target, an exit condition and a finite positive retry budge
 
 test('a child keeps its parent’s loops and skips and cannot loosen them', () => {
   let library = sampleLibrary()
-  library = saveSample(library, { ...flow(library, { loops: [loop], skips: [{ node: 'REVIEW-APP', reason: 'No UI' }] }, 'proj'), scope: 'project', finish: 'DONE' })
+  library = saveSample(library, { ...flow(library, { settings: { INVESTIGATE: { enabled: true } }, loops: [loop], skips: [{ node: 'REVIEW-APP', reason: 'No UI' }] }, 'proj'), scope: 'project', finish: 'DONE' })
   const mine = { ...flow(library, {}, 'mine', 'proj'), finish: 'DONE' }
   const plan = layout(library, mine)
   assert.deepEqual(plan.loops, [loop])
@@ -172,6 +172,29 @@ test('duplicating the built-in default workflow keeps optional stages own while 
   const childPlan = layout(library, { ...flow(library, {}, 'mine', 'team'), finish: 'DONE' })
   assert.equal(childPlan.origins.steps.REPRODUCE, 'inherited')
   assert.equal(childPlan.origins.steps.INVESTIGATE, 'inherited')
+})
+
+test('declining a step survives editing its other options, and a skip replacing the default one is the child’s own', () => {
+  const library = sampleLibrary()
+  const decls = library.catalog.declarations.filter(d => d.node === 'INVESTIGATE')
+  const form = values => new Map(Object.entries(values).map(([key, value]) => ['opt:' + key, value]))
+  const read = values => { const data = form(values); return settingsFrom({ get: key => data.get(key) ?? null }, decls) }
+  assert.deepEqual(read({ enabled: 'false', prompt: 'Later' }), { enabled: false, prompt: 'Later' })
+  assert.deepEqual(read({ enabled: 'true' }), { enabled: true })
+  assert.deepEqual(read({ enabled: '' }), {})
+  const skips = [{ node: 'INVESTIGATE', reason: 'Research complete' }]
+  const plan = layout(library, flow(library, { skips, settings: { INVESTIGATE: { enabled: true } } }))
+  assert.equal(plan.origins.skips.INVESTIGATE, 'own')
+  assert.deepEqual(plan.skips, skips)
+})
+
+test('a configured model asks for the step, and declining it gives the skip the engine writes', () => {
+  const library = sampleLibrary()
+  library.catalog.default_skips[0].requested = true
+  assert.equal(layout(library, flow(library, {})).skips, undefined)
+  const plan = layout(library, flow(library, { settings: { INVESTIGATE: { enabled: false } } }))
+  assert.deepEqual(plan.skips, [{ node: 'INVESTIGATE', reason: 'PLAN researches the repository itself' }])
+  assert.ok(defaultSkip(library.catalog, plan.skips[0]))
 })
 
 test('server messages are located to the offending option', () => {

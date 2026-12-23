@@ -139,7 +139,7 @@ class WorkflowMirrorGraphParityTest < Minitest::Test
     assert_equal catalog["optional_stages"].sort, mirror["catalog"]["optional_stages"].sort
     passing = ->(reqs) { reqs.select { |req| req["pass_required"] }.sort_by { |req| [req["stage"], req["family"]] } }
     assert_equal passing.(catalog["requirements"]), passing.(mirror["catalog"]["requirements"])
-    assert_equal catalog.values_at("max_edges", "max_loops"), mirror["catalog"].values_at("max_edges", "max_loops")
+    assert_equal catalog.values_at("max_edges", "max_loops", "default_skips"), mirror["catalog"].values_at("max_edges", "max_loops", "default_skips")
   end
 
   def assert_graph_match(fixture, js:, validation:)
@@ -150,7 +150,7 @@ class WorkflowMirrorGraphParityTest < Minitest::Test
   end
 
   def assert_graph_ok(ruby, js:, validation:, label:)
-    assert_equal [ruby["steps"], ruby["dependencies"]], [js["steps"], js["dependencies"]], label
+    assert_equal ruby.values_at("steps", "dependencies", "skips"), js.values_at("steps", "dependencies", "skips"), label
     validation.plan!(ruby["plan"])
   end
 
@@ -162,7 +162,7 @@ class WorkflowMirrorGraphParityTest < Minitest::Test
   def ruby_graph_outcome(fixture)
     form = Giraffe::Workflows::Compiler::BASE.merge("id" => "me", "name" => "me", "scope" => "personal", "parent" => "default", "version" => 0).merge(fixture)
     plan = Giraffe::Workflows::Compiler.new(config: config, templates: {"me" => form}).compile("me")
-    {"ok" => true, "steps" => plan["steps"], "dependencies" => plan["dependencies"], "plan" => plan, "form" => form}
+    {"ok" => true, "steps" => plan["steps"], "dependencies" => plan["dependencies"], "skips" => plan.fetch("skips", []), "plan" => plan, "form" => form}
   rescue Invalid => error
     {"ok" => false, "message" => error.message, "location" => error.location, "form" => form}
   end

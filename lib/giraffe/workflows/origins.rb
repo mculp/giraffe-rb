@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "graph_rules"
+require_relative "inline_research"
 
 module Giraffe
   module Workflows
@@ -11,7 +12,8 @@ module Giraffe
 
       def call(form:, graph:, parent:)
         {"nodes" => nodes(form: form, parent: parent), "steps" => steps(graph: graph, parent: parent), "edges" => edges(graph: graph, parent: parent),
-         "skips" => listed(form: form, parent: parent, key: "skips", field: "node"), "loops" => listed(form: form, parent: parent, key: "loops", field: "trigger")}
+         "skips" => listed(form.fetch("skips", []), held: skips_of(parent), field: "node"),
+         "loops" => listed(form.fetch("loops", []), held: parent.to_h.fetch("loops", []), field: "trigger")}
       end
 
       def tag(inherited) = inherited ? "inherited" : "own"
@@ -35,8 +37,11 @@ module Giraffe
           .map { |from, to| {"from" => from, "to" => to, "origin" => "inherited"} }
       end
 
-      def listed(form:, parent:, key:, field:)
-        form.fetch(key, []).to_h { |entry| [entry[field], tag(parent && parent.fetch(key, []).any? { |held| held[field] == entry[field] })] }
+      # The skip the engine adds is worked out for each workflow, so it is never inherited.
+      def skips_of(parent) = InlineResearch.authored(parent.to_h.fetch("skips", []))
+
+      def listed(entries, held:, field:)
+        entries.to_h { |entry| [entry[field], tag(held.any? { |row| row[field] == entry[field] })] }
       end
     end
   end

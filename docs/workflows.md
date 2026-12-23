@@ -32,7 +32,7 @@ retains superseded attempts.
 
 | Stop after | Completed work | Run status |
 | --- | --- | --- |
-| Plan only | Triage, Worktree, Investigate, Reproduce and Plan. No Build or publication. | `planned` |
+| Plan only | Triage, Worktree, Reproduce and Plan, and Investigate when the workflow asks for it. No Build or publication. | `planned` |
 | Local verification | The above, then Build and Verify. The candidate stays in its worktree. | `verified` |
 | Draft PR | The verified candidate is pushed and a draft PR is opened. | `draft_pr` |
 | Deliver through CI and review | The above, then CI Watch, Bot Feedback, Validate, Review App, Desc Sync and Done on the same graph. | `delivered` |
@@ -47,6 +47,44 @@ A failed verification follows the existing repair path back to Build. Local
 verification ends **only after a successful Verify**. Review inside Build is
 Build evidence. The retired standalone SELF-REVIEW node stays retired and
 appears in no pending or outside list.
+
+### Research before the plan
+
+By default Plan researches the repository itself, and Investigate is skipped with
+the reason "PLAN researches the repository itself". It makes no model call. The
+step stays in the graph and can be turned on. Its three calls then read the
+ticket, the prior art and the codebase separately, and Plan receives their report.
+
+Investigate runs when any of these is true:
+
+| Opt in with | Where |
+| --- | --- |
+| `"settings": {"INVESTIGATE": {"enabled": true}}` | A repository, project or personal workflow. In the editor, select Investigate and set **Run this step** to On. |
+| Any other option on Investigate: `prompt`, `model` or `budget` | The same places. **Adopt PR** opts in this way. |
+| The built-in **Deep Investigate** workflow (`giraffe-deep-investigate`) | Choose it at launch, or extend it. It ends where the repository workflow ends, and drops the step if that workflow does. |
+| `"models": {"investigate": "haiku"}` | The configuration file. It applies to every workflow in the repository. |
+| A node with `"before": "INVESTIGATE"` | Any workflow. |
+
+- `"enabled": false` declines the step whatever else in that workflow or the
+  configuration asks for it. It is a default, not a lock: a workflow built on it,
+  including **Deep Investigate** and **Adopt PR**, can still set `true`. A workflow
+  cannot set `false` when a saved parent workflow runs the step.
+- To keep the step off in every workflow, list Investigate in the repository
+  workflow's `removed`, or in its `skips` with your own reason. Nothing overrides
+  that.
+- Children inherit the choice to run Investigate. They do not inherit the default
+  skip, so a child can opt in when its parent did not.
+- An edge that names Investigate does not opt in. A skipped step passes its
+  prerequisites on to the steps after it.
+- `scope choose` and `scope waive` answer a question Investigate asked, so they
+  need the step to run. Without it, Triage and Plan ask for missing decisions and
+  take plain-text answers.
+
+The choice is compiled into the plan as an ordinary `skips` entry, and the plan is
+pinned at launch. A run started before this default existed has no such entry, so
+it still runs Investigate when it resumes. A client that compiles workflows itself
+reads the entry to add from `default_skips` in the catalog. Its `requested` is true
+when `models.investigate` asks for the step; only `"enabled": false` adds it then.
 
 ### Step states
 

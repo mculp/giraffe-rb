@@ -316,7 +316,7 @@ class HarnessWorkflowCheckHistoryTest < Minitest::Test
   end
 
   private def read_nodes
-    run = start(workflow: {"finish" => "PUBLISH", "settings" => {"PLAN" => {"prompt" => "Be brief"}}})
+    run = start(workflow: {"finish" => "PUBLISH", "settings" => {"PLAN" => {"prompt" => "Be brief"}}}, **investigating)
     execute(run)
     nodes = Giraffe::GraphView.new(run).snapshot["nodes"].to_h { |node| [node["id"], node] }
     plan = nodes.fetch("PLAN")["attempts"].last

@@ -1,9 +1,10 @@
 # Running the Ruby harness
 
-This is the first executable slice of the design: ticket → triage → isolated worktree → investigation
-→ reproduction → plan → build with independent review → verification → draft PR. The existing
-coordinator remains the authority for dependencies, mutation leases, evidence, candidate invalidation,
-and red edges. Model calls cannot select transitions, execute project commands, commit, or publish.
+This is the first executable slice of the design: ticket → triage → isolated worktree → reproduction
+→ plan, which researches the repository → build with independent review → verification → draft PR.
+The existing coordinator remains the authority for dependencies, mutation leases, evidence, candidate
+invalidation, and red edges. Model calls cannot select transitions, execute project commands, commit,
+or publish.
 
 The default workflow continues automatically on the same graph after opening the draft.
 It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP, DESC-SYNC and DONE, and returns
@@ -13,8 +14,9 @@ cannot repeat a deployment, reply or PR edit. PR-RISK, cloud launching, programs
 writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
 Choose an earlier [workflow ending](workflows.md) for `draft_pr`, `verified` or `planned`.
 Linear integration reads tickets; posting plans or changing ticket state is not implemented yet.
-Investigation uses three fresh perspectives over the supplied ticket and local repository; fetching
-linked private documents and remote prior art is not implemented yet.
+A workflow can [turn on INVESTIGATE](workflows.md#research-before-the-plan), which reads the supplied
+ticket and local repository from three fresh perspectives before the plan. Fetching linked private
+documents and remote prior art is not implemented yet.
 
 ## Configuration
 
@@ -256,7 +258,7 @@ Linear reads `LINEAR_API_KEY`. A ticket file contains `id`, `title`, and `descri
 `url`. `--dry-run` fetches/validates the ticket and configuration and prints the proposed stages and
 checks; it creates no run or worktree, makes no model call, and performs no external writes.
 
-An INVESTIGATE answer can set the scope for this run. Put each directive on its own line, using the IDs from the TRIAGE brief. For example, `scope choose P1 A` selects alternative A for clause P1, and `scope waive N4 -- Preserve the existing behavior` waives clause N4 with a reason. A declared gap is not a clause: answer a question about one in plain text. Ordinary answers still work. VERIFY audits the chosen alternative with independent evidence and records a waiver with its originating answer ID. The original TRIAGE brief and answer history remain available.
+When the workflow runs INVESTIGATE, an answer to one of its questions can set the scope for this run. Put each directive on its own line, using the IDs from the TRIAGE brief. For example, `scope choose P1 A` selects alternative A for clause P1, and `scope waive N4 -- Preserve the existing behavior` waives clause N4 with a reason. A declared gap is not a clause: answer a question about one in plain text. Ordinary answers still work. VERIFY audits the chosen alternative with independent evidence and records a waiver with its originating answer ID. The original TRIAGE brief and answer history remain available.
 
 `status` and graph reads use local state without refreshing remote services. An answer is stored
 before resuming the asking step in a fresh context. Cancel writes a local request which the active

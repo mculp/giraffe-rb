@@ -10,12 +10,14 @@ module Giraffe
       ADDITIVE_MERGES = %w[concat union or].freeze
       LABELS = {"prompt" => "Instructions", "model" => "Model", "budget" => "Budget (USD)",
                 "required_sections" => "Required sections", "output_format" => "Output format",
-                "tools" => "Registered tools", "attach_proof" => "Attach proof",
+                "tools" => "Registered tools", "enabled" => "Run this step", "attach_proof" => "Attach proof",
                 "evidence_sources" => "Evidence inputs", "proof_format" => "Proof format"}.freeze
 
       Declaration = Struct.new(:node, :key, :type, :limits, :merge, keyword_init: true)
 
       NODE_EXTENSIONS = [
+        # An explicit false declines the stage, which leaving it unset does not.
+        Declaration.new(node: "INVESTIGATE", key: "enabled", type: "input", limits: {boolean: true, explicit_off: true}, merge: "or"),
         Declaration.new(node: "PLAN", key: "required_sections", type: "validation_rule", limits: {max: 8, item_max: 80}, merge: "union"),
         Declaration.new(node: "PLAN", key: "output_format", type: "output_format", limits: {choices: %w[standard detailed]}, merge: "pin"),
         Declaration.new(node: "PLAN", key: "tools", type: "tool", limits: {tools: true, read_only: true, max: 4}, merge: "union"),

@@ -65,6 +65,9 @@ module HarnessScenarioFixture
 
   private def start(**overrides) = Giraffe::Run.start(config(**overrides), ticket: ticket)
 
+  # INVESTIGATE is skipped unless something asks for it. Naming its model asks without changing the workflow.
+  private def investigating = {models: {"investigate" => "haiku"}}
+
   private def execute(run, data: script, **kwargs)
     @runner = data.is_a?(Giraffe::Runners::Scripted) ? data : Giraffe::Runners::Scripted.new(data)
     Giraffe::Harness.new(run, runner: runner, github: github, **kwargs).run

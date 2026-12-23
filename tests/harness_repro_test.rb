@@ -157,7 +157,7 @@ class HarnessReproductionRefusalTest < Minitest::Test
     assert_refused_in_turn("reproduce", data: data, refusals: [
       [reproduce.merge("regression_spec" => "a b"), /\Aregression_spec must be a file path, not a command or filter: a b\z/],
       [reproduce.merge("regression_spec" => "generated"), /\Aregression_spec must be a file path, not a directory: generated\z/]
-    ])
+    ], **investigating)
   end
 
   def test_probe_cannot_touch_the_worktree
@@ -207,7 +207,7 @@ class HarnessReproductionRecoveryTest < Minitest::Test
   private def reproduction_recovery_read_runner(data)
     data["build"] = [Giraffe::Error.new("stopped at BUILD")]
     runner = Giraffe::Runners::Scripted.new(data)
-    run = start_bug
+    run = start_bug(**investigating)
     probe = File.join(run.directory, "probe/probe.rb")
     [runner, run, probe]
   end
