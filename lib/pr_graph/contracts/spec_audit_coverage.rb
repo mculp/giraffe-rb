@@ -23,7 +23,7 @@ module PrGraph
 
       def error_on_duplicates!(refs)
         duplicates = checks.duplicates(refs)
-        checks.fail!("spec_audit lists #{duplicates.join(', ')} more than once") if duplicates.any?
+        checks.fail!("spec_audit lists #{duplicates.join(', ')} more than once; give each path:line one entry") if duplicates.any?
       end
 
       def validate_coverage!(refs, spec_paths:)

@@ -7,10 +7,11 @@ module Giraffe
     # Classifies changed and untracked files in a candidate repository against base_sha for scope hygiene.
     class ScopeInspector
       ALLOWED_PREFIXES = %w[lib/ scripts/ bin/ tests/ evals/ data/ config/].freeze
+      ALLOWED_DOCS = %r{\A(?:docs|prompts|references)/.+\.md\z}
       LOCKFILES = %w[Gemfile.lock package-lock.json yarn.lock pnpm-lock.yaml].freeze
       FORBIDDEN_FILES = %w[.sandi-judgments.json .sandi-baseline.json].freeze
       FORBIDDEN_PREFIXES = %w[.github/ .claude/ .codex/].freeze
-      TEMP_NAME = /\A(?:probe|debug|repro|scratch|tmp)[_-]?\w*\.rb\z|\.(?:tmp|orig|rej|log|patch)\z|\A\.DS_Store\z/
+      TEMP_NAME = /\A(?:probe|debug|repro|scratch|tmp)[_-]?\w*\.rb\z|\A(?:probe|scratch|tmp)(?:[_-]\w*)?\.md\z|\.(?:tmp|orig|rej|log|patch)\z|\A\.DS_Store\z/
 
       def initialize(directory, base_sha:, command: Command.new)
         @directory, @base_sha, @command = directory, base_sha, command
@@ -53,7 +54,7 @@ module Giraffe
         return true if FORBIDDEN_FILES.include?(path) || LOCKFILES.include?(path)
         return true if FORBIDDEN_PREFIXES.any? { |prefix| path.start_with?(prefix) }
         return true if File.basename(path).start_with?(".env") || TEMP_NAME.match?(File.basename(path))
-        !ALLOWED_PREFIXES.any? { |prefix| path.start_with?(prefix) }
+        !ALLOWED_DOCS.match?(path) && ALLOWED_PREFIXES.none? { |prefix| path.start_with?(prefix) }
       end
 
       def full(path) = File.join(directory, path)

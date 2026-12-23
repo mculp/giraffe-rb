@@ -152,7 +152,7 @@ exception: a change people can see with nothing to look at it waits for a person
 | A `review-bot` label | Adds no label, and DONE does not wait for a Review Bot review |
 | `.github/PULL_REQUEST_TEMPLATE.md` | Has PUBLISH write Description (the change, with the ticket link) and Notes (proof and steps to exercise it) |
 | A linter, or the test command the app uses | Runs the repo's own test command, and records that no linter ran |
-| `screen_checks` | Asks a person to look at each candidate of a ticket marked `ui` before its audit, unless `screen_check_paths` is set and the candidate changes no file it names |
+| `screen_checks` | Asks a person to look at each candidate of a ticket marked `ui` before its audit, unless `screen_check_paths` is set and the candidate changes no file it names, or it is unset and the candidate changes only backend Ruby under `lib/`, tests or docs |
 | A `review-app` label or deploy | Skips REVIEW-APP |
 | The main app repo as the run's repo | Searches prior art in the repo the run is in |
 

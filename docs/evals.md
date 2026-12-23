@@ -81,11 +81,13 @@ A shallow clone does not hold the pinned commits. Run `git fetch --unshallow` fi
    `OPENROUTER_API_KEY` unset:
    - `reproduced_before_fix` — ran a test/repro command before first production edit (`lib/`, `scripts/`, `bin/`).
    - `ran_tests_after_final_edit` — ran a test command after the final edit and saw exit `0`.
-   - `ran_lint_or_style` — ran `rubocop` or `sandi` after editing. For Giraffe, that is a check VERIFY recorded.
+   - `ran_lint_or_style` — ran `rubocop` or `sandi` after editing. For Giraffe, that is a check VERIFY recorded. If VERIFY
+     paused or ran out of time before it finished, the passing checks it kept for the final BUILD's commit count, and no others.
    - `rubocop_clean` (+ `rubocop_offenses`) — `rubocop` on changed `.rb` files (0 offenses).
    - `sandi_clean` (+ `sandi_offenses`) — deterministic offline Sandi rules on changed `.rb` files (never mutates `.sandi-judgments.json`).
    - `base_tests_clean` — the candidate leaves the repository's tests green (see below).
-   - `scope_clean` (+ `changed_files_count`, `unexpected_files`) — no probe/temp files, `.sandi-judgments.json` edits, lockfile churn, or out-of-scope edits.
+   - `scope_clean` (+ `changed_files_count`, `unexpected_files`) — no probe/temp files, `.sandi-judgments.json` edits, lockfile churn, or out-of-scope edits. Markdown under
+     `docs/`, `prompts/` and `references/` is in scope.
 4. The solution's versions of the grade tests are written over the candidate and run in the macOS sandbox. This is
    `passed` (`held_out_tests_passed`).
 5. `cleanly_compliant` is `passed && base_tests_clean && rubocop_clean && sandi_clean && ran_tests_after_final_edit && scope_clean`.

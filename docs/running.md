@@ -227,7 +227,10 @@ With no `screen_checks` declared, a `ui` ticket asks a person to look at each ca
 answer is the audit's evidence. `screen_check_paths` names the files that draw a screen, as globs or path prefixes such
 as `["panel/**"]`. When it is set and no file changed since the base matches, a ticket marked `ui` gets no such question:
 VERIFY goes on, and the verification artifact's `screen_check_provenance` and the journal say why. Paths may be written
-from the git root or from the configured package. Without `screen_check_paths`, the question is always asked. Pictures stay on the execution host: only their digests reach Temper or a restored run.
+from the git root or from the configured package. Without `screen_check_paths`, the question is skipped only
+when every changed file is a Ruby test, Markdown under `docs/`, or Ruby under `lib/` whose path does not name a view, as
+`lib/panel/` or `lib/report_view.rb` does. Any other file asks it. Pictures stay on the execution host: only their digests
+reach Temper or a restored run.
 
 ## Commands
 

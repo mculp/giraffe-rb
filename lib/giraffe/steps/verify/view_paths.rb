@@ -26,6 +26,10 @@ module Giraffe
           diff.any_changed?(git: git, worktree: worktree, from: from, to: to)
         end
 
+        def backend_only?(git:, worktree:, from:, to:)
+          diff.backend_only?(git: git, worktree: worktree, from: from, to: to)
+        end
+
         def view_file?(path) = diff.view_file?(path)
 
         private
