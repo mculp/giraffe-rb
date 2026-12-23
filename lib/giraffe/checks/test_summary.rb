@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "runner_summaries"
+
 module Giraffe
   class Checks
     # bin/test emits one line per suite. Keep the bounded numeric evidence before excerpting the output.
@@ -18,9 +20,18 @@ module Giraffe
 
       def self.read(output)
         text = output.scrub
-        suites = text.scan(SUITE).first(200).map { |name, *values| FIELDS.zip([name, *values.map { |value| Integer(value, exception: false) }]).to_h }
+        suites = suite_rows(text)
         return suites unless suites.empty?
-        minitest(text).then { |counts| counts.empty? ? [] : [counts] }
+        counts = runner_counts(RunnerSummaries.clean(text))
+        counts.empty? ? [] : [counts]
+      end
+
+      def self.suite_rows(text)
+        text.scan(SUITE).first(200).map { |name, *values| FIELDS.zip([name, *values.map { |value| Integer(value, exception: false) }]).to_h }
+      end
+
+      def self.runner_counts(clean)
+        minitest(clean).then { |counts| counts.empty? ? RunnerSummaries.read(clean) : counts }
       end
 
       def self.minitest(text)
@@ -37,20 +48,19 @@ module Giraffe
       end
 
       def self.other_counts(text)
-        return python_counts(text) if text.match?(/^Ran \d+ tests? in /)
+        clean = RunnerSummaries.clean(text)
+        return RunnerSummaries.python_unittest(clean) if RunnerSummaries.python_unittest?(clean)
+        tap_counts(text)
+      end
+
+      def self.tap_counts(text)
         cases = text.scan(TAP)
         skips = cases.count { |line| line.match?(/#\s*SKIP\b/i) } + text.scan(/^skip:/i).size
         counts = {"skips" => skips}
         cases.empty? ? counts : counts.merge("runs" => cases.size, "failures" => cases.count { |line| line.start_with?("not ") })
       end
 
-      def self.python_counts(text)
-        outcome = text[/^(?:OK|FAILED) ?\(([^\n]+)\)$/, 1].to_s
-        {"runs" => text[/^Ran (\d+) tests? in /, 1].to_i, "skips" => outcome[/skipped=(\d+)/, 1].to_i,
-         "failures" => outcome[/failures=(\d+)/, 1].to_i, "errors" => outcome[/errors=(\d+)/, 1].to_i}
-      end
-
-      private_class_method :minitest, :other_counts, :python_counts
+      private_class_method :suite_rows, :runner_counts, :minitest, :other_counts, :tap_counts
     end
   end
 end
