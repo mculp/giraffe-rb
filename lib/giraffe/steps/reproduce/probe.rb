@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
 require "fileutils"
-require "rbconfig"
+require_relative "../../command"
 require_relative "../../config/repo_location"
+require_relative "../../errors"
+require_relative "probe_stack"
 
 module Giraffe
   module Steps
@@ -10,35 +12,34 @@ module Giraffe
       # Models write a probe outside the repository. Its bytes are persisted so resuming does not require the
       # old process or a session transcript, and it runs in a disposable checkout so it cannot touch the worktree.
       class Probe
-        def initialize(git:, checks:, directory:, subdir: nil)
-          @git, @checks, @directory, @subdir = git, checks, directory, subdir
-        end
-
-        # Which interpreter a probe needs, chosen from the checked-out workdir: Node only for a package.json
-        # with no Gemfile or gemspec beside it.
-        Stack = Struct.new(:file, :program, :label)
-        RUBY = Stack.new("probe.rb", RbConfig.ruby, "ruby stored-probe.rb").freeze
-        NODE = Stack.new("probe.mjs", "node", "node stored-probe.mjs").freeze
-
-        def self.for_dir(dir)
-          node = File.file?(File.join(dir, "package.json")) && Dir.glob("{Gemfile,*.gemspec}", base: dir).empty?
-          node ? NODE : RUBY
+        def initialize(git:, checks:, directory:, config: {})
+          @git, @checks, @directory, @config = git, checks, directory, config
         end
 
         # Runs the source in a disposable checkout of `sha`, taken from `repo`, and returns the check's result: its command,
         # exit code and excerpt, with "command" set to the stored probe's label.
         def run(source, repo:, sha:)
-          git.at_commit(repo, sha: sha) { |tree| execute(workdir: Config::RepoLocation.workdir_for(tree, subdir: subdir), source: source) }
+          git.at_commit(repo, sha: sha) { |tree| execute(Config::RepoLocation.workdir(config, worktree: tree), source: source) }
         end
 
         private
 
-        attr_reader :git, :checks, :directory, :subdir
+        attr_reader :git, :checks, :directory, :config
 
-        def execute(workdir:, source:)
-          stack = self.class.for_dir(workdir)
-          result = checks.run(workdir, commands: [[stack.program, store(file: stack.file, source: source)]]).first
-          result.merge("command" => stack.label)
+        def execute(workdir, source:)
+          stack = ProbeStack.resolve(workdir, config: config)
+          path = store(file: stack.file, source: source)
+          program = stack.program_in(workdir)
+          check_syntax!(workdir, stack: stack, command: [program, *stack.syntax_check, path])
+          checks.run(workdir, commands: [[program, path]]).first.merge("command" => stack.label)
+        end
+
+        # A syntax error exits nonzero and quotes the source, so it could pass for the reported defect.
+        def check_syntax!(workdir, stack:, command:)
+          result = checks.run(workdir, commands: [command]).first
+          return if result["exit_code"].zero?
+          raise InvalidOutput, "the probe must be #{stack.language} source, because the harness runs it as `#{stack.label}`; " \
+                               "its syntax check failed: #{Command.tail(result['excerpt'])}"
         end
 
         def store(file:, source:)

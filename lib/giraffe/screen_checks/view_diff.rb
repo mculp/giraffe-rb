@@ -9,8 +9,10 @@ module Giraffe
       VIEW_EXT = /\.(?:erb|haml|slim|html|htm|css|scss|sass|less|styl|jsx|tsx|vue|svelte|heex|leex|ejs|hbs|mustache|liquid|twig|pug|jade|astro|svg)\z/i
       VIEW_DIR = %r{(?:\A|/)(?:views|frontend|ui|panel|components|assets|stylesheets|styles|templates|layouts|pages|screens|public|static|web|client|javascript|javascripts|packs)/}i
 
+      GLOB = File::FNM_PATHNAME | File::FNM_EXTGLOB | File::FNM_DOTMATCH
+
       def initialize(patterns: [], mode: "screen_checks")
-        @patterns = Array(patterns).map { |item| item.to_s.strip }.reject(&:empty?)
+        @patterns = Array(patterns).map { |item| item.to_s.strip.delete_prefix("./") }.reject(&:empty?)
         @mode = mode
       end
 
@@ -36,13 +38,17 @@ module Giraffe
 
       attr_reader :patterns, :mode
 
+      # Both sides of a rename count, and -z leaves a name with unusual characters unquoted.
       def changed_files(git:, worktree:, from:, to:)
-        git.call(worktree, "diff", "--name-only", "#{from}..#{to}").lines.map(&:strip).reject(&:empty?)
+        git.call(worktree, "diff", "--no-renames", "--name-only", "-z", "#{from}..#{to}").split("\0")
       end
 
       def custom_match?(path)
-        patterns.any? { |pat| path.start_with?(pat) || File.fnmatch?(pat, path, File::FNM_PATHNAME | File::FNM_EXTGLOB) }
+        patterns.any? { |pat| path.start_with?(pat) || File.fnmatch?(recursive(pat), path, GLOB) }
       end
+
+      # fnmatch reads a closing ** as *, which would stop at the first directory below it.
+      def recursive(pattern) = pattern.gsub(%r{(?<=\A|/)\*\*(?=\z|[,\}])}, "**/*")
     end
   end
 end

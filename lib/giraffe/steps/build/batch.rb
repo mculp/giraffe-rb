@@ -3,6 +3,7 @@
 require_relative "../../protected_paths"
 require_relative "../../workflows/skipped_inputs"
 require_relative "../verify/spec_audit_repair"
+require_relative "bot_repairs"
 require_relative "commit_subject"
 require_relative "recovery"
 require_relative "repo_checks"
@@ -74,7 +75,7 @@ module Giraffe
         def writer_inputs(kept)
           test_plan = Workflows::SkippedInputs.artifact(context, family: "test_plan", stage: "PLAN")
           extra = {"reproduction" => context.runtime["reproduction"], "repo_checks" => RepoChecks.payload(context.run.config)}
-          inputs = assignment.merge(test_plan ? {"test_plan" => test_plan} : {}).merge(extra)
+          inputs = assignment.merge(test_plan ? {"test_plan" => test_plan} : {}).merge(extra, BotRepairs.for_writer(context.runtime, assignment: assignment))
           kept ? inputs.merge("interrupted_edits" => recovery.kept_edits(kept)) : inputs
         end
 

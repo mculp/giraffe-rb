@@ -17,7 +17,7 @@ class ReproduceProbeTest < Minitest::Test
 
     def run(_dir, commands:)
       @commands = commands
-      [{"command" => "raw", "exit_code" => 1, "excerpt" => "x"}]
+      [{"command" => "raw", "exit_code" => 0, "excerpt" => "x"}]
     end
   end
 
@@ -92,6 +92,6 @@ class ReproduceProbeTest < Minitest::Test
   end
 
   private def probe_for(tree:, base:, checks:, subdir: nil)
-    Giraffe::Steps::Reproduce::Probe.new(git: FakeGit.new(tree), checks: checks, directory: File.join(base, "probe"), subdir: subdir)
+    Giraffe::Steps::Reproduce::Probe.new(git: FakeGit.new(tree), checks: checks, directory: File.join(base, "probe"), config: {"repo_subdir" => subdir})
   end
 end

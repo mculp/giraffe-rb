@@ -2,6 +2,7 @@
 
 require_relative "../../screen_checks"
 require_relative "screen_cache"
+require_relative "screen_scope"
 
 module Giraffe
   module Steps
@@ -13,6 +14,7 @@ module Giraffe
         def initialize(context)
           @context = context
           @cache = ScreenCache.new(context.run)
+          @scope = ScreenScope.new(context)
         end
 
         def check(candidate)
@@ -28,7 +30,7 @@ module Giraffe
         end
 
         def record_human_look_passed(candidate)
-          return unless run.config["screen_checks"].to_a.empty? && ui_ticket?
+          return unless run.config["screen_checks"].to_a.empty? && ui_ticket? && !scope.untouched?(candidate)
           cache.store(candidate, mode: "human_look")
         end
 
@@ -47,15 +49,23 @@ module Giraffe
 
         private
 
-        attr_reader :context, :cache
+        attr_reader :context, :cache, :scope
 
         def run = context.run
         def ui_ticket? = context.runtime.fetch("ui", nil) || context.artifact("triage_brief")["ui"]
 
         def check_human_look(candidate)
+          return unless ui_ticket?
+          return look_not_needed(candidate) if scope.untouched?(candidate)
           cached = cached_for(candidate, mode: "human_look")
           return Result.new(checks: [], screenshots: [], rejection: nil, provenance: cache.provenance(cached["candidate_sha"])) if cached
           ask_a_person_to_look(candidate)
+        end
+
+        def look_not_needed(candidate)
+          provenance = scope.provenance(candidate)
+          context.run.coordinator.partial(context.node, attempt_id: context.attempt, note: "Screen look skipped · #{provenance['skipped_reason']}")
+          Result.new(checks: [], screenshots: [], rejection: nil, provenance: provenance)
         end
 
         def reuse_checks(candidate)
@@ -89,7 +99,7 @@ module Giraffe
         # The operator's observation belongs to the exact candidate they saw.
         def ask_a_person_to_look(candidate)
           id = "look-#{candidate}"
-          return if !ui_ticket? || run.state["answers"].key?(id)
+          return if run.state["answers"].key?(id)
           context.ask_a_person(id, text: look_request(candidate))
         end
 

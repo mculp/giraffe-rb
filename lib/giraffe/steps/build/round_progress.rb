@@ -7,6 +7,10 @@ module Giraffe
       class RoundProgress
         KEY = "build_round_progress"
         LIMIT_REASON = "BUILD reached its fix-round limit; the writer remains open for inspection"
+        NO_CHANGE_REASON = "BUILD stopped before its fix-round limit: the last fix changed nothing, so the same review would repeat; " \
+                           "the writer remains open for inspection"
+        # Each leaves a writer that a resume gives another reviewed fix round.
+        STOP_REASONS = [LIMIT_REASON, NO_CHANGE_REASON].freeze
         FIELDS = %w[review review_limit fixes].freeze
 
         def self.read(run, attempt:)

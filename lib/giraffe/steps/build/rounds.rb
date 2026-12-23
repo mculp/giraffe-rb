@@ -2,6 +2,7 @@
 
 require_relative "batch"
 require_relative "repo_checks"
+require_relative "review_inputs"
 require_relative "reviewed"
 require_relative "round_progress"
 
@@ -57,8 +58,13 @@ module Giraffe
           raise Error, RoundProgress::LIMIT_REASON
         end
 
-        # A fix that changed nothing, or a resume past recorded fixes, leaves nothing new to check or review,
-        # unless the previous check run hit a transient timeout (exit 124).
+        # The same commit gets the same checks and findings, so another round could only pay to repeat them.
+        def refuse_repeat!
+          raise Error, RoundProgress::NO_CHANGE_REASON if cached_review?(git.head(worktree))
+        end
+
+        # A resume past recorded fixes leaves nothing new to check or review, unless the previous check run hit a
+        # transient timeout (exit 124).
         def review(round)
           head = git.head(worktree)
           @reviewed = examine(head, round: round) unless cached_review?(head)
@@ -70,8 +76,7 @@ module Giraffe
         def examine(head, round:)
           progress.reviewing(unit: offset + round, head: head, fixes: recorded_fixes + round, limit: recorded_fixes + rounds + 1)
           checks = context.read_only_checks(RepoChecks.commands(context.run.config))
-          inputs = {"plan" => plan, "diff" => git.diff(worktree, base: context.base_sha), "checks" => checks}
-          result = context.ask("review", inputs: inputs, unit: "review-#{offset + round}")
+          result = context.ask("review", inputs: ReviewInputs.new(context).for(plan, checks: checks), unit: "review-#{offset + round}")
           Reviewed.new(head, checks, review_history(result))
         end
 
@@ -94,6 +99,7 @@ module Giraffe
           inputs = {"findings" => reviewed.blocking, "failed_checks" => reviewed.failed_checks}
           batch.new(context, unit: "fix-#{offset + round}", assignment: inputs).call
           progress.fixed(recorded_fixes + round + 1)
+          refuse_repeat! unless round + 1 == rounds
         end
       end
     end

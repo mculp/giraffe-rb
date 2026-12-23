@@ -2,6 +2,7 @@
 
 require_relative "post_publication"
 require_relative "../../pr_graph/content/content_scan"
+require_relative "build/bot_repairs"
 
 module Giraffe
   module Steps
@@ -86,8 +87,12 @@ module Giraffe
 
       def conclude(manifest)
         context.fire_wake(manifest.fetch("wake_id"), kind: "bot")
-        return context.finish if manifest.fetch("overall") == "clean"
         open = RepairHandoff.for(manifest)
+        Build::BotRepairs.record(context, findings: open)
+        manifest.fetch("overall") == "clean" ? context.finish : send_to_build(open)
+      end
+
+      def send_to_build(open)
         ids = open.map { |item| item.fetch("feedback_id") }
         fail_red("Automated feedback has findings: #{ids.join(', ')}", cause: ids, evidence: open)
       end
