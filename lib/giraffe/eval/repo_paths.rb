@@ -22,7 +22,7 @@ module Giraffe
       # The path +word+ names from +directory+: nil for the checkout's root, "" for a directory outside it. There, only what
       # looks like a file is taken for one.
       def from(directory, word:)
-        return locate(word) if directory.nil? || word.match?(%r{\A[/$]})
+        return locate(word) if directory.nil? || word.match?(%r{\A[/$]}) || CHECKOUT.match?(word)
         locate(File.expand_path(word, "/#{directory}").delete_prefix("/")) if !directory.empty? && word.match?(FILE)
       end
 

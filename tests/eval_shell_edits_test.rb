@@ -77,7 +77,14 @@ class EvalShellEditPathsTest < Minitest::Test
   def test_a_cd_out_of_the_repository_or_in_a_subshell
     assert_writes("cd /tmp/scratch && echo x > lib/a.rb" => [], "cd lib && echo x > /tmp/a.rb" => [], "cd $(mktemp -d) && echo x > lib/a.rb" => [],
                   "(cd lib && echo x > a.rb); echo x > tests/a_test.rb" => ["lib/a.rb", "tests/a_test.rb"],
-                  "(cd $(mktemp -d) && echo x > lib/a.rb) && echo x > lib/b.rb" => ["lib/b.rb"])
+                  "(cd $(mktemp -d) && echo x > lib/a.rb) && echo x > lib/b.rb" => ["lib/b.rb"],
+                  "(cd lib && ls ')') > /tmp/log 2>&1; echo x > tests/a_test.rb" => ["tests/a_test.rb"],
+                  "(cd lib && (cd /tmp; ls) | tail; echo x > a.rb) 2>&1 | tail -3 && echo x > bin/b" => ["lib/a.rb", "bin/b"])
+  end
+
+  def test_a_checkout_named_by_the_script_after_a_cd
+    assert_writes("cd lib && python3 -c \"open(f'{root}/tests/a_test.rb', 'w').write('x')\"" => ["tests/a_test.rb"],
+                  "cd lib && ruby -e 'File.write(\"\#{root}/lib/a.rb\", \"x\")'" => ["lib/a.rb"])
   end
 
   def test_a_helper_that_is_handed_the_file_still_counts

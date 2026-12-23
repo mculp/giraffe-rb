@@ -13,10 +13,13 @@ module Giraffe
       # +directory+ is where it runs, as RepoPaths names it.
       Segment = Struct.new(:text, :body, :chain, :masked, :directory) do
         def blank? = text.strip.empty?
+        def parentheses(side) = text.gsub(ShellSegments::QUIET, "").count(side)
         def piped? = ShellStages.of(text).size > 1
         def destination = ShellStages.of(text).first.then { |stage| stage.arguments.find { |word| word != "--" } if stage&.program == "cd" }
       end
       ATOM = /\\.|'[^']*'?|"(?:\\.|[^"\\])*"?|<<</m
+      # Where a parenthesis opens no subshell that outlives it.
+      QUIET = /\\.|'[^']*'?|"(?:\\.|[^"\\])*"?|\$\([^()]*\)/m
       COMMENT = /(?<=\s)#[^\n]*/
       HEREDOC = /<<-?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_]\w*))/
 
@@ -44,10 +47,10 @@ module Giraffe
       # A cd moves every command after it, up to the end of its subshell.
       def place(segment)
         segment.text = segment.text.strip
-        outside << directory if segment.text.start_with?("(")
         segment.directory = directory
+        outside.concat([directory] * segment.parentheses("("))
         @directory = RepoPaths.enter(directory, word: segment.destination) if segment.destination
-        @directory = outside.pop if !outside.empty? && segment.text.gsub(/\$\([^()]*\)/, "").end_with?(")")
+        segment.parentheses(")").times { @directory = outside.pop unless outside.empty? }
       end
 
       def open_segment(chain:, masked:)
