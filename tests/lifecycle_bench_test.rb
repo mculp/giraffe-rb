@@ -58,10 +58,33 @@ end
 class LifecycleBenchTest < Minitest::Test
   include Giraffe::Eval::Lifecycle
 
+  # An arm that gets nowhere, and why.
+  Stopped = Struct.new(:error) do
+    def call(*, **) = {"error" => error, "claimed" => false, "settled_usd" => 0.1, "reserved_usd" => 0.0}
+    def evidence(_stage) = []
+  end
+
   def test_trials_side_by_side_never_hold_more_than_the_cap
     purse = Purse.new(5.0)
     spent = purse.spend(3.0) { purse.spend(3.0) { flunk "over the cap" }.inspect.then { |inner| {"cost_usd" => 1.0, "inner" => inner} } }
     assert_equal ["nil", {"cost_usd" => 4.0}, nil], [spent["inner"], purse.spend(4.0) { {"cost_usd" => 4.0} }, purse.spend(0.5) { flunk "nothing is left" }]
+  end
+
+  # A trial that never ended may have spent all it was allowed, so the bench that goes on has 1 of the 5 dollars left.
+  def test_a_bench_that_was_stopped_goes_on_without_paying_twice
+    Dir.mktmpdir do |dir|
+      Books.new(dir, cap: 5.0).row(seat(1), allowance: 3.0) { row("a", outcome: "ready").merge(seat(1).row, "cost_usd" => 1.0) }
+      assert_raises(Interrupt) { Books.new(dir, cap: 5.0).row(seat(2), allowance: 3.0) { raise Interrupt } }
+      assert_equal [%w[ready unpaid], 4.0], [[1, 2].map { |round| resume(dir, round: round) }, Books.new(dir, cap: 5.0).spent]
+    end
+  end
+
+  # A run that stopped because Claude could not be reached says nothing about Giraffe or about plain Claude.
+  def test_an_outage_is_not_held_against_an_arm
+    outcomes = ["API Error: 529 overloaded", "You've hit your limit", "the build failed"].map do |error|
+      Dir.mktmpdir { |dir| Trial.new(out_dir: dir, sandbox: false, pace: Bench::PACES["rehearse"]).call(seat(1, arm: Stopped.new(error)), limits: Limits.new(budget: 1.0, timeout: 9))["outcome"] }
+    end
+    assert_equal %w[void void stopped], outcomes
   end
 
   def test_only_a_live_run_needs_a_cap
@@ -86,6 +109,8 @@ class LifecycleBenchTest < Minitest::Test
 
   private
 
+  def resume(dir, round:) = Books.new(dir, cap: 5.0).row(seat(round), allowance: 3.0) { flunk "round #{round} was paid for" }["outcome"]
+  def seat(round, arm: nil) = Seat.new(scenario: Scenario.select(["receipt_item_count"]).first, side: "a", label: "one", arm: arm, round: round)
   def summary(out_dir) = JSON.parse(File.read(File.join(out_dir, "scorecard.json"))).dig("summary", "a")
 
   def row(side, outcome:, gates: {})

@@ -13,10 +13,10 @@ module Giraffe
                  "--tickets IDS" => [:tickets, Array, "Only these tickets, separated by commas"],
                  "--rounds N" => [:rounds, Integer, "How often each arm takes each ticket"],
                  "--jobs N" => [:jobs, Integer, "How many trials run side by side"],
-                 "--max-cost-usd USD" => [:max_cost_usd, Float, "The most a live bench may spend. A live run needs it"],
+                 "--max-cost-usd USD" => [:max_cost_usd, Float, "The most a live bench may spend, with what --out-dir says was spent before. A live run needs it"],
                  "--trial-cost-usd USD" => [:trial_cost_usd, Float, "The most one trial may spend"],
                  "--timeout SEC" => [:timeout, Integer, "How long one trial may take"],
-                 "--out-dir PATH" => [:out_dir, String, "Where the scorecard goes"]}.freeze
+                 "--out-dir PATH" => [:out_dir, String, "Where the scorecard goes. A live bench that was stopped goes on from there"]}.freeze
         SWITCHES = {"--verify" => [:mode, "verify", "Check the tickets themselves. Calls no model"],
                     "--rehearse" => [:mode, "rehearse", "Run arm A with scripted answers. Calls no model"],
                     "--unsandboxed" => [:sandbox, false, "Run checks without the macOS sandbox"]}.freeze

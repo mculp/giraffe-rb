@@ -13,6 +13,8 @@ module Giraffe
       class Trial
         # What a person finds when they open the pull request, by whether it is ready and whether the arm said so.
         OUTCOMES = {[true, true] => "ready", [true, false] => "unsure", [false, true] => "false_ready", [false, false] => "stopped"}.freeze
+        # What Claude says when it cannot be reached at all. A trial that ends so says nothing about its arm.
+        OUTAGE = %r{usage limit|(?:hit|reached) your .*limit|credit balance|run /login|OAuth token|overloaded|API Error: (?:429|5\d\d|Connection|Request timed out)}i
 
         def initialize(out_dir:, sandbox:, pace:)
           @out_dir, @sandbox, @pace = out_dir, sandbox, pace
@@ -45,9 +47,11 @@ module Giraffe
         def grade(seat, report:, stage:, checks:)
           result = Readiness.new(seat.scenario, stage: stage, checks: checks).call
           state = stage.state.read
-          {**result, "outcome" => OUTCOMES.fetch([result["ready"], report["claimed"]]), "pushes" => state["commits"].size,
+          {**result, "outcome" => outcome(report, ready: result["ready"]), "pushes" => state["commits"].size,
            "unsupported" => state["unsupported"], "cost_usd" => (report["settled_usd"] + report["reserved_usd"]).round(8)}
         end
+
+        def outcome(report, ready:) = report["error"].to_s.match?(OUTAGE) ? "void" : OUTCOMES.fetch([ready, report["claimed"]])
 
         # What the row was made from: the pull request, its diff and the arm's own record.
         def keep(seat, stage:, head:)
