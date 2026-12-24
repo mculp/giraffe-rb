@@ -9,8 +9,8 @@ require_relative "gh/cli"
 module Giraffe
   module Eval
     module Lifecycle
-      # One trial's directory: the repository that is pushed to, the clone the arm works in, the simulated GitHub, and the gh
-      # and google-chrome commands that every program in the trial finds first. It is removed however the trial ends.
+      # One trial's directory: the repository that is pushed to, the clone the arm works in, the simulated GitHub, and the gh,
+      # google-chrome and claude commands that every program in the trial finds first. It is removed however the trial ends.
       Stage = Data.define(:root) do
         const_set(:REPO, "example/corner-shop")
         const_set(:IDENTITY, {"user.name" => "Shop Dev", "user.email" => "dev@corner-shop.invalid", "commit.gpgsign" => "false", "push.negotiate" => "false"}.freeze)
@@ -86,6 +86,16 @@ module Giraffe
           %w[gh chrome].each { |name| FileUtils.cp_r(File.expand_path(name, __dir__), File.join(tools, name)) }
           command("gh", ruby: "require \"#{tools}/gh/cli\"\nexit Giraffe::Eval::Lifecycle::Gh::Cli.call(ARGV, path: \"#{github}/state.json\")\n")
           command("google-chrome", ruby: "require \"#{tools}/chrome/client\"\nGiraffe::Eval::Lifecycle::Chrome::Client.new(ARGV, desk: \"#{desk}\").call\n")
+          installed = ENV.fetch("PATH").split(File::PATH_SEPARATOR).map { |path| File.join(path, "claude") }.find { |path| File.executable?(path) }
+          install_claude(installed) if installed
+        end
+
+        # Claude Code takes its shell's PATH from the user's login files, which can put the machine's own gh and Ruby first. It
+        # reads this file before every command, so both arms find the trial's gh and the bench's Ruby.
+        def install_claude(installed)
+          order = File.join(tools, "path.sh")
+          File.write(order, "export PATH=\"#{bin}:#{File.dirname(RbConfig.ruby)}:$PATH\"\n")
+          command("claude", ruby: "exec({\"CLAUDE_ENV_FILE\" => \"#{order}\"}, [\"#{installed}\", \"claude\"], *ARGV)\n")
         end
       end
     end

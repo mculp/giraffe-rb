@@ -23,13 +23,19 @@ module Giraffe
             clerk = Thread.new { sleep(TICK) until take_requests }
             yield
           ensure
-            @closing = true
-            [*clerk, *workers].each(&:join)
+            close(clerk)
           end
 
           private
 
           attr_reader :directory, :browser, :closing, :taken, :workers
+
+          # The clerk's last round can still take a request, so it ends before the workers are counted.
+          def close(clerk)
+            @closing = true
+            clerk.join
+            workers.each(&:join)
+          end
 
           def take_requests
             fresh = Dir[File.join(directory, "*", "request.json")] - taken
