@@ -4,20 +4,20 @@ require_relative "contract"
 require_relative "graph_rules"
 require_relative "option_validation"
 require_relative "project_presets"
-require_relative "tool_validation"
 
 module Giraffe
   module Workflows
     # Errors are suitable for the editor. Never interpolate untrusted input
     # or a configured command into a validation message.
     class Validation
-      OPTIONS = %w[prompt model budget].freeze
       COMMON = %w[id kind name before after].freeze
-      FIELDS = {"approval" => ["prompt"], "question" => ["prompt"], "review" => OPTIONS, "check" => ["check"],
-                "tool" => %w[tool inputs], "custom" => ["prompt"]}.freeze
       TEMPLATE_KEYS = %w[id name scope parent version finish nodes settings edges removed loops skips project_mode].freeze
 
-      def initialize(config) = @config = config
+      attr_reader :config, :nodes
+
+      def initialize(config)
+        @config, @nodes = config, []
+      end
 
       # `merged: true` marks a form with its parent already combined in, so its graph is always judged.
       def template!(form, merged: false)
@@ -49,9 +49,17 @@ module Giraffe
         GraphRules.check!(form) if graph
       end
 
-      private
+      # What a node type may check its own fields with.
+      def prompt!(text) = (raise Invalid, "Enter instructions of up to 2,000 characters." unless text.is_a?(String) && !text.strip.empty? && text.size <= 2000)
 
-      attr_reader :config, :nodes
+      def declared!(node:, key:, value:)
+        decl = Contract.declaration(node, key: key)
+        raise Invalid, "#{node}: this step does not allow changing that option." unless decl
+        message = OptionValidation.error(config: config, limits: decl.limits, value: value)
+        raise Invalid, "#{node} #{key}: #{message}" if message
+      end
+
+      private
 
       def fields!(data, allowed:) = (raise Invalid, "Unexpected workflow fields." unless data.is_a?(Hash) && (data.keys - allowed).empty?)
 
@@ -84,17 +92,21 @@ module Giraffe
       end
 
       def node!(node, stages:)
-        raise Invalid, "Choose a known node type." unless node.is_a?(Hash) && FIELDS.key?(node["kind"])
-        fields!(node, allowed: COMMON + FIELDS.fetch(node["kind"]))
+        type = node_type!(node)
+        fields!(node, allowed: COMMON + type.fields)
         name!(node["name"])
-        placement!(node, stages: stages)
-        arguments!(node)
+        placement!(node, stages: type.placement & stages)
+        type.validate!(node, validation: self)
+      end
+
+      def node_type!(node)
+        raise Invalid, "Choose a known node type." unless node.is_a?(Hash) && NodeTypes.known?(node["kind"])
+        NodeTypes.fetch(node["kind"])
       end
 
       def placement!(node, stages:)
         raise Invalid, "Invalid node ID." unless node["id"].is_a?(String) && Contract::NODE_ID.match?(node["id"])
-        allowed = Contract::BEFORE.fetch(node["kind"]) & stages
-        raise Invalid, "Move this node to a supported step before the workflow ends." unless allowed.include?(node["before"])
+        raise Invalid, "Move this node to a supported step before the workflow ends." unless stages.include?(node["before"])
         links = node["after"]
         raise Invalid, "Use unique dependencies." unless links.is_a?(Array) && links.uniq == links
       end
@@ -103,15 +115,6 @@ module Giraffe
         raise Invalid, "Use a name of 1–64 characters on a single line." unless name.is_a?(String) &&
           name == name.strip && name.size.between?(1, 64) && !name.match?(/[[:cntrl:]]/)
       end
-
-      def arguments!(node)
-        return options!(node) if node["kind"] == "review"
-        return ToolValidation.new(config: config, nodes: nodes || []).check!(node) if node["kind"] == "tool"
-        return prompt!(node["prompt"]) unless node["kind"] == "check"
-        raise Invalid, "Select a trusted repository check." unless Contract.checks(config).key?(node["check"])
-      end
-
-      def prompt!(text) = (raise Invalid, "Enter instructions of up to 2,000 characters." unless text.is_a?(String) && !text.strip.empty? && text.size <= 2000)
 
       def settings!(settings, stages:)
         raise Invalid, "Unexpected workflow fields." unless settings.is_a?(Hash)
@@ -122,20 +125,6 @@ module Giraffe
         raise Invalid, "This step cannot be customized." unless Contract::DECLARED_NODES.include?(node) && stages.include?(node)
         raise Invalid, "#{node}: settings must be a set of options." unless options.is_a?(Hash)
         options.each { |key, value| declared!(node: node, key: key, value: value) }
-      end
-
-      # A review node reuses the PLAN-style model declarations.
-      def options!(data)
-        prompt!(data["prompt"])
-        %w[model budget].each { |key| declared!(node: "PLAN", key: key, value: data[key]) if data.key?(key) }
-        declared!(node: "PLAN", key: "prompt", value: data["prompt"])
-      end
-
-      def declared!(node:, key:, value:)
-        decl = Contract.declaration(node, key: key)
-        raise Invalid, "#{node}: this step does not allow changing that option." unless decl
-        message = OptionValidation.error(config: config, limits: decl.limits, value: value)
-        raise Invalid, "#{node} #{key}: #{message}" if message
       end
     end
   end

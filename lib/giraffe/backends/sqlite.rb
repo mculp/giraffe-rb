@@ -88,7 +88,7 @@ module Giraffe
 
       def validate_pin(stored)
         map = JSON.parse(stored)
-        raise Error, KindMap::MISMATCH unless KindMap.compatible?(map, KindMap.current)
+        raise Error, KindMap::MISMATCH unless KindMap.compatible?(map)
       end
     end
   end

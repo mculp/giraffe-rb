@@ -5,10 +5,12 @@ module PrGraph
     class RunPolicy
       include Component
 
+      # An added node may run before there is a candidate or a worktree. Its lease names the worktree when it reads one,
+      # and then its attempt may only close on the tree it opened on.
       ADDED_NODE_POLICY = {
-        "inputs" => [{"family" => "build_manifest", "candidate" => "current"}],
+        "inputs" => [{"family" => "build_manifest", "candidate" => "any"}],
         "outputs" => [{"family" => "verification", "candidate" => "current"}],
-        "mutation_guard" => true, "wait_node" => false, "outcome_kind" => nil
+        "mutation_guard" => false, "wait_node" => false, "outcome_kind" => nil
       }.freeze
 
       def added_node_policy(node)

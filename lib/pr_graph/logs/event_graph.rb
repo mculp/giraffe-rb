@@ -6,7 +6,6 @@ require_relative "errors"
 module PrGraph
   module Logs
     class EventGraph
-      BLOCKING_KINDS = %w[tool check review].freeze
       LOOP_EXITS = %w[trigger_passes checks_pass no_open_findings approval_granted].freeze
 
       def initialize(graph)
@@ -28,7 +27,8 @@ module PrGraph
         Array(loops).select { |entry| valid_loop?(entry, plan: plan) }
       end
 
-      def added_nodes(plan) = blocking_nodes(plan).map { |node| node["id"] }
+      # Every added node may hold an attempt; only a blocking one may send the run back to BUILD.
+      def added_nodes(plan) = plan_nodes(plan).map { |node| node["id"] }
 
       def added_repair_edges(plan)
         blocking_nodes(plan).select { |node| downstream?(node["before"], of: "BUILD") }.map { |node| [node["id"], "BUILD"] }
@@ -64,10 +64,18 @@ module PrGraph
         reject_unknown!(edge, label: "legal edge contains unknown nodes")
       end
 
-      def blocking_nodes(plan)
+      def plan_nodes(plan)
         return [] unless plan.is_a?(Hash)
 
-        Array(plan["nodes"]).select { |node| node.is_a?(Hash) && BLOCKING_KINDS.include?(node["kind"]) && node["id"].is_a?(String) }
+        Array(plan["nodes"]).select { |node| node.is_a?(Hash) && node["id"].is_a?(String) }
+      end
+
+      def blocking_nodes(plan)
+        nodes = plan_nodes(plan)
+        return [] if nodes.empty?
+
+        require_relative "../../giraffe/workflows/contract"
+        nodes.select { |node| Giraffe::Workflows::NodeTypes.blocking?(node["kind"]) }
       end
 
       def valid_loop?(entry, plan:)

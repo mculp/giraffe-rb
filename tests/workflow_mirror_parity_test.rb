@@ -77,7 +77,7 @@ class WorkflowMirrorSettingsParityTest < Minitest::Test
     JSON.parse(out)
   end
 
-  def expected_node_fields = Giraffe::Workflows::Validation::FIELDS.transform_values { |keys| (Giraffe::Workflows::Validation::COMMON + keys).sort }
+  def expected_node_fields = Giraffe::Workflows::NodeTypes.all.to_h { |type| [type.kind, (Giraffe::Workflows::Validation::COMMON + type.fields).sort] }
   def expected_stage_settings = Giraffe::Workflows::Contract::DECLARATIONS.group_by(&:node).transform_values { |decls| decls.map(&:key).sort }
 
   def assert_ruby_origins

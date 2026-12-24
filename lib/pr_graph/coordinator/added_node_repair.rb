@@ -5,16 +5,22 @@ module PrGraph
     class AddedNodeRepair
       include Component
 
-      # Native added nodes retain their own attempt and emit a native repair edge to BUILD.
+      # Closes the node's open attempt with a repair edge to BUILD. A run pinned before added nodes had attempts of
+      # their own gets one here.
       def fail_added_node(node, worktree:, repair:)
         content = repair.fetch("content")
-        record = runtime.attempt_admission.open_added_node(node, worktree: worktree)
-        attempt = Attempt.new(node: node, attempt_id: record.fetch("attempt_id"))
+        attempt = Attempt.new(node: node, attempt_id: open_attempt_id(node, worktree: worktree))
         put_added_node_artifact(attempt, content: content, covered: repair.fetch("covered"))
         runtime.attempt_failure.fail(node, attempt_id: attempt.attempt_id, failure: build_failure(attempt, repair: repair, content: content))
       end
 
       private
+
+      def open_attempt_id(node, worktree:)
+        open = runtime.attempt_index.open_for(node, state: runtime.run_view.snapshot)
+        return open.fetch("attempt_id") if open
+        SecureRandom.uuid.tap { |id| runtime.added_node_attempts.open_added_node(node, attempt_id: id, worktree: worktree) }
+      end
 
       def build_failure(attempt, repair:, content:)
         Failure.new(reason: content.fetch("reason"), failure_id: repair.fetch("failure_id"), revision: "#{content.fetch('candidate_sha')}:#{attempt.attempt_id}")

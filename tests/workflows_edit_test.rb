@@ -78,7 +78,7 @@ class WorkflowsEditProposalTest < Minitest::Test
 
   def test_catalog_lists_all_types_with_requirements_and_reasons
     entries = Edit.catalog(run_for).to_h { |e| [e["kind"], e] }
-    assert_equal [%w[approval question review check], ["prompt"], true, nil], [entries.keys, entries["approval"]["requires"], entries["approval"]["available"], entries["approval"]["reason"]]
+    assert_equal [%w[approval question review check tool custom], ["prompt"], true, nil], [entries.keys, entries["approval"]["requires"], entries["approval"]["available"], entries["approval"]["reason"]]
     refute entries["check"]["available"]
     assert_match(/template/, entries["check"]["reason"])
     assert entries.values.all? { |e| e["can"].is_a?(String) && e["allowed_before"].is_a?(Array) }

@@ -14,7 +14,6 @@ module PrGraph
     ACTIVITY_EVENTS = %w[question answer pause refusal resume].freeze
     OUTCOME_NODE = Logs::EventAttempts::OUTCOME_NODE
     WAKE_TRANSITIONS = Logs::EventWakes::TRANSITIONS
-    BLOCKING_ADDED_KINDS = Logs::EventGraph::BLOCKING_KINDS
 
     Stream = Data.define(:path, :run_id)
     Write = Data.define(:run_id, :session, :payloads, :unique_by)
