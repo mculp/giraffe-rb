@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "open3"
 require_relative "../../mutation_runner"
 require_relative "../../proof_concurrency"
 require_relative "../../workflows/skipped_inputs"
@@ -69,9 +70,21 @@ module Giraffe
 
         def paths = @paths ||= changed_paths.call(context.worktree, base_sha: context.base_sha, candidate: candidate)
 
+        def production_files
+          @production_files ||= detect_production_files
+        end
+
+        def detect_production_files
+          return [] unless context.base_sha != candidate && File.directory?(context.worktree)
+          out, _err, status = Open3.capture3("git", "-C", context.worktree, "diff", "--name-only", "--diff-filter=AMR", context.base_sha, candidate)
+          return [] unless status.success?
+          out.split("\n").select { |path| PrGraph::SpecAuditContract.production_source?(path, root: context.worktree) }.sort
+        end
+
         def inputs
           test_plan = Workflows::SkippedInputs.artifact(context, family: "test_plan", stage: "PLAN")
-          {"test_plan" => test_plan, "diff" => context.git.diff(context.worktree, base: context.base_sha), "changed_specs" => paths}.compact
+          {"test_plan" => test_plan, "diff" => context.git.diff(context.worktree, base: context.base_sha),
+           "changed_specs" => paths, "production_files" => production_files}.compact
         end
 
         # Inside the model call, so that a spec the audit cannot stand behind is refused and asked again.

@@ -60,11 +60,11 @@ class HarnessSpecAuditEvidenceTest < Minitest::Test
   end
 
   private def spec_audit_evidence_assert_diff(inputs:, run:)
-    assert_equal %w[ticket test_plan diff changed_specs], inputs.keys
-    assert_equal ["test/greeting_test.rb"], inputs["changed_specs"]
+    assert_equal %w[ticket test_plan diff changed_specs production_files], inputs.keys
+    assert_equal [["test/greeting_test.rb"], ["app.rb"]], inputs.values_at("changed_specs", "production_files")
     assert_equal clauses, inputs["test_plan"]["coverage"].map { |row| row["outcome_id"] }
     assert_includes inputs["diff"], "+++ b/test/greeting_test.rb"
-    proof = verification_of(run)
+    verification_of(run)
   end
 
   private def assert_mutation_proofs_for_spec_audit_asked_about(proof:, run:)
@@ -323,6 +323,21 @@ class HarnessMutationIsolationTest < Minitest::Test
     [true, false].each do |skip_baseline|
       assert_baseline_skipped(skip_baseline: skip_baseline, runner: runner)
     end
+  end
+
+  def test_mutation_runner_treats_zero_tests_as_skipped_on_either_side
+    runner = mutation_isolation_read_runner
+    [true, false].each do |zero_baseline|
+      assert_zero_tests_skipped(zero_baseline: zero_baseline, runner: runner)
+    end
+  end
+
+  private def assert_zero_tests_skipped(zero_baseline:, runner:)
+    code = "zero = File.read('app.rb').include?('base') == #{zero_baseline}; " \
+           'puts "#{zero ? 0 : 1} runs, 0 assertions, 0 failures, 0 errors, 0 skips"'
+    proof = runner.prove(app_patch("puts 'one'"), command: [RbConfig.ruby, "-e", code])
+    assert_equal "skipped", proof.fetch("result")
+    assert_equal zero_baseline, proof.fetch("baseline_skipped", false)
   end
 
   private def assert_baseline_skipped(skip_baseline:, runner:)
@@ -634,6 +649,14 @@ class HarnessSpecAuditAutoRepairTest < Minitest::Test
     assert_includes prompt, "passes_without_change"
     assert_match(/delete or rewrite/i, prompt)
     assert_match(/NEVER.*questions|never.*ask a human/i, prompt)
+  end
+
+  def test_spec_audit_prompt_restricts_mutations_to_production_files
+    prompt = File.read(File.join(ROOT, "prompts", "spec_audit.md"))
+    assert_includes prompt, "production_files"
+    assert_includes prompt, "*.test.*"
+    assert_includes prompt, "*.spec.*"
+    assert_match(/new untracked file/i, prompt)
   end
 
   private

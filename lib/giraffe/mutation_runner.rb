@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "checks/test_summary"
 require_relative "command"
 require_relative "config/repo_location"
 require_relative "errors"
@@ -86,7 +87,7 @@ module Giraffe
       mutation.merge("result" => skipped?(mutation) ? "skipped" : "pass")
     end
 
-    def skipped?(check) = check["test_summary"].to_a.any? { |suite| suite["skips"].to_i.positive? }
+    def skipped?(check) = Checks::TestSummary.skipped?(check)
 
     def run(tree, command:) = checks.run(Config::RepoLocation.workdir_for(tree, subdir: subdir), commands: [command]).first
   end
