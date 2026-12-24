@@ -3,10 +3,12 @@
 require "fileutils"
 require "open3"
 require_relative "../../../scripts/process_group"
+require_relative "../command"
 
 module Giraffe
   module Eval
-    # Runs a CLI child process while streaming stdout straight to a JSONL file and reaping its process group on exit or timeout.
+    # Runs a CLI child process while streaming stdout straight to a JSONL file and reaping its process group on exit or
+    # timeout, or once its thread is stopped.
     class VanillaStream
       Request = Data.define(:argv, :cwd, :env, :input, :transcript_path, :timeout)
       POLL = 0.025
@@ -85,9 +87,15 @@ module Giraffe
       def await(waiter:, workers:, deadline:)
         while now <= deadline
           pending = [waiter, *workers].find(&:alive?) || (return false)
-          pending.join(POLL)
+          pause(pending)
         end
         true
+      end
+
+      # A session that nobody waits for any more would still pay for each turn it takes.
+      def pause(pending)
+        raise Cancelled, "run cancelled" if Command.stopped?
+        pending.join(POLL)
       end
 
       def status_of(waiter, timed_out:)
