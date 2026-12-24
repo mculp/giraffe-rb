@@ -48,11 +48,13 @@ module Browser
       stop(pid)
     end
 
+    # macOS says EPERM, not ESRCH, about a group whose processes have all ended.
     def stop(pid)
       Process.kill("KILL", -pid)
-      Process.wait(pid)
-    rescue Errno::ESRCH, Errno::ECHILD
+    rescue Errno::ESRCH, Errno::EPERM
       nil
+    ensure
+      Process.detach(pid).join(5)
     end
 
     def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)

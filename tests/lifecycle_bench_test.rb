@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "minitest/mock"
 require_relative "support/lifecycle_play"
 require_relative "../lib/giraffe/eval/lifecycle/chrome/client"
 require_relative "../lib/giraffe/eval/lifecycle/cli"
@@ -159,4 +160,17 @@ class LifecycleChromeDeskTest < Minitest::Test
   end
 
   def ask(root, *flags) = capture_io { Chrome::Client.new([*flags, "file://#{root}/page.html"], desk: root).call }.first
+end
+
+# How the shop's browser check runs Chrome.
+class LifecycleShopChromeTest < Minitest::Test
+  FAKE = "#!/bin/sh\necho '<p>drawn</p></html>'\n"
+
+  # macOS answers EPERM, not ESRCH, about a process group whose processes have all ended.
+  def test_a_chrome_that_ended_by_itself_is_no_failure_on_a_mac
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "chrome").tap { |file| File.write(file, FAKE, perm: 0o755) }
+      Browser::Chrome.stub(:path, path) { Process.stub(:kill, ->(*) { raise Errno::EPERM }) { assert_includes Browser::Chrome.new.dom(""), "drawn" } }
+    end
+  end
 end
