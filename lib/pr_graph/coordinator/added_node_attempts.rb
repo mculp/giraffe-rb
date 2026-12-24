@@ -26,6 +26,15 @@ module PrGraph
         end
       end
 
+      # Adds the closing event a stop left out after the result was saved, and says whether +partial+ was such a result. A
+      # failure that goes back to BUILD is not: AttemptFailure wrote it and repeats it.
+      def finish_added_node(partial)
+        node, saved = partial.fetch_values("node", "retry")
+        return false unless runtime.run_policy.added_node_policy(node) && (saved["command"] == "complete" || saved["failure_id"] == failure_id(node))
+        close_added_node(node, attempt_id: partial.fetch("attempt_id"))
+        true
+      end
+
       def retire(state, reason:, node: nil)
         added = runtime.attempt_index.open_attempts(state).select { |attempt| runtime.run_policy.added_node_policy(attempt["node"]) }
         added.select { |attempt| node.nil? || attempt["node"] == node }.each { |attempt| close(attempt, state: state, reason: reason) }
@@ -55,8 +64,10 @@ module PrGraph
 
       def recovery(attempt, reason:)
         return {"command" => "complete", "findings" => 0} unless reason
-        {"command" => "fail", "reason" => reason, "findings" => 1, "failure_id" => "node:#{attempt['node']}", "revision" => attempt.fetch("attempt_id")}
+        {"command" => "fail", "reason" => reason, "findings" => 1, "failure_id" => failure_id(attempt.fetch("node")), "revision" => attempt.fetch("attempt_id")}
       end
+
+      def failure_id(node) = "node:#{node}"
 
       # An added node's result is not evidence for an outcome clause.
       def coverage(attempt, state:)

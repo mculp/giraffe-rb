@@ -93,6 +93,12 @@ class AddedNodeOutcomeTest < Minitest::Test
     end
   end
 
+  def test_a_run_stopped_halfway_through_closing_finishes_the_close
+    [nil, "It did not pass"].each do |reason|
+      with_node_type(call: ->(_gate) { "done" }) { assert_equal ["draft_pr", "closed"], close_interrupted(stopped_before_close, reason: reason) }
+    end
+  end
+
   def test_an_advisory_node_that_fails_leaves_a_warning_and_the_run_goes_on
     with_node_type(advisory?: true, call: ->(gate) { gate.fail_gate("no network") }) do
       subject = finish(started(SCRATCH))
@@ -101,6 +107,14 @@ class AddedNodeOutcomeTest < Minitest::Test
   end
 
   private
+
+  # The result is written and the event that closes the attempt is not.
+  def close_interrupted(subject, reason:)
+    id, runtime = attempts(reload(subject), "w-scratch").keys.first, PrGraph::Coordinator.const_get(:Runtime)
+    closing = -> { subject.coordinator.close_added_node("w-scratch", attempt_id: id, reason: reason) }
+    replacing(runtime, name: :emit, body: ->(_original) { raise Interrupt, "stopped before the event" }) { assert_raises(Interrupt, &closing) }
+    [status(finish(subject)), attempts(reload(subject), "w-scratch").dig(id, "state")]
+  end
 
   def stopped_before_close
     stop = ->(_original) { raise Interrupt, "stopped before the attempt closed" }

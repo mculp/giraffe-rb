@@ -124,7 +124,7 @@ module PrGraph
     def_delegators "runtime.run_view", :snapshot, :read_view
     def_delegators "runtime.delivery_gate", :verify_done
     def_delegators "runtime.deferred_delivery", :defer_delivery
-    def_delegators "runtime.added_node_attempts", :open_added_node, :close_added_node
+    def_delegators "runtime.added_node_attempts", :open_added_node, :close_added_node, :finish_added_node
     def_delegators "runtime.added_node_repair", :fail_added_node
     def_delegators "runtime.verification_gate", :validate_verification!
     def_delegators "runtime.plan_gate", :validate_plan!
