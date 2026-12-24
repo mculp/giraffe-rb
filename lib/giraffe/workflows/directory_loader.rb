@@ -90,8 +90,14 @@ module Giraffe
       def normalize(raw, path:)
         stem = File.basename(path, File.extname(path))
         form = default_fields(stem).merge(raw)
-        raise Invalid, "Reserved workflow ID #{form['id'].inspect} cannot be defined in #{path}." if RESERVED_IDS.include?(form["id"])
+        check_id!(form["id"], path: path)
         form
+      end
+
+      # IDs become map keys that are sorted and compared before the compiler validates a template.
+      def check_id!(id, path:)
+        raise Invalid, "Invalid workflow ID #{id.inspect} in #{path}." unless id.is_a?(String) && Contract::TEMPLATE_ID.match?(id)
+        raise Invalid, "Reserved workflow ID #{id.inspect} cannot be defined in #{path}." if RESERVED_IDS.include?(id)
       end
 
       def default_fields(stem)

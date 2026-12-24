@@ -67,6 +67,9 @@ export function uuid() {
 export const copy = value => JSON.parse(JSON.stringify(value))
 export const entry = (library, id) => library.entries.find(item => item.template.id === id)
 export const isBuiltin = template => template.id === 'default' || (['giraffe-draft-pr', 'giraffe-deep-investigate'].includes(template.id) && template.scope === 'repository')
+// The server refuses to save over a built-in or file-backed workflow, so editing one starts a copy.
+export const isFileBacked = (library, template) => entry(library, template.id)?.read_only === true
+export const writable = (library, template) => isBuiltin(template) || isFileBacked(library, template) ? duplicate(template) : copy(template)
 export const stages = (catalog, finish) => catalog.stages.slice(0, catalog.stages.indexOf(finish) + 1)
 export const choices = library => library.entries.map(({ plan }) => ({
   id: plan.id, name: plan.name, version: plan.version, finish: plan.finish, scope: plan.scope, digest: plan.digest

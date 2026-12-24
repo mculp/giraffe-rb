@@ -115,6 +115,19 @@ class WorkflowDirectoryTest < Minitest::Test
     assert_match(/not valid UTF-8/, assert_raises(Giraffe::Workflows::Invalid) { load_library.index }.message)
   end
 
+  def test_a_numeric_id_beside_a_valid_one_fails_doctor_without_breaking_run_inspection
+    write_workflow(repo_wf("quick.yml"), data: {"name" => "Quick", "finish" => "VERIFY"})
+    write_workflow(repo_wf("other.yml"), data: {"id" => 42, "name" => "Other", "finish" => "VERIFY"})
+    wf_check = doctor_workflow_check
+    assert_equal ["fail", true, []], [wf_check["status"], wf_check["detail"].include?("Invalid workflow ID 42"), load_library.choices]
+  end
+
+  def test_library_marks_only_file_backed_entries_read_only
+    write_workflow(repo_wf("quick.yml"), data: {"name" => "Quick", "finish" => "VERIFY"})
+    marked = load_library.index["entries"].select { |entry| entry["read_only"] }
+    assert_equal ["quick"], marked.map { |entry| entry["template"]["id"] }
+  end
+
   def test_rejects_two_files_with_one_id_in_a_directory
     %w[big.json big.yml].each { |name| write_workflow(repo_wf(name), data: {"name" => "Big", "finish" => "VERIFY"}) }
     assert_match(/Duplicate workflow ID/, assert_raises(Giraffe::Workflows::Invalid) { load_library.index }.message)

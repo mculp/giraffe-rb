@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { reuseFrom, settingsFrom } from './studio-fields.mjs'
-import { combine, declared, defaultSkip, droppedRequirements, duplicate, entry, layout, locate, optionState, prerequisiteChanges, prune, sampleLibrary, saveSample } from './studio-model.mjs'
+import { combine, declared, defaultSkip, droppedRequirements, duplicate, entry, layout, locate, optionState, prerequisiteChanges, prune, sampleLibrary, saveSample, writable } from './studio-model.mjs'
 
 const child = (library, id, scope, parent, settings) =>
   ({ ...entry(library, 'default').template, id, name: id, scope, parent, version: 0, finish: 'DONE', settings, nodes: [] })
@@ -158,6 +158,18 @@ test('copies of a built-in or an extended workflow do not restate inherited grap
   assert.equal(extended.skips, undefined)
   assert.deepEqual(duplicate(parent).edges, parent.edges)
   assert.deepEqual(prune({ ...parent, edges: [{ from: 'INVESTIGATE', to: 'WORKTREE' }], skips: [{ node: 'INVESTIGATE', reason: 'x' }] }, 'INVESTIGATE').edges, undefined)
+})
+
+test('editing a file-backed workflow starts a copy that keeps its content, while a saved one is edited in place', () => {
+  let library = sampleLibrary()
+  const file = child(library, 'quick', 'repository', 'default', { PLAN: { budget: 1 } })
+  library = saveSample(library, file)
+  assert.equal(writable(library, file).id, 'quick')
+  entry(library, 'quick').read_only = true
+  const draft = writable(library, file)
+  assert.notEqual(draft.id, 'quick')
+  assert.deepEqual([draft.version, draft.parent, draft.settings], [0, 'default', file.settings])
+  assert.equal(writable(library, draft).id, draft.id)
 })
 
 test('duplicating the built-in default workflow keeps optional stages own while a custom parent marks its stages inherited', () => {

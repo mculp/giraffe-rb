@@ -1,4 +1,4 @@
-import { copy, declared, duplicate, entry, isBuiltin, kinds, layout, locate, prerequisiteChanges, prune, saveSample, scopes, stages, tidy, uuid } from './studio-model.mjs'
+import { copy, declared, duplicate, entry, isBuiltin, kinds, layout, locate, prerequisiteChanges, prune, saveSample, scopes, stages, tidy, uuid, writable } from './studio-model.mjs'
 import { drawStudio, wire } from './studio-view.mjs'
 import { annotate, optionsFrom, reuseFrom, settingsFrom, toolFrom } from './studio-fields.mjs'
 
@@ -155,7 +155,7 @@ export class Studio {
     this.draft = next
   }
 
-  writable() { return isBuiltin(this.draft) ? duplicate(this.draft) : copy(this.draft) }
+  writable() { return writable(this.library, this.draft) }
 
   action(name, value) {
     this.error = null

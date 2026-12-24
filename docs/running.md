@@ -76,7 +76,8 @@ stops with a message naming `gem install sqlite3`.
 Without `--config`, `start`, `project_start`, `control`, `doctor` and commands given a run ID look in the current
 directory, then in each parent up to the root of the Git checkout. The first of `.giraffe/config.yml`,
 `.giraffe/config.yaml`, `.giraffe/config.json`, `giraffe.json` and `config/orca.json` wins. Nothing outside a
-checkout is used, and a file another user owns is refused. `control --dir DIR` starts looking in `DIR`.
+checkout is used, and a file another user owns is refused. A configuration names commands to run and can turn off their
+sandbox, so run Giraffe only in a checkout you trust, or pass a `--config` you have reviewed. `control --dir DIR` starts looking in `DIR`.
 `runs` does not look: without `--config` or `--runs-dir` it lists `.giraffe/runs` in the current directory.
 
 ### Sharing configuration with `extends`

@@ -174,7 +174,7 @@ export async function execute(paths, query, args, signal) {
       [query.action, ...args, '--runs-dir', root]
   if (ruby) argv.unshift(cli)
   const credentials = ['SSH_AUTH_SOCK', 'GH_TOKEN', 'GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'TEMPER_TOKEN']
-  const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', ...(checking || query.action === 'save_workflow' ? [] : credentials)])
+  const env = environment(ruby, ['GEM_HOME', 'GEM_PATH', 'SHELL', 'BUNDLE_PATH', 'GIRAFFE_PACK_PATH', ...(checking || query.action === 'save_workflow' ? [] : credentials)])
   try {
     const result = await invoke(ruby || cli, argv, env, {
       ...controllerOptions(query.action, signal), body: config ? query : undefined

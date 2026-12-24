@@ -18,8 +18,9 @@ module Giraffe
       end
 
       def index(forms = store.read)
-        templates = forms.merge(file_templates)
-        response = {"catalog" => editor_catalog, "revision" => revision(templates), "entries" => Compiler.new(config: config, templates: templates).entries}
+        files = file_templates
+        templates = forms.merge(files)
+        response = {"catalog" => editor_catalog, "revision" => revision(templates), "entries" => entries(templates, files: files)}
         raise Invalid, "The workflow library is too large for the panel." if JSON.generate(response).bytesize > 900_000
         response
       end
@@ -50,6 +51,12 @@ module Giraffe
 
       def file_templates = DirectoryLoader.load(config.workflow_dirs)
       def all_templates = store.read.merge(file_templates)
+
+      # The panel copies a read-only entry before editing it.
+      def entries(templates, files:)
+        rows = Compiler.new(config: config, templates: templates).entries
+        rows.map { |row| files.key?(row["template"]["id"]) ? row.merge("read_only" => true) : row }
+      end
 
       # The panel mirrors the graph rules for instant feedback; these are the limits it mirrors.
       def editor_catalog

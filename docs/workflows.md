@@ -308,7 +308,7 @@ finish: PLAN
 ```
 
 A repository file replaces a pack file with the same ID, and either replaces a saved template. File-backed workflows
-are read-only in the panel; duplicate one to edit it. Symlinks, YAML aliases, files over 64 KB, built-in IDs and two
+are read-only; editing one in the panel starts a copy. Symlinks, YAML aliases, files over 64 KB, built-in IDs and two
 files with one ID in a directory are refused. `giraffe doctor` checks them.
 
 Changes stay in the editor until **Save workflow**. Undo and redo operate on
