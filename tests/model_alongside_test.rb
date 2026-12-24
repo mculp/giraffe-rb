@@ -34,9 +34,10 @@ class ModelAlongsideTest < Minitest::Test
   end
 
   def test_too_little_budget_or_too_few_calls_left_means_asking_in_turn
-    [{run_budget_usd: 1.9, call_budget_usd: 1.5}, {max_model_calls: 2}, {max_run_seconds: 0.000001}].each do |limits|
+    [{run_budget_usd: 1.9, call_budget_usd: 1.5}, {max_model_calls: 2}].each do |limits|
       assert_empty started_early(limits), "#{limits} leaves no room for an early call"
     end
+    assert_empty started_early({max_run_seconds: 10}, elapsed: 11.0), "no time left for an early call"
     assert_equal ["spec_audit"], started_early({})
   end
 
@@ -103,9 +104,11 @@ class ModelAlongsideTest < Minitest::Test
   private
 
   # The roles whose reservations exist once the block runs, before anything in it asks.
-  def started_early(limits)
-    run = start(**limits)
-    model(run, runner: audits(spec_audit: 0)).alongside(asked("spec_audit")) { ended(run).map(&:first) }
+  def started_early(limits, elapsed: 0.0)
+    run, clock = start(**limits), [0.0]
+    guard = Giraffe::RunGuard.new(run, clock: -> { clock.last })
+    clock.push(elapsed)
+    model(run, runner: audits(spec_audit: 0), guard: guard).alongside(asked("spec_audit")) { ended(run).map(&:first) }
   end
 
   def assert_ends_early_command(kind)
