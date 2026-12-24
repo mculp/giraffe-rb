@@ -36,6 +36,7 @@ module DoctorFixture
     run_git(path, "config", "user.name", "Test")
     run_git(path, "config", "user.email", "test@example.test")
     run_git(path, "config", "commit.gpgsign", "false")
+    run_git(path, "config", "core.hooksPath", ".git/hooks") # hides the host's global hooksPath
   end
 
   def write_repo_files(path)

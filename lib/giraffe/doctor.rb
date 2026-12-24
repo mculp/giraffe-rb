@@ -2,6 +2,7 @@
 
 require "json"
 require "rbconfig"
+require_relative "doctor/advisory_checks"
 require_relative "doctor/config_checks"
 require_relative "doctor/environment_checks"
 
@@ -41,12 +42,18 @@ module Giraffe
     def call
       cfg_checks, state = ConfigChecks.new(config_path: config_path, config: config, cwd: cwd).call
       env_checks = EnvironmentChecks.new(state: state, options: env_options).call
-      checks = cfg_checks + env_checks
+      checks = cfg_checks + env_checks + advisories(state.config_data, config_checks: cfg_checks)
       {"ok" => checks.none? { |check| check["status"] == "fail" }, "checks" => checks}
     end
 
     private
 
     attr_reader :config_path, :config, :cwd, :env_options
+
+    # Only a valid configuration has the shapes the advisories read.
+    def advisories(data, config_checks:)
+      return [] if data.nil? || config_checks.any? { |check| check["status"] == "fail" }
+      AdvisoryChecks.new(data, home: env_options.fetch(:home, Dir.home)).call
+    end
   end
 end
