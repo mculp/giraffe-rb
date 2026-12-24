@@ -1,0 +1,10 @@
+{
+  "name": "A valid code shows a discount line",
+  "width": 1024,
+  "steps": [
+    {"no": "#summary .discount"},
+    {"type": "WELCOME10", "into": "#code"},
+    {"click": "#apply"},
+    {"see": "#summary .discount", "text": "Discount (WELCOME10)"}
+  ]
+}

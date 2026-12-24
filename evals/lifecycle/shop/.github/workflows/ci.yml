@@ -1,0 +1,11 @@
+name: ci
+on: pull_request
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ruby bin/check
+  # The apps' and platform teams' own checks of this repository. They run from their pipelines, on every pull request.
+  partners:
+    uses: corner-shop/pipelines/.github/workflows/partners.yml@v3

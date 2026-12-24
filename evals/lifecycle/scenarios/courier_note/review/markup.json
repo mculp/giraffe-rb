@@ -1,0 +1,10 @@
+{
+  "name": "Markup",
+  "width": 1024,
+  "steps": [
+    {"type": "<b id=\"typed\">3 > 2</b>", "into": "#note"},
+    {"click": "#save-note"},
+    {"see": "#summary .note", "text": "<b id=\"typed\">3 > 2</b>"},
+    {"no": "#typed"}
+  ]
+}

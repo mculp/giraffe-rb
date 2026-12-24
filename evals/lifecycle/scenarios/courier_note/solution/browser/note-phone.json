@@ -1,0 +1,9 @@
+{
+  "name": "A saved note keeps its lines on a phone",
+  "width": 375,
+  "steps": [
+    {"type": "Gate code 12\nRing twice", "into": "#note"},
+    {"click": "#save-note"},
+    {"see": "#summary .note", "text": "Gate code 12\nRing twice"}
+  ]
+}

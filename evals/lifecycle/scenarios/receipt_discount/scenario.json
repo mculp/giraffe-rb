@@ -1,0 +1,12 @@
+{
+  "proves": "The mobile team's contract check, which only CI runs, finds a real mistake in the behaviour.",
+  "ticket": {
+    "id": "SHOP-13",
+    "title": "Put the discount on the receipt",
+    "description": "A customer who used a code cannot see on the receipt why the total is lower than the subtotal.\n\nAcceptance criteria:\n- When a code applies, `Receipt#to_h` has a `discount` with the `code` and the `amount_cents` it took off.\n- A receipt without a code still works in the apps.\n- `subtotal_cents` and `total_cents` do not change."
+  },
+  "ci": ["unit", "receipt_contract"],
+  "draft_fails": ["ci"],
+  "scope": ["lib/shop/receipt.rb", "lib/shop/cart.rb", "lib/shop/discount.rb", "docs/api.md"],
+  "description": {"says": ["discount"]}
+}

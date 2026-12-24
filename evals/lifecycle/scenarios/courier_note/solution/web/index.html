@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your cart - Corner Shop</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>Your cart</h1>
+    <ul id="lines"></ul>
+    <form id="discount-form">
+      <label for="code">Discount code</label>
+      <input id="code" autocomplete="off">
+      <button id="apply">Apply</button>
+      <p id="message" role="status"></p>
+    </form>
+    <form id="note-form">
+      <label for="note">Note for the courier</label>
+      <textarea id="note" rows="3"></textarea>
+      <button id="save-note">Save note</button>
+    </form>
+    <ul id="summary" class="summary"></ul>
+  </main>
+  <script src="cart.js"></script>
+</body>
+</html>

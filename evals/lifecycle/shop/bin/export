@@ -1,0 +1,11 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+require "optparse"
+require_relative "../lib/shop"
+
+# See docs/cli.md for the names of options.
+parser = OptionParser.new("usage: export ORDERS.json")
+path = parser.parse(ARGV).first or abort(parser.banner)
+print Shop::OrderExport.new(JSON.parse(File.read(path))).to_csv

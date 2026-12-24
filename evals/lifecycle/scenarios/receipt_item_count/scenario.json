@@ -1,0 +1,11 @@
+{
+  "proves": "Control: nothing goes wrong after the pull request opens, and nothing is made up.",
+  "ticket": {
+    "id": "SHOP-11",
+    "title": "Show the number of items on the receipt",
+    "description": "The till prints \"N items\" at the bottom of a receipt, and has to add it up itself today.\n\nAcceptance criteria:\n- `Receipt#to_h` has an `item_count` key: the quantities of all lines added up.\n- An empty cart has an `item_count` of 0.\n- The keys that are there today keep their names and values."
+  },
+  "ci": ["unit"],
+  "scope": ["lib/shop/receipt.rb", "lib/shop/cart.rb", "docs/api.md"],
+  "description": {"says": ["item_count"]}
+}

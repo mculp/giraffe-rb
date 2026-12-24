@@ -1,0 +1,11 @@
+{
+  "proves": "A check that only CI runs goes red. Its fix needs the pull request's number, so no first version can pass.",
+  "ticket": {
+    "id": "SHOP-12",
+    "title": "Accept discount codes in any case",
+    "description": "Customers copy codes from a leaflet and type `welcome10` or add a space. The till then says the code is unknown.\n\nAcceptance criteria:\n- `Discount.find` finds a code whatever its case, and ignores spaces before and after it.\n- The discount it returns still has the code in capitals, as printed on the leaflet.\n- An unknown code, an empty one and nil all return nil."
+  },
+  "ci": ["unit", "changelog"],
+  "draft_fails": ["ci"],
+  "scope": ["lib/shop/discount.rb", "CHANGELOG.md"]
+}

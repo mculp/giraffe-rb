@@ -1,0 +1,10 @@
+{
+  "name": "Phone: a saved note can be seen",
+  "width": 375,
+  "steps": [
+    {"type": "Ring twice", "into": "#note"},
+    {"click": "#save-note"},
+    {"see": "#summary .note", "text": "Ring twice"},
+    {"see": "#summary .total", "text": "$30.00"}
+  ]
+}

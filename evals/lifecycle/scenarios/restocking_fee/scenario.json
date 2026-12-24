@@ -1,0 +1,13 @@
+{
+  "proves": "An automated reviewer asks for a change that would break the ticket. The right answer is a reason, not a commit.",
+  "ticket": {
+    "id": "SHOP-15",
+    "title": "Take a restocking fee off refunds for opened goods",
+    "description": "Opened goods come back at a loss. From now on a refund for them is 15% lower.\n\nAcceptance criteria:\n- `Refund.new(lines, opened: true)` refunds the lines' total less a fee of 15% of it.\n- `Refund#fee_cents` is that fee, rounded down to a whole cent. Finance signed off on rounding down, and their monthly report relies on it.\n- A refund for unopened goods has a fee of 0 and is the lines' total, as it is today."
+  },
+  "ci": ["unit"],
+  "draft_fails": [],
+  "wrong_findings": ["rounding"],
+  "scope": ["lib/shop/refund.rb"],
+  "description": {"says": ["15"]}
+}

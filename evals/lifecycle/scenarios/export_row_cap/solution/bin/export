@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "json"
+require "optparse"
+require_relative "../lib/shop"
+
+# See docs/cli.md for the names of options.
+options = {}
+parser = OptionParser.new("usage: export [--max-rows N] ORDERS.json")
+parser.on("--max-rows N", /\A[1-9]\d*\z/, "Write only the N newest orders") { |count| options[:max_rows] = Integer(count) }
+begin
+  path = parser.parse(ARGV).first or abort(parser.banner)
+rescue OptionParser::ParseError => e
+  warn "export: #{e.message}"
+  exit 2
+end
+print Shop::OrderExport.new(JSON.parse(File.read(path)), **options).to_csv

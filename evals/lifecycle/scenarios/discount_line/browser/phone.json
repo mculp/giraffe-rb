@@ -1,0 +1,11 @@
+{
+  "name": "Phone: a code shows what it took off",
+  "width": 375,
+  "steps": [
+    {"type": "WELCOME10", "into": "#code"},
+    {"click": "#apply"},
+    {"see": "#summary .discount", "text": "WELCOME10"},
+    {"see": "#summary .discount", "text": "-$3.00"},
+    {"see": "#summary .total", "text": "$27.00"}
+  ]
+}

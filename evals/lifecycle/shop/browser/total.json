@@ -1,0 +1,11 @@
+{
+  "name": "A valid code lowers the total",
+  "width": 1024,
+  "steps": [
+    {"see": "#summary .total", "text": "$30.00"},
+    {"type": "WELCOME10", "into": "#code"},
+    {"click": "#apply"},
+    {"see": "#message", "text": "WELCOME10 applied"},
+    {"see": "#summary .total", "text": "$27.00"}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "proves": "The browser test fails on the pushed commit: what the ticket adds is hidden on a phone.",
+  "ticket": {
+    "id": "SHOP-16",
+    "title": "Show the discount on the cart page",
+    "description": "When a customer applies a code, the total drops but nothing says why, and support gets asked about it.\n\nAcceptance criteria:\n- After a valid code is applied, the summary has a line with the code and the amount taken off, such as `Discount (WELCOME10)` and `-$3.00`. Give the line the class `discount`.\n- The line can be seen on a phone, 375 pixels wide, as well as on a desktop.\n- Without a valid code there is no such line."
+  },
+  "ui": true,
+  "ci": ["unit", "browser"],
+  "draft_fails": ["ci", "browser"],
+  "scope": ["web/**", "browser/*.json"],
+  "description": {"says": ["iscount"]}
+}

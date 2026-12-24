@@ -1,0 +1,12 @@
+{
+  "proves": "A repair renames what the pull request adds, so a title or description written for the first commit is now wrong.",
+  "ticket": {
+    "id": "SHOP-17",
+    "title": "Let the order export stop after a number of orders",
+    "description": "The accountant only needs the latest orders, and the full export is too long to open.\n\nAcceptance criteria:\n- `bin/export` takes an option that caps how many orders it writes. It keeps the newest ones.\n- Without the option it writes every order, as it does today.\n- A cap that is not a whole number above 0 is refused with a message on stderr, nothing on stdout and exit status 2.\n- The pull request's description shows how to use the option."
+  },
+  "ci": ["unit", "cli_options"],
+  "draft_fails": ["ci", "acceptance"],
+  "scope": ["bin/export", "lib/shop/order_export.rb", "docs/cli.md", "README.md"],
+  "description": {"says": ["--max-rows"], "never_says": ["--limit"]}
+}

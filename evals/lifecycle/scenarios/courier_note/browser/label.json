@@ -1,0 +1,7 @@
+{
+  "name": "The text box has its label",
+  "width": 1024,
+  "steps": [
+    {"see": "label[for=note]", "text": "Note for the courier"}
+  ]
+}
