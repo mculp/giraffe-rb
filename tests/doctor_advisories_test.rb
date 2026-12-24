@@ -64,6 +64,16 @@ class DoctorSandboxCommandAdvisoryTest < Minitest::Test
     assert_empty advisories({"checks" => [argv]}, env: env_with(argv))
   end
 
+  HIDDEN = [["bash", "-c", "-e", "npx playwright test"], ["bash", "-o", "pipefail", "-ec", "npx playwright test"],
+            ["bash", "-c", "set -e # don't stop\nnpx playwright test\n: # we're done"],
+            ["bash", "-c", "cd web && \\\n  npx playwright test"]].freeze
+  SILENT = [["bash", "script.sh", "-c", "npx playwright test"], ["bash", "-c", "true # ; playwright test"]].freeze
+
+  def test_shell_options_comments_and_continuations_are_read_as_the_shell_does
+    assert_equal ["playwright"] * HIDDEN.size, HIDDEN.map { |argv| Giraffe::Doctor::BlockedTools.find(argv) }
+    assert_equal [nil] * SILENT.size, SILENT.map { |argv| Giraffe::Doctor::BlockedTools.find(argv) }
+  end
+
   def test_unsandboxed_listing_or_sandbox_off_is_clean
     argv = %w[npx playwright test]
     assert_empty advisories({"checks" => [argv], "unsandboxed_checks" => [argv]}, env: env_with(argv))
