@@ -10,7 +10,8 @@ The default workflow continues automatically on the same graph after opening the
 It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP (with the plan's browser scenarios), DESC-SYNC and DONE, and returns
 `delivered` only when DONE completes. Each step is shown as running, pending, out of scope or skipped
 (with a reason). Results are bound to the PR head; red CI returns to BUILD; reruns and replays
-cannot repeat a deployment, reply or PR edit. PR-RISK, cloud launching, programs, and knowledge
+cannot repeat a deployment, reply or PR edit. The PR-RISK assessment (`lib/giraffe/pr_risk.rb`) is written but
+no workflow runs it yet. Cloud launching, programs, and knowledge
 writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
 Choose an earlier [workflow ending](workflows.md) for `draft_pr`, `verified` or `planned`.
 Linear integration reads tickets; posting plans or changing ticket state is not implemented yet.

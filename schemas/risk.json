@@ -1,0 +1,46 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["questions", "verdict", "areas", "verify_first"],
+  "properties": {
+    "questions": {"type": "array", "items": {"type": "string"}, "maxItems": 0},
+    "verdict": {"type": "string", "minLength": 1, "maxLength": 400},
+    "areas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reach", "reversibility", "data", "security", "proof"],
+      "properties": {
+        "reach": {"$ref": "#/$defs/area"},
+        "reversibility": {"$ref": "#/$defs/area"},
+        "data": {"$ref": "#/$defs/area"},
+        "security": {"$ref": "#/$defs/area"},
+        "proof": {"$ref": "#/$defs/area"}
+      }
+    },
+    "verify_first": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "reason"],
+        "properties": {
+          "ref": {"type": "string", "minLength": 1, "maxLength": 200},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 400}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "area": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "reason"],
+      "properties": {
+        "level": {"type": "string", "enum": ["low", "medium", "high"]},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 300}
+      }
+    }
+  }
+}

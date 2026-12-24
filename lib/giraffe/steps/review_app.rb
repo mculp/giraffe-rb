@@ -65,7 +65,7 @@ module Giraffe
       end
 
       def review_deployment(deployment, seed:)
-        report = DeploymentReport.new(deployment)
+        report = DeploymentReport.of(deployment)
         return review_result(report, seed: nil) if report.failure_reason
         review_usable(report, seed: seed)
       end

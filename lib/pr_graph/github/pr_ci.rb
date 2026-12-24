@@ -9,6 +9,7 @@ require_relative "publication"
 require_relative "checks"
 require_relative "check_logs"
 require_relative "description"
+require_relative "risk_note"
 
 module PrGraph
   # GitHub adapter for pull-request delivery state.
@@ -28,6 +29,7 @@ module PrGraph
     end
 
     def description = @description ||= GitHub::Description.new(transport)
+    def risk_note = @risk_note ||= GitHub::RiskNote.new(transport)
     def failed_check_log(repo:, check:) = check_logs.fetch(repo: repo, check: check)
 
     private

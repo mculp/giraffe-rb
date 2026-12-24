@@ -122,11 +122,19 @@ runner.review_comment_pages = [[{
 }]]
 runner.thread_pages = [runner.thread_page([thread])]
 
+risk_note = {
+  "node_id" => "IC_RISK", "id" => 103, "body" => "#{PrGraph::GitHub::RiskNote::MARKER}\n### Risk: high",
+  "user" => user("BOT_REVIEW_BOT_1", "review-bot[bot]", "Bot"),
+  "created_at" => "2026-09-08T12:05:00Z", "updated_at" => "2026-09-08T12:05:00Z"
+}
+runner.issue_pages.first.insert(1, risk_note)
+
 pending = adapter.reconcile(
   repo: "acme/app", pr_number: 17, candidate_sha: SHA_A, wake_id: WAKE, baseline_at: BASELINE
 )
 assert(pending["overall"] == "pending", "unprocessed automated feedback did not remain pending")
 early = pending["feedback"].find { |item| item["feedback_id"] == "issue_comment:IC_CLAUDE" }
+assert(pending["feedback"].none? { |item| item["feedback_id"] == "issue_comment:IC_RISK" }, "Giraffe's own risk note was read as feedback")
 human = pending["feedback"].find { |item| item["feedback_id"] == "issue_comment:IC_HUMAN" }
 empty = pending["feedback"].find { |item| item["feedback_id"] == "review:PRR_EMPTY" }
 assert(early, "pre-baseline automated feedback was filtered out")
