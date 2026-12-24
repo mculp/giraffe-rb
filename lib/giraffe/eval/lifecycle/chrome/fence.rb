@@ -15,6 +15,8 @@ module Giraffe
         class Fence
           ORIGIN = "http://localhost"
           PAGE = "#{ORIGIN}/".freeze
+          # Chrome takes two ways round a proxy: straight to this machine's own servers, and over UDP for a call.
+          NO_WAY_ROUND = %w[--proxy-bypass-list=<-loopback> --webrtc-ip-handling-policy=disable_non_proxied_udp].freeze
           TICK = 0.02
           # Seconds to wait for a file, for when whoever opened the page is gone.
           PATIENCE = 10
@@ -25,12 +27,11 @@ module Giraffe
             @tray, @threads = tray, []
           end
 
-          # Yields where Chrome finds the document, and the flags that keep Chrome behind the fence. Without the second flag
-          # it would go to localhost by itself.
+          # Yields where Chrome finds the document, and the flags that keep Chrome behind the fence.
           def open(document)
             @document, server = document.gsub("file://", ORIGIN), TCPServer.new("127.0.0.1", 0)
             threads << Thread.new { loop { receive(server.accept) } }
-            yield PAGE, ["--proxy-server=127.0.0.1:#{server.addr[1]}", "--proxy-bypass-list=<-loopback>"]
+            yield PAGE, ["--proxy-server=127.0.0.1:#{server.addr[1]}", *NO_WAY_ROUND]
           ensure
             close(server)
           end
