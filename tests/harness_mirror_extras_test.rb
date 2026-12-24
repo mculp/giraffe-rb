@@ -232,7 +232,7 @@ class HarnessMirrorExtrasSafetyTest < Minitest::Test
 
   def test_hydration_stage_directly_rejects_unsafe_tool_output_names
     stage = PrGraph::HydrationStage.new(File.join(tmp, "direct", "run.jsonl"))
-    snapshot = PrGraph::HydrationRecords::Snapshot.new(journals: sample_journals, blobs: {}, manifests: {}, tool_outputs: {"../escape.json" => "{}"}, calls: [])
+    snapshot = PrGraph::HydrationRecords::Snapshot.new(journals: sample_journals, blobs: {}, manifests: {}, tool_outputs: {"../escape.json" => "{}"}, calls: [], state: nil)
     assert_raises(PrGraph::Store::Error) { stage.install(snapshot) { |_path| } }
     refute File.exist?(File.join(tmp, "direct", "escape.json"))
   end
