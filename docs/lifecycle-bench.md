@@ -28,6 +28,10 @@ in. Anywhere but on macOS, add `--unsandboxed`, because the sandbox around the c
 Both arms have the same model, effort, spending limit, time limit, sandbox and commands. In both, Claude's shell finds the
 trial's `gh` and the bench's Ruby first, whatever the user's login files put on `PATH`.
 
+Chrome cannot start in the sandbox, so the bench opens every page outside it, for the arms, for CI and for the grader. An
+arm writes those pages, so Chrome gets no network and no disk: it can load only files that the program that opened the page
+may read itself.
+
 ## When a pull request is ready
 
 Every one of these has to hold for the last commit:

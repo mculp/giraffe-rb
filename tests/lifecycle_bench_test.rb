@@ -221,7 +221,7 @@ class LifecycleChromeDeskTest < Minitest::Test
   def open_page
     Dir.mktmpdir do |root|
       File.write(File.join(root, "page.html"), "hello")
-      Chrome::Desk.new(root, browser: Browser.new).serve { yield(root) }
+      Chrome::Desk.new(root, browser: ->(_tray) { Browser.new }).serve { yield(root) }
     end
   end
 

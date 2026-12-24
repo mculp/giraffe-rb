@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "../scenario"
+require_relative "fence"
 require File.join(Giraffe::Eval::Lifecycle::ROOT, "shop", "browser", "chrome")
 
 module Giraffe
@@ -12,8 +13,10 @@ module Giraffe
         # start in there, so this side of the sandbox opens the page and gives back what it became or a picture of it.
         class Desk
           TICK = 0.05
+          FENCED = ->(tray) { Browser::Chrome.new(page: Fence.new(tray)) }
 
-          def initialize(directory, browser: Browser::Chrome.new)
+          # +browser+ makes the browser for one request, which has a tray of its own.
+          def initialize(directory, browser: FENCED)
             @directory, @browser, @closing = directory, browser, false
             @taken, @workers = [], []
           end
@@ -49,13 +52,15 @@ module Giraffe
             result = path.sub("request.json", "result.png")
             produce(JSON.parse(File.read(path)), path: result)
             File.rename(result, path.sub("request.json", "answer"))
-          rescue SystemCallError, JSON::ParserError => e
+          rescue StandardError => e
             File.write(path.sub("request.json", "failure"), e.message)
           end
 
+          # The page's text comes back as it would read without the fence.
           def produce(request, path:)
-            document = request.fetch("document")
-            request["picture"] ? browser.picture(document, path: path, width: request.fetch("width")) : File.write(path, browser.dom(document))
+            document, chrome = request.fetch("document"), browser.call(File.dirname(path))
+            return chrome.picture(document, path: path, width: request.fetch("width")) if request["picture"]
+            File.binwrite(path, chrome.dom(document).b.gsub(Fence::ORIGIN, "file://"))
           end
         end
       end
