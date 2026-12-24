@@ -4,6 +4,7 @@ require "json"
 require "minitest/autorun"
 require "open3"
 require "rbconfig"
+require "timeout"
 require "tmpdir"
 require_relative "support/control_utf8_cli_fixture"
 
@@ -14,6 +15,23 @@ class CliUtf8LocaleTest < Minitest::Test
     ticket_path = write_ticket
     project_path = write_project
     [C_LOCALE, UNSET_LOCALE].each { |env| assert_usable_locale(env, ticket_path: ticket_path, project_path: project_path) }
+  end
+
+  # The background writer is a process of its own. A frozen run with any non-ASCII text used to stop it before its first step.
+  def test_background_start_hands_off_a_run_with_utf8_text_under_c_and_unset_locale
+    ticket_path = write_ticket
+    [C_LOCALE, UNSET_LOCALE].each { |env| assert_background_start(env, ticket_path: ticket_path) }
+  end
+
+  private def assert_background_start(env, ticket_path:)
+    out, err, status = run_cli(env, "start", "--ticket-file", ticket_path, "--config", config_path, "--background")
+    assert status.success?, "start --background failed under #{env.inspect}: #{err}"
+    assert_equal "accepted", JSON.parse(out).fetch("status")
+    wait_for_writer(JSON.parse(out).fetch("path"))
+  end
+
+  private def wait_for_writer(path)
+    File.open(File.join(File.dirname(path), "harness.lock"), File::RDWR | File::CREAT) { |lock| Timeout.timeout(30) { lock.flock(File::LOCK_EX) } }
   end
 
   private def assert_usable_locale(env, ticket_path:, project_path:)

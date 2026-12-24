@@ -2,6 +2,7 @@
 
 require "rbconfig"
 require "io/wait"
+require_relative "../utf8"
 require_relative "../harness"
 require_relative "../completion"
 
@@ -97,4 +98,8 @@ module Giraffe
   end
 end
 
-Giraffe::Background.run(ARGV) if $PROGRAM_NAME == __FILE__
+# This is a process of its own, so the CLI's UTF-8 setup does not reach it.
+if $PROGRAM_NAME == __FILE__
+  Giraffe::Utf8.configure!
+  Giraffe::Background.run(Giraffe::Utf8.args(ARGV))
+end
