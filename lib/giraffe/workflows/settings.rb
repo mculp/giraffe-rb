@@ -23,7 +23,7 @@ module Giraffe
         raise Invalid, "Invalid workflow_models" unless models.is_a?(Array) && models.all? { |v| v.is_a?(String) && v.match?(/\A[a-z0-9][a-z0-9.\-\[\]]{0,99}\z/) }
       end
 
-      # Trusted tools are registered only in the repository's own config file.
+      # Trusted tools are registered only in the repository's own config file or a pack it extends.
       def self.validate_tools!(tools)
         raise Invalid, "workflow_tools must map labels to tool entries" unless tools.is_a?(Hash)
         tools.each { |label, tool| tool_entry!(label: label, tool: tool) }

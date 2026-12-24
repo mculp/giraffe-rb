@@ -1,6 +1,6 @@
 import { button, el, icon, money } from './view.mjs'
 import { title } from './model.mjs'
-import { LOOP_EXITS, builtins, declaration, declared, defaultSkip, droppedRequirements, endings, entry, isBuiltin, kinds, optionState, removable, scopes, stages, toolOf } from './studio-model.mjs'
+import { LOOP_EXITS, builtins, declaration, declared, defaultSkip, droppedRequirements, endings, entry, isBuiltin, isFileBacked, kinds, optionState, removable, scopes, stages, toolOf } from './studio-model.mjs'
 
 export function tool(action, label, glyph, value = '') {
   const b = button('tool', action, value, icon(glyph))
@@ -77,6 +77,7 @@ export function metadata(studio) {
       form.finish === 'PUBLISH' ? 'Can push a branch and open a draft PR. Stopping at a draft is intentional. The run is not delivered.' :
         form.finish === 'PLAN' ? 'Stop before Build. No code changes or publication.' : 'Build and verify locally. No push or draft PR.'))
   if (base) block.prepend(el('p', 'wf-note', 'You are creating a copy. Giraffe’s built-in workflow stays available.'))
+  else if (isFileBacked(library, draft)) block.prepend(el('p', 'wf-note', 'You are creating a copy. The workflow file stays unchanged.'))
   return block
 }
 
@@ -228,6 +229,7 @@ export function coreFields(studio) {
     el('div', 'wf-spec', el('span', 'muted', 'Authority'), authority[selected] || 'Read only'))
   if (!decls.length) return area
   if (isBuiltin(draft)) area.append(el('p', 'wf-help', 'Applying changes creates a personal copy.'))
+  else if (isFileBacked(studio.library, draft)) area.append(el('p', 'wf-help', 'Applying changes creates a copy. The workflow file stays unchanged.'))
   for (const decl of decls) area.append(optionRow(studio, decl, own[decl.key]))
   area.append(el('div', 'wf-diff'))
   const sources = reusable(studio, selected)

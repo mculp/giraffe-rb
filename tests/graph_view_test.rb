@@ -530,7 +530,8 @@ class GraphViewCliTest < Minitest::Test
   def test_cli_read_commands_accept_run_id_with_config_and_require_config_for_bare_id
     config_path = write_cli_config
     %w[status graph events].each { |cmd| assert_cli_by_run_id(cmd, config_path: config_path) }
-    _out, err, status = cli("status", subject.id)
+    # Outside a Git checkout there is no configuration to discover.
+    _out, err, status = Dir.mktmpdir { |dir| Dir.chdir(dir) { cli("status", subject.id) } }
     assert_equal 1, status
     assert_includes err, "--config is required"
   end

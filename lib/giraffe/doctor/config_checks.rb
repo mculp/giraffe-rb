@@ -1,14 +1,16 @@
 # frozen_string_literal: true
 
-require "open3"
 require_relative "../config"
+require_relative "../config/extends_loader"
 require_relative "../config/repo_location"
 require_relative "check"
+require_relative "path_checks"
 require_relative "profile_checks"
+require_relative "workflow_checks"
 
 module Giraffe
   class Doctor
-    # Validates configuration syntax/schema, repository and runs_dir paths, and declared instruction/skill files.
+    # Validates configuration syntax/schema, repository and runs_dir paths, profile files, and file-backed workflows.
     class ConfigChecks
       State = Data.define(:config_data, :root, :repo)
 
@@ -18,8 +20,8 @@ module Giraffe
 
       def call
         return from_loaded_config if config
-        return no_config_result unless config_path
-        from_config_file
+        resolved = config_path || Config.discover(cwd)
+        resolved ? from_config_file(resolved) : no_config_result
       end
 
       private
@@ -29,28 +31,28 @@ module Giraffe
       def from_loaded_config
         data = config.data
         state = State.new(config_data: data, root: data["repo"], repo: data["repo"])
-        checks = [Check.pass("config", summary: "Configuration is valid"), repo_check(data["repo"]),
-                  runs_dir_check(data["runs_dir"]), ProfileChecks.for_loaded(data)]
+        checks = [Check.pass("config", summary: "Configuration is valid"), PathChecks.repo(data["repo"]),
+                  PathChecks.runs_dir(data["runs_dir"]), ProfileChecks.for_loaded(data), WorkflowChecks.call(config)]
         [checks, state]
       end
 
       def no_config_result
-        detail = "Pass --config FILE to validate repository settings, paths, instructions, skills, and checks."
+        detail = "No configuration was found from #{cwd} up to its Git root. Pass --config FILE to validate repository settings, paths, instructions, skills, and checks."
         checks = [Check.warn("config", summary: "No config file specified", detail: detail, fix: "Run bin/giraffe doctor --config FILE"),
-                  repo_check(cwd, blocking: false)]
+                  PathChecks.repo(cwd, blocking: false)]
         [checks, State.new(config_data: nil, root: cwd, repo: cwd)]
       end
 
-      def from_config_file
-        full = File.expand_path(config_path)
+      def from_config_file(path)
+        full = File.expand_path(path)
         return missing_file_result(full) unless File.file?(full)
-        evaluate_raw(Config.parse(full), full: full)
+        evaluate(Config::ExtendsLoader.load(full, validate_keys: false), full: full)
       rescue Error => error
         parse_error_result(full, error: error)
       end
 
       def parse_error_result(full, error:)
-        check = Check.fail("config", summary: "Config file could not be parsed", detail: error.message, fix: "Fix JSON or YAML syntax in #{full}")
+        check = Check.fail("config", summary: "Config file could not be parsed", detail: error.message, fix: "Fix the syntax or extends entries of #{full}")
         [[check], State.new(config_data: nil, root: File.dirname(full), repo: cwd)]
       end
 
@@ -59,12 +61,18 @@ module Giraffe
         [[check], State.new(config_data: nil, root: File.dirname(full), repo: cwd)]
       end
 
-      def evaluate_raw(raw, full:)
-        root = File.dirname(full)
-        data = resolved_data(raw, root: root)
-        checks = [validate_check(data, full: full, omitted: %w[checks spec_command] - raw.keys), repo_check(data["repo"]),
-                  runs_dir_check(data["runs_dir"]), ProfileChecks.new(data: data, root: root).call]
-        [checks, State.new(config_data: data, root: root, repo: data["repo"])]
+      def evaluate(loaded, full:)
+        data = resolved_data(loaded.data, root: loaded.root)
+        checks = file_checks(data, loaded: loaded, full: full)
+        [checks, State.new(config_data: data, root: loaded.root, repo: data["repo"])]
+      end
+
+      def file_checks(data, loaded:, full:)
+        omitted = %w[checks spec_command] - loaded.data.keys
+        validity = validate_check(data, full: full, omitted: omitted)
+        checks = [validity, PathChecks.repo(data["repo"]), PathChecks.runs_dir(data["runs_dir"]), ProfileChecks.new(data: data, root: loaded.root).call]
+        return checks unless validity["status"] == "pass"
+        checks << WorkflowChecks.call(Config.new(data, resolved: true, omitted: omitted).with_workflow_dirs(loaded.workflow_dirs))
       end
 
       def resolved_data(raw, root:)
@@ -87,47 +95,6 @@ module Giraffe
         Check.pass("config", summary: "Configuration is valid", detail: full)
       rescue Error, Workflows::Invalid => error
         Check.fail("config", summary: "Configuration validation failed", detail: error.message, fix: "Fix invalid keys or values in #{full}")
-      end
-
-      def repo_check(path, blocking: true)
-        loc = Config::RepoLocation.resolve(path)
-        return Check.pass("repo", summary: "Git repository is ready", detail: repo_detail(loc)) if File.directory?(path) && git_repo?(loc.git_root)
-        detail = File.directory?(path) ? "#{path} is not a Git repository" : "#{path} does not exist"
-        fix = "Set repo in config to an existing Git checkout"
-        blocking ? Check.fail("repo", summary: "Repository path is not a valid Git repo", detail: detail, fix: fix) : Check.warn("repo", summary: "Current directory is not a Git repo", detail: detail, fix: fix)
-      end
-
-      def repo_detail(loc)
-        loc.monorepo? ? "#{loc.repo} (git root: #{loc.git_root}, subdir: #{loc.repo_subdir})" : loc.repo
-      end
-
-      def git_repo?(path)
-        return false unless File.directory?(path)
-        File.exist?(File.join(path, ".git")) || git_rev_parse?(path)
-      end
-
-      def git_rev_parse?(path)
-        Open3.capture3("git", "-C", path, "rev-parse", "--git-dir").last.success?
-      rescue SystemCallError
-        false
-      end
-
-      def runs_dir_check(path)
-        return writable_dir_check(path) if File.exist?(path)
-        parent = nearest_existing_parent(path)
-        return Check.pass("runs_dir", summary: "runs_dir parent is writable", detail: "#{path} (parent: #{parent})") if parent && File.writable?(parent)
-        Check.fail("runs_dir", summary: "runs_dir cannot be created", detail: "#{path} has no writable parent directory", fix: "Choose a writable runs_dir path")
-      end
-
-      def writable_dir_check(path)
-        return Check.pass("runs_dir", summary: "runs_dir exists and is writable", detail: path) if File.directory?(path) && File.writable?(path)
-        Check.fail("runs_dir", summary: "runs_dir is not a writable directory", detail: path, fix: "Ensure #{path} is a writable directory")
-      end
-
-      def nearest_existing_parent(path)
-        current = File.dirname(path)
-        current = File.dirname(current) until File.exist?(current) || current == File.dirname(current)
-        File.directory?(current) ? current : nil
       end
     end
   end

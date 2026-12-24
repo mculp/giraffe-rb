@@ -33,6 +33,27 @@ class ConfigYamlTest < Minitest::Test
     assert_bad_yaml("checks: [unterminated\n")
   end
 
+  def test_discover_finds_config_in_repo_root_subdir_and_stops_at_git
+    yml = seed_discoverable_repo
+    assert_equal [yml, yml], [Giraffe::Config.discover(root), Giraffe::Config.discover(File.join(root, "app", "models"))]
+    child_repo = File.join(root, "subrepo").tap { |dir| FileUtils.mkdir_p(dir) }
+    File.write(File.join(child_repo, ".git"), "gitdir: /tmp/worktree\n")
+    assert_nil Giraffe::Config.discover(child_repo)
+  end
+
+  def test_discover_ignores_configs_outside_a_checkout
+    write_yaml(File.join(dotdir, "config.yml"), body: base_yaml)
+    assert_nil Giraffe::Config.discover(root)
+    seed_discoverable_repo
+    assert_nil Giraffe::Config.discover(File.join(root, "missing"))
+  end
+
+  def test_discover_refuses_a_config_another_user_owns
+    seed_discoverable_repo
+    error = assert_raises(Giraffe::Error) { Giraffe::Config::Discovery.find(root, owner: Process.euid + 1) }
+    assert_match(/another user owns; pass --config/, error.message)
+  end
+
   private
 
   attr_reader :root, :dotdir
@@ -54,6 +75,13 @@ class ConfigYamlTest < Minitest::Test
   def write_yaml(path, body:)
     File.write(path, body)
     path
+  end
+
+  def seed_discoverable_repo
+    FileUtils.mkdir_p(File.join(root, ".git"))
+    FileUtils.mkdir_p(File.join(root, "app", "models"))
+    File.write(File.join(root, "giraffe.json"), "{}")
+    write_yaml(File.join(dotdir, "config.yml"), body: base_yaml)
   end
 
   def assert_bad_yaml(body)

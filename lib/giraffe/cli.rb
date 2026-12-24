@@ -77,7 +77,7 @@ module Giraffe
     end
 
     def start
-      config = Config.load(options[:config], overrides: options[:dry_run] ? {"dry_run" => true} : {})
+      config = Config.load(options.fetch(:config) { Config.discover }, overrides: options[:dry_run] ? {"dry_run" => true} : {})
       config = config.pinned(Workflows::Library.new(config).resolve(options[:workflow]))
       ticket = Tickets.load(identifier: args.shift, file: options[:ticket_file])
       return controller.start(config, ticket: ticket) unless config["dry_run"]

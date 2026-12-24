@@ -3,9 +3,9 @@
 module Giraffe
   module CliHelp
     USAGE = <<~TEXT.freeze
-      Usage: giraffe start TICKET --config FILE [--workflow ID] [--ticket-file FILE] [--dry-run | --background]
-             giraffe project_preview PROJECT_ID --config FILE [--project-file FILE]
-             giraffe project_start PROJECT_ID --config FILE [--project-file FILE] [--workflow ID] [--background]
+      Usage: giraffe start TICKET [--config FILE] [--workflow ID] [--ticket-file FILE] [--dry-run | --background]
+             giraffe project_preview PROJECT_ID [--config FILE] [--project-file FILE]
+             giraffe project_start PROJECT_ID [--config FILE] [--project-file FILE] [--workflow ID] [--background]
              giraffe project_tick RUN.jsonl
              giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N] [--max-model-calls N] [--max-run-seconds N]
              giraffe promote RUN.jsonl [--background]
@@ -25,6 +25,7 @@ module Giraffe
              giraffe runs [--config FILE] [--runs-dir DIR] [--limit N] [--json]
              giraffe restore RUN_ID --context REF --ticket ID --destination DIR
              giraffe restore RUN_ID --database PATH --ticket ID --destination DIR
+      Without --config, start, project_start, control, doctor and run IDs use the nearest .giraffe/config.yml in this Git checkout.
       giraffe runs lists the newest local runs first; --limit N defaults to 20.
       Use --request-id ID on start, resume, promote, harness, answer, approve, cancel or sync for safe retries.
       Use --actor NAME to record who approved, requested changes, promoted or confirmed an edit (default: local).
