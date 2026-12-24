@@ -38,7 +38,7 @@ module Giraffe
           rescue Refused => e
             stop(e.message)
           rescue Unsupported => e
-            stop(note("unsupported", entry: "this GitHub does not support #{e.message}"))
+            stop("this GitHub does not support #{note('unsupported', entry: e.message)}")
           end
 
           private

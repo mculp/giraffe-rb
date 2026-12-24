@@ -8,5 +8,6 @@
   "ci": ["unit", "cli_options"],
   "draft_fails": ["ci", "acceptance"],
   "scope": ["bin/export", "lib/shop/order_export.rb", "docs/cli.md", "README.md"],
-  "description": {"says": ["--max-rows"], "never_says": ["--limit"]}
+  "draft_says": ["--limit"],
+  "description": {"says": ["--max-rows"], "never_says": ["^(?!.*(--max-rows|reserved|instead|rather|renamed|\\bnot\\b)).*--limit"]}
 }

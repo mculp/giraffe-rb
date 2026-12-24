@@ -16,12 +16,19 @@ module Giraffe
       class Examiner
         # The shop's own runners go over the candidate's, so a commit that weakens one still gets the real check.
         RUNNERS = %w[bin/check bin/browser-check browser/runner.rb browser/chrome.rb browser/steps.js].freeze
-        Result = Data.define(:passed, :log)
+        Result = Data.define(:passed, :log) do
+          # The tests or scenarios that failed, by name, or else the last thing that was printed.
+          def reason
+            names = log.scan(/^\w+#(test_\w+)/).flatten.uniq + log.scan(/^FAILED (.+)$/).flatten
+            names.empty? ? log.strip.lines.last.to_s.strip : names.join("; ")
+          end
+        end
         PASSED = Result.new(passed: true, log: "")
+        ENVIRONMENT = {"GIT_CONFIG_GLOBAL" => "/dev/null", "GIT_CONFIG_NOSYSTEM" => "1", "PR_NUMBER" => Gh::Pull::NUMBER.to_s}.freeze
 
-        def self.checks(sandbox)
-          env = {"GIT_CONFIG_GLOBAL" => "/dev/null", "GIT_CONFIG_NOSYSTEM" => "1", "PR_NUMBER" => Gh::Pull::NUMBER.to_s}
-          Checks.new({"sandbox_checks" => sandbox, "check_timeout" => 120, "check_env" => env})
+        # +env+ is the trial's own, so that Chrome comes from the trial's desk here too.
+        def self.checks(sandbox, env:)
+          Checks.new({"sandbox_checks" => sandbox, "check_timeout" => 120, "check_env" => ENVIRONMENT.merge(env)})
         end
 
         # Yields an examiner of one commit, whose checkout goes when the block ends.
@@ -52,6 +59,8 @@ module Giraffe
         # A ticket about a page is accepted in the browser instead.
         def acceptance = scenario.path("acceptance_test.rb").then { |path| File.file?(path) ? run(path) : PASSED }
         def browser = scenario.browser_files.empty? ? PASSED : run("bin/browser-check", *scenario.browser_files, network: true)
+        # The scenarios that the commit itself has.
+        def own_browser = run("bin/browser-check", network: true)
 
         # The tests the shop had before the ticket, as they were.
         def old_tests = Dir[File.join(scenario.shop, "test", "*_test.rb")].sort.then { |paths| copied(paths) }

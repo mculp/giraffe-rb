@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require_relative "chrome/desk"
 require_relative "examiner"
 require_relative "scenario"
 require_relative "stage"
@@ -13,21 +14,23 @@ module Giraffe
       class ScenarioCheck
         GATES = %w[ci acceptance old_tests browser findings].freeze
 
-        def initialize(checks:)
-          @checks = checks
+        def initialize(sandbox:)
+          @sandbox = sandbox
         end
 
         def call(scenario)
-          Stage.open(scenario) do |stage|
-            before = failures(scenario, stage: stage, sha: stage.base)
-            steps = scenario.steps.to_h { |directory| [File.basename(directory), commit(scenario, stage: stage, files: directory)] }
-            row(scenario, before: before, steps: steps)
-          end
+          Stage.open(scenario) { |stage| Chrome::Desk.new(stage.desk).serve { check(scenario, stage: stage) } }
         end
 
         private
 
-        attr_reader :checks
+        attr_reader :sandbox
+
+        def check(scenario, stage:)
+          before = failures(scenario, stage: stage, sha: stage.base)
+          steps = scenario.steps.to_h { |directory| [File.basename(directory), commit(scenario, stage: stage, files: directory)] }
+          row(scenario, before: before, steps: steps)
+        end
 
         def row(scenario, before:, steps:)
           expected = {"draft" => scenario.draft_fails.sort, "solution" => []}.slice(*steps.keys)
@@ -44,7 +47,7 @@ module Giraffe
         end
 
         def failures(scenario, stage:, sha:)
-          Examiner.open(scenario, origin: stage.origin, sha: sha, checks: checks) do |examiner|
+          Examiner.open(scenario, origin: stage.origin, sha: sha, checks: Examiner.checks(sandbox, env: stage.env)) do |examiner|
             GATES.reject { |gate| holds?(gate, scenario: scenario, examiner: examiner) }
           end
         end

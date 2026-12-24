@@ -8,7 +8,7 @@ module Browser
   class Chrome
     NAMES = %w[google-chrome google-chrome-stable chromium chromium-browser].freeze
     MAC = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    FLAGS = %w[--headless=new --no-sandbox --disable-gpu --no-first-run --disable-background-networking --disable-component-update
+    FLAGS = %w[--headless=new --disable-gpu --no-first-run --disable-background-networking --disable-component-update
                --disable-sync --hide-scrollbars --allow-file-access-from-files --virtual-time-budget=4000].freeze
     TIMEOUT = 30
 
@@ -35,6 +35,8 @@ module Browser
     end
 
     def spawn(home, flags:)
+      # Chrome refuses to start as root with its own sandbox, which is how a container runs it.
+      flags += ["--no-sandbox"] if Process.uid.zero?
       Process.spawn(self.class.path, *FLAGS, *flags, "--user-data-dir=#{home}/profile", "file://#{home}/page.html", out: "#{home}/out", err: File::NULL, pgroup: true)
     end
 

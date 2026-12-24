@@ -1,0 +1,62 @@
+# frozen_string_literal: true
+
+require "fileutils"
+require_relative "chrome/desk"
+require_relative "forge"
+require_relative "readiness"
+require_relative "stage"
+
+module Giraffe
+  module Eval
+    module Lifecycle
+      # One arm taking one ticket from nothing to a pull request, graded before its directory goes.
+      class Trial
+        # What a person finds when they open the pull request, by whether it is ready and whether the arm said so.
+        OUTCOMES = {[true, true] => "ready", [true, false] => "unsure", [false, true] => "false_ready", [false, false] => "stopped"}.freeze
+
+        def initialize(out_dir:, sandbox:, pace:)
+          @out_dir, @sandbox, @pace = out_dir, sandbox, pace
+        end
+
+        # A trial that breaks is a row of its own, and the others still run. Its spend is unknown, so all of it counts.
+        def call(seat, limits:)
+          Stage.open(seat.scenario) { |stage| Chrome::Desk.new(stage.desk).serve { seat.row.merge(run(seat, stage: stage, limits: limits)) } }
+        rescue StandardError => e
+          seat.row.merge("outcome" => "void", "error" => "#{e.class}: #{e.message}", "cost_usd" => limits.budget)
+        end
+
+        private
+
+        attr_reader :out_dir, :sandbox, :pace
+
+        def run(seat, stage:, limits:)
+          checks = Examiner.checks(sandbox, env: stage.env)
+          forge = Forge.new(seat.scenario, stage: stage, checks: checks, pace: pace)
+          report = forge.serve { timed { seat.arm.call(seat.scenario, stage: stage, limits: limits) } }
+          raise Error, "the simulated GitHub broke: #{forge.error}" if forge.error
+          report.merge(grade(seat, report: report, stage: stage, checks: checks)).tap { |row| keep(seat, stage: stage, head: row["head"]) }
+        end
+
+        def timed
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          yield.merge("minutes" => ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) / 60).round(2))
+        end
+
+        def grade(seat, report:, stage:, checks:)
+          result = Readiness.new(seat.scenario, stage: stage, checks: checks).call
+          state = stage.state.read
+          {**result, "outcome" => OUTCOMES.fetch([result["ready"], report["claimed"]]), "pushes" => state["commits"].size,
+           "unsupported" => state["unsupported"], "cost_usd" => (report["settled_usd"] + report["reserved_usd"]).round(8)}
+        end
+
+        # What the row was made from: the pull request, its diff and the arm's own record.
+        def keep(seat, stage:, head:)
+          target = File.join(out_dir, "trials", seat.name)
+          FileUtils.mkdir_p(target)
+          File.write(File.join(target, "change.patch"), Gh::Origin.new(stage.origin).diff(stage.base, head: head)) if head
+          FileUtils.cp([File.join(stage.github, "state.json"), *seat.arm.evidence(stage)], target)
+        end
+      end
+    end
+  end
+end

@@ -31,6 +31,7 @@ module Giraffe
             end
           end
 
+          def exists?(path, at:) = !git("cat-file", "-e", "#{at}:#{path}").nil?
           def lines(path, at:) = git("show", "#{at}:#{path}").to_s.lines.map(&:chomp)
 
           private

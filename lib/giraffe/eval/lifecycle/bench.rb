@@ -1,0 +1,83 @@
+# frozen_string_literal: true
+
+require_relative "../arm"
+require_relative "../../ordered_pool"
+require_relative "giraffe_arm"
+require_relative "limits"
+require_relative "plain_arm"
+require_relative "purse"
+require_relative "rehearsal"
+require_relative "scenario_check"
+require_relative "scorecard"
+require_relative "seat"
+require_relative "trial"
+
+module Giraffe
+  module Eval
+    module Lifecycle
+      # Every ticket under every arm, as many times as asked. The arms of one ticket start before the next ticket does, so a
+      # spent budget still leaves pairs.
+      class Bench
+        # A rehearsal has no model to wait for, so nothing else waits either.
+        PACES = {"live" => Forge::LIVE, "rehearse" => Forge::Pace.new(ci: 0, review: 0)}.freeze
+        WAITS = {"live" => {}, "rehearse" => {"poll_seconds" => 1, "bot_review_timeout" => 40}}.freeze
+        UNSANDBOXED = {"sandbox_checks" => false, "build_sandbox" => "off"}.freeze
+
+        def initialize(options, out_dir:, io: $stdout)
+          @options, @out_dir, @io = options, out_dir, io
+          @scenarios, @purse = Scenario.select(options[:tickets]), Purse.new(options[:max_cost_usd].to_f)
+        end
+
+        # Whether the bench did what was asked: every ticket is sound, or every trial was graded.
+        def call = options[:mode] == "verify" ? verify : compare
+
+        private
+
+        attr_reader :options, :out_dir, :io, :scenarios, :purse
+
+        def verify
+          checker = ScenarioCheck.new(sandbox: options[:sandbox])
+          rows = OrderedPool.map(scenarios, limit: options[:jobs]) { |scenario| checker.call(scenario).tap { |row| io.puts("#{row['verified'] ? 'ok    ' : 'broken'} #{scenario.id}") } }
+          rows.all? { |row| row["verified"] }
+        end
+
+        def compare
+          rows = OrderedPool.map(seats, limit: options[:jobs]) { |seat| report(seat, row: attempt(seat)) }
+          scorecard = Scorecard.new(rows, arms: choices, scenarios: scenarios).tap { |card| card.write(out_dir) }
+          io.puts("", scorecard.markdown, "Scorecards: #{out_dir}/scorecard.{json,md}")
+          rows.all? { |row| Summary::OUTCOMES.include?(row["outcome"]) }
+        end
+
+        def rehearsing? = options[:mode] == "rehearse"
+        def choices = {"a" => options[:arm_a], "b" => (options[:arm_b] unless rehearsing?)}.compact
+
+        def seats
+          arms = choices.to_h { |side, choice| [side, build(Arm.resolve(choice))] }
+          (1..options[:rounds]).to_a.product(scenarios, arms.keys).map do |round, scenario, side|
+            Seat.new(scenario: scenario, side: side, label: choices[side], arm: arms[side], round: round)
+          end
+        end
+
+        def build(arm)
+          return giraffe(arm) unless arm.vanilla?
+          raise Error, "#{arm.name} cannot be rehearsed or is not Claude" if rehearsing? || arm.overrides["runner"] != "claude"
+          PlainArm.new(arm)
+        end
+
+        def giraffe(arm)
+          extra = WAITS.fetch(options[:mode]).merge(options[:sandbox] ? {} : UNSANDBOXED)
+          GiraffeArm.new(arm, extra: extra).then { |giraffe| rehearsing? ? Rehearsal.new(giraffe) : giraffe }
+        end
+
+        def attempt(seat)
+          return trial.call(seat, limits: limits) if rehearsing?
+          purse.spend(options[:trial_cost_usd]) { trial.call(seat, limits: limits) } || seat.row.merge("outcome" => "unpaid", "cost_usd" => 0.0)
+        end
+
+        def trial = Trial.new(out_dir: out_dir, sandbox: options[:sandbox], pace: PACES.fetch(options[:mode]))
+        def limits = Limits.new(budget: options[:trial_cost_usd], timeout: options[:timeout])
+        def report(seat, row:) = row.tap { io.puts("#{seat.name}: #{Scorecard::WORDS.fetch(row['outcome'])} (#{["$#{row['cost_usd'].round(2)}", *("#{row['minutes']} min" if row['minutes'])].join(', ')})") }
+      end
+    end
+  end
+end

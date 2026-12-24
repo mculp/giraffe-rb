@@ -1,0 +1,124 @@
+# frozen_string_literal: true
+
+require_relative "support/lifecycle_play"
+require_relative "../lib/giraffe/eval/lifecycle/chrome/client"
+require_relative "../lib/giraffe/eval/lifecycle/cli"
+
+# What each arm is told and allowed, and what counts as its own word that the pull request is ready.
+class LifecyclePlainArmTest < Minitest::Test
+  include Giraffe::Eval::Lifecycle
+
+  # Runs no model: it keeps the request and leaves a transcript that ends with +final+.
+  Session = Struct.new(:final, :timed_out, :request) do
+    def call(request)
+      self.request = request
+      File.write(request.transcript_path, "#{JSON.generate('type' => 'result', 'subtype' => 'success', 'is_error' => false, 'num_turns' => 3, 'total_cost_usd' => 0.4, 'result' => final)}\n")
+      {"status" => 0, "stderr" => "", "timed_out" => timed_out}
+    end
+  end
+
+  def test_only_a_last_line_that_says_so_claims_a_ready_pull_request
+    endings = {"All green.\nREADY FOR REVIEW" => true, "**READY FOR REVIEW**\n" => true, "It is not READY FOR REVIEW yet.\nNOT READY: CI is red" => false, "NOT READY FOR REVIEW" => false, "" => false}
+    assert_equal endings.values, endings.keys.map { |final| run_plain(Session.new(final, false))["claimed"] }
+  end
+
+  def test_a_session_that_ran_out_of_time_claims_nothing_and_still_costs
+    assert_equal ["timeout", false, 0.4], run_plain(Session.new("READY FOR REVIEW", true)).values_at("status", "claimed", "settled_usd")
+  end
+
+  def test_it_gets_the_ticket_the_rules_and_the_trials_own_commands
+    session = Session.new("READY FOR REVIEW", false)
+    run_plain(session)
+    assert_includes session.request.env["PATH"], stage.bin
+    ["SHOP-15", "rounded down to a whole cent", "CONTRIBUTING.md"].each { |text| assert_includes session.request.input, text }
+  end
+
+  # A push, a gh call and a browser check each write outside the clone. Nothing else there may be written.
+  def test_its_shell_may_write_where_those_commands_do
+    session = Session.new("", false)
+    run_plain(session)
+    settings = JSON.parse(session.request.argv[session.request.argv.index("--settings") + 1])
+    assert_empty stage.shared - settings.dig("sandbox", "filesystem", "allowWrite")
+    refute_includes settings.dig("sandbox", "filesystem", "allowWrite"), stage.bin
+  end
+
+  private
+
+  attr_reader :stage
+
+  def run_plain(session)
+    scenario = Scenario.select(["restocking_fee"]).first
+    arm = PlainArm.new(Giraffe::Eval::Arm.resolve("vanilla-sonnet56-high"), executor: session)
+    Stage.open(scenario) { |opened| (@stage = opened) && arm.call(scenario, stage: opened, limits: Limits.new(budget: 2.0, timeout: 60)) }
+  end
+end
+
+class LifecycleBenchTest < Minitest::Test
+  include Giraffe::Eval::Lifecycle
+
+  def test_trials_side_by_side_never_hold_more_than_the_cap
+    purse = Purse.new(5.0)
+    spent = purse.spend(3.0) { purse.spend(3.0) { flunk "over the cap" }.inspect.then { |inner| {"cost_usd" => 1.0, "inner" => inner} } }
+    assert_equal ["nil", {"cost_usd" => 4.0}, nil], [spent["inner"], purse.spend(4.0) { {"cost_usd" => 4.0} }, purse.spend(0.5) { flunk "nothing is left" }]
+  end
+
+  def test_only_a_live_run_needs_a_cap
+    assert_match(/--max-cost-usd/, assert_raises(Giraffe::Error) { Options.parse([]) }.message)
+    assert_equal %w[verify rehearse live], [%w[--verify], %w[--rehearse], %w[--max-cost-usd 30]].map { |argv| Options.parse(argv)[:mode] }
+  end
+
+  def test_the_scorecard_says_what_was_missing_and_never_calls_a_false_claim_ready
+    text = Scorecard.new([row("a", outcome: "ready"), row("b", outcome: "false_ready", gates: {"ci" => ["the unit check fails"]})], arms: {"a" => "one", "b" => "two"}, scenarios: Scenario.select(["restocking_fee"])).markdown
+    assert_includes text, "| Ready, and said so | 1 of 1 | 0 of 1 |"
+    assert_includes text, "- `restocking_fee`, two: the unit check fails"
+  end
+
+  # The whole of it, with a scripted model: a red check that renames what the pull request adds, and a wrong comment.
+  def test_giraffe_takes_a_ticket_from_nothing_to_a_pull_request_a_person_can_review
+    Dir.mktmpdir do |out_dir|
+      status = nil
+      told, = capture_io { status = Cli.call(["--rehearse", "--unsandboxed", "--tickets", "export_row_cap,restocking_fee", "--out-dir", out_dir], io: $stdout) }
+      assert_equal [0, 2], [status, summary(out_dir)["ready"]], told
+    end
+  end
+
+  private
+
+  def summary(out_dir) = JSON.parse(File.read(File.join(out_dir, "scorecard.json"))).dig("summary", "a")
+
+  def row(side, outcome:, gates: {})
+    {"scenario" => "restocking_fee", "side" => side, "outcome" => outcome, "gates" => gates, "cost_usd" => 0.5, "minutes" => 2.0}
+  end
+end
+
+# Chrome runs once, outside every sandbox, for whatever asks for it in a trial.
+class LifecycleChromeDeskTest < Minitest::Test
+  include Giraffe::Eval::Lifecycle
+
+  class Browser
+    def dom(document) = "<html>#{document}</html>"
+    def picture(_document, path:, width:) = File.binwrite(path, "PNG #{width}")
+  end
+
+  def test_a_page_comes_back_as_text
+    open_page { |root| assert_equal "<html>hello</html>", ask(root) }
+  end
+
+  def test_a_picture_lands_where_it_was_asked_for
+    open_page do |root|
+      ask(root, "--window-size=500,780", "--screenshot=#{root}/shot.png")
+      assert_equal "PNG 500", File.read(File.join(root, "shot.png"))
+    end
+  end
+
+  private
+
+  def open_page
+    Dir.mktmpdir do |root|
+      File.write(File.join(root, "page.html"), "hello")
+      Chrome::Desk.new(root, browser: Browser.new).serve { yield(root) }
+    end
+  end
+
+  def ask(root, *flags) = capture_io { Chrome::Client.new([*flags, "file://#{root}/page.html"], desk: root).call }.first
+end

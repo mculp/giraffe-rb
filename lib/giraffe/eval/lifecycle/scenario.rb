@@ -37,6 +37,8 @@ module Giraffe
         def wrong_findings = data.fetch("wrong_findings", [])
         def draft_fails = data.fetch("draft_fails", [])
         def description = {"says" => [], "never_says" => []}.merge(data.fetch("description", {}))
+        # What a description of the first version says, where that is no longer true of the last one.
+        def draft_words = data.fetch("draft_says", description.fetch("says"))
         def path(*names) = File.join(directory, *names)
         def held(*names) = File.expand_path(File.join("../..", *names), directory)
         def shop = held("shop")

@@ -1,0 +1,46 @@
+# frozen_string_literal: true
+
+require "fileutils"
+require "json"
+require "securerandom"
+
+module Giraffe
+  module Eval
+    module Lifecycle
+      module Chrome
+        # Is Chrome on a trial's PATH, as far as the shop's browser check uses it. It leaves the page on the bench's desk and
+        # hands over what comes back, so it works in a sandbox where Chrome cannot start.
+        class Client
+          TICK = 0.05
+
+          def initialize(argv, desk:)
+            @argv, @tray = argv, File.join(desk, SecureRandom.hex(8))
+          end
+
+          def call
+            ask
+            sleep(TICK) until File.exist?(answer)
+            picture ? FileUtils.cp(answer, picture) : $stdout.write(File.binread(answer))
+          end
+
+          private
+
+          attr_reader :argv, :tray
+
+          # Renamed into place, so that the desk never reads half a request.
+          def ask
+            Dir.mkdir(tray)
+            draft = File.join(tray, "draft.json")
+            File.write(draft, JSON.generate("document" => File.read(argv.last.delete_prefix("file://")), "picture" => !picture.nil?, "width" => width))
+            File.rename(draft, File.join(tray, "request.json"))
+          end
+
+          def answer = File.join(tray, "answer")
+          def picture = option("screenshot")
+          def width = option("window-size").to_i
+          def option(name) = argv.find { |flag| flag.start_with?("--#{name}=") }&.split("=", 2)&.last
+        end
+      end
+    end
+  end
+end

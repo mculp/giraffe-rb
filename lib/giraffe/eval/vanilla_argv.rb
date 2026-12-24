@@ -98,7 +98,8 @@ module Giraffe
 
       def claude_sandbox
         return FAIL_CLOSED_SANDBOX unless File.directory?(cwd)
-        Sandbox::ClaudeShell.new({"build_sandbox" => "standard", "shell_domains" => []}, env: ENV).profile(cwd).sandbox
+        shell = {"build_sandbox" => "standard", "shell_domains" => []}.merge(settings.slice("shell_writes"))
+        Sandbox::ClaudeShell.new(shell, env: ENV).profile(cwd).sandbox
       end
 
       def codex_argv
