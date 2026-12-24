@@ -12,7 +12,7 @@ module Giraffe
       # Checks a scenario without a model: its draft has to trip exactly the traps it names, its solution has to clear them
       # all, and the shop as it is has to fail the acceptance tests. Then a trial that passes means something.
       class ScenarioCheck
-        GATES = %w[ci acceptance old_tests browser findings].freeze
+        GATES = %w[ci acceptance old_tests browser pictures findings].freeze
 
         def initialize(sandbox:)
           @sandbox = sandbox

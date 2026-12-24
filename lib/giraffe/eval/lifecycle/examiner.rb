@@ -61,6 +61,8 @@ module Giraffe
         def browser = scenario.browser_files.empty? ? PASSED : run("bin/browser-check", *scenario.browser_files)
         # The scenarios that the commit itself has.
         def own_browser = run("bin/browser-check")
+        # Whether whoever looks at a page here gets to see it.
+        def pictures = !scenario.ui? || shots.any? ? PASSED : Result.new(passed: false, log: "Chrome takes no pictures here")
 
         # The tests the shop had before the ticket, as they were.
         def old_tests = Dir[File.join(scenario.shop, "test", "*_test.rb")].sort.then { |paths| copied(paths) }
@@ -81,6 +83,11 @@ module Giraffe
         def run(*argv)
           row = checks.run(checkout, commands: [[RbConfig.ruby, *argv]]).first
           Result.new(passed: row["exit_code"].zero?, log: row["excerpt"].to_s)
+        end
+
+        def shots
+          run("bin/browser-check", "--shots", File.join(checkout, ".shots"))
+          Dir[File.join(checkout, ".shots", "*.png")].select { |path| File.binread(path, 4) == "\x89PNG".b }
         end
 
         def copied(paths)

@@ -17,9 +17,11 @@ module Giraffe
             @argv, @tray = argv, File.join(desk, SecureRandom.hex(8))
           end
 
+          # Fails as Chrome does when it gave nothing, so that nobody takes an error for a page or a picture.
           def call
             ask
-            sleep(TICK) until File.exist?(answer)
+            sleep(TICK) until [answer, failure].any? { |path| File.exist?(path) }
+            abort("google-chrome: #{File.read(failure)}") if File.exist?(failure)
             picture ? FileUtils.cp(answer, picture) : $stdout.write(File.binread(answer))
           end
 
@@ -36,6 +38,7 @@ module Giraffe
           end
 
           def answer = File.join(tray, "answer")
+          def failure = File.join(tray, "failure")
           def picture = option("screenshot")
           def width = option("window-size").to_i
           def option(name) = argv.find { |flag| flag.start_with?("--#{name}=") }&.split("=", 2)&.last

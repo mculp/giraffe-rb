@@ -26,17 +26,7 @@ module Giraffe
             end
           end
 
-          # One workflow run for each commit that CI has seen, newest first.
-          def runs
-            state["commits"].to_a.reverse.map { |sha, row| run(sha, row: row) }
-          end
-
-          def run(sha, row:)
-            done = row["jobs"].all? { |job| job["conclusion"] }
-            {"databaseId" => row["run"], "headSha" => sha, "headBranch" => state.dig("pull", "head"), "status" => done ? "completed" : "in_progress",
-             "conclusion" => (row["jobs"].all? { |job| job["conclusion"] == "success" } ? "success" : "failure" if done).to_s, "name" => "ci", "workflowName" => "ci",
-             "event" => "pull_request", "createdAt" => row["pushed_at"], "url" => "https://github.com/#{state['repo']}/actions/runs/#{row['run']}", "jobs" => jobs(row)}
-          end
+          def runs = rest.runs.map { |row| run(row) }
 
           private
 
@@ -44,15 +34,21 @@ module Giraffe
 
           def head = rest.pull.dig("head", "sha")
 
+          def run(row)
+            {"databaseId" => row["id"], "number" => row["id"] - 5_000, "attempt" => 1, "headSha" => row["head_sha"], "headBranch" => row["head_branch"], "status" => row["status"],
+             "conclusion" => row["conclusion"].to_s, "name" => row["name"], "workflowName" => row["name"], "displayTitle" => state.dig("pull", "title"), "event" => row["event"],
+             "createdAt" => row["created_at"], "startedAt" => row["created_at"], "updatedAt" => row["created_at"], "url" => row["html_url"], "jobs" => jobs(row["head_sha"])}
+          end
+
           def names(row)
             {"id" => row["node_id"], "number" => row["number"], "title" => row["title"], "body" => row["body"], "url" => row["html_url"],
              "state" => row["state"].upcase, "isDraft" => row["draft"], "createdAt" => row["created_at"], "updatedAt" => row["updated_at"],
-             "author" => {"login" => AUTHOR["login"], "is_bot" => false}, "labels" => [], "assignees" => [], "mergedAt" => nil}
+             "author" => {"login" => AUTHOR["login"], "is_bot" => false}, "labels" => [], "assignees" => [], "closed" => false, "closedAt" => nil, "mergedAt" => nil, "mergedBy" => nil}
           end
 
           def branches(row)
             {"headRefName" => row.dig("head", "ref"), "headRefOid" => row.dig("head", "sha"), "baseRefName" => row.dig("base", "ref"),
-             "mergeable" => "MERGEABLE", "mergeStateStatus" => "CLEAN", "reviewDecision" => "", "reviewRequests" => []}
+             "mergeable" => "MERGEABLE", "mergeStateStatus" => row["mergeable_state"].upcase, "reviewDecision" => "", "reviewRequests" => []}
           end
 
           def activity(row)
@@ -70,8 +66,8 @@ module Giraffe
             {"files" => files, "changedFiles" => files.size, "commits" => origin.commits(base, head: head).map { |commit| {"oid" => commit["sha"], "messageHeadline" => commit.dig("commit", "message")} }}
           end
 
-          def jobs(row)
-            row["jobs"].map { |job| {"databaseId" => job["id"], "name" => job["name"], "status" => job["status"], "conclusion" => job["conclusion"].to_s} }
+          def jobs(sha)
+            rest.jobs(sha).map { |job| {"databaseId" => job["id"], "name" => job["name"], "status" => job["status"], "conclusion" => job["conclusion"].to_s} }
           end
         end
       end

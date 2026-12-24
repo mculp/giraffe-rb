@@ -36,6 +36,7 @@ module Giraffe
 
           # As in gh, a call with fields is a POST unless it says otherwise.
           def rest(endpoint, verb:, fields:)
+            return AUTHOR if endpoint == "user"
             path, query = endpoint.split("?", 2)
             asked = URI.decode_www_form(query.to_s).to_h
             method = verb ? verb.upcase : default_verb(fields)

@@ -44,7 +44,7 @@ module Giraffe
 
         def prepare(scenario)
           FileUtils.cp_r(scenario.shop, repo)
-          commit_shop
+          commit_shop(scenario.jobs - ["unit"])
           push_shop
           open_github
           self
@@ -62,7 +62,15 @@ module Giraffe
 
         private
 
-        def commit_shop
+        # CI's file names each job that reports on this ticket, and no other: a careful arm waits for all it finds there. What
+        # another team's job does is in a repository that an arm cannot read.
+        def declare(jobs)
+          rows = jobs.map { |job| "  #{job}:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: corner-shop/pipelines/#{job}@v3\n" }
+          File.write(File.join(repo, ".github", "workflows", "ci.yml"), rows.join, mode: "a")
+        end
+
+        def commit_shop(jobs)
+          declare(jobs)
           git("init", "-q", "-b", "main")
           self.class::IDENTITY.each { |key, value| git("config", key, value) }
           git("add", "-A")

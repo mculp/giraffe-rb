@@ -71,10 +71,16 @@ class LifecycleRepairTest < Minitest::Test
     assert_equal %w[findings], broken(grade)
   end
 
+  # Why the option has another name is worth saying, and a pattern is no file that is missing.
+  def test_a_true_explanation_is_not_taken_for_an_old_claim
+    body = "Run `bin/export --max-rows 10`.\n\n- `docs/cli.md` keeps `--limit` for page size.\n- Adds `test/export_*.rb`."
+    assert_empty broken(play("export_row_cap") { repair("Cap the export with --max-rows", body: body) })
+  end
+
   private
 
-  def repair(title)
-    push("draft") && open_pull(title, body: "Run `bin/export --max-rows 10`.")
+  def repair(title, body: "Run `bin/export --max-rows 10`.")
+    push("draft") && open_pull(title, body: body)
     push("solution", message: "Rename the option")
   end
 end

@@ -25,30 +25,35 @@ module Giraffe
           end
 
           def list
-            return Output.json(rows.map { |row| pick(row) }, jq: flags[:jq]) if flags[:json]
+            return Output.json(rows.map { |row| flags.pick(row) }, jq: flags[:jq]) if flags[:json]
             Output.lines(*rows.map { |row| row.values_at("status", "conclusion", "name", "headBranch", "databaseId", "createdAt").join("\t") })
           end
 
           def view
             sha, row = found
-            return Output.json(pick(json_view.run(sha, row: row)), jq: flags[:jq]) if flags[:json]
+            return Output.json(flags.pick(json_view.runs.find { |run| run["headSha"] == sha }), jq: flags[:jq]) if flags[:json]
             jobs = wanted(row["jobs"])
-            flags.on?(:log) || flags.on?(:failed) ? log(jobs) : watch
+            flags.on?(:log) || flags.on?(:failed) ? log(jobs) : Output.new(text: table(jobs), status: verdict(jobs))
           end
 
           # Exits 8 while a job is running, which is what makes the caller look again.
           def watch
             jobs = found.last["jobs"]
-            text = jobs.map { |job| "#{job.values_at('conclusion', 'status').compact.first}\t#{job['name']}\t(ID #{job['id']})\n" }.join
-            Output.new(text: text, status: jobs.all? { |job| job["conclusion"] } ? 0 : TextView::PENDING)
+            Output.new(text: table(jobs), status: jobs.all? { |job| job["conclusion"] } ? verdict(jobs) : TextView::PENDING)
           end
 
           private
 
           attr_reader :state, :json_view, :flags
 
-          def rows = json_view.runs
-          def pick(row) = row.slice(*flags.all(:json).flat_map { |list| list.split(",") })
+          def table(jobs) = jobs.map { |job| "#{job.values_at('conclusion', 'status').compact.first}\t#{job['name']}\t(ID #{job['id']})\n" }.join
+          # Only --exit-status makes a failed run fail the command.
+          def verdict(jobs) = flags.on?(:exit_status) && jobs.any? { |job| job["conclusion"] == "failure" } ? 1 : 0
+
+          def rows
+            runs = json_view.runs.select { |row| row["headSha"].start_with?(flags[:commit].to_s) }
+            flags[:count] ? runs.first(flags[:count].to_i) : runs
+          end
 
           def found
             wanted = flags.words.first || flags[:job].to_s[0..-2]

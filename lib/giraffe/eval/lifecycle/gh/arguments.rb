@@ -34,6 +34,14 @@ module Giraffe
             self[file] == "-" ? $stdin.read : File.read(self[file], encoding: Encoding::UTF_8)
           end
 
+          # The fields that --json names, as gh gives them or refuses them.
+          def pick(row)
+            names = all(:json).flat_map { |list| list.split(",") }
+            unknown = names - row.keys
+            raise Refused, "Unknown JSON field: \"#{unknown.first}\"\nAvailable fields:\n  #{row.keys.sort.join("\n  ")}" if unknown.any?
+            row.slice(*names)
+          end
+
           private
 
           attr_reader :values, :switches, :given

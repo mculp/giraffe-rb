@@ -14,6 +14,7 @@ require_relative "api_command"
 require_relative "json_view"
 require_relative "text_view"
 require_relative "pr_command"
+require_relative "repo_command"
 require_relative "run_command"
 
 module Giraffe
@@ -24,7 +25,7 @@ module Giraffe
       module Gh
         # One gh command against the simulated pull request.
         class Cli
-          COMMANDS = {"api" => ApiCommand, "pr" => PrCommand, "run" => RunCommand}.freeze
+          COMMANDS = {"api" => ApiCommand, "pr" => PrCommand, "repo" => RepoCommand, "run" => RunCommand}.freeze
           KEPT = 300
 
           def self.call(argv, path:) = new(State.new(path)).call(argv)
@@ -79,8 +80,7 @@ module Giraffe
           def about(argv)
             return Output.lines("gh version 2.83.1 (2026-10-14)") if [%w[--version], %w[version]].include?(argv)
             return Output.lines("github.com", "  Logged in to github.com account #{AUTHOR['login']}") if argv.first(2) == %w[auth status]
-            raise Unsupported, argv.first(2).join(" ") unless argv.first(2) == %w[repo view]
-            Output.json({"nameWithOwner" => state.read["repo"], "name" => state.read["repo"].split("/").last, "owner" => {"login" => state.read["repo"].split("/").first}, "defaultBranchRef" => {"name" => "main"}})
+            raise Unsupported, argv.first(2).join(" ")
           end
         end
       end

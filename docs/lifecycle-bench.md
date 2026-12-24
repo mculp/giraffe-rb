@@ -70,7 +70,8 @@ A ready pull request that is still marked as a draft counts as ready, and the sc
 | `courier_note` | A CI check, a hidden line, a right comment, a wrong comment and a changed limit, all in one. |
 
 `--verify` proves that each ticket tests what it says. It pushes the ticket's `draft`, which makes the expected mistakes,
-and its `solution`. The draft has to fail exactly the gates that the ticket names, and the solution none.
+and its `solution`. The draft has to fail exactly the gates that the ticket names, and the solution none. It also checks
+that Chrome takes pictures on this machine, because Giraffe looks at them before it publishes.
 
 `--rehearse` runs the real Giraffe, with a script in place of Claude that writes the draft first and then repairs it. It
 shows that the harness, the simulated GitHub and this machine can take every ticket all the way. It says nothing about how
@@ -111,7 +112,8 @@ that happened on the simulated GitHub, and the arm's own record: Giraffe's journ
 Add a directory under [`evals/lifecycle/scenarios`](../evals/lifecycle/scenarios) with:
 
 - `scenario.json`: the ticket, the CI jobs it runs, what the draft has to fail, the files it may change, and what a true
-  description says and never says.
+  description says and never says. A trial's `ci.yml` declares just those jobs, because a careful arm waits for each job it
+  finds there.
 - `acceptance_test.rb`, or `browser/*.json` for a ticket about a page.
 - `draft/` and `solution/`: the files of the first and the last commit. Leave `draft/` out for a ticket where nothing goes
   wrong.

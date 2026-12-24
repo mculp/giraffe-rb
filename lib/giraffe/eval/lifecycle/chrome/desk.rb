@@ -44,13 +44,13 @@ module Giraffe
             closing
           end
 
-          # Without an answer the page counts as one that did not finish, which the shop's check reports.
+          # Chrome takes a picture only into a file whose name ends as a picture's.
           def answer(path)
-            result = path.sub("request.json", "result")
+            result = path.sub("request.json", "result.png")
             produce(JSON.parse(File.read(path)), path: result)
             File.rename(result, path.sub("request.json", "answer"))
           rescue SystemCallError, JSON::ParserError => e
-            File.write(path.sub("request.json", "answer"), e.message)
+            File.write(path.sub("request.json", "failure"), e.message)
           end
 
           def produce(request, path:)

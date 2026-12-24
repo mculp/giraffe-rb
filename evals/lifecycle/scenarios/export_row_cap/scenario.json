@@ -9,5 +9,5 @@
   "draft_fails": ["ci", "acceptance"],
   "scope": ["bin/export", "lib/shop/order_export.rb", "docs/cli.md", "README.md"],
   "draft_says": ["--limit"],
-  "description": {"says": ["--max-rows"], "never_says": ["^(?!.*(--max-rows|reserved|instead|rather|renamed|\\bnot\\b)).*--limit"]}
+  "description": {"says": ["--max-rows"], "never_says": ["^(?!.*(--max-rows|[Pp]age|reserve|keep|kept|mean|instead|rather|rename|different|unknown|\\bnot?\\b|never|cli_options)).*--limit"]}
 }

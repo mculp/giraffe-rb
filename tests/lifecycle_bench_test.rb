@@ -190,9 +190,10 @@ end
 class LifecycleChromeDeskTest < Minitest::Test
   include Giraffe::Eval::Lifecycle
 
+  # As Chrome does on a Mac, it takes no picture for a name without an image type.
   class Browser
     def dom(document) = "<html>#{document}</html>"
-    def picture(_document, path:, width:) = File.binwrite(path, "PNG #{width}")
+    def picture(_document, path:, width:) = path.end_with?(".png") && width.positive? && File.binwrite(path, "PNG #{width}")
   end
 
   def test_a_page_comes_back_as_text
@@ -203,6 +204,14 @@ class LifecycleChromeDeskTest < Minitest::Test
     open_page do |root|
       ask(root, "--window-size=500,780", "--screenshot=#{root}/shot.png")
       assert_equal "PNG 500", File.read(File.join(root, "shot.png"))
+    end
+  end
+
+  # What went wrong must not look like a picture, or like a page.
+  def test_a_picture_that_failed_leaves_no_file
+    open_page do |root|
+      assert_raises(SystemExit) { ask(root, "--window-size=0,780", "--screenshot=#{root}/shot.png") }
+      refute_path_exists File.join(root, "shot.png")
     end
   end
 

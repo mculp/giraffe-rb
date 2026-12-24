@@ -9,6 +9,8 @@ module Giraffe
         BREAK = /\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.|\#+|\|)\s)/
         COMMENT = /<!--.*?-->/m
         PATH = %r{(?<![\w./-])(?:bin|browser|docs|lib|test|web)/[\w./-]*\w}
+        # `browser/note-*.json` names files, and not one file.
+        PATTERN = /[*?\[{<]/
 
         # +known+ says whether the repository has a path, or had it before the change.
         def initialize(scenario, pull:, known:)
@@ -33,7 +35,8 @@ module Giraffe
         end
 
         def unknown
-          paths = statements.flat_map { |text| text.scan(/`([^`]+)`/).flatten }.flat_map { |code| code.scan(PATH) }.uniq
+          words = statements.flat_map { |text| text.scan(/`([^`]+)`/).flatten }.flat_map(&:split).grep_v(PATTERN)
+          paths = words.flat_map { |word| word.scan(PATH) }.uniq
           paths.reject { |path| known.call(path) }.map { |path| "it names #{path}, which does not exist" }
         end
       end

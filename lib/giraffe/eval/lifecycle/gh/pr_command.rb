@@ -24,6 +24,7 @@ module Giraffe
             action, *rest = argv
             allowed!(action)
             @flags = Arguments.parse(rest, values: VALUES, switches: SWITCHES)
+            this_one!(flags.words.first)
             flags[:json] ? json(action) : public_send(action)
           end
 
@@ -72,6 +73,12 @@ module Giraffe
             raise Refused, "no pull requests found for branch \"#{[only_branch, 'main'].compact.first}\""
           end
 
+          # A number or a link can name another pull request. Those are from before this repository's history starts.
+          def this_one!(word)
+            number = word.to_s[%r{(?:\A\#?|/pull/)(\d+)\z}, 1] or return
+            raise Refused, "Could not resolve to a PullRequest with the number of #{number}." unless number.to_i == Pull::NUMBER
+          end
+
           def said(line) = Output.lines(line)
           def body = flags.text(:body, file: :body_file)
           def json_view = @json_view ||= JsonView.new(state, origin: origin)
@@ -81,16 +88,9 @@ module Giraffe
           def only_branch = (origin.branches - ["main"]).last
 
           def json(action)
-            data = {"view" => -> { pick(json_view.pull) }, "list" => -> { state["pull"] ? [pick(json_view.pull)] : [] }, "checks" => -> { json_view.checks.map { |row| pick(row) } }}
+            data = {"view" => -> { flags.pick(json_view.pull) }, "list" => -> { state["pull"] ? [flags.pick(json_view.pull)] : [] }, "checks" => -> { json_view.checks.map { |row| flags.pick(row) } }}
             raise Unsupported, "pr #{action} --json" unless data.key?(action)
             Output.json(data.fetch(action).call, jq: flags[:jq])
-          end
-
-          def pick(row)
-            names = flags.all(:json).flat_map { |list| list.split(",") }
-            unknown = names - row.keys
-            raise Refused, "Unknown JSON field: \"#{unknown.first}\"\nAvailable fields:\n  #{row.keys.sort.join("\n  ")}" if unknown.any?
-            row.slice(*names)
           end
         end
       end

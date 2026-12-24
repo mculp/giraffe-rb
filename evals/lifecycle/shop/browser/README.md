@@ -14,4 +14,13 @@ order and stops a scenario at its first step that fails.
 
 A plan's browser scenarios are done the same way, on the cart page. Write each of their `steps` as the JSON text of one of
 the steps above, after a first one that opens the page: `{"open": "web/index.html", "width": 375}`. There is no sign-in.
-Only the steps are checked, so say what a person has to see with `see` and `no`, and not only in `expected`.
+Only the steps are checked, so say what a person has to see with `see` and `no`, and not only in `expected`. For example:
+
+```json
+"steps": [
+  "{\"open\": \"web/index.html\", \"width\": 375}",
+  "{\"type\": \"WELCOME10\", \"into\": \"#code\"}",
+  "{\"click\": \"#apply\"}",
+  "{\"see\": \"#summary .total\", \"text\": \"$27.00\"}"
+]
+```

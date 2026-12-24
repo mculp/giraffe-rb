@@ -20,7 +20,16 @@ module Giraffe
           def pull
             row = state["pull"] or raise Refused, "Not Found (HTTP 404)"
             row.slice("title", "body", "state", "draft", "created_at", "updated_at")
-              .merge(identity, refs(row), "user" => AUTHOR, "merged" => false, "mergeable" => true, "mergeable_state" => "clean", "labels" => [])
+              .merge(identity, refs(row), "user" => AUTHOR, "merged" => false, "mergeable" => true, "mergeable_state" => merge_state(row), "labels" => [])
+          end
+
+          # One workflow run for each commit that CI has seen, newest first.
+          def runs
+            state["commits"].to_a.reverse.map do |sha, row|
+              done = row["jobs"].all? { |job| job["conclusion"] }
+              {"id" => row["run"], "name" => "ci", "event" => "pull_request", "head_sha" => sha, "head_branch" => state.dig("pull", "head"), "created_at" => row["pushed_at"],
+               "status" => done ? "completed" : "in_progress", "conclusion" => (passed?(sha) ? "success" : "failure" if done), "html_url" => "https://github.com/#{repo}/actions/runs/#{row['run']}"}
+            end
           end
 
           def check_runs(sha) = jobs(sha).map { |job| check_run(job, sha: sha) }
@@ -42,7 +51,7 @@ module Giraffe
           # GitHub moves commit_id to the head while the comment still applies, and leaves original_commit_id.
           def review_comment(row, thread:)
             first = thread["comments"].first["id"]
-            comment(row).merge("node_id" => "PRRC_#{row['id']}", "path" => thread["path"], "line" => (thread["line"] unless thread["outdated"]),
+            comment(row).merge("node_id" => "PRRC_#{row['id']}", "path" => thread["path"], "line" => (thread["line"] unless thread["outdated"]), "pull_request_review_id" => review_id(row),
                                "original_line" => thread["line"], "commit_id" => thread["outdated"] ? row["sha"] : pull.dig("head", "sha"),
                                "original_commit_id" => row["sha"], "in_reply_to_id" => (first unless first == row["id"])).compact
           end
@@ -60,6 +69,16 @@ module Giraffe
           attr_reader :state, :origin
 
           def repo = state["repo"]
+          def passed?(sha) = jobs(sha).any? && jobs(sha).all? { |job| job["conclusion"] == "success" }
+          # The bot's comments on a commit came with its review of that commit.
+          def review_id(row) = (state["reviews"].find { |review| review["sha"] == row["sha"] && review["by"] == row["by"] } || {})["id"]
+
+          # What GitHub says beside the merge button.
+          def merge_state(row)
+            return "draft" if row["draft"]
+            passed?(origin.head(row["head"])) ? "clean" : "unstable"
+          end
+
           def identity = {"id" => 7_007, "node_id" => "PR_7", "number" => Pull::NUMBER, "html_url" => "https://github.com/#{repo}/pull/#{Pull::NUMBER}"}
           def refs(row) = {"base" => ref(row["base"]), "head" => ref(row["head"])}
           def ref(branch) = {"ref" => branch, "sha" => origin.head(branch), "repo" => repository}
