@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 require "digest"
-require_relative "context_writers"
+require_relative "github_failures"
 require_relative "steps/post_publication"
+require_relative "context_writers"
 require_relative "workflows/skipped_inputs"
 require_relative "context_note/document"
 
@@ -10,9 +11,11 @@ module Giraffe
   # Keeps what a run learned about the implementation: one note for each pull request, in the store the repository's
   # context_writer names. A later candidate with another diff updates that note.
   class ContextNote < Steps::PostPublication
+    include GithubFailures
+
     # last is what the previous note of this run returned. The same diff keeps it, with no model call and no write.
     def write(context, last: nil)
-      confirm(context)
+      on_github { confirm(context) }
       diff = context.git.diff(worktree, base: context.base_sha)
       sha = Digest::SHA256.hexdigest(diff)
       record = last && last["diff_sha256"] == sha ? last : written(diff, diff_sha256: sha)

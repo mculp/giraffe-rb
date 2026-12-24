@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "child_launcher"
+require_relative "completion"
 require_relative "outcomes"
 require_relative "pinned_snapshot"
 require_relative "preview"
@@ -34,18 +35,22 @@ module Giraffe
 
       def scheduled_tick(preview)
         records = outcomes.collect(preview)
-        finish if all_delivered?(preview, records: records["issues"])
+        Completion.record(project) if all_delivered?(preview, records: records["issues"])
         plan = Scheduler.decide(preview: preview, records: records, limits: limits)
         launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview: preview)
-        {"run_id" => project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
+        {"run_id" => project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => blockers(plan, preview: preview), "refused" => plan["refused"]}
+      end
+
+      # Nothing was delivered for a project with no issues, so the tick says why it is not done.
+      def blockers(plan, preview:)
+        return plan["waiting_on"] if Array(preview["issues"]).any?
+        plan["waiting_on"].merge(project.state.dig("ticket", "id") => ["the project has no issues"])
       end
 
       def all_delivered?(preview, records:)
         issues = Array(preview["issues"])
         issues.any? && issues.all? { |issue| (Array(records.dig(issue["id"], "outcomes")) & %w[delivered merged]).any? }
       end
-
-      def finish = project.reload!.state["status"] == "delivered" || project.update(status: "delivered")
 
       def preset_mode = Workflows::Contract.project_mode(project.workflow)
 

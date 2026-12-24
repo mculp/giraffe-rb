@@ -9,6 +9,7 @@ module PrGraph
     class RiskNote
       MARKER = "<!-- giraffe:risk -->"
       PREFIX = "pr-risk:"
+      AUTHORED = "query($id:ID!) { node(id:$id) { ... on IssueComment { viewerDidAuthor } } }"
 
       def self.own?(body) = body.to_s.start_with?(MARKER)
 
@@ -36,10 +37,16 @@ module PrGraph
       end
 
       def write_comment(pull, text:)
-        existing = rows(pull.issue_comments).find { |row| self.class.own?(row["body"]) }
+        existing = rows(pull.issue_comments).find { |row| self.class.own?(row["body"]) && authored?(row) }
         return send_body("POST", endpoint: pull.issue_comments, text: text) unless existing
         return existing.fetch("id") if existing["body"] == text
         send_body("PATCH", endpoint: "#{pull.repository}/issues/comments/#{existing.fetch('id')}", text: text)
+      end
+
+      # Anyone can copy the marker, so GitHub says whether the comment came from this account.
+      def authored?(row)
+        found = transport.capture_json("gh", "api", "graphql", "-f", "query=#{AUTHORED}", "-f", "id=#{row.fetch('node_id')}")
+        found.dig("data", "node", "viewerDidAuthor") == true
       end
 
       def send_body(verb, endpoint:, text:)

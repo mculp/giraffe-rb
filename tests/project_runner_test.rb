@@ -45,6 +45,18 @@ class ProjectRunnerTest < Minitest::Test
     assert_equal "cancelled", result["status"]
   end
 
+  def test_a_cancellation_during_the_last_look_at_github_is_kept
+    project = start(project: sample_project.merge("milestones" => [], "issues" => [sample_issues.first.except("milestone_id")], "blockers" => []))
+    canceller = ->(_repo, _number) { load_child(project.id).cancel }
+    result = run_project(project, pr_adapter: canceller) { working.each { |child| publish(child) } }
+    assert_equal %w[cancelled cancelled], [result["status"], load_child(project.id).state["status"]]
+  end
+
+  def test_a_project_without_issues_stops_and_says_so
+    result = run_project(start(project: sample_project.merge("milestones" => [], "issues" => [], "blockers" => []))) { nil }
+    assert_equal ["stopped", {"proj-1" => ["the project has no issues"]}], result.values_at("status", "waiting_on")
+  end
+
   def test_a_failed_launch_is_reported_with_its_error
     broken = ->(child, _revision, initial:) { raise Giraffe::Error, "no runner" if initial && child.state["kind"] == "issue" }
     project = start(launcher: broken)
@@ -81,18 +93,18 @@ class ProjectRunnerTest < Minitest::Test
     writers[child.id] = lock
   end
 
-  def start(launcher: spawner)
-    project = sample_project(blockers: [{"blocker" => "ISS-1", "blocked" => "ISS-3", "required" => "delivered"}])
+  def start(launcher: spawner, project: sample_project(blockers: [{"blocker" => "ISS-1", "blocked" => "ISS-3", "required" => "delivered"}]))
     review = Giraffe::Control::ProjectReview.new(config, input: {"action" => "review", "project" => project}, launcher: launcher).call
     load_child(Giraffe::Control::ProjectReview.new(config, input: start_input(project, review: review), launcher: launcher).call["run_id"])
   end
 
-  def driver(project, launcher:) = Giraffe::Project::Driver.new(project, launcher: launcher, pr_adapter: ->(_repo, _number) {})
+  UNMERGED = ->(_repo, _number) {}
 
-  def run_project(project, launcher: spawner, &between)
+  def run_project(project, launcher: spawner, pr_adapter: UNMERGED, &between)
     left = Array.new(10, between)
     pause = -> { left.empty? ? flunk("the project never settled") : left.pop.call }
-    Giraffe::Project::Runner.new(project, driver: driver(project, launcher: launcher), pause: pause, report: ->(line) { lines << line }).call
+    driver = Giraffe::Project::Driver.new(project, launcher: launcher, pr_adapter: pr_adapter)
+    Giraffe::Project::Runner.new(project, driver: driver, pause: pause, report: ->(line) { lines << line }).call
   end
 
   def children = spawned.map { |id| load_child(id) }
@@ -102,6 +114,11 @@ class ProjectRunnerTest < Minitest::Test
   def settle(child, **changes)
     child.update(**changes)
     let_go(child)
+  end
+
+  def publish(child)
+    ProjectPublishManifestWriter.new(child, sha: "a" * 40, pr: 7).write
+    settle(child, status: "delivered")
   end
 
   def ask_about_the_first_issue

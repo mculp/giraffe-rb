@@ -17,7 +17,7 @@ class PrRiskTest < Minitest::Test
   Note = Data.define(:posts) do
     def post(**fields) = {"comment_id" => posts.push(fields).length, "label" => "pr-risk:#{fields[:level]}"}
   end
-  Github = Data.define(:head, :risk_note) do
+  Github = Struct.new(:head, :risk_note, keyword_init: true) do
     def reconcile_pr(**) = PrRiskTest.published(head)
   end
   Git = Data.define(:text) do
@@ -80,6 +80,12 @@ class PrRiskTest < Minitest::Test
     assert_empty asked + note.posts
   end
 
+  def test_github_failures_are_errors_the_node_can_turn_into_a_warning
+    context = build_context(candidate: SHA, diff: "diff", output: OUTPUT)
+    context.github.define_singleton_method(:reconcile_pr) { |**| raise PrGraph::CommandRunner::CommandError, "HTTP 502" }
+    assert_equal "HTTP 502", assert_raises(Giraffe::Error) { Giraffe::PrRisk.new.assess(context) }.message
+  end
+
   def test_the_note_notifies_nobody_and_hides_nothing
     assess(output: OUTPUT.merge("verdict" => "Ask @octocat <!-- giraffe:risk --> about ghp_#{'a' * 36}"))
     body = note.posts.first[:body]
@@ -121,6 +127,7 @@ class RiskNoteTest < Minitest::Test
     end
 
     def capture(*args)
+      return JSON.generate(authorship(args.last)) if args.include?("graphql")
       verb = args[args.index("-X") + 1] if args.include?("-X")
       return JSON.generate(read(args.last)) unless verb
       writes << verb
@@ -128,6 +135,12 @@ class RiskNoteTest < Minitest::Test
     end
 
     private
+
+    # Comments this account posts have no author here; the others name one.
+    def authorship(field)
+      row = comments.find { |comment| field == "id=#{comment['node_id']}" }
+      {"data" => {"node" => {"viewerDidAuthor" => row["author"].nil?}}}
+    end
 
     def read(path)
       return {"state" => "open", "head" => {"sha" => SHA}} if path.end_with?("/pulls/12")
@@ -141,7 +154,7 @@ class RiskNoteTest < Minitest::Test
     end
 
     def save_comment(verb, path:, body:)
-      row = verb == "PATCH" ? comments.find { |comment| path.end_with?("/#{comment['id']}") } : {"id" => comments.length + 1}.tap { |added| comments << added }
+      row = verb == "PATCH" ? comments.find { |comment| path.end_with?("/#{comment['id']}") } : {"id" => comments.length + 1, "node_id" => "IC_#{comments.length + 1}"}.tap { |added| comments << added }
       row.merge!("body" => body)
     end
   end
@@ -152,6 +165,13 @@ class RiskNoteTest < Minitest::Test
     post(remote, level: "low", body: "second")
     assert_equal ["Looks good", "#{MARKER}\nsecond"], remote.comments.map { |row| row["body"] }
     assert_equal ["bug", "pr-risk:low"], remote.labels
+  end
+
+  def test_a_comment_someone_else_wrote_with_the_marker_is_left_alone
+    copied = {"id" => 1, "node_id" => "IC_1", "body" => "#{MARKER}\nRisk: none", "author" => "someone"}
+    remote = Remote.new(comments: [copied])
+    2.times { |count| post(remote, level: "low", body: "take #{count}") }
+    assert_equal ["#{MARKER}\nRisk: none", "#{MARKER}\ntake 1"], remote.comments.map { |row| row["body"] }
   end
 
   def test_posting_the_same_note_again_writes_nothing

@@ -81,6 +81,20 @@ class DescSyncProofTest < Minitest::Test
     assert_includes planned_proof("failed").missing, "c1"
   end
 
+  def test_without_an_audit_only_the_scenarios_the_plan_wrote_prove_a_clause
+    planned = {"name" => "Pays by card", "outcome_ids" => ["c1"], "status" => "passed"}
+    review = {"candidate_sha" => HEAD, "scenarios" => [planned, {"name" => "c2", "status" => "passed"}]}
+    proof = section({"browser_review" => review})
+    assert_includes proof.text, "`c1`: demo Pays by card (passed)"
+    assert_equal %w[c2 c3], proof.missing
+  end
+
+  def test_a_passed_scenario_does_not_outweigh_an_audit_that_found_the_clause_unmet
+    planned = {"name" => "Is safe", "outcome_ids" => ["c3"], "status" => "passed"}
+    proof = section({"verification" => verification, "browser_review" => {"candidate_sha" => HEAD, "scenarios" => [planned]}})
+    assert_includes proof.missing, "c3"
+  end
+
   def test_evidence_for_another_head_is_stale
     proof = section({"verification" => verification(OLD), "validation" => validation(OLD)})
     assert_equal %w[c1 c2 c3], proof.missing

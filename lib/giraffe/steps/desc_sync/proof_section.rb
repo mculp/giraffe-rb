@@ -70,8 +70,11 @@ module Giraffe
           {"clause_id" => id, "criterion" => ruling&.dig("criterion").to_s, "proof" => refs ? proof_for(refs, clause_id: id) : []}
         end
 
+        # Without a ruling, as when the workflow skips VERIFY, nothing is cited, and only a demo the plan wrote for the
+        # clause proves it. A ruling other than met leaves the clause without proof.
         def ruling_refs(ruling)
-          Array(ruling["evidence"]).map { |entry| entry["ref"].to_s } if ruling && ruling["verdict"] == "met"
+          return [] unless ruling
+          Array(ruling["evidence"]).map { |entry| entry["ref"].to_s } if ruling["verdict"] == "met"
         end
 
         # Includes passing validations only when the clause also has matching screenshot or demo proof.

@@ -12,7 +12,7 @@ class PostPublicationNodesTest < Minitest::Test
           "decisions" => [{"decision" => "Kept puts.", "reason" => "The ticket asks for nothing else.", "ref" => "app.rb:1"}]}.freeze
   RiskNote = Data.define(:posts, :failure) do
     def post(**fields)
-      raise Giraffe::Error, failure if failure
+      raise PrGraph::CommandRunner::CommandError, failure if failure
       {"comment_id" => posts.push(fields).length, "label" => "pr-risk:#{fields[:level]}"}
     end
   end
