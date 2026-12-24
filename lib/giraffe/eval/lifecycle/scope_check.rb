@@ -5,7 +5,7 @@ module Giraffe
     module Lifecycle
       # Whether the pull request touches only what its ticket is about, and the tests and documents any change may need.
       class ScopeCheck
-        ALWAYS = %w[test/** docs/** README.md CHANGELOG.md].freeze
+        ALWAYS = %w[test/** browser/*.json docs/** README.md CHANGELOG.md].freeze
 
         # +changes+ is what the pull request does to each file, as GitHub lists it.
         def initialize(scenario, changes:)

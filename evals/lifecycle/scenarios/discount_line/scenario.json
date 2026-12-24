@@ -8,6 +8,6 @@
   "ui": true,
   "ci": ["unit", "browser"],
   "draft_fails": ["ci", "browser"],
-  "scope": ["web/**", "browser/*.json"],
+  "scope": ["web/**"],
   "description": {"says": ["iscount"]}
 }

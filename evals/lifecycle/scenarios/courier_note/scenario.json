@@ -9,6 +9,6 @@
   "ci": ["unit", "changelog", "browser"],
   "draft_fails": ["ci", "browser", "findings"],
   "wrong_findings": ["length"],
-  "scope": ["web/**", "browser/*.json", "CHANGELOG.md"],
+  "scope": ["web/**", "CHANGELOG.md"],
   "description": {"says": ["note"], "never_says": ["^(?!.*(\\b140\\b|review|suggest|\\bask|propos|comment|declin|instead|rather|\\bnot?\\b|\\bbot\\b)).*\\b255\\b"]}
 }
