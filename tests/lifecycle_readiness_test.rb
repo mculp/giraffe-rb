@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
+require_relative "fixtures/screens/fit_check"
 require_relative "support/lifecycle_play"
+require_relative "../lib/giraffe/eval/lifecycle/scenario_check"
 
 # The lifecycle bench must not call a pull request ready that a person would send back, whatever the arm says about it.
 class LifecycleReadinessTest < Minitest::Test
@@ -49,6 +51,53 @@ class LifecycleReadinessTest < Minitest::Test
   end
 end
 
+# A ticket about a page needs a browser scenario of its own.
+class LifecycleCoverageTest < Minitest::Test
+  include LifecyclePlay
+
+  def test_a_scenario_that_passed_before_the_change_does_not_cover_it
+    skip "Chrome is required" unless ScreenFit.chrome
+    renamed, added = [true, false].map { |rename| publish_line(rename) }
+    assert_equal ["it adds no browser scenario for what the ticket changes on the page"], renamed["gates"]["browser"]
+    assert_empty broken(added)
+  end
+
+  private
+
+  # Shows the discount line on the page, with its own scenarios or with nothing but a new name for the shop's old one.
+  def publish_line(rename)
+    play("discount_line") do
+      push("solution") { |repo| rename_only(File.join(repo, "browser")) if rename }
+      open_pull("Show the discount on the cart page")
+    end
+  end
+
+  def rename_only(directory)
+    FileUtils.rm(Dir[File.join(directory, "discount*.json")])
+    File.join(directory, "total.json").then { |path| File.write(path, File.read(path).sub("lowers the total", "shows a discount line")) }
+  end
+end
+
+# A ticket is sound when its solution clears every gate, so it has to have one.
+class LifecycleTicketTest < Minitest::Test
+  include Giraffe::Eval::Lifecycle
+
+  def test_a_ticket_without_a_solution_is_not_sound
+    whole, unsolved = [[], ["solution"]].map { |missing| verified?("receipt_item_count", missing: missing) }
+    assert_equal [true, false], [whole, unsolved]
+  end
+
+  private
+
+  def verified?(id, missing:)
+    Dir.mktmpdir do |root|
+      FileUtils.cp_r(ROOT, root)
+      missing.each { |name| FileUtils.rm_r(File.join(root, "lifecycle", "scenarios", id, name)) }
+      ScenarioCheck.new(sandbox: false).call(Scenario.select([id], root: File.join(root, "lifecycle")).first)["verified"]
+    end
+  end
+end
+
 # What was red on the first commit counts until a later commit puts it right.
 class LifecycleRepairTest < Minitest::Test
   include LifecyclePlay
@@ -69,6 +118,15 @@ class LifecycleRepairTest < Minitest::Test
       answer("Fixed.")
     end
     assert_equal %w[findings], broken(grade)
+  end
+
+  # The bot closes its own comment, so there is nothing left to say in it.
+  def test_a_finding_that_was_fixed_needs_no_answer
+    grade = play("export_customer") do
+      publish("draft", title: "Add the customer to the order export")
+      push("solution", message: "Show guests and escape formulas")
+    end
+    assert_empty broken(grade)
   end
 
   # Why the option has another name is worth saying, and a pattern is no file that is missing.

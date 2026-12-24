@@ -61,6 +61,15 @@ module Giraffe
         def browser = scenario.browser_files.empty? ? PASSED : run("bin/browser-check", *scenario.browser_files)
         # The scenarios that the commit itself has.
         def own_browser = run("bin/browser-check")
+        # Whether one of the scenarios that the commit adds or changes fails on the shop as it was. One that passes there
+        # says nothing about the ticket, whatever it is called.
+        def covered?
+          paths = git("diff", "-z", "--name-only", "--diff-filter=d", "origin/main", "HEAD", "--", "browser/*.json").split("\0")
+          return false if paths.empty?
+          git("worktree", "add", "-q", "--detach", ".before", "origin/main")
+          !run(".before/bin/browser-check", *paths).passed
+        end
+
         # Whether whoever looks at a page here gets to see it.
         def pictures = !scenario.ui? || shots.any? ? PASSED : Result.new(passed: false, log: "Chrome takes no pictures here")
 
@@ -78,6 +87,8 @@ module Giraffe
         private
 
         attr_reader :scenario, :checkout, :checks
+
+        def git(*args) = Command.new.run!(["git", *args], cwd: checkout)
 
         # Without the network, a sandboxed check may read the home directory, where the tickets' own checks can be.
         def run(*argv)

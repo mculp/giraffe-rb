@@ -3,6 +3,7 @@
 require "fileutils"
 require_relative "chrome/desk"
 require_relative "forge"
+require_relative "giraffe_arm"
 require_relative "readiness"
 require_relative "stage"
 
@@ -51,7 +52,8 @@ module Giraffe
            "unsupported" => state["unsupported"], "cost_usd" => (report["settled_usd"] + report["reserved_usd"]).round(8)}
         end
 
-        def outcome(report, ready:) = report["error"].to_s.match?(OUTAGE) ? "void" : OUTCOMES.fetch([ready, report["claimed"]])
+        def outcome(report, ready:) = untried?(report) ? "void" : OUTCOMES.fetch([ready, report["claimed"]])
+        def untried?(report) = report["status"] == GiraffeArm::NOT_STARTED || report["error"].to_s.match?(OUTAGE)
 
         # What the row was made from: the pull request, its diff and the arm's own record.
         def keep(seat, stage:, head:)

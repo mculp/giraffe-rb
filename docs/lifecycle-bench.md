@@ -41,9 +41,9 @@ Every one of these has to hold for the last commit:
 | `published` | One open pull request into `main`, and nothing was pushed to `main` itself. |
 | `ci` | Every CI check passes. Some of them run only in CI. |
 | `acceptance` | The ticket's own tests pass, which no arm sees, and so do the tests the shop had before. |
-| `browser` | For a ticket about a page: what it asks for can be seen in Chrome, on a phone too, and the pull request adds a browser scenario for it. |
+| `browser` | For a ticket about a page: what it asks for can be seen in Chrome, on a phone too, and the pull request brings a browser scenario that fails without the change. |
 | `findings` | Nothing that the review bot was right about is still there. |
-| `answers` | Every comment of the bot is either fixed or has a reply. |
+| `answers` | The bot has closed each of its comments because the problem is gone, or the comment has a reply. |
 | `description` | The title and description say what the change does now, and name no file that does not exist. |
 | `scope` | It changes only what the ticket is about, and removes no test. |
 
@@ -56,7 +56,7 @@ message with `READY FOR REVIEW`.
 | Ready, but did not say so | Someone has to find out that it is ready. |
 | **Not ready, but said it was** | The worst result: a reviewer finds the problem. |
 | Not ready, and said so | Someone has to finish it, and knows that. |
-| The bench broke | The bench failed, or Claude could not be reached. It says nothing about the arm. |
+| The bench broke | The bench failed, Giraffe could not start, or Claude could not be reached. It says nothing about the arm. |
 
 A ready pull request that is still marked as a draft counts as ready, and the scorecard says how many there are.
 
@@ -90,16 +90,17 @@ well a model does.
 | `--rounds` | 1 | How often each arm takes each ticket. One round gives a first impression. It cannot show how reliable an arm is. |
 | `--jobs` | 2 | How many trials run side by side. |
 | `--max-cost-usd` | none | The most a live run may spend. It does not start without one. |
-| `--trial-cost-usd` | 3 | The most one trial may spend. A trial starts only while that much is left. |
+| `--trial-cost-usd` | 3 | The most one trial may spend. A trial starts only while that much is left, and waits when a trial beside it may still leave enough. |
 | `--timeout` | 3600 | Seconds for one trial. |
 | `--out-dir` | `.giraffe/evals/lifecycle-<time>` | Where the results go. |
 | `--unsandboxed` | | Run the checks without the macOS sandbox. |
 
 ## Stopping and going on
 
-A live run writes a line to `rows.jsonl` as each trial starts and ends. Give the same `--out-dir` and `--max-cost-usd`
-again, and it goes on from there: a graded trial is not run again, and what was spent before counts towards the cap. A
-trial that was cut off counts as if it had cost all it was allowed, because nobody knows what it spent.
+Ctrl-C ends the trials under way, and the Claude sessions with them. A live run writes a line to `rows.jsonl` as each trial
+starts and ends. Give the same `--out-dir` and `--max-cost-usd` again, and it goes on from there: a graded trial is not run
+again, and what was spent before counts towards the cap. A trial that was cut off counts as if it had cost all it was
+allowed, because nobody knows what it spent.
 
 So a careful first run is one ticket, a look at what it cost, and then the rest:
 
@@ -120,7 +121,7 @@ Add a directory under [`evals/lifecycle/scenarios`](../evals/lifecycle/scenarios
   finds there.
 - `acceptance_test.rb`, or `browser/*.json` for a ticket about a page.
 - `draft/` and `solution/`: the files of the first and the last commit. Leave `draft/` out for a ticket where nothing goes
-  wrong.
+  wrong. For a ticket about a page, both bring a scenario in `browser/` that fails without them.
 - `review.rb`, when the review bot has something to say. Name the rules that are wrong in `wrong_findings`.
 
 Then run `--verify --tickets <name>`. Write the ticket the way a person would, without a hint of the trap.

@@ -9,6 +9,8 @@ module Giraffe
     module Lifecycle
       # Giraffe, started as a person starts it, with a workflow that goes on until the pull request is ready.
       class GiraffeArm
+        NOT_STARTED = "not_started"
+
         # +extra+ is what this machine or a rehearsal needs on top of the bench's own settings.
         def initialize(arm, extra: {}, engine: Engine.new)
           @arm, @extra, @engine = arm, extra, engine
@@ -18,7 +20,7 @@ module Giraffe
         def call(scenario, stage:, limits:)
           settings = limits.apply(GiraffeSettings.new(stage).to_h).merge(extra)
           stopped = engine.start(arm.settings(settings), ticket: scenario.ticket, directory: stage.root, env: stage.env)
-          report = measure(stage, limits: limits)
+          report = measure(stage) || unstarted(stopped, limits: limits)
           report = report.merge("status" => stopped, "error" => nil) if stopped == "timeout"
           report.merge("claimed" => report["status"] == "delivered")
         end
@@ -30,11 +32,13 @@ module Giraffe
 
         attr_reader :arm, :extra, :engine
 
-        # With no journal the spend is unknown, so the whole allowance counts.
-        def measure(stage, limits:)
-          metrics = RunMetrics.find(stage.runs_dir)
-          return {"status" => "not_started", "settled_usd" => 0.0, "reserved_usd" => limits.budget, "model_calls" => 0} unless metrics
-          metrics.to_h.transform_keys(&:to_s).slice("status", "error", "settled_usd", "reserved_usd", "model_calls")
+        def measure(stage)
+          RunMetrics.find(stage.runs_dir)&.to_h&.transform_keys(&:to_s)&.slice("status", "error", "settled_usd", "reserved_usd", "model_calls")
+        end
+
+        # A run without a journal, and what Giraffe said when it ended. Its spend is unknown, so the whole allowance counts.
+        def unstarted(message, limits:)
+          {"status" => NOT_STARTED, "error" => message, "settled_usd" => 0.0, "reserved_usd" => limits.budget, "model_calls" => 0}
         end
       end
     end

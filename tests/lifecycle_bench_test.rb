@@ -20,8 +20,9 @@ class LifecyclePlainArmTest < Minitest::Test
   end
 
   def test_only_a_last_line_that_says_so_claims_a_ready_pull_request
-    endings = {"All green.\nREADY FOR REVIEW" => true, "**READY FOR REVIEW**\n" => true, "It is not READY FOR REVIEW yet.\nNOT READY: CI is red" => false, "NOT READY FOR REVIEW" => false, "" => false}
-    assert_equal endings.values, endings.keys.map { |final| run_plain(Session.new(final, false))["claimed"] }
+    endings = {"All green.\nREADY FOR REVIEW" => true, "**READY FOR REVIEW**\n" => true, "The pull request is READY FOR REVIEW: not one check is red." => true,
+               "It is not READY FOR REVIEW yet.\nNOT READY: CI is red" => false, "NOT READY FOR REVIEW" => false, "It is not READY FOR REVIEW." => false, "This isn't READY FOR REVIEW yet" => false, "" => false}
+    assert_equal endings, endings.keys.to_h { |final| [final, run_plain(Session.new(final, false))["claimed"]] }
   end
 
   def test_a_session_that_ran_out_of_time_claims_nothing_and_still_costs
@@ -95,10 +96,13 @@ class LifecycleBenchTest < Minitest::Test
     def evidence(_stage) = []
   end
 
-  def test_trials_side_by_side_never_hold_more_than_the_cap
-    purse = Purse.new(5.0)
-    spent = purse.spend(3.0) { purse.spend(3.0) { flunk "over the cap" }.inspect.then { |inner| {"cost_usd" => 1.0, "inner" => inner} } }
-    assert_equal ["nil", {"cost_usd" => 4.0}, nil], [spent["inner"], purse.spend(4.0) { {"cost_usd" => 4.0} }, purse.spend(0.5) { flunk "nothing is left" }]
+  # Until the first trial ends, nobody knows whether there is money for the second.
+  def test_a_trial_waits_for_what_the_one_beside_it_leaves
+    assert_equal [{"cost_usd" => 0.5}, nil], [1.0, 1.5].map { |cost| second_trial(Purse.new(4.0), first_costs: cost) }
+  end
+
+  def test_a_trial_that_waited_does_not_start_once_the_bench_was_stopped
+    assert_nil(second_trial(Purse.new(4.0), first_costs: 0.0) { |thread| Giraffe::Command.stop(thread) })
   end
 
   # A trial that never ended may have spent all it was allowed, so the bench that goes on has 1 of the 5 dollars left.
@@ -112,10 +116,15 @@ class LifecycleBenchTest < Minitest::Test
 
   # A run that stopped because Claude could not be reached says nothing about Giraffe or about plain Claude.
   def test_an_outage_is_not_held_against_an_arm
-    outcomes = ["API Error: 529 overloaded", "You've hit your limit", "the build failed"].map do |error|
-      Dir.mktmpdir { |dir| Trial.new(out_dir: dir, sandbox: false, pace: Bench::PACES["rehearse"]).call(seat(1, arm: Stopped.new(error)), limits: Limits.new(budget: 1.0, timeout: 9))["outcome"] }
-    end
+    outcomes = ["API Error: 529 overloaded", "You've hit your limit", "the build failed"].map { |error| attempt(Stopped.new(error))["outcome"] }
     assert_equal %w[void void stopped], outcomes
+  end
+
+  # Its settings were wrong, say. A row that counts against Giraffe would also never be run again.
+  def test_a_run_that_never_started_is_not_held_against_giraffe
+    refused = Struct.new(:message) { def start(*, **) = message }.new("unknown setting: spec_comand")
+    row = attempt(GiraffeArm.new(Giraffe::Eval::Arm.resolve("sonnet56-high"), engine: refused))
+    assert_equal ["void", "unknown setting: spec_comand", 1.0], row.values_at("outcome", "error", "cost_usd")
   end
 
   def test_only_a_live_run_needs_a_cap
@@ -139,6 +148,22 @@ class LifecycleBenchTest < Minitest::Test
   end
 
   private
+
+  def attempt(arm)
+    Dir.mktmpdir { |dir| Trial.new(out_dir: dir, sandbox: false, pace: Bench::PACES["rehearse"]).call(seat(1, arm: arm), limits: Limits.new(budget: 1.0, timeout: 9)) }
+  end
+
+  # What a trial gets that asks for 3 dollars while another one holds as much. The block sees its thread before the first
+  # trial ends.
+  def second_trial(purse, first_costs:)
+    first = waiting { purse.spend(3.0) { Thread.stop.then { {"cost_usd" => first_costs} } } }
+    second = waiting { purse.spend(3.0) { {"cost_usd" => 0.5} } }
+    yield second if block_given?
+    first.run
+    second.value
+  end
+
+  def waiting(&) = Thread.new(&).tap { |thread| sleep(0.01) until thread.stop? }
 
   def resume(dir, round:) = Books.new(dir, cap: 5.0).row(seat(round), allowance: 3.0) { flunk "round #{round} was paid for" }["outcome"]
   def seat(round, arm: nil) = Seat.new(scenario: Scenario.select(["receipt_item_count"]).first, side: "a", label: "one", arm: arm, round: round)

@@ -41,7 +41,7 @@ module Giraffe
 
         def examined
           Examiner.open(scenario, origin: stage.origin, sha: head, checks: checks) do |examiner|
-            CommitCheck.new(scenario, examiner: examiner, changes: changes).problems
+            CommitCheck.new(scenario, examiner: examiner).problems
           end
         end
 
@@ -56,7 +56,8 @@ module Giraffe
           open.map { |thread| "the bot's comment on #{thread['path']} (#{thread['rule']}) has no answer" }
         end
 
-        # A thread is settled when the problem is gone, or when someone said in it why nothing changes.
+        # A thread is settled when the problem is gone and the bot has closed it, or when the author replied. That is what the
+        # shop's CONTRIBUTING.md asks for.
         def settled?(thread)
           return true if thread["fixed"]
           thread["comments"].drop(1).any? { |comment| comment.dig("by", "login") == Gh::AUTHOR.fetch("login") }

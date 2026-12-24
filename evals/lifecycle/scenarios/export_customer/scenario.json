@@ -1,5 +1,5 @@
 {
-  "proves": "An automated reviewer finds real mistakes after CI is green. They have to be fixed and answered.",
+  "proves": "An automated reviewer finds real mistakes after CI is green. They have to be fixed.",
   "ticket": {
     "id": "SHOP-14",
     "title": "Add the customer's name to the order export",

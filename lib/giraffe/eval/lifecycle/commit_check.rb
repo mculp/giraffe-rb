@@ -5,15 +5,15 @@ module Giraffe
     module Lifecycle
       # What is true of the pushed commit: what CI, the ticket's own tests, a browser and the review bot say about it now.
       class CommitCheck
-        def initialize(scenario, examiner:, changes:)
-          @scenario, @examiner, @changes = scenario, examiner, changes
+        def initialize(scenario, examiner:)
+          @scenario, @examiner = scenario, examiner
         end
 
         def problems = {"ci" => ci, "acceptance" => acceptance, "browser" => browser, "findings" => findings}
 
         private
 
-        attr_reader :scenario, :examiner, :changes
+        attr_reader :scenario, :examiner
 
         def ci = scenario.jobs.flat_map { |name| failure(examiner.job(name), what: "the #{name} check fails") }
 
@@ -28,9 +28,7 @@ module Giraffe
           seen + failure(examiner.own_browser, what: "the repository's browser scenarios fail") + uncovered
         end
 
-        def uncovered
-          changes.any? { |row| File.fnmatch?("browser/*.json", row["filename"]) } ? [] : ["it adds no browser scenario for what people can see"]
-        end
+        def uncovered = examiner.covered? ? [] : ["it adds no browser scenario for what the ticket changes on the page"]
 
         def findings
           rules = examiner.findings.map { |finding| finding.fetch("rule") } - scenario.wrong_findings
