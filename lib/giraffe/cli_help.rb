@@ -7,6 +7,7 @@ module Giraffe
              giraffe project_preview PROJECT_ID [--config FILE] [--project-file FILE]
              giraffe project_start PROJECT_ID [--config FILE] [--project-file FILE] [--workflow ID] [--background]
              giraffe project_tick RUN.jsonl
+             giraffe project_run RUN.jsonl [--interval SECONDS]
              giraffe resume RUN.jsonl [--background] [--keep-edits | --discard-edits] [--extra-turns N] [--max-model-calls N] [--max-run-seconds N]
              giraffe promote RUN.jsonl [--background]
              giraffe status|graph|events|preview_proof|harness|sync|cancel RUN.jsonl|RUN_ID [--config FILE]

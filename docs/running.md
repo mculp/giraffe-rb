@@ -11,8 +11,9 @@ It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP (with the plan's browser sc
 `delivered` only when DONE completes. Each step is shown as running, pending, out of scope or skipped
 (with a reason). Results are bound to the PR head; red CI returns to BUILD; reruns and replays
 cannot repeat a deployment, reply or PR edit. The PR-RISK assessment (`lib/giraffe/pr_risk.rb`) and
-[implementation notes](#implementation-notes) are written but no workflow runs them yet. Cloud launching,
-programs, and the other knowledge writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
+[implementation notes](#implementation-notes) are written but no workflow runs them yet. A Linear project runs
+with `project_start` and [`project_run`](workflows.md#project-and-milestone-runs). Cloud launching and the other
+knowledge writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
 Choose an earlier [workflow ending](workflows.md) for `draft_pr`, `verified` or `planned`.
 Linear integration reads tickets; posting plans or changing ticket state is not implemented yet.
 A workflow can [turn on INVESTIGATE](workflows.md#research-before-the-plan), which reads the supplied

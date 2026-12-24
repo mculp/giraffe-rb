@@ -12,7 +12,7 @@ module Giraffe
     Request = Data.define(:command, :args, :options)
     VALUE_FLAGS = %w[config ticket-file project-file context database ticket destination request-id runs-dir workflow actor dir output].freeze
     TOGGLES = %w[dry-run background keep-edits discard-edits json write force].freeze
-    INTEGER_FLAGS = %w[after expected-revision extra-turns limit max-build-attempts max-model-calls max-run-seconds].freeze
+    INTEGER_FLAGS = %w[after expected-revision extra-turns interval limit max-build-attempts max-model-calls max-run-seconds].freeze
     INSPECTIONS = %w[observe artifact].freeze
     MUTATIONS = %w[resume promote harness answer approve cancel sync catalog_nodes propose_edit confirm_edit request_changes].freeze
     START_COMMANDS = %w[start project_start].freeze
@@ -55,9 +55,14 @@ module Giraffe
     def validate
       start_flags
       init_flags
-      limit_flag
+      number_flags
       return if MUTATIONS.include?(command) || START_COMMANDS.include?(command) || command == "project_tick"
       raise Error, "request flags require a write command" if options.values_at(:request_id, :expected_revision).any?
+    end
+
+    def number_flags
+      interval_flag
+      limit_flag
     end
 
     def limit_flag
@@ -65,6 +70,12 @@ module Giraffe
       return unless options.key?(:limit)
       raise Error, "--limit requires runs" if command != "runs"
       raise Error, "--limit must be a positive integer" unless options[:limit].positive?
+    end
+
+    def interval_flag
+      return unless options.key?(:interval)
+      raise Error, "--interval requires project_run" unless command == "project_run"
+      raise Error, "--interval must be 1..3600 seconds" unless options[:interval].between?(1, 3600)
     end
 
     def init_flags

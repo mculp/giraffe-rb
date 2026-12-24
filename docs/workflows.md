@@ -541,6 +541,26 @@ default is `merged`. A published draft PR (`draft_pr`) never satisfies
 `delivered` or `merged`. Only work that depends on an unfinished, parked or
 failed item waits, and the view names what it waits on.
 
+**Keeping it moving.** `project_start` and `project_tick` each start what is
+ready once. `project_run` keeps doing that until the project ends:
+
+```sh
+bin/giraffe project_start PROJECT_ID --config giraffe.json --workflow giraffe-project-stack
+bin/giraffe project_run /absolute/path/to/run.jsonl
+```
+
+It checks every 30 seconds (`--interval SECONDS` changes that) and prints a line
+when an issue's state changes. It returns `delivered` when every issue is
+delivered or merged, `cancelled` when the project is cancelled, and `stopped` when no issue
+run is working and nothing else can start. A `stopped` result lists each issue
+with its run path, pull request, open questions and the reason it stopped, plus
+`waiting_on` for the issues that have not started. Answer the question, resume
+that issue run or merge the pull request, then run `project_run` again.
+
+Issue runs are separate background processes. Stopping `project_run` stops none
+of them, and a second start never launches an issue twice. The host must stay
+running. An issue run whose process died is reported, not restarted.
+
 **Caps.** `max_active_milestones` (default 2) limits running milestone runs.
 `max_active_issues` (default 2) limits running issue runs across the project.
 `per_milestone_cap` (default none) limits running issues in one milestone and

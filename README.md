@@ -10,8 +10,10 @@ with a fresh context, a fixed tool list, and a validated output schema. Journals
 ## Status
 
 The first executable harness runs through a reviewed draft PR with local journals, live Temper
-mirroring, fresh Claude calls, executable verification, and resumable questions. CI/bot/deployment
-and cloud/program automation remain separate follow-up stages. A draft PR does not mean DONE.
+mirroring, fresh Claude calls, executable verification, and resumable questions. After the draft
+PR it watches CI, handles bot feedback, runs the review app and keeps the description in sync until DONE.
+A Linear project runs with `project_start` and `project_run`. Cloud launching remains a follow-up stage. A draft PR
+does not mean DONE.
 
 - [Run it](docs/running.md): configuration, commands, storage, and current limits
 - [Giraffe in Orca](docs/orca.md) lets you review and launch a Linear issue, decide approvals, resume or cancel, and inspect run artifacts.

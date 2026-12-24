@@ -33,10 +33,19 @@ module Giraffe
       def presets = Presets.new(project, launcher: launcher, outcomes: outcomes, pr_client: pr_client)
 
       def scheduled_tick(preview)
-        plan = Scheduler.decide(preview: preview, records: outcomes.collect(preview), limits: limits)
+        records = outcomes.collect(preview)
+        finish if all_delivered?(preview, records: records["issues"])
+        plan = Scheduler.decide(preview: preview, records: records, limits: limits)
         launched = plan["refused"] ? [] : dispatch_all(plan["decisions"], preview: preview)
         {"run_id" => project.id, "decisions" => plan["decisions"], "launched" => launched, "waiting_on" => plan["waiting_on"], "refused" => plan["refused"]}
       end
+
+      def all_delivered?(preview, records:)
+        issues = Array(preview["issues"])
+        issues.any? && issues.all? { |issue| (Array(records.dig(issue["id"], "outcomes")) & %w[delivered merged]).any? }
+      end
+
+      def finish = project.reload!.state["status"] == "delivered" || project.update(status: "delivered")
 
       def preset_mode = Workflows::Contract.project_mode(project.workflow)
 
