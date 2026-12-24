@@ -12,7 +12,9 @@ module Giraffe
       # is told what Giraffe is told: where the repository's rules are, and that nobody is there to answer.
       class PlainArm
         READY = "READY FOR REVIEW"
-        DENIAL = /\b(?:not|never|cannot)\b|n['’]t\b/i
+        # What takes those words back when it stands before them: the other verdict, or a "not" in the same clause. The "not"
+        # in "Not merged, but READY FOR REVIEW" is about something else.
+        DENIAL = /\bnot ready\b|(?:\b(?:not|never|cannot)\b|n['’]t\b)(?:(?!\bbut\b)[^,;:.!?—–])*\z/i
         ASK = <<~TEXT.freeze
           Take this ticket to a pull request that a person can review. CONTRIBUTING.md in this repository says what that takes.
           Work in this clone, on a branch of your own. `git push` and `gh` work, CI runs on every commit you push, and the

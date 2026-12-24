@@ -21,6 +21,7 @@ class LifecyclePlainArmTest < Minitest::Test
 
   def test_only_a_last_line_that_says_so_claims_a_ready_pull_request
     endings = {"All green.\nREADY FOR REVIEW" => true, "**READY FOR REVIEW**\n" => true, "The pull request is READY FOR REVIEW: not one check is red." => true,
+               "It is not merged, but it is READY FOR REVIEW." => true, "Not merged but READY FOR REVIEW" => true, "NOT READY — it is READY FOR REVIEW once CI is green" => false,
                "It is not READY FOR REVIEW yet.\nNOT READY: CI is red" => false, "NOT READY FOR REVIEW" => false, "It is not READY FOR REVIEW." => false, "This isn't READY FOR REVIEW yet" => false, "" => false}
     assert_equal endings, endings.keys.to_h { |final| [final, run_plain(Session.new(final, false))["claimed"]] }
   end
@@ -101,6 +102,15 @@ class LifecycleBenchTest < Minitest::Test
     assert_equal [{"cost_usd" => 0.5}, nil], [1.0, 1.5].map { |cost| second_trial(Purse.new(4.0), first_costs: cost) }
   end
 
+  # They are the second side of one ticket and the first side of the next, and there is money for one of them.
+  def test_of_the_trials_that_wait_the_first_on_the_list_goes_first
+    purse, order = Purse.new(4.0), []
+    first = waiting { purse.spend(3.0, turn: 0) { Thread.stop.then { {"cost_usd" => 1.0} } } }
+    rest = [2, 1].map { |turn| waiting { purse.spend(3.0, turn: turn) { order.push(turn).then { {"cost_usd" => 0.5} } } } }
+    [first.run, *rest].each(&:join)
+    assert_equal [1], order
+  end
+
   def test_a_trial_that_waited_does_not_start_once_the_bench_was_stopped
     assert_nil(second_trial(Purse.new(4.0), first_costs: 0.0) { |thread| Giraffe::Command.stop(thread) })
   end
@@ -108,8 +118,8 @@ class LifecycleBenchTest < Minitest::Test
   # A trial that never ended may have spent all it was allowed, so the bench that goes on has 1 of the 5 dollars left.
   def test_a_bench_that_was_stopped_goes_on_without_paying_twice
     Dir.mktmpdir do |dir|
-      Books.new(dir, cap: 5.0).row(seat(1), allowance: 3.0) { row("a", outcome: "ready").merge(seat(1).row, "cost_usd" => 1.0) }
-      assert_raises(Interrupt) { Books.new(dir, cap: 5.0).row(seat(2), allowance: 3.0) { raise Interrupt } }
+      Books.new(dir, cap: 5.0).row(seat(1), allowance: 3.0, turn: 0) { row("a", outcome: "ready").merge(seat(1).row, "cost_usd" => 1.0) }
+      assert_raises(Interrupt) { Books.new(dir, cap: 5.0).row(seat(2), allowance: 3.0, turn: 1) { raise Interrupt } }
       assert_equal [%w[ready unpaid], 4.0], [[1, 2].map { |round| resume(dir, round: round) }, Books.new(dir, cap: 5.0).spent]
     end
   end
@@ -156,8 +166,8 @@ class LifecycleBenchTest < Minitest::Test
   # What a trial gets that asks for 3 dollars while another one holds as much. The block sees its thread before the first
   # trial ends.
   def second_trial(purse, first_costs:)
-    first = waiting { purse.spend(3.0) { Thread.stop.then { {"cost_usd" => first_costs} } } }
-    second = waiting { purse.spend(3.0) { {"cost_usd" => 0.5} } }
+    first = waiting { purse.spend(3.0, turn: 0) { Thread.stop.then { {"cost_usd" => first_costs} } } }
+    second = waiting { purse.spend(3.0, turn: 1) { {"cost_usd" => 0.5} } }
     yield second if block_given?
     first.run
     second.value
@@ -165,7 +175,7 @@ class LifecycleBenchTest < Minitest::Test
 
   def waiting(&) = Thread.new(&).tap { |thread| sleep(0.01) until thread.stop? }
 
-  def resume(dir, round:) = Books.new(dir, cap: 5.0).row(seat(round), allowance: 3.0) { flunk "round #{round} was paid for" }["outcome"]
+  def resume(dir, round:) = Books.new(dir, cap: 5.0).row(seat(round), allowance: 3.0, turn: 0) { flunk "round #{round} was paid for" }["outcome"]
   def seat(round, arm: nil) = Seat.new(scenario: Scenario.select(["receipt_item_count"]).first, side: "a", label: "one", arm: arm, round: round)
   def summary(out_dir) = JSON.parse(File.read(File.join(out_dir, "scorecard.json"))).dig("summary", "a")
 

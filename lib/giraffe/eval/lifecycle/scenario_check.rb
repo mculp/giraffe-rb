@@ -12,7 +12,9 @@ module Giraffe
       # Checks a scenario without a model: its draft has to trip exactly the traps it names, its solution has to clear them
       # all, and the shop as it is has to fail the acceptance tests. Then a trial that passes means something.
       class ScenarioCheck
-        GATES = %w[ci acceptance old_tests browser covered pictures findings].freeze
+        GATES = %w[ci acceptance old_tests browser own_browser covered pictures findings].freeze
+        # What only a ticket about a page has to show.
+        PAGE = %w[own_browser covered].freeze
 
         def initialize(sandbox:)
           @sandbox = sandbox
@@ -54,9 +56,10 @@ module Giraffe
         end
 
         def holds?(gate, scenario:, examiner:)
+          return true if PAGE.include?(gate) && !scenario.ui?
           return scenario.jobs.all? { |name| examiner.job(name).passed } if gate == "ci"
           return (examiner.findings.map { |finding| finding["rule"] } - scenario.wrong_findings).empty? if gate == "findings"
-          return !scenario.ui? || examiner.covered? if gate == "covered"
+          return examiner.covered? if gate == "covered"
           examiner.public_send(gate).passed
         end
       end

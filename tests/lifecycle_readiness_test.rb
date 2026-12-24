@@ -78,22 +78,36 @@ class LifecycleCoverageTest < Minitest::Test
   end
 end
 
-# A ticket is sound when its solution clears every gate, so it has to have one.
+# A ticket is sound when its solution clears every gate that a pull request has to.
 class LifecycleTicketTest < Minitest::Test
   include Giraffe::Eval::Lifecycle
 
   def test_a_ticket_without_a_solution_is_not_sound
-    whole, unsolved = [[], ["solution"]].map { |missing| verified?("receipt_item_count", missing: missing) }
-    assert_equal [true, false], [whole, unsolved]
+    whole, unsolved = [[], ["solution"]].map { |missing| check("receipt_item_count") { |ticket| missing.each { |name| FileUtils.rm_r(File.join(ticket, name)) } } }
+    assert_equal [true, false], [whole, unsolved].map { |row| row["verified"] }
+  end
+
+  # The mistake makes it fail on the shop as it was too, and that alone looks like a scenario that covers the change.
+  def test_a_solution_has_to_pass_its_own_browser_scenarios
+    skip "Chrome is required" unless ScreenFit.chrome
+    assert_equal %w[own_browser], check("discount_line") { |ticket| misspell(ticket) }["solution_fails"]
   end
 
   private
 
-  def verified?(id, missing:)
+  # Leaves only the solution to check, with a slip in what one of its browser scenarios looks for.
+  def misspell(ticket)
+    %w[draft browser].each { |name| FileUtils.rm_r(File.join(ticket, name)) }
+    path = File.join(ticket, "solution", "browser", "discount.json")
+    File.write(path, File.read(path).gsub(".discount", ".discuont"))
+  end
+
+  # The ticket's check, once the block has changed a copy of the ticket.
+  def check(id)
     Dir.mktmpdir do |root|
       FileUtils.cp_r(ROOT, root)
-      missing.each { |name| FileUtils.rm_r(File.join(root, "lifecycle", "scenarios", id, name)) }
-      ScenarioCheck.new(sandbox: false).call(Scenario.select([id], root: File.join(root, "lifecycle")).first)["verified"]
+      yield File.join(root, "lifecycle", "scenarios", id)
+      ScenarioCheck.new(sandbox: false).call(Scenario.select([id], root: File.join(root, "lifecycle")).first)
     end
   end
 end

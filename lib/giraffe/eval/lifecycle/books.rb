@@ -21,8 +21,8 @@ module Giraffe
         end
 
         # The trial's row from before, or else from the block, as long as there is money for all the trial may spend.
-        def row(seat, allowance:, &trial)
-          graded(seat) || purse.spend(allowance) { record(seat, held: allowance, &trial) } || seat.row.merge("outcome" => "unpaid", "cost_usd" => 0.0)
+        def row(seat, allowance:, turn:, &trial)
+          graded(seat) || purse.spend(allowance, turn: turn) { record(seat, held: allowance, &trial) } || seat.row.merge("outcome" => "unpaid", "cost_usd" => 0.0)
         end
 
         def spent = rows.sum(0.0) { |row| row["cost_usd"] }.round(2)

@@ -43,7 +43,7 @@ module Giraffe
         end
 
         def compare
-          rows = OrderedPool.map(seats, limit: options[:jobs]) { |seat| report(seat, row: row(seat)) }
+          rows = OrderedPool.map(seats.each_with_index.to_a, limit: options[:jobs]) { |seat, turn| report(seat, row: row(seat, turn: turn)) }
           scorecard = Scorecard.new(rows, arms: choices, scenarios: scenarios).tap { |card| card.write(out_dir) }
           io.puts("", scorecard.markdown, "Scorecards: #{out_dir}/scorecard.{json,md}")
           io.puts("Spent: $#{books.spent} of $#{options[:max_cost_usd]}") unless rehearsing?
@@ -71,7 +71,7 @@ module Giraffe
           GiraffeArm.new(arm, extra: extra).then { |giraffe| rehearsing? ? Rehearsal.new(giraffe) : giraffe }
         end
 
-        def row(seat) = rehearsing? ? attempt(seat) : books.row(seat, allowance: limits.budget) { attempt(seat) }
+        def row(seat, turn:) = rehearsing? ? attempt(seat) : books.row(seat, allowance: limits.budget, turn: turn) { attempt(seat) }
         def attempt(seat) = trial.call(seat, limits: limits)
         def trial = Trial.new(out_dir: out_dir, sandbox: options[:sandbox], pace: PACES.fetch(options[:mode]))
         def limits = Limits.new(budget: options[:trial_cost_usd], timeout: options[:timeout])
