@@ -26,7 +26,12 @@ module PrGraph
         errors = runtime.admission_rules.start_errors(node, state: state, refresh: refresh)
         error!(errors.join("; ")) if errors.any?
         check_workflow!(node, state: state)
-        runtime.delivery_gate.verify_done_gates!(state, candidate: runtime.artifact_index.current_candidate!(state)) if node == "DONE"
+        admit_done!(state) if node == "DONE"
+      end
+
+      def admit_done!(state)
+        error!(AdmissionRules::OPEN_AT_DONE) if runtime.attempt_index.open_attempts(state).any?
+        runtime.delivery_gate.verify_done_gates!(state, candidate: runtime.artifact_index.current_candidate!(state))
       end
 
       def open_attempt(node, state:, worktree:)
