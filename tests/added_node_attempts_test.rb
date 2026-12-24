@@ -3,6 +3,7 @@
 require "minitest/autorun"
 require_relative "support/workflow_live_gate_helpers"
 require_relative "support/scratch_node_type"
+require_relative "support/harness_fixture"
 
 module AddedNodeFixtures
   include WorkflowLiveGateSupport::Fixtures
@@ -123,6 +124,40 @@ class AddedNodeOutcomeTest < Minitest::Test
     assert_equal ["completed", [["open", 1]]], [record(subject, node: "w-scratch")["status"], states(subject, node: "w-scratch")]
     subject
   end
+end
+
+# DONE closes the run, so no other attempt may be open when it starts, and a node placed before it still gets its turn.
+class AddedNodeBeforeDoneTest < Minitest::Test
+  include HarnessFixture
+  extend HarnessSharding
+  QUESTION = {"id" => "w-question", "kind" => "question", "name" => "Question", "before" => "DONE", "after" => [], "prompt" => "Ship it?"}.freeze
+
+  def test_a_question_before_done_is_answered_and_the_run_delivers
+    run = parked_before_done
+    run.answer(run.state["questions"].first["id"], text: "Yes")
+    deliver(run)
+    assert_equal ["delivered", ["closed"]], [run.state["status"], question_attempts(run)]
+  end
+
+  def test_done_waits_for_an_open_question_by_name_and_cannot_start
+    run = parked_before_done
+    assert_equal ["blocked", ["Waiting for Question"]], graph_row(run, node: "DONE").values_at("status", "blocked_reasons")
+    error = assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.start("DONE") }
+    assert_match(/DONE requires Question/, error.message)
+  end
+
+  private
+
+  def parked_before_done
+    @github = PostGitHub.new
+    start(workflow: {"finish" => "DONE", "nodes" => [QUESTION]}).tap do |run|
+      deliver(run)
+      assert_equal ["waiting_for_answers", ["open"]], [run.state["status"], question_attempts(run)]
+    end
+  end
+
+  def deliver(run) = execute(run, data: post_publication_script, feedback: CleanFeedback.new)
+  def question_attempts(run) = run.coordinator.snapshot["attempts"].values.select { |row| row["node"] == "w-question" }.map { |row| row["state"] }
 end
 
 # Runs that outlive one process or one release: mirrored, restored, or pinned by an earlier engine.

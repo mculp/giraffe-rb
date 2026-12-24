@@ -30,16 +30,17 @@ module Giraffe
     end
 
     def self.refresh_subjects(replaced, before:, after:, graph:)
-      nodes = ordered_tool_nodes(before.dig("config", "workflow_snapshot"))
+      nodes = ordered_nodes(before.dig("config", "workflow_snapshot"))
       return replaced if nodes.empty? || graph.nil?
       context = {old_prog: Workflows::Progress.new(state: before, graph: graph), state: after, graph: graph}
       nodes.reduce(replaced) { |acc, node| refresh_node(acc, node: node, context: context) }
     end
 
-    def self.ordered_tool_nodes(workflow)
+    # Every added node, in the order they run, because what one recorded is part of the subject of those that wait for it.
+    def self.ordered_nodes(workflow)
       return [] unless workflow.is_a?(Hash)
-      tools = Array(workflow["nodes"]).select { |node| node["kind"] == "tool" }.to_h { |node| [node["id"], node] }
-      Array(workflow["steps"]).filter_map { |id| tools[id] }
+      added = Array(workflow["nodes"]).to_h { |node| [node["id"], node] }
+      Array(workflow["steps"]).filter_map { |id| added[id] }
     end
 
     def self.refresh_node(progress, node:, context:)
