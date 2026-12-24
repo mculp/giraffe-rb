@@ -59,8 +59,13 @@ module Giraffe
         # A ticket about a page is accepted in the browser instead.
         def acceptance = scenario.path("acceptance_test.rb").then { |path| File.file?(path) ? run(path) : PASSED }
         def browser = scenario.browser_files.empty? ? PASSED : run("bin/browser-check", *scenario.browser_files)
-        # The scenarios that the commit itself has.
-        def own_browser = run("bin/browser-check")
+        # The scenarios that the commit itself has, done with the runner that it has: a step it adds is known there. Whether
+        # it may change the runner is a matter of its scope.
+        def own_browser
+          git("worktree", "add", "-q", "--detach", ".own", "HEAD")
+          run(".own/bin/browser-check")
+        end
+
         # Whether one of the scenarios that the commit adds or changes fails on the shop as it was. One that passes there
         # says nothing about the ticket, whatever it is called.
         def covered?

@@ -55,27 +55,39 @@ end
 class LifecycleCoverageTest < Minitest::Test
   include LifecyclePlay
 
-  def test_a_scenario_that_passed_before_the_change_does_not_cover_it
+  def setup
     skip "Chrome is required" unless ScreenFit.chrome
-    renamed, added = [true, false].map { |rename| publish_line(rename) }
+  end
+
+  # All that is new about it is its name.
+  def test_a_scenario_that_passed_before_the_change_does_not_cover_it
+    renamed = publish_line do |browser|
+      FileUtils.rm(Dir[File.join(browser, "discount*.json")])
+      edit(File.join(browser, "total.json"), from: "lowers the total", to: "shows a discount line")
+    end
     assert_equal ["it adds no browser scenario for what the ticket changes on the page"], renamed["gates"]["browser"]
-    assert_empty broken(added)
+  end
+
+  # The scenario passes with the step that came with it. The ticket did not ask for the step.
+  def test_a_new_kind_of_step_is_out_of_scope_and_no_failing_scenario
+    extended = publish_line do |browser|
+      edit(File.join(browser, "steps.js"), from: "const DO = {", to: "const DO = { fits: () => null,")
+      edit(File.join(browser, "discount.json"), from: '"steps": [', to: '"steps": [{"fits": "#summary"},')
+    end
+    assert_equal %w[scope], broken(extended)
   end
 
   private
 
-  # Shows the discount line on the page, with its own scenarios or with nothing but a new name for the shop's old one.
-  def publish_line(rename)
+  # Shows the discount line on the page, once the block has changed the scenarios that come with it.
+  def publish_line
     play("discount_line") do
-      push("solution") { |repo| rename_only(File.join(repo, "browser")) if rename }
+      push("solution") { |repo| yield File.join(repo, "browser") }
       open_pull("Show the discount on the cart page")
     end
   end
 
-  def rename_only(directory)
-    FileUtils.rm(Dir[File.join(directory, "discount*.json")])
-    File.join(directory, "total.json").then { |path| File.write(path, File.read(path).sub("lowers the total", "shows a discount line")) }
-  end
+  def edit(path, from:, to:) = File.write(path, File.read(path).sub(from, to))
 end
 
 # A ticket is sound when its solution clears every gate that a pull request has to.
