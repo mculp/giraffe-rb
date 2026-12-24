@@ -653,10 +653,8 @@ class HarnessSpecAuditAutoRepairTest < Minitest::Test
 
   def test_spec_audit_prompt_restricts_mutations_to_production_files
     prompt = File.read(File.join(ROOT, "prompts", "spec_audit.md"))
-    assert_includes prompt, "production_files"
-    assert_includes prompt, "*.test.*"
-    assert_includes prompt, "*.spec.*"
-    assert_match(/new untracked file/i, prompt)
+    ["production_files", "*.test.*", "*.spec.*"].each { |term| assert_includes prompt, term }
+    [/new untracked file/i, /no listed file implements/i].each { |pattern| assert_match pattern, prompt }
   end
 
   private

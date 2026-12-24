@@ -76,9 +76,9 @@ module Giraffe
 
         def detect_production_files
           return [] unless context.base_sha != candidate && File.directory?(context.worktree)
-          out, _err, status = Open3.capture3("git", "-C", context.worktree, "diff", "--name-only", "--diff-filter=AMR", context.base_sha, candidate)
+          out, _err, status = Open3.capture3("git", "-C", context.worktree, "diff", "--name-only", "-z", "--diff-filter=AMR", context.base_sha, candidate)
           return [] unless status.success?
-          out.split("\n").select { |path| PrGraph::SpecAuditContract.production_source?(path, root: context.worktree) }.sort
+          out.split("\0").select { |path| PrGraph::SpecAuditContract.production_source?(path, root: context.worktree) }.sort
         end
 
         def inputs

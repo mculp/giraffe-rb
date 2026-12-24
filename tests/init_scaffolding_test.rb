@@ -99,7 +99,27 @@ class InitOrcaRunsDirTest < Minitest::Test
     refute_includes out, "runs are stored under .giraffe/runs/"
   end
 
+  def test_orca_plugin_unwritable_parent_omits_runs_dir_and_warns
+    locked = File.join(tmp, "locked").tap { |dir| FileUtils.mkdir_p(dir) }
+    repo = plugin_repo("locked/unwritable-plugin", executable: true)
+    assert_unwritable_parent_omits_runs_dir(locked, repo: repo)
+  end
+
   private
+
+  def assert_unwritable_parent_omits_runs_dir(locked, repo:)
+    File.chmod(0o555, locked)
+    assert_locked_preview(locked, repo: repo)
+  ensure
+    File.chmod(0o755, locked)
+  end
+
+  def assert_locked_preview(locked, repo:)
+    result = Giraffe::Init.new(dir: repo, env: {"PATH" => ENV.fetch("PATH")}).preview
+    return if File.writable?(locked)
+    assert_nil result.dig("detected", "suggested_runs_dir")
+    assert_includes result["warnings"].join("\n"), "not writable"
+  end
 
   def plugin_repo(name, executable: false)
     repo = create_git_repo(name)
