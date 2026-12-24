@@ -45,6 +45,13 @@ module PrGraph
       raise AdapterError, "malformed GitHub reply response: #{error.message}"
     end
 
+    def resolve_thread(item:, **target)
+      GitHub::FeedbackValues.pull_from(target)
+      reply.resolve(item)
+    rescue KeyError, JSON::ParserError => error
+      raise AdapterError, "malformed GitHub review thread response: #{error.message}"
+    end
+
     private
 
     attr_reader :threads, :observations, :reply, :clock

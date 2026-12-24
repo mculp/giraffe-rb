@@ -124,7 +124,7 @@ plugin can make it run a step it skipped.
 | PUBLISH | Pushes, opens the draft PR, adds the Review Bot label when the repo has one, and adds `review-app` when PLAN surveyed `ui=yes` | Writes the PR body to the repo's template, or to Description and Notes sections when it has none (pr_body) |
 | PR-RISK | After PUBLISH, and again after a push that changed the diff: posts the risk comment and sets the one `pr-risk:<level>` label | Runs `/pr-risk` read-only on the draft PR and returns the level, verdict, sub-scores, and Verify first (risk); DONE's report carries Verify first |
 | CI-WATCH | `pr_ci.rb` waits on CI and reconciles | Digests a red build (ci_digest) |
-| BOT-FEEDBACK | `github_feedback.rb` collects threads and resolves fixed bot threads | Judges bot findings and human review comments (judgment) |
+| BOT-FEEDBACK | `github_feedback.rb` collects threads, answers each settled bot finding once, and resolves the threads it fixed | Judges bot findings and human review comments (judgment) |
 | VALIDATE | Runs the proof command TRIAGE or PLAN named and records a `scoring` outcome; skipped when none was named | Nothing |
 | DESC-SYNC | Edits the PR body after a push that changed the diff | Rewrites the affected sections (pr_body) |
 | REVIEW-APP | Deploys, and runs the seed script once after a person approves its exact bytes | Prepares the seed, and runs one browser scenario per call with a verdict (seed, scenario) |
@@ -179,6 +179,8 @@ audits, and BOT-FEEDBACK. It is not a node.
 
 - The call returns accept or decline, with a reason, for each finding (judgment). Accepted findings
   go to BUILD as one fix batch through the red edges.
+- A declined bot finding gets its reason as a reply. Its thread stays open, so that the person who
+  reviews the pull request can judge the reason.
 - A human review comment is accepted unless it is wrong, already handled, or a nitpick. A declined
   one carries a short draft reply, which the DONE report lists for the user to post. The harness has
   no code that replies to a person.

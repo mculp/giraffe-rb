@@ -4,23 +4,38 @@ module PrGraph
   module GitHub
     class FeedbackReply
       QUERY = "mutation($thread:ID!, $body:String!) { addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread, body:$body}) { comment { id } } }"
+      RESOLVE = "mutation($thread:ID!) { resolveReviewThread(input:{threadId:$thread}) { thread { id isResolved } } }"
+      MARKER = "<!-- giraffe-reply:"
 
       def initialize(transport) = @transport = transport
 
       def send_to(pull, item:, message:)
         validate!(item, message: message)
-        marker = "<!-- giraffe-reply:#{Digest::SHA256.hexdigest(message[:idempotency_key])} -->"
+        marker = "#{MARKER}#{Digest::SHA256.hexdigest(message[:idempotency_key])} -->"
         existing = sent_reply(pull, marker: marker)
         id = existing || post(pull, item: item, text: "#{message[:body]}\n\n#{marker}")
         {"feedback_id" => item.fetch("feedback_id"), "reply_id" => id, "sent" => !existing}
+      end
+
+      # Resolving a thread that is already resolved changes nothing, so this can be asked again after an interruption.
+      def resolve(item)
+        automated!(item)
+        thread = item.fetch("thread_id")
+        result = transport.capture_json("gh", "api", "graphql", "-f", "query=#{RESOLVE}", "-F", "thread=#{thread}")
+        FeedbackValues.fail!("review thread #{thread} was not resolved") unless result.dig("data", "resolveReviewThread", "thread", "isResolved") == true
+        {"feedback_id" => item.fetch("feedback_id"), "thread_id" => thread, "resolved" => true}
       end
 
       private
 
       attr_reader :transport
 
-      def validate!(item, message:)
+      def automated!(item)
         FeedbackValues.fail!("replies go only to automated feedback") unless item.dig("author", "classification") == "automated"
+      end
+
+      def validate!(item, message:)
+        automated!(item)
         FeedbackValues.identity!(message[:idempotency_key], label: "reply idempotency key")
         body = message[:body]
         FeedbackValues.fail!("reply body is missing") unless body.is_a?(String) && !body.strip.empty?

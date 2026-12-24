@@ -65,16 +65,21 @@ class ReviewThreadTransport
 
   def graphql(args)
     id = args.find { |value| value.start_with?("thread=") }&.delete_prefix("thread=")
+    return resolve(id) if args.any? { |value| value.include?("resolveReviewThread") }
     return reply(id, body: args.last.delete_prefix("body=")) if id
     [{"data" => {"repository" => {"pullRequest" => {"reviewThreads" => {"nodes" => threads.map { |thread| node(thread) }}}}}}]
   end
 
-  # The reviewer resolves its thread once the fix is reported there.
+  # Resolving a thread again changes nothing, as on GitHub.
+  def resolve(id)
+    threads.find { |row| row.id == id }.resolved = true
+    {"data" => {"resolveReviewThread" => {"thread" => {"id" => id, "isResolved" => true}}}}
+  end
+
+  # The reply comes from the account Giraffe runs as. GitHub leaves the thread open.
   def reply(id, body:)
-    thread = threads.find { |row| row.id == id }
     replies << [id, body]
-    entry = say(thread, body: body, user: HUMAN).last
-    thread.resolved = true
+    entry = say(threads.find { |row| row.id == id }, body: body, user: HUMAN).last
     {"data" => {"addPullRequestReviewThreadReply" => {"comment" => {"id" => entry.id}}}}
   end
 

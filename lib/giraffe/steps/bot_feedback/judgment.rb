@@ -36,8 +36,12 @@ module Giraffe
 
         def judged(item)
           output = assess(item).slice("decision", "reason")
-          output["decision"] == "fixed" ? output.merge("candidate_sha" => manifest.fetch("candidate_sha")) : output
+          return output.merge("candidate_sha" => manifest.fetch("candidate_sha")) if output["decision"] == "fixed"
+          dismissed_thread?(item, output: output) ? output.merge("decision" => "declined") : output
         end
+
+        # DONE wants every thread a bot opened to be settled where a person can see it, so its reason has to be given there.
+        def dismissed_thread?(item, output:) = output["decision"] == "not_actionable" && threads.opens?(item)
 
         def newer_candidate? = previous && previous["candidate_sha"] != manifest["candidate_sha"]
 
