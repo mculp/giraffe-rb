@@ -3,6 +3,7 @@
 require_relative "support/lifecycle_play"
 require_relative "../lib/giraffe/eval/lifecycle/chrome/client"
 require_relative "../lib/giraffe/eval/lifecycle/cli"
+require_relative "../lib/giraffe/eval/lifecycle/review_app"
 
 # What each arm is told and allowed, and what counts as its own word that the pull request is ready.
 class LifecyclePlainArmTest < Minitest::Test
@@ -88,6 +89,43 @@ class LifecycleBenchTest < Minitest::Test
 
   def row(side, outcome:, gates: {})
     {"scenario" => "restocking_fee", "side" => side, "outcome" => outcome, "gates" => gates, "cost_usd" => 0.5, "minutes" => 2.0}
+  end
+end
+
+# The plan's browser scenarios, handed to the shop's own browser check.
+class LifecycleReviewAppTest < Minitest::Test
+  include Giraffe::Eval::Lifecycle
+
+  # Runs no browser: it fails every scenario and gives what it was asked to do as the reason.
+  CHECK = <<~'RUBY'
+    require "json"
+    rows = ARGV.grep(/\.json\z/).map { |path| JSON.parse(File.read(path)) }
+    puts JSON.generate("scenarios" => rows.map { |row| {"name" => row["name"], "status" => "failed", "reason" => row.slice("width", "steps").to_json} })
+  RUBY
+
+  def test_a_plans_steps_are_done_and_its_ids_come_back
+    rows = review(['{"open": "web/index.html", "width": 375}', '{"see": ".total"}'])
+    assert_equal [{"id" => "B1", "status" => "failed", "reason" => '{"width":375,"steps":[{"see":".total"}]}'}], rows
+  end
+
+  # As a failed scenario it would go back to BUILD, which cannot change the plan.
+  def test_a_step_that_nobody_can_do_stops_the_run
+    ["Open the page", '{"hover": ".total"}', '{"see": ".total"}'].each { |step| assert_raises(Giraffe::Error, step) { review([step]) } }
+  end
+
+  private
+
+  def review(steps)
+    planned = [{"id" => "B1", "name" => "Phone", "steps" => steps}]
+    in_shop { ReviewApp.new({"GIRAFFE_ACTION" => "scenarios", "GIRAFFE_SCENARIOS" => JSON.generate(planned)}).call.fetch("scenarios") }
+  end
+
+  def in_shop(&)
+    Dir.mktmpdir do |repo|
+      FileUtils.mkdir_p(File.join(repo, "bin"))
+      File.write(File.join(repo, "bin", "browser-check"), CHECK)
+      Dir.chdir(repo, &)
+    end
   end
 end
 

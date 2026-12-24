@@ -9,3 +9,9 @@ order and stops a scenario at its first step that fails.
 - `{"no": SELECTOR}` needs no visible element that matches.
 - `{"type": TEXT, "into": SELECTOR}` replaces what a field holds.
 - `{"click": SELECTOR}` clicks.
+
+## In a plan
+
+A plan's browser scenarios are done the same way, on the cart page. Write each of their `steps` as the JSON text of one of
+the steps above, after a first one that opens the page: `{"open": "web/index.html", "width": 375}`. There is no sign-in.
+Only the steps are checked, so say what a person has to see with `see` and `no`, and not only in `expected`.

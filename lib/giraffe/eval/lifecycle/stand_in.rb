@@ -38,7 +38,7 @@ module Giraffe
           step = {"id" => "change", "classification" => "CONFORM", "intent" => ticket.fetch("title"), "outcome_ids" => CLAUSES,
                   "evidence" => [{"role" => "existing_pattern", "kind" => "codebase", "ref" => reference, "claim" => "What the change follows."}]}
           coverage = CLAUSES.map { |id| {"outcome_id" => id, "status" => "planned", "planned_node" => "VERIFY", "strategy" => "The repository's tests pass."} }
-          {"ui" => scenario.ui?, "implementation_plan" => {"steps" => [step]}, "test_plan" => {"coverage" => coverage}}
+          {"ui" => scenario.ui?, "implementation_plan" => {"steps" => [step]}, "test_plan" => {"coverage" => coverage, "scenarios" => browser_plan}.compact}
         end
 
         # The first version, then the right one for as long as something is still wrong.
@@ -78,6 +78,18 @@ module Giraffe
         def ticket = scenario.ticket
         def headline(thread) = thread.dig("comments", 0, "body").lines.first.strip
         def drafting? = scenario.steps.size > 1 && File.size?(memory).to_i < 2
+
+        # A plan that looks at everything the ticket asks for, when there is a review app to look at.
+        def browser_plan
+          return unless inputs["review_app"] && scenario.ui?
+          scenario.browser_files.each_with_index.map { |path, index| planned(JSON.parse(File.read(path)), id: "B#{index + 1}") }
+        end
+
+        def planned(page, id:)
+          steps = [{"open" => "web/index.html", "width" => page["width"]}, *page["steps"]].map { |step| JSON.generate(step) }
+          {"id" => id, "name" => page["name"], "outcome_ids" => CLAUSES.first(1), "steps" => steps, "expected" => "What the ticket asks for."}
+        end
+
         def reference = "#{Dir['{bin,lib,web}/**/*'].find { |path| File.file?(path) }}:1"
       end
     end
