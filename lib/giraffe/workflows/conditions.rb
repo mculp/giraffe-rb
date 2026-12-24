@@ -40,9 +40,16 @@ module Giraffe
         ui ? true : false
       end
 
+      # Whether a ticket that changes what people see would reach REVIEW-APP, so PLAN has to say what to look at there.
+      def review_app_planned?
+        Array(run.workflow&.dig("steps")).include?("REVIEW-APP") && !declared_skip("REVIEW-APP") && review_app_configured?
+      end
+
       private
 
       attr_reader :run, :services
+
+      def review_app_configured? = !run.config["review_app_command"].nil? || !services.review_app.nil?
 
       def workflow_checks = run.config["workflow_checks"].is_a?(Hash) ? run.config["workflow_checks"] : {}
 
@@ -68,7 +75,7 @@ module Giraffe
 
       def no_review_app_reason(context)
         return {"rule" => "ui_yes", "reason" => "ui not required"} unless ui?(context)
-        return if !run.config["review_app_command"].nil? || services.review_app
+        return if review_app_configured?
         {"rule" => "ui_yes", "reason" => "review-app not configured"}
       end
     end

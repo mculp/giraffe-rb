@@ -29,6 +29,7 @@ require_relative "attempt_signals"
 require_relative "attempt_completion"
 require_relative "attempt_failure"
 require_relative "deferred_delivery"
+require_relative "added_node_attempts"
 require_relative "added_node_repair"
 require_relative "repair_budget"
 require_relative "artifact_storage"
@@ -98,7 +99,7 @@ module PrGraph
 
     private_constant :Runtime, :Component, :Identity, :Attempt, :Closure, :CoverageResult,
                      :OutputExpectation, :Review, :AttemptAdmission, :AttemptSignals, :AttemptCompletion,
-                     :AttemptFailure, :DeferredDelivery, :AddedNodeRepair, :RepairBudget,
+                     :AttemptFailure, :DeferredDelivery, :AddedNodeAttempts, :AddedNodeRepair, :RepairBudget,
                      :ArtifactStorage, :ArtifactLineage, :RunPolicy, :RunLock, :RunView, :PublicationView,
                      :RunState, :AttemptIndex, :AdmissionRules, :PinnedWorkflow, :LeaseRead,
                      :ResultRecovery, :ArtifactInputs, :ArtifactIndex, :ArtifactOutputs,
@@ -123,6 +124,7 @@ module PrGraph
     def_delegators "runtime.run_view", :snapshot, :read_view
     def_delegators "runtime.delivery_gate", :verify_done
     def_delegators "runtime.deferred_delivery", :defer_delivery
+    def_delegators "runtime.added_node_attempts", :open_added_node, :close_added_node, :finish_added_node
     def_delegators "runtime.added_node_repair", :fail_added_node
     def_delegators "runtime.verification_gate", :validate_verification!
     def_delegators "runtime.plan_gate", :validate_plan!

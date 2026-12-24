@@ -31,6 +31,7 @@ module PrGraph
     PATTERNS = {
       "uuid" => "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
       "session" => "^[A-Za-z0-9_-]{1,128}$",
+      "added_node" => "^w-[a-z0-9-]{1,48}$",
       "git_sha" => "^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$",
       "sha256" => "^[0-9a-fA-F]{64}$",
       "artifact_ref" => "^[A-Za-z0-9_.-]+\\.artifacts/[0-9a-fA-F-]{36}\\.blob$",
@@ -52,10 +53,11 @@ module PrGraph
       contract("artifact").fetch("families").keys.map { |family| family_kind(family) }
     end
 
-    def build(activity: true, extras: true)
+    # Each option turned off gives the shapes runs were pinned to before it existed.
+    def build(activity: true, extras: true, added_nodes: true)
       execution = contract("execution")
       execution["events"] = execution.fetch("events").except(*EventLog::ACTIVITY_EVENTS) unless activity
-      StoreShapes.new(execution, artifact: contract("artifact"), failure: contract("failure"), extras: extras).build
+      StoreShapes.new(execution, artifact: contract("artifact"), failure: contract("failure"), options: {extras: extras, added_nodes: added_nodes}).build
     end
 
     def contract(name)

@@ -7,6 +7,8 @@ module ControlPlanContext
 
   Run = Data.define(:coordinator, :workflow, :config)
 
+  Services = Data.define(:review_app)
+
   class Context
     attr_reader :run, :puts, :checkpoints, :inputs
 
@@ -15,6 +17,7 @@ module ControlPlanContext
       @puts, @checkpoints = [], {}
     end
 
+    def services = Services.new(review_app: nil)
     def artifact(family) = {"family" => family}
     def put(family, content:) = puts << family
     def checkpoint(key, value:) = checkpoints[key] = value

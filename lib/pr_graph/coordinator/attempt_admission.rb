@@ -13,12 +13,11 @@ module PrGraph
         end
       end
 
-      def open_added_node(node, worktree:)
-        runtime.run_lock.with_lock do
-          state = runtime.run_state.load_state
-          open = runtime.attempt_index.open_for(node, state: state)
-          open ? {"attempt_id" => open.fetch("attempt_id")} : emit_added_node(node, state: state, worktree: worktree)
-        end
+      # Records that +attempt+ began and returns its lease. A core stage gets here through #start, which admits it first; a
+      # node a workflow added was admitted by Workflows::Admission.
+      def open(attempt, state:, worktree:)
+        iteration = next_iteration(attempt.node, state: state)
+        runtime.lease_builder.build_lease(attempt, worktree: worktree, state: state).tap { |lease| persist_and_start(lease, iteration: iteration) }
       end
 
       private
@@ -27,28 +26,24 @@ module PrGraph
         errors = runtime.admission_rules.start_errors(node, state: state, refresh: refresh)
         error!(errors.join("; ")) if errors.any?
         check_workflow!(node, state: state)
-        runtime.delivery_gate.verify_done_gates!(state, candidate: runtime.artifact_index.current_candidate!(state)) if node == "DONE"
+        admit_done!(state) if node == "DONE"
+      end
+
+      def admit_done!(state)
+        error!(AdmissionRules::OPEN_AT_DONE) if runtime.attempt_index.open_attempts(state).any?
+        runtime.delivery_gate.verify_done_gates!(state, candidate: runtime.artifact_index.current_candidate!(state))
       end
 
       def open_attempt(node, state:, worktree:)
+        release_added_nodes(node, state: state)
         attempt = Attempt.new(node: node, attempt_id: SecureRandom.uuid)
         iteration = next_iteration(node, state: state)
-        lease = runtime.lease_builder.build_lease(attempt, worktree: worktree, state: state)
-        persist_and_start(lease, iteration: iteration)
-        start_receipt(lease, iteration: iteration)
+        start_receipt(open(attempt, state: state, worktree: worktree), iteration: iteration)
       end
 
-      def emit_added_node(node, state:, worktree:)
-        attempt = Attempt.new(node: node, attempt_id: SecureRandom.uuid)
-        iteration = next_iteration(node, state: state)
-        lease = runtime.lease_builder.build_lease(attempt, worktree: worktree, state: state)
-        runtime.write_manifest!(runtime.manifest_path(attempt.attempt_id, kind: "lease"), manifest: lease)
-        emit_added_start(lease, iteration: iteration)
-      end
-
-      def emit_added_start(lease, iteration:)
-        runtime.emit(start_payload(lease, iteration: iteration))
-        {"attempt_id" => lease.fetch("attempt_id")}
+      # A new BUILD replaces the candidate, so whatever an added node was still deciding about it is over.
+      def release_added_nodes(node, state:)
+        runtime.added_node_attempts.retire(state, reason: "BUILD began a new candidate") if node == runtime.run_policy.writer_node
       end
 
       def persist_and_start(lease, iteration:)

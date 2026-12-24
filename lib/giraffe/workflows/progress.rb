@@ -2,6 +2,7 @@
 
 require_relative "contract"
 require_relative "validation"
+require_relative "prerequisites"
 
 module Giraffe
   module Workflows
@@ -15,9 +16,9 @@ module Giraffe
       def initialize(state:, graph:)
         @plan = state.dig("config", "workflow_snapshot")
         @records = state.dig("runtime", "workflow_progress").then { |rows| rows.is_a?(Hash) ? rows : {} }
-        @tools = state.dig("config", "workflow_tools")
         @config = state["config"]
         @graph = graph
+        @subjects = {}
       end
 
       def candidate
@@ -25,22 +26,41 @@ module Giraffe
         builds.first["candidate_sha"] if builds.one?
       end
 
+      # What a node's result rests on. When any of it changes, the result is stale and the node runs again.
       def subject(node)
-        attempts = Contract::DEPENDENCIES.fetch(node.fetch("before")).map { |name| last_completed(name) }
-        attempts << last_repair if node["before"] == "BUILD" && last_repair
-        parts = [base_digest, node.fetch("id"), attempts, commit(node)]
-        Contract.digest(node["kind"] == "tool" ? parts << tool_pin(node) : parts)
+        subjects[node.fetch("id")] ||= Contract.digest(basis(node) + [NodeTypes.fetch(node["kind"]).pin(node, progress: self)].compact)
       end
+
+      # Every added node has a coordinator attempt, unless the plan was pinned before they did.
+      def attempted? = plan.key?("node_types")
 
       # An inserted gate changes the plan's own digest. Existing nodes stay
       # bound to the pinned base, so earlier attempts and evidence remain valid.
       def base_digest = plan.values_at("base_digest", "digest").compact.first
 
-      def commit(node) = %w[VERIFY PUBLISH].include?(node["before"]) ? candidate : nil
+      def commit(node)
+        judged = attempted? ? prerequisites.after_build?(node) : %w[VERIFY PUBLISH].include?(node["before"])
+        candidate if judged
+      end
+
+      # What the node last recorded, current or not.
+      def recorded(id) = records[id].then { |row| row.is_a?(Hash) ? row : {} }
+
+      def tool_version(label)
+        tools = config["workflow_tools"]
+        tools.dig(label, "version") if tools.is_a?(Hash)
+      end
 
       def current(node)
         record = records[node["id"]]
         record if record && record["subject"] == subject(node)
+      end
+
+      # The harness writes down what a node found before the coordinator closes its attempt. Both must say it is over.
+      def completed?(node)
+        record = current(node)
+        return false unless record && record["status"] == "completed"
+        !attempted? || graph["attempts"].dig(record["attempt_id"], "state") == "closed"
       end
 
       def attempts(node, status:)
@@ -54,7 +74,7 @@ module Giraffe
         targets = gated_stages(stage)
         group = plan["nodes"].select { |node| targets.include?(node["before"]) }
         ordered = plan["steps"].filter_map { |id| group.find { |n| n["id"] == id } }
-        ordered.find { |node| current(node)&.fetch("status") != "completed" }
+        ordered.find { |node| !completed?(node) }
       end
 
       def skipped?(stage) = Array(plan["skips"]).any? { |entry| entry.is_a?(Hash) && entry["node"] == stage }
@@ -77,22 +97,22 @@ module Giraffe
 
       private
 
-      attr_reader :plan, :records, :tools, :config, :graph
+      attr_reader :plan, :records, :config, :graph, :subjects
 
-      # A tool node's result depends on the pinned tool version, its declared inputs and what the nodes
-      # it reads produced for this candidate. Any change makes the earlier attempt stale.
-      def tool_pin(node)
-        version = (tools.is_a?(Hash) ? tools : {}).dig(node["tool"], "version")
-        inputs = node.fetch("inputs", {}).transform_values { |binding| pin_input(binding) }
-        {"tool" => node["tool"], "version" => version, "inputs" => inputs}
+      def prerequisites = @prerequisites ||= Prerequisites.new(plan)
+
+      def basis(node)
+        before = node.fetch("before")
+        stages = attempted? ? prerequisites.stages(node) : Contract::DEPENDENCIES.fetch(before)
+        attempts = stages.map { |name| last_completed(name) }
+        attempts << last_repair if before == "BUILD" && last_repair
+        [base_digest, node.fetch("id"), attempts, commit(node), *waited_for(node)]
       end
 
-      def pin_input(binding)
-        from = binding["from"]
-        return binding["value"] unless from
-        upstream = records[from["node"]].then { |row| row.is_a?(Hash) ? row : {} }
-        {"from" => from, "attempt_id" => upstream["attempt_id"], "subject" => upstream["subject"],
-         "outputs_digest" => upstream.values_at("outputs_sha256", "outputs").compact.first}
+      # A plan pinned before attempts existed never counted the added nodes a node waits for.
+      def waited_for(node)
+        return [] unless attempted?
+        [prerequisites.nodes(node).map { |other| [other["id"], recorded(other["id"])["attempt_id"], subject(other)] }]
       end
 
       # Each repair needs fresh gates before Build, even with the same Plan and Worktree.

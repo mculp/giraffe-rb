@@ -38,7 +38,7 @@ module PrGraph
   end
 
   class HydrationRecords
-    Snapshot = Data.define(:journals, :blobs, :manifests, :tool_outputs, :calls) do
+    Snapshot = Data.define(:journals, :blobs, :manifests, :tool_outputs, :calls, :state) do
       def counts
         {"events" => journals.fetch(".jsonl").length, "artifacts" => journals.fetch(".artifacts.jsonl").length,
          "failures" => journals.fetch(".failures.jsonl").length, "blobs" => blobs.length, "manifests" => manifests.length,
@@ -52,16 +52,18 @@ module PrGraph
     end
 
     def read
-      checkpoint = records.latest_checkpoint&.dig("runtime", "sync_checkpoint")
+      checkpoint = state&.dig("runtime", "sync_checkpoint")
       journals = read_journals(checkpoint)
       tool_outputs, calls = HydrationExtras.new(records).read(checkpoint)
-      Snapshot.new(journals: journals, blobs: blobs_for(journals.fetch(".artifacts.jsonl")),
+      Snapshot.new(journals: journals, blobs: blobs_for(journals.fetch(".artifacts.jsonl")), state: state,
                    manifests: manifests_for(journals.fetch(".jsonl"), checkpoint: checkpoint), tool_outputs: tool_outputs, calls: calls)
     end
 
     private
 
     attr_reader :records, :basename
+
+    def state = @state ||= records.latest_checkpoint
 
     def read_journals(checkpoint)
       events = synced_rows(Store::EVENT_LOG, checkpoint: checkpoint)

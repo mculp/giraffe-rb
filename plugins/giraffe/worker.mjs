@@ -54,7 +54,9 @@ const nodeFields = {
   review: [...commonNodeFields, 'prompt', 'model', 'budget'],
   check: [...commonNodeFields, 'check'],
   tool: [...commonNodeFields, 'tool', 'inputs'],
-  custom: [...commonNodeFields, 'prompt']
+  custom: [...commonNodeFields, 'prompt'],
+  risk: commonNodeFields,
+  notes: commonNodeFields
 }
 const modelOptions = ['model', 'budget', 'prompt']
 const stageSettings = {

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../child_launcher"
+require_relative "../completion"
 
 module Giraffe
   module Project
@@ -54,7 +55,7 @@ module Giraffe
       end
 
       def finish_project
-        project.reload!.update(status: "delivered") unless project.state["status"] == "delivered"
+        Completion.record(project)
         result
       end
 

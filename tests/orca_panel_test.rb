@@ -290,7 +290,7 @@ check = <<~'HTML'
       action('insert', 'PUBLISH')
       const toolChoice = $('.wf-choice[data-value="tool"]')
       assert(toolChoice && !toolChoice.disabled && toolChoice.textContent.includes('tool'), 'catalog lists registered tools as an addable step')
-      assert(document.querySelectorAll('.wf-choice').length === 5, 'catalog lists registered tools')
+      assert(document.querySelectorAll('.wf-choice').length === 7, 'catalog lists every addable step')
       action('choose-kind', 'tool')
       const toolText = $('.wf-fields').textContent
       assert(toolText.includes('1.2.0') && toolText.includes('network none') && toolText.includes('timeout seconds 30'), 'tool version, capabilities and limits')

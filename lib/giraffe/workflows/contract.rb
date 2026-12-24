@@ -48,15 +48,17 @@ module Giraffe
       GRAPH = JSON.parse(File.read("#{ROOT}/execution-contract-v1.json")).fetch("graph")
       POLICY = JSON.parse(File.read("#{ROOT}/coordinator-policy-v1.json"))
       DEPENDENCIES = GRAPH.fetch("dependencies").slice(*STAGES).freeze
-      BEFORE = {"approval" => STAGES, "question" => STAGES, "check" => STAGES.drop(3), "tool" => %w[VERIFY PUBLISH],
-                "review" => %w[VERIFY PUBLISH], "custom" => STAGES.drop(2)}.freeze
+      # Where the first six kinds could go when the signatures below were taken. It is only what those digests cover:
+      # NodeTypes says where a node may go now, and each plan pins the versions of the types it uses.
+      SIGNED_BEFORE = {"approval" => STAGES, "question" => STAGES, "check" => STAGES.drop(3), "tool" => %w[VERIFY PUBLISH],
+                       "review" => %w[VERIFY PUBLISH], "custom" => STAGES.drop(2)}.freeze
       PROTOTYPE_PRESET = "giraffe-project-prototype"
       STACK_PRESET = "giraffe-project-stack"
       PROJECT_PRESETS = {PROTOTYPE_PRESET => "prototype", STACK_PRESET => "stack"}.freeze
       PROJECT_MODES = %w[prototype stack].freeze
       ADOPT_PR_ID = "adopt-pr"
       RESERVED = ["default", ADOPT_PR_ID, InlineResearch::PRESET].freeze
-      PRE_CUSTOM_BEFORE = BEFORE.except("custom").freeze
+      PRE_CUSTOM_BEFORE = SIGNED_BEFORE.except("custom").freeze
       PRE_TOOL_BEFORE = PRE_CUSTOM_BEFORE.except("tool").freeze
       CONDITIONAL_STAGES = GRAPH.fetch("conditional_gates", {}).values.flatten.map { |gate| gate.fetch("node") }.uniq.freeze
       NODE_ID = /\Aw-[a-z0-9-]{1,48}\z/
@@ -87,7 +89,7 @@ module Giraffe
       # The signature before explicit edges and removals existed. Older pinned runs remain replayable.
       EDGELESS_SIGNATURE = digest([GRAPH, POLICY, PRE_CUSTOM_BEFORE, STAGES]).freeze
       PRE_CUSTOM_SIGNATURE = digest([GRAPH, POLICY, PRE_CUSTOM_BEFORE, STAGES, OPTIONAL_STAGES, "edges-v1"]).freeze
-      SIGNATURE = digest([GRAPH, POLICY, BEFORE, STAGES, OPTIONAL_STAGES, "edges-v1"]).freeze
+      SIGNATURE = digest([GRAPH, POLICY, SIGNED_BEFORE, STAGES, OPTIONAL_STAGES, "edges-v1"]).freeze
       # Plans pinned under the four-optional-stage contract remove and skip only those four, so they run unchanged.
       FOUR_OPTIONAL_SIGNATURE = digest([GRAPH, POLICY, PRE_CUSTOM_BEFORE, STAGES, %w[INVESTIGATE REPRODUCE REVIEW-APP DESC-SYNC], "edges-v1"]).freeze
       DRAFT_STAGES = STAGES.take(STAGES.index("PUBLISH") + 1).freeze
@@ -97,7 +99,9 @@ module Giraffe
 
       def self.project_mode(workflow) = workflow.is_a?(Hash) ? workflow["project_mode"] : PROJECT_PRESETS[workflow]
 
-      def self.compatible?(plan)
+      def self.compatible?(plan) = signed?(plan) && NodeTypes.supports?(plan["node_types"])
+
+      def self.signed?(plan)
         [SIGNATURE, PRE_CUSTOM_SIGNATURE, FOUR_OPTIONAL_SIGNATURE, EDGELESS_SIGNATURE, PRE_TOOL_SIGNATURE].include?(plan["contract"]) ||
           (plan["contract"] == PRE_DELIVERY_SIGNATURE && DRAFT_STAGES.include?(plan["finish"]))
       end
@@ -149,7 +153,7 @@ module Giraffe
       def self.models(config) = [config["model"], *config["models"]&.values, *config["workflow_models"]].compact.uniq
 
       def self.catalog(config)
-        {"schema_version" => 1, "stages" => STAGES, "dependencies" => DEPENDENCIES, "before" => BEFORE,
+        {"schema_version" => 1, "stages" => STAGES, "dependencies" => DEPENDENCIES, "before" => NodeTypes.placements, "node_types" => NodeTypes.entries,
          "goals" => GOALS.keys, "loop_exits" => LOOP_EXITS, "max_nodes" => MAX_NODES, "checks" => check_names(config),
          "tools" => tools(config).values,
          "models" => models(config), "call_budget_usd" => config["call_budget_usd"], "model_stages" => MODEL_STAGES, "default_skips" => InlineResearch.new(config).default_skips,
@@ -158,3 +162,6 @@ module Giraffe
     end
   end
 end
+
+# Last, because the types are described in terms of the stages above.
+require_relative "node_types"

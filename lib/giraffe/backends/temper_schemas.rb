@@ -7,25 +7,20 @@ module Giraffe
 
       def load_pin(map)
         @pin = map
-        @legacy = map && KindMap.pre_activity?(map, current)
-        @legacy_extras = map && KindMap.pre_extras?(map, current)
-        raise Temper::Error, KindMap::MISMATCH unless map.nil? || KindMap.compatible?(map, current)
+        @variant = KindMap.variant(map) || raise(Temper::Error, KindMap::MISMATCH) if map
       end
 
-      def pin_current = @pin = current
+      def pin_current = @pin = KindMap.current
       def holds?(kind) = pin.nil? || pin.key?(kind)
       def physical(kind) = pin ? pin.fetch(kind) : kind
-      def schemas = PrGraph::Shapes.build(activity: !legacy, extras: !legacy_extras)
+      def schemas = PrGraph::Shapes.build(**variant)
       def encode(kind, content:) = legacy_event?(kind) ? LegacyActivity.encode(content) : content
       def decode(kind, content:) = legacy_event?(kind) ? LegacyActivity.decode(content) : content
 
       private
 
-      attr_reader :legacy, :legacy_extras
-
-      def shapes = @shapes ||= PrGraph::Shapes.build
-      def current = KindMap.current(shapes)
-      def legacy_event?(kind) = legacy && kind == PrGraph::Shapes::EVENT_LOG
+      def variant = @variant ||= KindMap::VARIANTS.first
+      def legacy_event?(kind) = !variant[:activity] && kind == PrGraph::Shapes::EVENT_LOG
     end
 
     class TemperSchemas

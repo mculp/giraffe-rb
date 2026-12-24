@@ -791,6 +791,82 @@ class HarnessReviewAppFailureTest < Minitest::Test
   end
 end
 
+class HarnessPlannedScenariosTest < Minitest::Test
+  include HarnessFixture
+  extend HarnessSharding
+
+  # Answers a deployment, then whatever each test gives it for the scenarios.
+  COMMAND = <<~RUBY
+    if ENV.fetch("GIRAFFE_ACTION") == "deploy"
+      puts JSON.generate(url: "https://review.example.test")
+    else
+      abort "no deployment" unless JSON.parse(ENV.fetch("GIRAFFE_DEPLOYMENT"))["url"]
+      planned = JSON.parse(ENV.fetch("GIRAFFE_SCENARIOS"))
+      %s
+    end
+  RUBY
+
+  def test_planned_scenarios_run_on_the_deployment_and_their_results_are_kept
+    run = deliver('puts JSON.generate(scenarios: planned.map { |row| {id: row["id"], status: row["steps"] == ["Open / signed out"] ? "passed" : "failed"} })')
+    assert_equal "delivered", run.state["status"]
+    assert_equal [{"id" => "B1", "name" => "Greeting shows", "outcome_ids" => ["outcome:greeting"], "status" => "passed"}],
+                 kept_artifact(run, family: "browser_review")["scenarios"]
+  end
+
+  def test_a_failed_planned_scenario_returns_to_build
+    run = stopped_run('puts JSON.generate(scenarios: [{id: "B1", status: "failed", reason: "the page is blank"}])').first
+    assert_equal "failed", kept_artifact(run, family: "browser_review")["status"]
+    edge = run.events.find { |event| event["e"] == "edge" && event["from"] == "REVIEW-APP" }
+    assert_equal "BUILD", edge["to"]
+    assert_includes edge["reason"], "Greeting shows: the page is blank"
+  end
+
+  def test_a_planned_scenario_without_a_result_stops_the_run_instead_of_passing_or_returning_to_build
+    assert_run_stops("puts JSON.generate(scenarios: [])", reason: /no result for planned scenario\(s\): B1/)
+    assert_run_stops("warn 'no browser'; exit 4", reason: /no browser/)
+  end
+
+  def test_a_visible_change_with_a_review_app_needs_a_scenario_in_its_plan
+    run = start(workflow: {"finish" => "DONE"}, review_app_command: ["true"])
+    error = assert_raises(StandardError) { execute(run, data: visible_change_without_scenarios) }
+    assert_match(/needs at least one browser scenario/, error.message)
+  end
+
+  private
+
+  def assert_run_stops(source, reason:)
+    run, error = stopped_run(source)
+    assert_match reason, error.message
+    refute(run.events.any? { |event| event["e"] == "edge" && event["from"] == "REVIEW-APP" })
+    refute_equal "delivered", run.state["status"]
+  end
+
+  def visible_change_without_scenarios
+    data = post_publication_script
+    data["plan"][0]["ui"] = true
+    data.merge("plan" => data["plan"] * 2)
+  end
+
+  def scenario_run(source)
+    @github, feedback = PostGitHub.new, CleanFeedback.new
+    command = [RbConfig.ruby, "-rjson", "-e", format(COMMAND, source)]
+    run, runner = ui_delivery_runner(post_publication_script, review_app: nil, feedback: feedback, review_app_command: command)
+    [run, runner, feedback]
+  end
+
+  def deliver(source)
+    run, runner, feedback = scenario_run(source)
+    execute(run, data: runner, feedback: feedback)
+    run
+  end
+
+  def stopped_run(source)
+    run, runner, feedback = scenario_run(source)
+    error = assert_raises(Giraffe::Error) { execute(run, data: runner, feedback: feedback) }
+    [run, error]
+  end
+end
+
 class HarnessSeedApprovalTest < Minitest::Test
   include HarnessFixture
   extend HarnessSharding

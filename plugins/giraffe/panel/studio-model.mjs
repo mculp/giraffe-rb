@@ -7,8 +7,12 @@ export const kinds = {
   check: ['Repository check', 'Run a trusted check against the worktree. Pause on failure.'],
   review: ['Independent review', 'Ask a read-only reviewer to check the change. Blocking findings pause the run.', 'Review the change for correctness and regressions.'],
   question: ['Ask a question', 'Wait for input and pass the answer to later model calls.', 'What should Giraffe know before continuing?'],
-  tool: ['Registered tool', 'Run a tool registered in the repository configuration. Choose its declared inputs only.']
+  tool: ['Registered tool', 'Run a tool registered in the repository configuration. Choose its declared inputs only.'],
+  risk: ['Risk assessment', 'Tell the reviewer how risky the pull request is, in one comment and one label. Never blocks delivery.'],
+  notes: ['Implementation notes', 'Write the decisions behind the change to the context store in the repository configuration. Never blocks delivery.']
 }
+// Their name and place are all there is to choose.
+export const plainKinds = ['risk', 'notes']
 
 // A tool node carries only a registered label and declared inputs: never a command, shell text, env or directory.
 export const toolFields = ['id', 'kind', 'name', 'before', 'after', 'tool', 'inputs']
@@ -476,7 +480,7 @@ export function sampleLibrary() {
       { node: 'DESC-SYNC', key: 'proof_format', label: 'Proof format', type: 'output_format', limits: { choices: ['bullets', 'checklist'] }, merge: 'pin', additive: false },
       { node: 'DESC-SYNC', key: 'tools', label: 'Registered tools', type: 'tool', limits: { tools: true, read_only: true, max: 4 }, merge: 'union', additive: true }
     ],
-    before: { approval: all, question: all, check: core.slice(3), review: ['VERIFY', 'PUBLISH'], tool: ['VERIFY', 'PUBLISH'] },
+    before: { approval: all, question: all, check: core.slice(3), review: ['VERIFY', 'PUBLISH'], tool: ['VERIFY', 'PUBLISH'], risk: ['DONE'], notes: ['DONE'] },
     tools: [
       { label: 'Test selector', version: '1.2.0', inputs: ['candidate'], outputs: ['tests'],
         capabilities: { network: false, writes: false }, limits: { timeout_seconds: 30, max_output_bytes: 65536 } },

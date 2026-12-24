@@ -5,6 +5,8 @@ module PrGraph
     class AdmissionRules
       include Component
 
+      OPEN_AT_DONE = "DONE requires all other attempts to be closed"
+
       def start_errors(node, state:, refresh: false)
         unavailable = unavailable_reason(node, state: state)
         return [unavailable] if unavailable
@@ -59,8 +61,11 @@ module PrGraph
         append_done_conflict(errors, node: node, attempts: attempts)
       end
 
+      # An added node's open attempt does not make DONE unready here: the harness runs the nodes placed before a stage
+      # once that stage is runnable. AttemptAdmission still refuses to start DONE until they are closed.
       def append_done_conflict(errors, node:, attempts:)
-        errors << "DONE requires all other attempts to be closed" if node == "DONE" && attempts.any? { |attempt| attempt["node"] != "DONE" }
+        others = attempts.reject { |attempt| attempt["node"] == "DONE" || runtime.run_policy.added_node_policy(attempt["node"]) }
+        errors << OPEN_AT_DONE if node == "DONE" && others.any?
         errors
       end
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "feedback_items"
+require_relative "risk_note"
 
 module PrGraph
   module GitHub
@@ -62,10 +63,13 @@ module PrGraph
       end
 
       def read_comments(pull, pages:, parser:, indexed:)
-        pages.get(pull.issue_comments).map { |row| parser.issue_comment(row) } +
+        issue_comments(pull, pages: pages).map { |row| parser.issue_comment(row) } +
           pages.get(pull.reviews).map { |row| parser.review(row) } +
           pages.get(pull.review_comments).map { |row| parser.thread_comment(row, indexed: indexed) }
       end
+
+      # Giraffe's own risk note is not feedback, even when it is posted with a bot's token.
+      def issue_comments(pull, pages:) = pages.get(pull.issue_comments).reject { |row| RiskNote.own?(row["body"]) }
 
       def unique!(items)
         duplicates = items.map { |item| item["feedback_id"] }.tally.select { |_, count| count > 1 }.keys

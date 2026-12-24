@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["questions", "title", "summary", "decisions", "follow_ups"],
+  "properties": {
+    "questions": {"type": "array", "items": {"type": "string"}, "maxItems": 0},
+    "title": {"type": "string", "minLength": 1, "maxLength": 120},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 1500},
+    "decisions": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["decision", "reason", "ref"],
+        "properties": {
+          "decision": {"type": "string", "minLength": 1, "maxLength": 300},
+          "reason": {"type": "string", "minLength": 1, "maxLength": 600},
+          "ref": {"type": "string", "minLength": 1, "maxLength": 200}
+        }
+      }
+    },
+    "follow_ups": {"type": "array", "maxItems": 5, "items": {"type": "string", "minLength": 1, "maxLength": 400}}
+  }
+}

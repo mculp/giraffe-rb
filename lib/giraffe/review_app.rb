@@ -34,6 +34,14 @@ module Giraffe
       {"script_sha256" => script_sha256, "candidate_sha" => target.candidate_sha, "seeded" => true}
     end
 
+    # Runs the plan's browser scenarios on the deployment, after any seed. The command prints a JSON object whose
+    # scenarios give each planned id a status. A nonzero exit means they could not be run, which no code change fixes.
+    def run_scenarios(deployment:, scenarios:, **run)
+      target = Target.new(**run)
+      env = environment(action: "scenarios", target: target).merge("GIRAFFE_SCENARIOS" => JSON.generate(scenarios), "GIRAFFE_DEPLOYMENT" => JSON.generate(deployment))
+      parse(command.run!(argv, cwd: target.worktree, clean_env: true, env: env))
+    end
+
     private
 
     attr_reader :argv, :command
@@ -45,9 +53,9 @@ module Giraffe
     end
 
     def parse(out)
-      deployment = JSON.parse(out)
-      raise Error, "the review app command must print a JSON object" unless deployment.is_a?(Hash)
-      deployment
+      result = JSON.parse(out)
+      raise Error, "the review app command must print a JSON object" unless result.is_a?(Hash)
+      result
     rescue JSON::ParserError => e
       raise Error, "the review app command printed invalid JSON: #{e.message}"
     end

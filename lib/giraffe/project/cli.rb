@@ -7,19 +7,21 @@ require_relative "../tickets/linear"
 require_relative "driver"
 require_relative "pinned_snapshot"
 require_relative "preview"
+require_relative "runner"
 
 module Giraffe
   module Project
-    # CLI entry helpers for project_preview, project_start and project_tick.
+    # CLI entry helpers for project_preview, project_start, project_tick and project_run.
     class Cli
-      COMMANDS = %w[project_preview project_start project_tick].freeze
+      COMMANDS = %w[project_preview project_start project_tick project_run].freeze
 
       def initialize(command:, args:, options:)
         @command, @args, @options = command, args, options
       end
 
       def call
-        return tick if command == "project_tick"
+        return Driver.new(existing).tick if command == "project_tick"
+        return run_to_end if command == "project_run"
         command == "project_preview" ? preview : start
       end
 
@@ -44,10 +46,10 @@ module Giraffe
         Run.start(config, ticket: ticket_for(graph), deferred: true, kind: "project").tap { |run| PinnedSnapshot.pin(run, graph: graph) }
       end
 
-      def tick
-        run = Run.load(args.shift || raise(Error, "run path is required"))
-        run.check_writable!
-        Driver.new(run).tick
+      def run_to_end = Runner.new(existing, pause: Runner.every(options.fetch(:interval, Runner::INTERVAL))).call
+
+      def existing
+        Run.load(args.shift || raise(Error, "run path is required")).tap(&:check_writable!)
       end
 
       def load_config

@@ -49,11 +49,20 @@ module HarnessDeliveryFixture
   end
 
   private def delivery_read_runner(data:, overrides:, feedback:, review_app:)
-    data["plan"][0]["ui"] = true
+    plan_visible_change(data)
     runner = Giraffe::Runners::Scripted.new(data)
     run = start(workflow: {"finish" => "DONE"}, **overrides)
     execute(run, data: runner, feedback: feedback, review_app: review_app)
     [runner, run]
+  end
+
+  private def plan_visible_change(data)
+    data["plan"][0]["ui"] = true
+    data["plan"][0]["test_plan"]["scenarios"] = [greeting_scenario]
+  end
+
+  private def greeting_scenario
+    {"id" => "B1", "name" => "Greeting shows", "outcome_ids" => [clauses.first], "steps" => ["Open / signed out"], "expected" => "The greeting reads hello"}
   end
 
   private def delivery_answer_question(run:, runner:)
@@ -66,6 +75,9 @@ module HarnessDeliveryFixture
     if ENV.fetch("GIRAFFE_ACTION") == "deploy"
       File.binwrite("seed.rb", "# changed after approval\n")
       puts JSON.generate(url: "https://review.example.test", scenarios: [{name: "checkout", status: "passed"}])
+    elsif ENV.fetch("GIRAFFE_ACTION") == "scenarios"
+      abort "scenarios ran before the seed" unless File.exist?(ARGV.fetch(0))
+      puts JSON.generate(scenarios: JSON.parse(ENV.fetch("GIRAFFE_SCENARIOS")).map { |row| {id: row["id"], status: "passed"} })
     else
       copy = ENV.fetch("GIRAFFE_SEED_FILE")
       record = {path: copy, bytes: File.binread(copy), digest: ENV.fetch("GIRAFFE_SEED_SHA256"), key: ENV.fetch("GIRAFFE_IDEMPOTENCY_KEY")}

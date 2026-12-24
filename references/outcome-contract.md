@@ -111,6 +111,10 @@ The `test_plan` body maps every positive and negative outcome ID exactly once:
 }
 ```
 
+`test_plan` may also carry `scenarios`: at most eight browser scenarios for REVIEW-APP, each with a
+unique `id`, a `name`, the `outcome_ids` it shows, non-empty `steps`, and `expected`. Steps and
+expected may name paths and labels. A plan without `scenarios` is valid.
+
 Planned strategies state the observable proof, not a concrete witness. Artifact IDs, candidate
 SHAs, result paths, screenshots, and other witness identities are rejected in PLAN. The node that
 executes the strategy later records real evidence through its artifact `covered_outcomes` field.

@@ -1,6 +1,6 @@
 import { button, el, icon, money } from './view.mjs'
 import { title } from './model.mjs'
-import { LOOP_EXITS, builtins, declaration, declared, defaultSkip, droppedRequirements, endings, entry, isBuiltin, isFileBacked, kinds, optionState, removable, scopes, stages, toolOf } from './studio-model.mjs'
+import { LOOP_EXITS, builtins, declaration, declared, defaultSkip, droppedRequirements, endings, entry, isBuiltin, isFileBacked, kinds, plainKinds, optionState, removable, scopes, stages, toolOf } from './studio-model.mjs'
 
 export function tool(action, label, glyph, value = '') {
   const b = button('tool', action, value, icon(glyph))
@@ -86,9 +86,10 @@ export function picker(studio) {
   const area = el('div', 'wf-palette')
   for (const [kind, [name, description]] of Object.entries(kinds)) {
     if (kind === 'tool' && !(library.catalog.tools?.length && library.catalog.before.tool)) continue
+    if (!library.catalog.before[kind]) continue
     const allowed = library.catalog.before[kind].filter(id => plan.steps.includes(id))
     const disabled = target ? !allowed.includes(target) : !allowed.length
-    const hint = disabled ? (kind === 'review' ? 'Requires a built candidate.' : 'Requires an isolated worktree.') : description
+    const hint = disabled ? (kind === 'review' ? 'Requires a built candidate.' : plainKinds.includes(kind) ? 'Runs right before Done.' : 'Requires an isolated worktree.') : description
     const row = button('wf-choice', 'choose-kind', kind, symbol(kind),
       el('span', 'wf-choice-text', el('strong', '', name), el('span', 'muted', hint)), icon('arrow'))
     row.disabled = disabled
@@ -98,7 +99,7 @@ export function picker(studio) {
 }
 
 export function symbol(kind, glyph = kind) {
-  return el('span', 'wf-symbol ' + kind, icon(glyph === 'check' || glyph === 'tool' ? 'terminal' : glyph))
+  return el('span', 'wf-symbol ' + kind, icon({ check: 'terminal', tool: 'terminal', risk: 'shield', notes: 'list' }[glyph] || glyph))
 }
 
 const show = value => Array.isArray(value) ? value.join(', ') : value === true ? 'On' : value === false ? 'Off' : String(value)
@@ -318,7 +319,7 @@ export function nodeFields(studio) {
   } else if (node.kind === 'check') {
     area.append(field('Trusted check', select('check', node.check, catalog.checks.map(label => [label, label])),
       'Choose from checks defined in the repository configuration.'))
-  } else {
+  } else if (!plainKinds.includes(node.kind)) {
     const name = { approval: 'What should the reviewer approve?', review: 'Review instructions', question: 'Question' }[node.kind]
     area.append(field(name || label, textField('prompt', node.prompt, true)))
   }
