@@ -51,7 +51,7 @@ class WorkflowsLiveGateProposalTest < Minitest::Test
   private
 
   def assert_initial_catalog_entries(entries)
-    assert_equal [%w[approval question review check], true, true, ["prompt"]],
+    assert_equal [%w[approval question review check tool custom], true, true, ["prompt"]],
                  [entries.keys, entries["approval"]["available"], entries["approval"]["executable"], entries["approval"]["requires"]]
     %w[question review check].each { |kind| assert_equal [false, true, false], [entries[kind]["available"], entries[kind]["reason"].is_a?(String), entries[kind]["reason"].empty?], kind }
   end

@@ -52,11 +52,17 @@ module PrGraph
     end
 
     def write_snapshot(snapshot)
-      snapshot.journals.each { |suffix, rows| write_rows(in_stage(suffix), rows: rows) if rows.any? }
-      write_rows(in_stage(".calls.jsonl"), rows: snapshot.calls) if snapshot.calls.any?
+      write_journals(snapshot)
       snapshot.blobs.each { |ref, bytes| write_file(blob_target(ref), bytes: bytes) }
       snapshot.manifests.each { |name, text| write_file(manifest_target(name), bytes: text) }
       snapshot.tool_outputs.each { |name, text| write_file(tool_output_target(name), bytes: text) }
+    end
+
+    # The logs of a run whose workflow added nodes are only valid beside its pinned plan. The checkpoint stands in for the
+    # state journal while they are checked, and stays behind in the staging directory.
+    def write_journals(snapshot)
+      journals = snapshot.journals.merge(".calls.jsonl" => snapshot.calls, ".state.jsonl" => [snapshot.state].compact)
+      journals.each { |suffix, rows| write_rows(in_stage(suffix), rows: rows) if rows.any? }
     end
 
     def blob_target(ref)

@@ -1,6 +1,6 @@
 # ADR: Workflow Node Granularity (GIR-75)
 
-Status: **Proposed (Decision Record — Spike Only, No Runtime Changes)**
+Status: **Partly implemented.** Added nodes now hold native coordinator attempts and answer through one registry (`lib/giraffe/workflows/node_types/`). `GateRepair`, `fail_tool_gate` and the synthetic `VERIFY` attempt described below are gone. The rest of this record describes the code at the baseline.
 Baseline: `origin/main` (`b1daa4ab2bdb05a557baa41437eac7c493cd949a`)
 Scope: Decides what a workflow graph node represents and when operations belong inside a named stage. Keeps Ruby class resolution (`Giraffe::Steps.for`) untouched; dispatch mechanism and node granularity are separate decisions.
 

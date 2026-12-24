@@ -173,7 +173,7 @@ class WorkflowsToolsTest < Minitest::Test
 
   def test_tool_kind_is_placed_like_a_review_and_catalog_never_discloses_argv
     contract = Giraffe::Workflows::Contract
-    assert_equal [contract::BEFORE.fetch("review"), %w[VERIFY PUBLISH], false], [contract::BEFORE.fetch("tool"), contract::BEFORE.fetch("tool"), contract::BEFORE.fetch("tool").include?("TRIAGE")]
+    assert_equal [contract::SIGNED_BEFORE.fetch("review"), %w[VERIFY PUBLISH], false], [contract::SIGNED_BEFORE.fetch("tool"), contract::SIGNED_BEFORE.fetch("tool"), contract::SIGNED_BEFORE.fetch("tool").include?("TRIAGE")]
     cfg = Giraffe::Config::DEFAULTS.merge("checks" => [["true"]], "workflow_tools" => {"Selector" => tool})
     assert_tool_catalog_redacted(cfg, contract: contract)
     assert_tool_execution_digest_changes(cfg, contract: contract)
@@ -242,7 +242,7 @@ class WorkflowsRevisionAndInheritanceTest < Minitest::Test
   def test_revision_chain_replays_and_progress_digest_is_stable
     rows, _, base, grown = chain_rows
     assert_equal [4, base, grown], [Giraffe::RunState.latest(rows)["revision"], Giraffe::RunState.workflow_at(rows, position: 1), Giraffe::RunState.workflow_at(rows, position: 2)]
-    graph, node = {"artifacts" => [], "attempts" => {}, "edges" => []}, {"id" => "w-x", "before" => "BUILD"}
+    graph, node = {"artifacts" => [], "attempts" => {}, "edges" => []}, {"id" => "w-x", "kind" => "question", "before" => "BUILD"}
     old = Giraffe::Workflows::Progress.new(state: {"config" => rows[0]["config"]}, graph: graph).subject(node)
     assert_equal old, Giraffe::Workflows::Progress.new(state: {"config" => rows[3]["config"]}, graph: graph).subject(node)
   end

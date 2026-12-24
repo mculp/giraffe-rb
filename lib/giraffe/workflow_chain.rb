@@ -10,7 +10,7 @@ module Giraffe
   # Rows that carry no "workflow_revision" repeat the revision in force.
   module WorkflowChain
     # "origins" is derived from nodes, steps and dependencies, so it moves with an edit.
-    SNAPSHOT_EDITABLE = %w[digest base_digest nodes steps dependencies origins].freeze
+    SNAPSHOT_EDITABLE = %w[digest base_digest nodes node_types steps dependencies origins].freeze
     SNAPSHOT_PROMOTABLE = %w[digest base_digest finish steps dependencies origins].freeze
     REVISION_FIELDS = %w[id parent_revision_id actor request_id insertion_point run_id].freeze
     PROMOTION_FIELDS = %w[id parent_revision_id actor request_id promotion run_id].freeze
@@ -99,8 +99,14 @@ module Giraffe
 
     def self.verify_node!(parent, child:, point:, node:)
       raise Error, "workflow revision insertion point mismatch" unless node["before"] == point["before"] && node["id"] == point["node_id"]
-      raise Error, "workflow revision placed a node where it cannot go" unless Workflows::Contract::BEFORE[node["kind"]]&.include?(node["before"])
+      raise Error, "workflow revision placed a node where it cannot go" unless placeable?(node)
+      raise Error, "workflow revision changed its node types" unless child["node_types"] == (parent.key?("node_types") ? Workflows::NodeTypes.versions(child["nodes"]) : nil)
       verify_steps!(parent, child: child, node: node)
+    end
+
+    def self.placeable?(node)
+      kind = node["kind"]
+      Workflows::NodeTypes.known?(kind) && Workflows::NodeTypes.fetch(kind).placement.include?(node["before"])
     end
 
     def self.verify_steps!(parent, child:, node:)

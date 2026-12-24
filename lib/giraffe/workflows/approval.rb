@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "node_attempt"
 require_relative "progress"
 require_relative "../git"
 
@@ -11,6 +12,7 @@ module Giraffe
     # candidate or verification leaves an older decision unused.
     class Approval
       DEFAULT_ACTOR = "local"
+      REFUSED = "Changes requested"
 
       def initialize(run, id:, actor: nil, request_id: nil)
         @run, @id, @git = run, id, Git.new
@@ -33,11 +35,22 @@ module Giraffe
       attr_reader :run, :id, :git, :actor, :request_id
 
       def decide!(result, check_head:, note: nil)
-        question = open_question!
-        node = run.workflow["nodes"].find { |row| row["id"] == question["node_id"] }
-        record = current_record!(node, progress: Progress.new(state: run.state, graph: run.coordinator.snapshot))
+        node, progress = questioned_node!, Progress.new(state: run.state, graph: run.coordinator.snapshot)
+        record = current_record!(node, progress: progress)
         verify_head!(record["candidate_sha"]) if check_head && record["candidate_sha"]
         record_decision(node, record: record, result: result, note: note)
+        close_attempt(node, progress: progress, record: record)
+      end
+
+      # If the run stops before this, a resume closes an approved attempt and the next BUILD retires a refused one.
+      def close_attempt(node, progress:, record:)
+        refused = run.state.dig("runtime", "workflow_progress", node["id"], "status") == "changes_requested"
+        NodeAttempt.new(run: run, node: node, progress: progress, record: record).close(reason: (REFUSED if refused))
+      end
+
+      def questioned_node!
+        question = open_question!
+        run.workflow["nodes"].find { |row| row["id"] == question["node_id"] }
       end
 
       def open_question!
