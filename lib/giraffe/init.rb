@@ -7,6 +7,7 @@ require_relative "doctor"
 require_relative "errors"
 require_relative "init/formatter"
 require_relative "init/gitignore_warning"
+require_relative "init/orca_runs_dir"
 require_relative "init/stack_detector"
 require_relative "init/yaml_renderer"
 
@@ -65,11 +66,19 @@ module Giraffe
       detector = StackDetector.new(dir, env: env)
       repo_meta = Config::RepoDefaults.inspect_repo(dir)
       docs = detector.instructions(relative_to: File.dirname(config_path))
-      detector.commands.merge(repo_meta).merge(detector.runner_info).merge("instructions" => docs)
+      detected = detector.commands.merge(repo_meta).merge(detector.runner_info).merge("instructions" => docs)
+      attach_orca_runs_dir(detected)
+    end
+
+    def attach_orca_runs_dir(detected)
+      return detected unless detected["stack"] == "orca_plugin"
+      path = OrcaRunsDir.relative_path(dir: dir, config_path: config_path)
+      path ? detected.merge("suggested_runs_dir" => path) : detected
     end
 
     def warnings(detected)
-      GitignoreWarning.new(dir: dir, config_path: config_path, git_root: detected["git_root"]).warnings
+      GitignoreWarning.new(dir: dir, config_path: config_path, git_root: detected["git_root"]).warnings +
+        OrcaRunsDir.warnings(detected)
     end
 
     def persist_yaml(detected)

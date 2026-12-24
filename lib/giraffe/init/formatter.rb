@@ -57,6 +57,8 @@ module Giraffe
       end
 
       def footer_note
+        target = detected["suggested_runs_dir"]
+        return "Note: runs are stored outside the plugin checkout at #{target} (keep runs_dir out-of-tree for Orca plugins)." if target
         "Note: runs are stored under .giraffe/runs/ (add .giraffe/runs/ to .gitignore if you track .giraffe/config.yml)."
       end
     end
