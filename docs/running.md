@@ -259,9 +259,12 @@ the auditor must open each one and rule it `fits` or `broken` by name. A picture
 BUILD then finds no edit to make, the question to a person names the pictures, and their answer reaches the next audit.
 
 PLAN's rule for a change people can see is that a step extends these commands to reach each state it adds, at its
-longest and tallest, on the narrowest screen the repository supports, to take a screenshot there and to fail if its
-text ends past the screen's edge. [The fixture's check](../tests/fixtures/screens/fit_check.rb) shows one way to measure that.
-A ticket that TRIAGE or PLAN marks `ui` goes red if the commands leave no screenshot.
+longest and tallest, on the narrowest screen the repository supports, and to take a screenshot there. They also fail if
+its text ends past the screen's edge, if they can already tell. Giraffe does not teach them to: a ticket is no reason to
+change the repository's test tool, and the auditor looks at the pictures.
+[The fixture's check](../tests/fixtures/screens/fit_check.rb) shows one way to measure it, for a check of your own.
+A ticket that TRIAGE or PLAN marks `ui` goes red if the commands leave no screenshot. So does one with a criterion that no
+screenshot shows, and BUILD then extends the commands. Only a state they cannot reach is a question to a person.
 
 With no `screen_checks` declared, a `ui` ticket asks a person to look at each candidate before its audit, and their
 answer is the audit's evidence. `screen_check_paths` names the files that draw a screen, as globs or path prefixes such
@@ -320,7 +323,8 @@ pausing at the limit; resuming a run paused there allows one additional reviewed
 `fix-N` ID. A red edge from VERIFY re-enters BUILD as one
 fix batch carrying the failed verification, not a replay of the plan. If that batch changes nothing, the run asks a person instead of paying to repeat the same red, and the answer reaches the next audit, so what anything the harness cannot run printed on that candidate can count as evidence. VERIFY runs checks and [screen checks](#screen-checks) again, refuses any
 candidate/worktree mutation, and audits acceptance criteria without giving the auditor the plan.
-Unmet or unverifiable criteria cannot publish. Changed specs require mutations of existing production
+Unmet or unverifiable criteria cannot publish. What a ticket asks of the pull request's own title or description is not
+held against a candidate, since PUBLISH writes both afterwards. Changed specs require mutations of existing production
 source or view files, never data or config files such as YAML, or extensionless files outside tracked bin/ or exe/ executables; the harness runs each spec unmutated and then mutated in disposable candidate worktrees and
 records the command result in the verification artifact. A spec that fails unmutated sends VERIFY red.
 
