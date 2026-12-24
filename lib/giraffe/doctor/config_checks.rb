@@ -2,13 +2,15 @@
 
 require "open3"
 require_relative "../config"
+require_relative "../config/extends_loader"
 require_relative "../config/repo_location"
 require_relative "check"
 require_relative "profile_checks"
+require_relative "workflow_checks"
 
 module Giraffe
   class Doctor
-    # Validates configuration syntax/schema, repository and runs_dir paths, and declared instruction/skill files.
+    # Validates configuration syntax/schema, repository and runs_dir paths, profile files, and file-backed workflows.
     class ConfigChecks
       State = Data.define(:config_data, :root, :repo)
 
@@ -18,8 +20,8 @@ module Giraffe
 
       def call
         return from_loaded_config if config
-        return no_config_result unless config_path
-        from_config_file
+        resolved = config_path || Config.discover(cwd)
+        resolved ? from_config_file(resolved) : no_config_result
       end
 
       private
@@ -30,7 +32,7 @@ module Giraffe
         data = config.data
         state = State.new(config_data: data, root: data["repo"], repo: data["repo"])
         checks = [Check.pass("config", summary: "Configuration is valid"), repo_check(data["repo"]),
-                  runs_dir_check(data["runs_dir"]), ProfileChecks.for_loaded(data)]
+                  runs_dir_check(data["runs_dir"]), ProfileChecks.for_loaded(data), WorkflowChecks.call(config)]
         [checks, state]
       end
 
@@ -41,10 +43,10 @@ module Giraffe
         [checks, State.new(config_data: nil, root: cwd, repo: cwd)]
       end
 
-      def from_config_file
-        full = File.expand_path(config_path)
+      def from_config_file(path)
+        full = File.expand_path(path)
         return missing_file_result(full) unless File.file?(full)
-        evaluate_raw(Config.parse(full), full: full)
+        Config::ExtendsLoader.load(full, validate_keys: false).then { |loaded| evaluate_raw(loaded.data, full: full, workflow_dirs: loaded.workflow_dirs) }
       rescue Error => error
         parse_error_result(full, error: error)
       end
@@ -59,12 +61,19 @@ module Giraffe
         [[check], State.new(config_data: nil, root: File.dirname(full), repo: cwd)]
       end
 
-      def evaluate_raw(raw, full:)
+      def evaluate_raw(raw, full:, workflow_dirs: [])
         root = File.dirname(full)
         data = resolved_data(raw, root: root)
-        checks = [validate_check(data, full: full, omitted: %w[checks spec_command] - raw.keys), repo_check(data["repo"]),
-                  runs_dir_check(data["runs_dir"]), ProfileChecks.new(data: data, root: root).call]
+        checks = raw_checks(data, full: full, omitted: %w[checks spec_command] - raw.keys, workflow_dirs: workflow_dirs)
         [checks, State.new(config_data: data, root: root, repo: data["repo"])]
+      end
+
+      def raw_checks(data, full:, omitted:, workflow_dirs:)
+        root = File.dirname(full)
+        cfg_check = validate_check(data, full: full, omitted: omitted)
+        checks = [cfg_check, repo_check(data["repo"]), runs_dir_check(data["runs_dir"]), ProfileChecks.new(data: data, root: root).call]
+        return checks unless cfg_check["status"] == "pass"
+        checks + [WorkflowChecks.call(Config.new(data, relative_to: root, resolved: true, workflow_dirs: workflow_dirs))]
       end
 
       def resolved_data(raw, root:)
