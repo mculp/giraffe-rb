@@ -177,6 +177,7 @@ gate still leaves Build waiting for new evidence.
 | Repository check | Before Reproduce, Plan, Build, Verify or Publish | Runs one trusted command under the project's check policy. A nonzero exit pauses the run. |
 | Independent review | Before Verify or Publish | Performs a read-only review of the candidate. Blocking findings pause the run. The inspector shows the count and up to three matching files from the diff. Review prose stays private. |
 | Registered tool | Before Verify or Publish | Runs a tool registered in the repository's trusted configuration. The panel chooses the label and fills declared inputs only. See [Registered tool nodes](#registered-tool-nodes). |
+| Custom step | Before any included stage except Triage and Investigate | Runs a read-only model step with your instructions and records its summary. |
 
 Use **Wait for** to connect added nodes at the same insertion point. Nodes
 without a connection share the core step's prerequisites. Every branch must
@@ -184,6 +185,39 @@ finish before the core step can start. The current harness executes eligible
 nodes one at a time, in a stable order. Undeclared cycles, missing links, unknown
 commands and illegal placements are rejected. Move a dependent node or clear its
 link before moving its prerequisite. Removing a node clears its local links.
+
+The coordinator records every run of an added node as an attempt, the same way it
+records a core stage. A result stops counting when anything the node waits for runs
+again: the core stages before it, the added nodes it waits for, and any edge you
+drew. After Build it also belongs to one candidate commit. A new Build closes any
+attempt that is still open.
+
+### Add a node type
+
+A node type is one class in `lib/giraffe/workflows/node_types/`. The file is all it
+takes. Validation, placement, the catalog, repair edges, staleness and execution ask
+the class, and `lib/giraffe/workflows/node_type.rb` lists the questions with their
+default answers. A type must define `kind`, `label`, `can` and `call(gate)`:
+
+```ruby
+class Changelog
+  include NodeType
+
+  def kind = "changelog"
+  def label = "Changelog"
+  def can = "Checks that the change has a changelog entry."
+  def placement = %w[PUBLISH]
+  def blocking? = true
+  def call(gate) = gate.explained { listed?(gate) ? "Entry found" : gate.fail_gate("No changelog entry") }
+end
+```
+
+- `gate.context` is the same `StepContext` a core stage gets. `gate.keep(fields)`
+  adds to the attempt's record, and `gate.previous` is the last completed record.
+- `blocking?` lets a declared loop send a failure back to Build. `advisory?` records
+  the failure as a warning and carries on. `person?` marks a node a person decides.
+- Raise `version` when a run already under way could not safely continue with the new
+  behavior. A run pins the versions of the types it uses, so only those runs refuse.
 
 ### Edit the graph
 

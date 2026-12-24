@@ -119,7 +119,7 @@ module Giraffe
 
       def pin(form:, graph:)
         plan = form.merge("schema_version" => 1, "contract" => Contract::SIGNATURE, "execution" => execution,
-                          "lineage" => lineage(form), "steps" => graph.steps, "dependencies" => graph.dependencies,
+                          "lineage" => lineage(form), "node_types" => NodeTypes.versions(form["nodes"]), "steps" => graph.steps, "dependencies" => graph.dependencies,
                           "origins" => origins(form: form, graph: graph)).merge(digests(form["settings"]))
         plan.merge("digest" => Contract.digest(plan))
       end

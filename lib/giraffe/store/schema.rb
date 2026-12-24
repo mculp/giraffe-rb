@@ -28,7 +28,7 @@ module PrGraph
 
     def self.format(name, lookup:)
       return {"pattern" => Shapes::PATTERNS.fetch(name)} if Shapes::PATTERNS.key?(name)
-      return {"enum" => lookup.fetch(name)} if lookup.key?(name)
+      return lookup.fetch(name) if lookup.key?(name)
       raise ArgumentError, "the contracts use a format with no shape: #{name}"
     end
 
@@ -42,10 +42,10 @@ module PrGraph
   end
 
   class StoreShapes
-    def initialize(execution, artifact:, failure:, extras: true)
-      @execution, @artifact, @failure, @extras = execution, artifact, failure, extras
+    def initialize(execution, artifact:, failure:, options:)
+      @execution, @artifact, @failure, @options = execution, artifact, failure, options
       nodes = execution.dig("graph", "nodes")
-      @lookup = {"node" => nodes, "node_or_orchestrator" => nodes + ["ORCHESTRATOR"], "artifact_family" => families}
+      @lookup = {"node" => node_rule(nodes), "node_or_orchestrator" => node_rule(nodes + ["ORCHESTRATOR"]), "artifact_family" => {"enum" => families}}
     end
 
     def build
@@ -57,10 +57,15 @@ module PrGraph
 
     private
 
-    attr_reader :execution, :artifact, :failure, :lookup, :extras
+    attr_reader :execution, :artifact, :failure, :lookup, :options
+
+    # A core stage, or the id of a node the run's workflow added.
+    def node_rule(names)
+      options.fetch(:added_nodes) ? {"oneOf" => [{"enum" => names}, {"pattern" => Shapes::PATTERNS.fetch("added_node")}]} : {"enum" => names}
+    end
 
     def extra_kinds
-      extras ? {Shapes::TOOL_OUTPUT => tool_output, Shapes::CALL_LOG => call_log} : {}
+      options.fetch(:extras) ? {Shapes::TOOL_OUTPUT => tool_output, Shapes::CALL_LOG => call_log} : {}
     end
 
     def families = artifact.fetch("families").keys

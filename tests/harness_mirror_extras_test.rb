@@ -31,11 +31,11 @@ module MirrorExtrasTestHelpers
      {"id" => "w-run", "name" => "Run", "kind" => "tool", "tool" => "Runner", "inputs" => link, "after" => ["w-select"], "before" => "VERIFY"}]
   end
 
-  def selector_config(store: "mirrored", backend: "temper", database: nil)
+  def selector_config(store: "mirrored", backend: "temper", database: nil, nodes: selector_nodes)
     opts = {store: store, backend: backend}.merge(database ? {database: database} : {})
     settings = Giraffe::Config.new(config(**opts).data.merge("workflow_tools" => selector_tools), resolved: true)
     form = Giraffe::Workflows::Compiler::BASE.merge("id" => "local", "scope" => "personal", "version" => 0,
-                                                    "name" => "Flow", "finish" => "PUBLISH", "nodes" => selector_nodes)
+                                                    "name" => "Flow", "finish" => "PUBLISH", "nodes" => nodes)
     settings.pinned(Giraffe::Workflows::Library.new(settings).validate(form))
   end
 
@@ -232,7 +232,7 @@ class HarnessMirrorExtrasSafetyTest < Minitest::Test
 
   def test_hydration_stage_directly_rejects_unsafe_tool_output_names
     stage = PrGraph::HydrationStage.new(File.join(tmp, "direct", "run.jsonl"))
-    snapshot = PrGraph::HydrationRecords::Snapshot.new(journals: sample_journals, blobs: {}, manifests: {}, tool_outputs: {"../escape.json" => "{}"}, calls: [])
+    snapshot = PrGraph::HydrationRecords::Snapshot.new(journals: sample_journals, blobs: {}, manifests: {}, tool_outputs: {"../escape.json" => "{}"}, calls: [], state: nil)
     assert_raises(PrGraph::Store::Error) { stage.install(snapshot) { |_path| } }
     refute File.exist?(File.join(tmp, "direct", "escape.json"))
   end
@@ -392,6 +392,19 @@ class HarnessMirrorExtrasRegressionTest < Minitest::Test
     assert_resync_supersedes_legacy_checkpoint(run, db_path: path, sel_id: sel_id)
   end
 
+  def test_an_approval_that_waited_for_a_scrubbed_tool_stays_current_after_a_restore
+    path = sqlite_path
+    run = approved_run(path)
+    assert_equal %w[completed completed], statuses(run, db_path: path)
+  end
+
+  def test_a_superseded_approval_stays_superseded_after_a_restore
+    path = sqlite_path
+    run = approved_run(path)
+    record_tool_progress(run, node: "w-run", outputs: {"ran" => ["d"]})
+    assert_equal [nil, nil], statuses(run, db_path: path)
+  end
+
   def test_tampered_output_with_host_path_is_omitted_and_stays_unverified
     path = sqlite_path
     run = start_selector_run(backend: "sqlite", db_path: path)
@@ -405,6 +418,34 @@ class HarnessMirrorExtrasRegressionTest < Minitest::Test
   end
 
   private
+
+  APPROVAL = {"id" => "w-approve", "name" => "Approve", "kind" => "approval", "prompt" => "OK?", "after" => ["w-run"], "before" => "VERIFY"}.freeze
+
+  # A run whose tools reported a host path, which the mirror scrubs, and whose approval came after them.
+  def approved_run(path)
+    run = Giraffe::Run.start(selector_config(backend: "sqlite", database: path, nodes: selector_nodes + [APPROVAL]), ticket: ticket)
+    attach_tool_outputs(run, reason: "at #{HOST_AUDIT}")
+    run.tap { approve_after_tools(run) }
+  end
+
+  # The approval's status in the run and in a copy restored from its mirror.
+  def statuses(run, db_path:) = [run, restored_from(run, db_path: db_path)].map { |item| current_status(item) }
+
+  def approve_after_tools(run)
+    value = {"attempt_id" => SecureRandom.uuid, "iteration" => 1, "status" => "completed", "subject" => node_subject(run, node: "w-approve")}
+    run.checkpoint_entry("workflow_progress", key: "w-approve", value: value)
+  end
+
+  def restored_from(run, db_path:)
+    assert run.sync["synced"]
+    Giraffe::Run.load(restore_run(run, backend: "sqlite", db_path: db_path).last)
+  end
+
+  # The status of the approval's record while its subject still matches, and nil once it is superseded.
+  def current_status(run)
+    record = run.state.dig("runtime", "workflow_progress", "w-approve")
+    record["status"] if record["subject"] == node_subject(run, node: "w-approve")
+  end
 
   def assert_resync_supersedes_legacy_checkpoint(run, db_path:, sel_id:)
     old_cp = {"logs" => {PrGraph::Shapes::EVENT_LOG => run.events.length, PrGraph::Shapes::ARTIFACT_LOG => 0, PrGraph::Shapes::FAILURE_LOG => 0}, "manifests" => {}}

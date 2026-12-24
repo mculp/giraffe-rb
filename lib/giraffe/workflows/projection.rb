@@ -104,7 +104,7 @@ module Giraffe
       def readiness(node)
         return "blocked" unless stage_runnable?(node["before"])
         return "blocked" if %w[cancelled planned verified].include?(state["status"])
-        node["after"].all? { |id| progress.current(extra_nodes.fetch(id))&.dig("status") == "completed" } ? "runnable" : "blocked"
+        node["after"].all? { |id| progress.completed?(extra_nodes.fetch(id)) } ? "runnable" : "blocked"
       end
 
       def stage_runnable?(stage)

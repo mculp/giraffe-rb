@@ -46,6 +46,7 @@ module PrGraph
       def attempt_completion = @attempt_completion ||= AttemptCompletion.new(self)
       def attempt_failure = @attempt_failure ||= AttemptFailure.new(self)
       def deferred_delivery = @deferred_delivery ||= DeferredDelivery.new(self)
+      def added_node_attempts = @added_node_attempts ||= AddedNodeAttempts.new(self)
       def added_node_repair = @added_node_repair ||= AddedNodeRepair.new(self)
       def repair_budget = @repair_budget ||= RepairBudget.new(self)
       def artifact_storage = @artifact_storage ||= ArtifactStorage.new(self)

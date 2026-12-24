@@ -7,8 +7,6 @@ module Giraffe
     # A repair loop returns a later stage to BUILD. The retry budget is any positive integer; the author picks the
     # ceiling. A cycle is only legal when declared here, and its trigger must still reach completion.
     class LoopRules
-      BLOCKING_KINDS = %w[tool check review].freeze
-
       def initialize(form:, graph:)
         @form, @graph = form, graph
       end
@@ -41,8 +39,7 @@ module Giraffe
       end
 
       def valid_trigger?(trigger)
-        Contract::STAGES.include?(trigger) ||
-          Array(form["nodes"]).any? { |n| n.is_a?(Hash) && n["id"] == trigger && BLOCKING_KINDS.include?(n["kind"]) }
+        Contract::STAGES.include?(trigger) || NodeTypes.resolve(trigger, nodes: form["nodes"])&.blocking? == true
       end
 
       def budget!(entry, trigger:)

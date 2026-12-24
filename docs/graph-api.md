@@ -69,7 +69,7 @@ harness advances on every save. It is checked against `workflow_revision_id` via
 `expected_revision` instead (returning `workflow_conflict` if stale), and a retried
 confirmation returns the original result, still marked enforced.
 
-`catalog_nodes` lists every node type (approval, question, review, check) with what it
+`catalog_nodes` lists every node type (approval, question, review, check, tool, custom) with what it
 requires, what it can do and, for the current run, whether it is available and why not.
 Only Human Approval before Publish is executable in a live run. `propose_edit` and
 `confirm_edit` take `node_type` and `before`, or one `text` sentence such as “Add a Human

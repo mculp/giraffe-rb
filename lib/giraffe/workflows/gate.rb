@@ -3,9 +3,9 @@
 require_relative "progress"
 require_relative "gate_view"
 require_relative "node_repair"
+require_relative "gate_outcome"
 require_relative "gate_review"
-require_relative "gate_actions"
-require_relative "tool_node"
+require_relative "node_attempt"
 require_relative "tool_store"
 require_relative "../step_context"
 require_relative "../attempt_provenance"
@@ -14,32 +14,35 @@ require "time"
 
 module Giraffe
   module Workflows
-    # An added node has its own durable attempt in the harness checkpoint.
-    # It has no lease to write a candidate or publish a PR.
+    # Runs one added node. The coordinator holds its attempt, and the checkpoint keeps what the node found under that
+    # attempt's id. It has no lease to write a candidate or publish a PR.
     class Gate
+      include GateOutcome
       include GateReview
 
       attr_reader :run, :node, :progress, :record, :context
 
       def initialize(run:, services:, node:, progress:)
         @run, @services, @node, @progress = run, services, node, progress
+        @type = NodeTypes.fetch(node.fetch("kind"))
         @record = attempt
         @context = StepContext.new(run: run, services: services, node: node["id"], attempt: record["attempt_id"])
       end
 
       def execute
+        # The record was saved and the run stopped before the coordinator closed the attempt.
+        return journal.close if record["status"] == "completed"
         begin_attempt
-        result = GateActions.for(node.fetch("kind")).call(self)
+        result = perform
         run.check_cancelled!
         finish("completed", result: result) unless result == :repaired
       end
 
-      # Records the gate's requirement as met unless the action already routed to repair.
-      def explained
-        result = yield
-        explain(true, reason: result) unless result == :repaired
-        result
-      end
+      # What this node's last completed attempt recorded, for a type that need not repeat its work on a new candidate.
+      def previous = record.fetch("history", []).reverse.find { |row| row["status"] == "completed" }
+
+      # Adds to the attempt's record.
+      def keep(fields) = update_record(record.merge(fields))
 
       def run_review = review
       def begin_model_attempt = services.model.begin_attempt(record["attempt_id"])
@@ -58,26 +61,16 @@ module Giraffe
         result
       end
 
-      def blocked!(blocked)
-        @record = blocked.record
-        explain(false, reason: blocked.message)
-        finish("failed", result: blocked.message)
-        NodeRepair.route?(run, context: context, node: node, blocked: blocked) ? :repaired : raise(Error, "#{node['name']} · #{blocked.message}")
-      end
-
-      def fail_gate(message)
-        explain(false, reason: message)
-        finish("failed", result: message)
-        NodeRepair.route_loop?(run, context: context, node: node, failure: {record: record, message: message}) ? :repaired : raise(Error, "#{node['name']} · #{message}")
-      end
-
       private
 
-      attr_reader :services
+      attr_reader :services, :type
+
+      def journal = NodeAttempt.new(run: run, node: node, progress: progress, record: record)
 
       def begin_attempt
         check_candidate! if record["candidate_sha"]
         save(record)
+        journal.open
         AttemptProvenance.record(run, node: node["id"], attempt: record["attempt_id"], settings: node)
       end
 
@@ -104,11 +97,12 @@ module Giraffe
       def save(entry) = run.checkpoint_entry("workflow_progress", key: node["id"], value: entry)
 
       def finish(status, result:)
-        save(record.merge("status" => status, "result" => result, "finished_at" => Time.now.utc.iso8601(6)))
+        save_finished(status, result: result)
+        journal.close
       end
 
-      def explain(met, reason:)
-        context.record_requirements([Requirements.row("#{node['name']} #{node['kind']} completes with no blockers", met: met, reason: reason)])
+      def save_finished(status, result:)
+        save(record.merge("status" => status, "result" => result, "finished_at" => Time.now.utc.iso8601(6)))
       end
 
       def question(id, extra: {})

@@ -34,7 +34,7 @@ class CustomNodeTest < Minitest::Test
 
   def test_custom_gate_action_runs_read_only_model_call_and_records_summary
     gate = fake_custom_gate("summary" => "Reviewed architecture notes", "questions" => [])
-    result = Giraffe::Workflows::GateActions.for("custom").call(gate)
+    result = Giraffe::Workflows::NodeTypes.fetch("custom").call(gate)
     assert_equal ["Reviewed architecture notes", true, %w[custom w-custom]], [result, gate.model_started, gate.asked.first(2)]
   end
 

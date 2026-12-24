@@ -22,39 +22,25 @@ module Giraffe
       STALE = "This workflow changed since you looked at it. Reload and try again."
       SAY = "Say, for example, “Add a Human Approval gate before Publish.”"
 
-      TYPES = {
-        "approval" => {"label" => "Human Approval", "executable" => true,
-                       "can" => "Stops the run until a person explicitly approves the verified candidate."},
-        "question" => {"label" => "Question", "executable" => false,
-                       "can" => "Asks the operator for information and continues with the answer."},
-        "review" => {"label" => "Review", "executable" => false,
-                     "can" => "Runs a model review of the candidate with optional model and budget."},
-        "check" => {"label" => "Check", "executable" => false,
-                    "can" => "Runs a trusted repository check."}
-      }.freeze
-
-      LABELS = {"human approval" => "approval", "approval" => "approval", "question" => "question",
-                "review" => "review", "check" => "check"}.freeze
       PHRASE = /\A(?:please\s+)?(?:add|insert|put)\s+(?:(?:an?|the)\s+)?(?<type>[a-z ]+?)\s*(?:gate|node|step)?\s+before\s+(?<stage>[a-z]+)\s*[.!]?\z/i
 
       def catalog(run = nil, before: PUBLISH)
-        TYPES.map { |kind, info| entry(run: run, kind: kind, info: info, before: before) }
+        NodeTypes.all.map { |type| entry(type, run: run, before: before) }
       end
 
-      def entry(run:, kind:, info:, before:)
-        reason = run ? refusal(run, kind: kind, before: before) : nil
-        {"kind" => kind, "label" => info["label"], "requires" => Validation::FIELDS.fetch(kind),
-         "can" => info["can"], "executable" => info["executable"], "allowed_before" => Contract::BEFORE.fetch(kind),
-         "available" => run ? reason.nil? : info["executable"], "reason" => reason}
+      def entry(type, run:, before:)
+        reason = run ? refusal(run, kind: type.kind, before: before) : nil
+        {"kind" => type.kind, "label" => type.label, "requires" => type.fields,
+         "can" => type.can, "executable" => type.live?, "allowed_before" => type.placement,
+         "available" => run ? reason.nil? : type.live?, "reason" => reason}
       end
 
       # The one validator. Returns a plain-language reason, or nil when allowed.
       def refusal(run, kind:, before: PUBLISH, expected_revision: nil)
-        info = TYPES[kind]
-        return "Choose a known node type." unless info
+        return "Choose a known node type." unless NodeTypes.known?(kind)
         return "Choose a step to insert before." unless Contract::STAGES.include?(before)
         reason = state_reason(run) || stale(run, expected: expected_revision) || stage_reason(run, before: before)
-        reason || type_reason(info: info, kind: kind, snapshot: run["snapshot"], before: before)
+        reason || type_reason(NodeTypes.fetch(kind), snapshot: run["snapshot"], before: before)
       end
 
       def validate!(run, kind:, before: PUBLISH, expected_revision: nil)
@@ -91,23 +77,25 @@ module Giraffe
       def published?(run) = Array(run["events"]).any? { |event| event["e"] == "publish" }
       def attempted?(run, stage:) = run.fetch("attempts", {}).to_h.values.any? { |attempt| attempt["node"] == stage }
 
-      def type_reason(info:, kind:, snapshot:, before:)
-        return "#{info['label']} cannot be placed before #{label(before)}." unless Contract::BEFORE.fetch(kind).include?(before)
-        return "#{info['label']} cannot be added to a running workflow yet; add it to a template before starting." unless info["executable"]
+      def type_reason(type, snapshot:, before:)
+        return "#{type.label} cannot be placed before #{label(before)}." unless type.placement.include?(before)
+        return "#{type.label} cannot be added to a running workflow yet; add it to a template before starting." unless type.live?
         return "A live gate can only be added on the connection leading to Publish." unless before == PUBLISH
-        "A #{info['label']} gate already sits before #{label(before)}." if duplicate?(snapshot, kind: kind, before: before)
+        "A #{type.label} gate already sits before #{label(before)}." if duplicate?(snapshot, kind: type.kind, before: before)
       end
 
       def duplicate?(snapshot, kind:, before:)
         Array(snapshot["nodes"]).any? { |node| node["kind"] == kind && node["before"] == before }
       end
 
-      def label(stage) = stage.tr("-", " ").split.map { |word| word == "CI" ? "CI" : word.capitalize }.join(" ")
+      def label(stage) = NodeTypes.stage(stage).label
+
+      def kind_named(words) = NodeTypes.all.find { |type| [type.label.downcase, type.kind].include?(words) }&.kind
 
       # Deterministic natural-language route; yields the same payload schema.
       def parse(text)
         match = PHRASE.match(text.to_s.strip) or raise Invalid, SAY
-        kind = LABELS[match[:type].downcase.squeeze(" ").strip] or raise Invalid, "Choose a known node type."
+        kind = kind_named(match[:type].downcase.squeeze(" ").strip) or raise Invalid, "Choose a known node type."
         stage = match[:stage].upcase
         raise Invalid, "Choose a step to insert before." unless Contract::STAGES.include?(stage)
         {"node_type" => kind, "before" => stage}

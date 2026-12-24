@@ -17,7 +17,7 @@ module Giraffe
       NODE_ID = "w-human-approval-before-publish"
 
       def self.node(kind, before:)
-        {"id" => NODE_ID, "kind" => kind, "name" => TYPES.fetch(kind)["label"], "before" => before, "after" => [],
+        {"id" => NODE_ID, "kind" => kind, "name" => NodeTypes.fetch(kind).label, "before" => before, "after" => [],
          "prompt" => "Approve the verified candidate before it is published?"}
       end
 
@@ -38,9 +38,15 @@ module Giraffe
         base = snapshot.values_at("base_digest", "digest").compact.first
         form = snapshot.except("digest", "steps", "dependencies").merge("nodes" => snapshot["nodes"] + [added], "base_digest" => base)
         graph = Graph.new(form)
-        plan = form.merge("steps" => graph.steps, "dependencies" => graph.dependencies)
+        plan = form.merge("steps" => graph.steps, "dependencies" => graph.dependencies, **pinned_types(form))
         plan.merge("digest" => Contract.digest(plan))
       end
+
+      # A plan pinned before node types had versions keeps the rules it was pinned under.
+      def self.pinned_types(form)
+        form.key?("node_types") ? {"node_types" => NodeTypes.versions(form["nodes"])} : {}
+      end
+      private_class_method :pinned_types
 
       def self.path(snapshot, added:)
         steps = snapshot["steps"]
