@@ -7,8 +7,10 @@ module Giraffe
   # yet, so it only sees that the change does what they have to describe. Whoever writes them quotes the passage that shows
   # it, and a text without that passage is refused.
   class RequestedText
-    # How the audit names its evidence for such a criterion. The note says what that part has to show.
-    REF = /\A(?:pull request|PR)(?:'s)? (?:(?<title>title)|description|body|text)\b/i
+    # How the audit names its evidence for such a criterion, and the part of the text that means. The note says what that
+    # part has to show.
+    REF = /\A(?:pull request|PR)(?:'s)? (title|description|body|text)\b/i
+    PARTS = {"title" => "title", "description" => "body", "body" => "body", "text" => "title or body"}.freeze
 
     def initialize(verification)
       @audit = verification.to_h["ac_audit"].to_h
@@ -18,7 +20,7 @@ module Giraffe
     def inputs = wanted.empty? ? {} : {"text_has_to_show" => wanted}
 
     def check!(output)
-      missing = wanted.zip(output["quotes"].to_a).reject { |entry, quote| shown?(plain(quote), text: plain(output.fetch(entry["in"]))) }
+      missing = wanted.zip(output["quotes"].to_a).reject { |entry, quote| shown?(plain(quote), text: plain(output.values_at(*entry["in"].split(" or ")).join("\n"))) }
       return output if missing.empty?
       raise InvalidOutput, "quotes needs an exact passage that shows #{missing.map { |entry, _quote| "in the #{entry['in']}: #{entry['what']}" }.join('; ')}"
     end
@@ -29,8 +31,8 @@ module Giraffe
 
     def wanted
       @wanted ||= audit.values_at("clauses", "missed").flatten.compact.flat_map { |row| row["evidence"].to_a }.filter_map do |entry|
-        part = REF.match(entry["ref"])
-        {"in" => part[:title] ? "title" : "body", "what" => entry["note"]} if part
+        part = entry["ref"][REF, 1]
+        {"in" => PARTS.fetch(part.downcase), "what" => entry["note"]} if part
       end
     end
 

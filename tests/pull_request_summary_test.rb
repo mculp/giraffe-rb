@@ -12,6 +12,17 @@ class PullRequestSummaryTest < Minitest::Test
     S.wrap(["Written text.", "", *items].join("\n"))
   end
 
+  def test_a_quote_counts_only_in_the_part_that_the_audit_names
+    text = {"title" => "SHOP-17: Cap an export", "body" => "Adds a cap.", "quotes" => ["SHOP-17"]}
+    ["title", "text"].each { |part| assert_equal text, requested(part).check!(text) }
+    assert_raises(Giraffe::InvalidOutput) { requested("description").check!(text) }
+  end
+
+  private def requested(part)
+    row = {"evidence" => [{"ref" => "pull request #{part}", "note" => "the ticket's number"}]}
+    Giraffe::RequestedText.new({"ac_audit" => {"clauses" => [row], "missed" => []}})
+  end
+
   def test_refresh_updates_untouched_items
     body = "Human intro\n\n#{summary}\n\nFooter"
     out = S.replace(body, summary: summary(c1: "new proof"))
