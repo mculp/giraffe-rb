@@ -58,9 +58,9 @@ module Giraffe
 
         # A ticket about a page is accepted in the browser instead.
         def acceptance = scenario.path("acceptance_test.rb").then { |path| File.file?(path) ? run(path) : PASSED }
-        def browser = scenario.browser_files.empty? ? PASSED : run("bin/browser-check", *scenario.browser_files, network: true)
+        def browser = scenario.browser_files.empty? ? PASSED : run("bin/browser-check", *scenario.browser_files)
         # The scenarios that the commit itself has.
-        def own_browser = run("bin/browser-check", network: true)
+        def own_browser = run("bin/browser-check")
 
         # The tests the shop had before the ticket, as they were.
         def old_tests = Dir[File.join(scenario.shop, "test", "*_test.rb")].sort.then { |paths| copied(paths) }
@@ -69,7 +69,7 @@ module Giraffe
           rules = scenario.path("review.rb")
           return [] unless File.file?(rules)
           found = File.join(checkout, ".findings.json")
-          result = run(rules, found, network: true)
+          result = run(rules, found)
           File.file?(found) ? JSON.parse(File.read(found)) : raise(Error, "the review bot broke: #{result.log}")
         end
 
@@ -77,8 +77,9 @@ module Giraffe
 
         attr_reader :scenario, :checkout, :checks
 
-        def run(*argv, network: false)
-          row = checks.run(checkout, commands: [[RbConfig.ruby, *argv]], network: network).first
+        # Without the network, a sandboxed check may read the home directory, where the tickets' own checks can be.
+        def run(*argv)
+          row = checks.run(checkout, commands: [[RbConfig.ruby, *argv]]).first
           Result.new(passed: row["exit_code"].zero?, log: row["excerpt"].to_s)
         end
 
