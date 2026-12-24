@@ -126,7 +126,7 @@ plugin can make it run a step it skipped.
 | CI-WATCH | `pr_ci.rb` waits on CI and reconciles | Digests a red build (ci_digest) |
 | BOT-FEEDBACK | `github_feedback.rb` collects threads, answers each settled bot finding once, and resolves the threads it fixed | Judges bot findings and human review comments (judgment) |
 | VALIDATE | Runs the proof command TRIAGE or PLAN named and records a `scoring` outcome; skipped when none was named | Nothing |
-| DESC-SYNC | Edits the PR body after a push that changed the diff | Rewrites the affected sections (pr_body) |
+| DESC-SYNC | Edits the PR title and body after a push that changed the diff; leaves a title that a person changed | Rewrites the affected sections, and the title when it is no longer true (pr_body) |
 | REVIEW-APP | Deploys, and runs the seed script once after a person approves its exact bytes | Prepares the seed, and runs one browser scenario per call with a verdict (seed, scenario) |
 | DONE | Checks every gate, validates the outcome coverage and passes it to `finish`, and writes the DONE report | Gives every outcome clause a terminal status from the test plan, the audits, and PLAN's gaps (outcome_coverage), drafts the Temper candidates (temper_candidates), and proposes the knowledge to save (knowledge) |
 

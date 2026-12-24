@@ -124,19 +124,21 @@ module HarnessDoubles
 
   class FakeDescription
     attr_reader :edits
-    attr_accessor :body
+    attr_accessor :title, :body
 
     def initialize = (@edits = [])
 
-    def seed(body_file)
-      self.body = File.read(body_file) unless body
+    def seed(title:, body_file:)
+      self.title ||= title
+      self.body ||= File.read(body_file)
     end
 
-    def read(**) = body
+    def read(**) = PrGraph::GitHub::Description::Live.new(title: title, body: body)
 
-    def edit(repo:, pr_number:, body_file:)
-      edits << (@body = File.read(body_file))
-      {"pr_number" => pr_number, "edited" => true}
+    def edit(title: nil, body_file: nil, **target)
+      self.title = title if title
+      edits << (self.body = File.read(body_file)) if body_file
+      {"pr_number" => target.fetch(:pr_number), "edited" => true}
     end
   end
 
@@ -149,7 +151,7 @@ module HarnessDoubles
     def_delegator :ci_double, :asked, :ci_asked
     def_delegator :ci_double, :states, :ci
     def_delegator :ci_double, :states=, :ci=
-    def_delegators :description, :edits, :body, :body=
+    def_delegators :description, :edits, :title, :title=, :body, :body=
     attr_reader :description
 
     def initialize(recovery: RecoveryGitHub.new, ci_double: FakeCi.new, description: FakeDescription.new)
@@ -157,7 +159,7 @@ module HarnessDoubles
     end
 
     def publish(**args)
-      description.seed(args.fetch(:body_file))
+      description.seed(**args.slice(:title, :body_file))
       recovery.publish(**args)
     end
 

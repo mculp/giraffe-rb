@@ -28,7 +28,8 @@ module Giraffe
         end
 
         def written_body(draft, outputs:, proof:)
-          written, summary = PullRequestSummary.generate(context, diff: draft.diff, proof: proof&.text, tool_outputs: outputs)
+          extra = {"current_title" => draft.title, "tool_outputs" => outputs}.reject { |_name, value| value.nil? || value.empty? }
+          written, summary = PullRequestSummary.generate(context, diff: draft.diff, proof: proof&.text, extra: extra)
           File.write(draft.file, summary, mode: "w", perm: 0o600)
           [summary, written.fetch("title")]
         end

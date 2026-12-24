@@ -10,7 +10,7 @@ require_relative "desc_sync/proof_section"
 
 module Giraffe
   module Steps
-    # Brings the pull request's description in line with what was built. The body is edited only when the diff has
+    # Brings the pull request's title and description in line with what was built. They are edited only when the diff has
     # changed since the edit this run last made, and never twice for the same diff.
     class DescSync < PostPublication
       # The proof section this step would write for the current candidate, read from the run's evidence. It makes no
@@ -22,7 +22,7 @@ module Giraffe
 
       private
 
-      DraftEdit = Data.define(:diff, :diff_sha256, :key, :file)
+      DraftEdit = Data.define(:diff, :diff_sha256, :key, :file, :title)
       private_constant :DraftEdit
 
       attr_reader :proof
@@ -83,12 +83,14 @@ module Giraffe
         diff = context.git.diff(worktree, base: context.base_sha)
         sha = Digest::SHA256.hexdigest(diff)
         file = File.join(context.run.directory, "pr-body-#{candidate}-#{sha}.md")
-        DraftEdit.new(diff: diff, diff_sha256: sha, key: effect_key("description", candidate, sha), file: file)
+        DraftEdit.new(diff: diff, diff_sha256: sha, key: effect_key("description", candidate, sha), file: file, title: baseline&.dig("title"))
       end
+
+      # What this run last wrote to this pull request.
+      def baseline = last_edit || context.runtime.dig("description_baselines", published.dig("pull_request", "id"))
 
       def unchanged_baseline(draft)
         return if context.effect(draft.key)
-        baseline = last_edit || context.runtime.dig("description_baselines", published.dig("pull_request", "id"))
         return unless baseline&.dig("diff_sha256") == draft.diff_sha256
         return if attach_proof? && (baseline["candidate_sha"] != candidate || baseline["proof_sha256"] != proof_fields["proof_sha256"])
         baseline
@@ -96,7 +98,7 @@ module Giraffe
 
       def edit(draft, outputs:)
         fields = build_description_body.fields(draft, outputs: outputs, proof: (proof if attach_proof?)).merge(proof_candidate)
-        result = once(draft.key, intent: {"effect" => "description"}.merge(fields)) { send_edit(draft.file, fields: fields) }
+        result = once(draft.key, intent: {"effect" => "description"}.merge(fields)) { send_edit(draft, fields: fields) }
         common_fields(result["edited"] ? "edited" : "unchanged").merge(result)
       end
 
@@ -106,17 +108,21 @@ module Giraffe
 
       def proof_candidate = attach_proof? ? {"candidate_sha" => candidate} : {}
 
-      def send_edit(file, fields:)
-        body = context.github.description.read(repo: repo, pr_number: pr_number, candidate_sha: candidate)
-        updated = PullRequestSummary.replace(body, summary: File.read(file))
-        update_body(updated) unless updated == body
-        fields.merge("edited" => updated != body)
+      def send_edit(draft, fields:)
+        live = context.github.description.read(repo: repo, pr_number: pr_number, candidate_sha: candidate)
+        changes = {title: next_title(live, draft: draft, title: fields["title"]), body: PullRequestSummary.replace(live.body, summary: File.read(draft.file))}
+        changes = changes.reject { |part, text| live.public_send(part) == text }
+        update(**changes) unless changes.empty?
+        fields.merge("edited" => changes.any?)
       end
 
-      def update_body(body)
+      # A title that is no longer the one this run gave it is a person's, and stays.
+      def next_title(live, draft:, title:) = live.title.strip == draft.title.to_s.strip ? title : live.title
+
+      def update(title: nil, body: nil)
         file = File.join(context.run.directory, "pr-body-edit.md")
-        File.write(file, body, mode: "w", perm: 0o600)
-        context.github.description.edit(repo: repo, pr_number: pr_number, body_file: file)
+        File.write(file, body, mode: "w", perm: 0o600) if body
+        context.github.description.edit(repo: repo, pr_number: pr_number, title: title, body_file: (file if body))
       ensure
         FileUtils.rm_f(file) if file
       end
