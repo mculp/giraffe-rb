@@ -51,6 +51,14 @@ class LifecyclePlainArmTest < Minitest::Test
     end
   end
 
+  # As in a shell that no terminal window started. A review comment has an emoji in it.
+  def test_the_trials_commands_read_utf_8_where_no_locale_is_set
+    Stage.open(Scenario.select(["restocking_fee"]).first) do |stage|
+      path = stage.command("shout", ruby: "print $stdin.read.encoding, ARGV.first.encoding")
+      assert_equal "UTF-8UTF-8", Giraffe::Command.new.run!([path, "🔴"], cwd: stage.root, env: {"LC_ALL" => "C"})
+    end
+  end
+
   private
 
   attr_reader :stage

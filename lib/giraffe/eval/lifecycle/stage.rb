@@ -52,10 +52,10 @@ module Giraffe
 
         def git(*args) = Command.new.run!(["git", *args], cwd: repo)
 
-        # Puts a Ruby program on the trial's PATH.
+        # Puts a Ruby program on the trial's PATH. It reads UTF-8 whatever the locale, or an emoji in a comment would stop it.
         def command(name, ruby:)
           path = File.join(bin, name)
-          File.write(path, "#!#{RbConfig.ruby}\n# frozen_string_literal: true\n\n#{ruby}")
+          File.write(path, "#!#{RbConfig.ruby} -EUTF-8\n# frozen_string_literal: true\n\n#{ruby}")
           File.chmod(0o755, path)
           path
         end
