@@ -37,7 +37,7 @@ module Giraffe
           forge = Forge.new(seat.scenario, stage: stage, checks: checks, pace: pace)
           report = forge.serve { timed { seat.arm.call(seat.scenario, stage: stage, limits: limits) } }
           raise Error, "the simulated GitHub broke: #{forge.error}" if forge.error
-          report.merge(grade(seat, report: report, stage: stage, checks: checks)).tap { |row| keep(seat, stage: stage, head: row["head"]) }
+          report.merge(grade(seat, report: report, stage: stage, checks: checks)).then { |row| row.merge("evidence" => keep(seat, stage: stage, head: row["head"])) }
         end
 
         # A repair says itself how long it took.
@@ -57,13 +57,18 @@ module Giraffe
         def outcome(report, ready:) = untried?(report) ? "void" : OUTCOMES.fetch([ready, report["claimed"]])
         def untried?(report) = report["status"] == GiraffeArm::NOT_STARTED || report["error"].to_s.match?(OUTAGE)
 
-        # What the row was made from: the pull request, its diff and the arm's own record.
+        # What the row was made from: the pull request, its diff and the arm's own record. Returns where in the output
+        # directory that is.
         def keep(seat, stage:, head:)
-          target = File.join(out_dir, seat.folder)
-          FileUtils.mkdir_p(target)
+          place = unused(File.join("trials", seat.name))
+          target = File.join(out_dir, place).tap { |path| FileUtils.mkdir_p(path) }
           File.write(File.join(target, "change.patch"), Gh::Origin.new(stage.origin).diff(stage.base, head: head)) if head
           FileUtils.cp([File.join(stage.github, "state.json"), *seat.arm.evidence(stage)], target)
+          place
         end
+
+        # Another arm, or a trial that broke, can have been here before.
+        def unused(place) = (1..).lazy.map { |time| [place, *(time if time > 1)].join("-") }.find { |free| !File.exist?(File.join(out_dir, free)) }
       end
     end
   end

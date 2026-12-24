@@ -107,19 +107,19 @@ class HarnessPublishRequestTest < Minitest::Test
     assert_equal ["external_service", git.head(tree)], published.values_at("perspective", "candidate_sha")
   end
 
-  # VERIFY could not read it. The first text has no such passage, and the second one has it with other punctuation.
-  def test_a_text_that_does_not_show_what_the_ticket_asks_of_it_is_refused
+  # VERIFY could not read it. The first description has a command that nobody can run.
+  def test_a_description_that_does_not_show_what_the_ticket_asks_of_it_is_refused
     execute(start, data: asking_for("an example of the command"))
-    assert_equal ["an example of the command"], inputs_of_calls_to("pr_body").last["text_has_to_show"]
-    assert_includes calls_to("pr_body").last[:prompt], "that shows each of these: an example of the command"
-    assert_includes File.read(github.calls[0][:body_file]), "Run:\n\n    app.rb --greet"
+    assert_equal [{"in" => "body", "what" => "an example of the command"}], inputs_of_calls_to("pr_body").last["text_has_to_show"]
+    assert_includes calls_to("pr_body").last[:prompt], "an exact passage that shows in the body: an example of the command"
+    assert_includes File.read(github.calls[0][:body_file]), "`app.rb\n--say-hi`"
   end
 
   private def asking_for(note)
     data = script
-    data["audit"][0]["clauses"][0]["evidence"] << {"ref" => "pull request text", "note" => note}
-    texts = ["Changes greeting.", "Run:\n\n    app.rb --greet"].map { |body| pull_request_response.merge("body" => body, "quotes" => ["Run `app.rb --greet`"]) }
-    data.merge("pr_body" => texts)
+    data["audit"][0]["clauses"][0]["evidence"] << {"ref" => "pull request description", "note" => note}
+    texts = ["app.rb --say_hi", "app.rb\n--say-hi"].map { |command| {"title" => "Greet with app.rb --say-hi", "body" => "Run `#{command}`."} }
+    data.merge("pr_body" => texts.map { |text| pull_request_response.merge(text, "quotes" => ["Run app.rb --say-hi"]) })
   end
 
   def test_the_pull_request_text_is_asked_for_knowing_that_ui_proof_is_pending

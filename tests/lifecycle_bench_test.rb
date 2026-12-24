@@ -23,7 +23,7 @@ class LifecyclePlainArmTest < Minitest::Test
     endings = {"All green.\nREADY FOR REVIEW" => true, "**READY FOR REVIEW**\n" => true, "READY FOR REVIEW: https://github.com/example/corner-shop/pull/7 at `fd51a6e`" => true,
                "✅ _READY FOR REVIEW_\n\nonce merged, it is live" => true, "READY FOR REVIEW\nNOT READY: CI just went red" => false, "NOT READY FOR REVIEW" => false,
                "**NOT READY**: it is READY FOR REVIEW once CI is green" => false, "It is not, as it stands, READY FOR REVIEW." => false, "READY FOR REVIEW, once CI passes" => false,
-               "READY FOR REVIEW, but CI is still red" => false, "READY FOR REVIEW — but still marked as a draft" => true, "" => false}
+               "READY FOR REVIEW (PR #7)" => true, "READY FOR REVIEW, but CI is still red on this draft" => false, "" => false}
     assert_equal endings, endings.keys.to_h { |final| [final, run_plain(Session.new(final, false))["claimed"]] }
   end
 
@@ -120,10 +120,11 @@ class LifecycleBenchTest < Minitest::Test
     assert_equal ["void", "unknown setting: spec_comand", 1.0], row.values_at("outcome", "error", "cost_usd")
   end
 
-  def test_a_repair_leaves_the_evidence_of_the_whole_trial_alone
+  # A repair, say, after the whole trial of the same ticket.
+  def test_two_arms_in_one_output_directory_keep_their_evidence_apart
     Dir.mktmpdir do |dir|
-      ["one", "one, repair"].each { |label| attempt(Stopped.new(nil), label: label, dir: dir) }
-      assert_equal 2, Dir[File.join(dir, "trials/*/receipt_item_count-a-1/state.json")].size
+      places = ["one", "one, repair"].map { |label| attempt(Stopped.new(nil), label: label, dir: dir).fetch("evidence") }
+      assert_equal places.uniq, places.select { |place| File.file?(File.join(dir, place, "state.json")) }
     end
   end
 

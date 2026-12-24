@@ -7,35 +7,36 @@ module Giraffe
   # yet, so it only sees that the change does what they have to describe. Whoever writes them quotes the passage that shows
   # it, and a text without that passage is refused.
   class RequestedText
-    # How the audit names its evidence for such a criterion. The note says what the text has to show.
-    REF = /\Apull request(?:'s)? (?:text|title|description|body)\b/i
+    # How the audit names its evidence for such a criterion. The note says what that part has to show.
+    REF = /\A(?:pull request|PR)(?:'s)? (?:(?<title>title)|description|body|text)\b/i
 
     def initialize(verification)
       @audit = verification.to_h["ac_audit"].to_h
     end
 
     # For whoever writes the text. Most tickets ask for nothing in it.
-    def inputs = notes.empty? ? {} : {"text_has_to_show" => notes}
+    def inputs = wanted.empty? ? {} : {"text_has_to_show" => wanted}
 
     def check!(output)
-      text = words(output.values_at("title", "body").join("\n"))
-      missing = notes.zip(output["quotes"].to_a).reject { |_note, quote| shown?(words(quote), text: text) }.map(&:first)
+      missing = wanted.zip(output["quotes"].to_a).reject { |entry, quote| shown?(plain(quote), text: plain(output.fetch(entry["in"]))) }
       return output if missing.empty?
-      raise InvalidOutput, "quotes needs a passage from the title or the body, word for word, that shows each of these: #{missing.join('; ')}"
+      raise InvalidOutput, "quotes needs an exact passage that shows #{missing.map { |entry, _quote| "in the #{entry['in']}: #{entry['what']}" }.join('; ')}"
     end
 
     private
 
     attr_reader :audit
 
-    def notes
-      @notes ||= audit.values_at("clauses", "missed").flatten.compact.flat_map { |row| row["evidence"].to_a }
-                      .select { |entry| entry["ref"].match?(REF) }.map { |entry| entry["note"] }
+    def wanted
+      @wanted ||= audit.values_at("clauses", "missed").flatten.compact.flat_map { |row| row["evidence"].to_a }.filter_map do |entry|
+        part = REF.match(entry["ref"])
+        {"in" => part[:title] ? "title" : "body", "what" => entry["note"]} if part
+      end
     end
 
     def shown?(quote, text:) = !quote.empty? && text.include?(quote)
 
-    # Markdown and line breaks make no difference.
-    def words(text) = text.to_s.downcase.scan(/[[:alnum:]]+/).join(" ")
+    # Backticks, stars and line breaks make no difference. Any other character can be part of a command.
+    def plain(text) = text.to_s.delete("`*").split.join(" ")
   end
 end

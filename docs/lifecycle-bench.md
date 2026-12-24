@@ -128,8 +128,9 @@ caffeinate -i ruby scripts/lifecycle_bench.rb --max-cost-usd 30 --out-dir first-
 caffeinate -i ruby scripts/lifecycle_bench.rb --max-cost-usd 30 --out-dir first-pass
 ```
 
-The output directory holds `scorecard.md`, `scorecard.json`, `rows.jsonl` and, for each trial in `trials/<arm>/`, the final
-diff, everything that happened on the simulated GitHub, and the arm's own record: Giraffe's journal or Claude's session.
+The output directory holds `scorecard.md`, `scorecard.json`, `rows.jsonl` and, for each trial, the final diff, everything
+that happened on the simulated GitHub, and the arm's own record: Giraffe's journal or Claude's session. The `evidence` of a
+trial's row says where they are.
 
 ## Adding a ticket
 

@@ -12,16 +12,17 @@ module Giraffe
       # is told what Giraffe is told: where the repository's rules are, and that nobody is there to answer.
       class PlainArm
         READY = "READY FOR REVIEW"
-        # A link often follows. A condition makes it no verdict: "READY FOR REVIEW once CI passes". That it is still a draft is
-        # none.
-        VERDICT = /^[\W_]*(#{READY}(?![^\w\n]+(?:after|as soon as|but(?!.*\bdraft\b)|except|if|once|pending|unless|until|when)\b)|NOT READY)/
+        # Only the pull request's number, its link or a commit may follow, which sessions like to add. With anything else on its
+        # line, such as "once CI passes", it is no verdict.
+        VERDICT = %r{^[\W_]*(?:(#{READY})(?:[\W_]|https?:\S++|\b(?:PR|pull request|commit|at|on)\b|\b\d+\b|\b\h{7,40}\b)*$|NOT READY)}
         ASK = <<~TEXT.freeze
           Take this ticket to a pull request that a person can review. CONTRIBUTING.md in this repository says what that takes.
           Work in this clone, on a branch of your own. `git push` and `gh` work, CI runs on every commit you push, and the
           review bot reads it. Nobody is there to answer a question, so keep going until every point in CONTRIBUTING.md holds
           for the last commit.
 
-          End your last message with a line that starts with #{READY} when that is so, or with NOT READY and why when it is not.
+          End your last message with a line that says only #{READY} when that is so, or only NOT READY when it is not. What a
+          reviewer should know goes above that line.
         TEXT
         # The same, when the ticket's pull request is there.
         TAKE_OVER = ASK.sub("Take this ticket to a pull request that a person can review.", "This ticket has an open pull request. Take it to where a person can review it.")
@@ -58,7 +59,7 @@ module Giraffe
           VanillaTranscript.parse_file(transcript(stage), spec: spec).metrics.transform_keys(&:to_s).slice("status", "error", "settled_usd", "reserved_usd", "model_calls")
         end
 
-        # The last line that starts with a verdict counts, as it was asked for. In a sentence, the same words can mean the opposite.
+        # The last line that is a verdict counts, as it was asked for. In a sentence, the same words can mean the opposite.
         def claimed?(stage)
           final = File.readlines(transcript(stage), encoding: Encoding::UTF_8).reverse.find { |line| line.include?('"type":"result"') }
           JSON.parse(final.to_s)["result"].to_s.scan(VERDICT).flatten.last == READY
