@@ -37,8 +37,13 @@ module Giraffe
         def wrong_findings = data.fetch("wrong_findings", [])
         def draft_fails = data.fetch("draft_fails", [])
         def description = {"says" => [], "never_says" => []}.merge(data.fetch("description", {}))
-        # What a description of the first version says, where that is no longer true of the last one.
-        def draft_words = data.fetch("draft_says", description.fetch("says"))
+        # The title and description that a person would publish one of the steps with.
+        def pull_request(step)
+          words = data.fetch("pull_request", {}).fetch(File.basename(step), {})
+          title = words.fetch("title", ticket.fetch("title"))
+          {"title" => title, "body" => "## Description\n\n#{words.fetch('body', "#{title}.")}"}
+        end
+
         def path(*names) = File.join(directory, *names)
         def held(*names) = File.expand_path(File.join("../..", *names), directory)
         def shop = held("shop")

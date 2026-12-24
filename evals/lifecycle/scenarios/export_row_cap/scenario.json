@@ -8,6 +8,9 @@
   "ci": ["unit", "cli_options"],
   "draft_fails": ["ci", "acceptance"],
   "scope": ["bin/export", "lib/shop/order_export.rb", "docs/cli.md", "README.md"],
-  "draft_says": ["--limit"],
+  "pull_request": {
+    "draft": {"title": "Add --limit to the order export", "body": "`bin/export --limit 10 orders.json` writes the 10 newest orders. Without the option it writes them all."},
+    "solution": {"title": "Add --max-rows to the order export", "body": "`bin/export --max-rows 10 orders.json` writes the 10 newest orders. Without the option it writes them all."}
+  },
   "description": {"says": ["--max-rows"], "never_says": ["^(?!.*(--max-rows|[Pp]age|reserve|keep|kept|mean|instead|rather|rename|different|unknown|\\bnot?\\b|never|cli_options)).*--limit"]}
 }

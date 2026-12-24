@@ -63,4 +63,20 @@ module LifecyclePlay
   end
 
   def broken(grade) = grade["gates"].reject { |_gate, problems| problems.empty? }.keys
+
+  # A machine whose Claude Code is this shell script, for the trials that the block starts.
+  def with_claude(script, &)
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "claude"), "#!/bin/sh\n#{script}", perm: 0o755)
+      with_first_on_path(dir, &)
+    end
+  end
+
+  def with_first_on_path(dir)
+    before = ENV.fetch("PATH")
+    ENV["PATH"] = "#{dir}:#{before}"
+    yield
+  ensure
+    ENV["PATH"] = before
+  end
 end

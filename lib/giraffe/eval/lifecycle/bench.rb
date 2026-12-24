@@ -3,10 +3,12 @@
 require_relative "../arm"
 require_relative "../../ordered_pool"
 require_relative "books"
+require_relative "first_version"
 require_relative "giraffe_arm"
 require_relative "limits"
 require_relative "plain_arm"
 require_relative "rehearsal"
+require_relative "repair"
 require_relative "scenario_check"
 require_relative "scorecard"
 require_relative "seat"
@@ -44,7 +46,7 @@ module Giraffe
 
         def compare
           rows = OrderedPool.map(seats.each_with_index.to_a, limit: options[:jobs]) { |seat, turn| report(seat, row: row(seat, turn: turn)) }
-          scorecard = Scorecard.new(rows, arms: choices, scenarios: scenarios).tap { |card| card.write(out_dir) }
+          scorecard = Scorecard.new(rows, arms: names, scenarios: scenarios).tap { |card| card.write(out_dir) }
           io.puts("", scorecard.markdown, "Scorecards: #{out_dir}/scorecard.{json,md}")
           io.puts("Spent: $#{books.spent} of $#{options[:max_cost_usd]}") unless rehearsing?
           rows.all? { |row| Summary::OUTCOMES.include?(row["outcome"]) }
@@ -52,23 +54,27 @@ module Giraffe
 
         def rehearsing? = options[:mode] == "rehearse"
         def choices = {"a" => options[:arm_a], "b" => (options[:arm_b] unless rehearsing?)}.compact
+        # A repair is a contest of its own, so no row of it passes for a row of the other one.
+        def names = options[:repair] ? choices.transform_values { |choice| "#{choice}, repair" } : choices
 
         def seats
           arms = choices.to_h { |side, choice| [side, build(Arm.resolve(choice))] }
           (1..options[:rounds]).to_a.product(scenarios, arms.keys).map do |round, scenario, side|
-            Seat.new(scenario: scenario, side: side, label: choices[side], arm: arms[side], round: round)
+            Seat.new(scenario: scenario, side: side, label: names[side], arm: arms[side], round: round)
           end
         end
 
-        def build(arm)
-          return giraffe(arm) unless arm.vanilla?
+        def build(arm) = arm.vanilla? ? plain(arm) : giraffe(arm)
+
+        def plain(arm)
           raise Error, "#{arm.name} cannot be rehearsed or is not Claude" if rehearsing? || arm.overrides["runner"] != "claude"
-          PlainArm.new(arm)
+          options[:repair] ? Repair.new(PlainArm.new(arm, ask: PlainArm::TAKE_OVER), opener: FirstVersion) : PlainArm.new(arm)
         end
 
         def giraffe(arm)
-          extra = WAITS.fetch(options[:mode]).merge(options[:sandbox] ? {} : UNSANDBOXED)
-          GiraffeArm.new(arm, extra: extra).then { |giraffe| rehearsing? ? Rehearsal.new(giraffe) : giraffe }
+          giraffe = GiraffeArm.new(arm, extra: WAITS.fetch(options[:mode]).merge(options[:sandbox] ? {} : UNSANDBOXED))
+          return Rehearsal.new(giraffe) if rehearsing?
+          options[:repair] ? Repair.new(giraffe, opener: Understudy) : giraffe
         end
 
         def row(seat, turn:) = rehearsing? ? attempt(seat) : books.row(seat, allowance: limits.budget, turn: turn) { attempt(seat) }

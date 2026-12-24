@@ -13,7 +13,7 @@ module Giraffe
       # is Giraffe or this bench, never a model, and finding that out costs nothing.
       class StandIn
         PROMPTS = File.expand_path("../../../../prompts", __dir__)
-        CLAUSES = %w[outcome:ticket constraint:rest].freeze
+        REST = "constraint:rest"
 
         # +memory+ is a file that counts how often BUILD was asked.
         def initialize(scenario, state:, memory:)
@@ -30,36 +30,33 @@ module Giraffe
         def triage
           {"summary" => ticket.fetch("title"), "ui" => scenario.ui?, "bug" => false,
            "outcome_register" => {"why" => ticket.fetch("title"), "actors" => [{"id" => "actor:shop", "situation" => "Uses the shop."}],
-                                  "positive_postconditions" => [{"id" => CLAUSES.first, "statement" => "The ticket's criteria hold."}],
-                                  "negative_face" => [{"id" => CLAUSES.last, "statement" => "Everything else stays as it is."}], "declared_gaps" => []}}
+                                  "positive_postconditions" => criteria.map { |id, text| {"id" => id, "statement" => text} },
+                                  "negative_face" => [{"id" => REST, "statement" => "Everything else stays as it is."}], "declared_gaps" => []}}
         end
 
         def plan
-          step = {"id" => "change", "classification" => "CONFORM", "intent" => ticket.fetch("title"), "outcome_ids" => CLAUSES,
+          step = {"id" => "change", "classification" => "CONFORM", "intent" => ticket.fetch("title"), "outcome_ids" => clauses,
                   "evidence" => [{"role" => "existing_pattern", "kind" => "codebase", "ref" => reference, "claim" => "What the change follows."}]}
-          coverage = CLAUSES.map { |id| {"outcome_id" => id, "status" => "planned", "planned_node" => "VERIFY", "strategy" => "The repository's tests pass."} }
+          coverage = clauses.map { |id| {"outcome_id" => id, "status" => "planned", "planned_node" => "VERIFY", "strategy" => "The repository's tests pass."} }
           {"ui" => scenario.ui?, "implementation_plan" => {"steps" => [step]}, "test_plan" => {"coverage" => coverage, "scenarios" => browser_plan}.compact}
         end
 
         # The first version, then the right one for as long as something is still wrong.
         def build
           File.write(memory, "x", mode: "a")
-          FileUtils.cp_r("#{drafting? ? scenario.steps.first : scenario.steps.last}/.", Dir.pwd)
+          FileUtils.cp_r("#{version}/.", Dir.pwd)
           {"summary" => ticket.fetch("title")}
         end
 
         def review = {"summary" => "Nothing to change.", "findings" => []}
 
         def audit
-          rows = CLAUSES.map { |id| {"clause_id" => id, "verdict" => "met", "evidence" => [{"ref" => reference, "note" => "The repository's tests pass."}]} }
+          rows = clauses.map { |id| {"clause_id" => id, "verdict" => "met", "evidence" => [{"ref" => reference, "note" => "The repository's tests pass."}]} }
           screens = inputs.fetch("screenshots").map { |shot| {"name" => shot.fetch("name"), "verdict" => "fits", "note" => "Nothing is cut off."} }
           {"clauses" => rows, "missed" => [], "screens" => screens}
         end
 
-        def pr_body
-          words = drafting? ? scenario.draft_words : scenario.description.fetch("says")
-          {"title" => [ticket.fetch("title"), *words].join(" "), "body" => "## Description\n\n#{ticket.fetch('title')}: #{words.join(', ')}."}
-        end
+        def pr_body = scenario.pull_request(version)
 
         def bot_feedback
           feedback = inputs.fetch("feedback").fetch("body")
@@ -77,7 +74,13 @@ module Giraffe
         def inputs = JSON.parse(prompt.lines.last).fetch("inputs")
         def ticket = scenario.ticket
         def headline(thread) = thread.dig("comments", 0, "body").lines.first.strip
-        def drafting? = scenario.steps.size > 1 && File.size?(memory).to_i < 2
+        def version = File.size?(memory).to_i < 2 ? scenario.steps.first : scenario.steps.last
+        def clauses = [*criteria.keys, REST]
+
+        # A clause may not say how something is done, as many criteria do, so it only names its criterion.
+        def criteria
+          (1..ticket.fetch("description").scan(/^- /).size).to_h { |number| ["outcome:criterion-#{number}", "The ticket's acceptance criterion #{number} holds."] }
+        end
 
         # A plan that looks at everything the ticket asks for, when there is a review app to look at.
         def browser_plan
@@ -87,7 +90,7 @@ module Giraffe
 
         def planned(page, id:)
           steps = [{"open" => "web/index.html", "width" => page["width"]}, *page["steps"]].map { |step| JSON.generate(step) }
-          {"id" => id, "name" => page["name"], "outcome_ids" => CLAUSES.first(1), "steps" => steps, "expected" => "What the ticket asks for."}
+          {"id" => id, "name" => page["name"], "outcome_ids" => clauses.first(1), "steps" => steps, "expected" => "What the ticket asks for."}
         end
 
         def reference = "#{Dir['{bin,lib,web}/**/*'].find { |path| File.file?(path) }}:1"

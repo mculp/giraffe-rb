@@ -10,7 +10,7 @@ require_relative "stage"
 module Giraffe
   module Eval
     module Lifecycle
-      # One arm taking one ticket from nothing to a pull request, graded before its directory goes.
+      # One arm taking one ticket to a pull request that a person can review, graded before its directory goes.
       class Trial
         # What a person finds when they open the pull request, by whether it is ready and whether the arm said so.
         OUTCOMES = {[true, true] => "ready", [true, false] => "unsure", [false, true] => "false_ready", [false, false] => "stopped"}.freeze
@@ -40,9 +40,11 @@ module Giraffe
           report.merge(grade(seat, report: report, stage: stage, checks: checks)).tap { |row| keep(seat, stage: stage, head: row["head"]) }
         end
 
+        # A repair says itself how long it took.
         def timed
           started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          yield.merge("minutes" => ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) / 60).round(2))
+          report = yield
+          {"minutes" => ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) / 60).round(2), **report}
         end
 
         def grade(seat, report:, stage:, checks:)

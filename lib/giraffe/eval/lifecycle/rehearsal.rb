@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "stand_in"
+require_relative "understudy"
 
 module Giraffe
   module Eval
@@ -13,7 +13,7 @@ module Giraffe
         end
 
         def call(scenario, stage:, limits:)
-          stage.command("claude", ruby: script(scenario, stage: stage))
+          Understudy.new(scenario, stage: stage).install
           arm.call(scenario, stage: stage, limits: limits)
         end
 
@@ -22,14 +22,6 @@ module Giraffe
         private
 
         attr_reader :arm
-
-        def script(scenario, stage:)
-          <<~RUBY
-            require "#{File.expand_path('stand_in', __dir__)}"
-            include Giraffe::Eval::Lifecycle
-            StandIn.new(Scenario.read("#{scenario.path('scenario.json')}"), state: Gh::State.new("#{stage.github}/state.json"), memory: "#{stage.root}/builds").call(ARGV)
-          RUBY
-        end
       end
     end
   end

@@ -9,5 +9,6 @@
   "draft_fails": [],
   "wrong_findings": ["rounding"],
   "scope": ["lib/shop/refund.rb"],
+  "pull_request": {"solution": {"title": "Take a 15% restocking fee off refunds for opened goods"}},
   "description": {"says": ["15"]}
 }

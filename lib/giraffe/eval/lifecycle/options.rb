@@ -19,9 +19,10 @@ module Giraffe
                  "--out-dir PATH" => [:out_dir, String, "Where the scorecard goes. A live bench that was stopped goes on from there"]}.freeze
         SWITCHES = {"--verify" => [:mode, "verify", "Check the tickets themselves. Calls no model"],
                     "--rehearse" => [:mode, "rehearse", "Run arm A with scripted answers. Calls no model"],
+                    "--repair" => [:repair, true, "Start both arms at an open pull request that has the ticket's mistakes in it"],
                     "--unsandboxed" => [:sandbox, false, "Run checks without the macOS sandbox"]}.freeze
         DEFAULTS = {arm_a: "sonnet56-high", arm_b: "vanilla-sonnet56-high", tickets: ["all"], rounds: 1, jobs: 2, max_cost_usd: nil, trial_cost_usd: 3.0,
-                    timeout: 3600, out_dir: nil, mode: "live", sandbox: true}.freeze
+                    timeout: 3600, out_dir: nil, mode: "live", repair: false, sandbox: true}.freeze
 
         def self.parse(argv) = new.parse(argv)
 
@@ -51,7 +52,8 @@ module Giraffe
           raise Error, "unexpected argument(s): #{rest.join(' ')}" if rest.any?
           numbers = options.values_at(:rounds, :jobs, :max_cost_usd, :trial_cost_usd, :timeout).compact
           raise Error, "every number must be above 0" unless numbers.all?(&:positive?)
-          check_live! if options[:mode] == "live"
+          return check_live! if options[:mode] == "live"
+          raise Error, "--repair needs a live run. A rehearsal makes the mistakes itself" if options[:repair]
         end
 
         def check_live!

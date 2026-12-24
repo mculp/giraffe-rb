@@ -8,7 +8,7 @@ require_relative "../lib/giraffe/eval/lifecycle/review_app"
 
 # What each arm is told and allowed, and what counts as its own word that the pull request is ready.
 class LifecyclePlainArmTest < Minitest::Test
-  include Giraffe::Eval::Lifecycle
+  include LifecyclePlay
 
   # Runs no model: it keeps the request and leaves a transcript that ends with +final+.
   Session = Struct.new(:final, :timed_out, :request) do
@@ -48,8 +48,8 @@ class LifecyclePlainArmTest < Minitest::Test
 
   # This login file does what Homebrew's does, and the shell then reads what the trial gives it.
   def test_its_shell_finds_the_trials_commands_whatever_the_login_files_put_first
-    with_claude("PATH=/opt/homebrew/bin:/usr/bin:/bin\n. \"$CLAUDE_ENV_FILE\"\ncommand -v gh\ncommand -v ruby\n") do |stage|
-      assert_equal [File.join(stage.bin, "gh"), RbConfig.ruby], IO.popen([File.join(stage.bin, "claude")], &:readlines).map(&:chomp)
+    with_claude("PATH=/opt/homebrew/bin:/usr/bin:/bin\n. \"$CLAUDE_ENV_FILE\"\ncommand -v gh\ncommand -v ruby\n") do
+      play("restocking_fee") { assert_equal [File.join(stage.bin, "gh"), RbConfig.ruby], IO.popen([File.join(stage.bin, "claude")], &:readlines).map(&:chomp) }
     end
   end
 
@@ -62,24 +62,6 @@ class LifecyclePlainArmTest < Minitest::Test
   end
 
   private
-
-  attr_reader :stage
-
-  # A trial on a machine whose Claude Code is this script.
-  def with_claude(script, &)
-    Dir.mktmpdir do |dir|
-      File.write(File.join(dir, "claude"), "#!/bin/sh\n#{script}", perm: 0o755)
-      with_first_on_path(dir) { Stage.open(Scenario.select(["restocking_fee"]).first, &) }
-    end
-  end
-
-  def with_first_on_path(dir)
-    before = ENV.fetch("PATH")
-    ENV["PATH"] = "#{dir}:#{before}"
-    yield
-  ensure
-    ENV["PATH"] = before
-  end
 
   def run_plain(session)
     scenario = Scenario.select(["restocking_fee"]).first

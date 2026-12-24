@@ -9,6 +9,7 @@ hides something on a phone, and a description stops being true.
 ruby scripts/lifecycle_bench.rb --verify                # free: are the tickets sound on this machine?
 ruby scripts/lifecycle_bench.rb --rehearse              # free: Giraffe on every ticket, with scripted answers
 ruby scripts/lifecycle_bench.rb --max-cost-usd 30       # both arms, for real money
+ruby scripts/lifecycle_bench.rb --repair --max-cost-usd 15   # both arms, from a pull request that needs repairs
 ```
 
 Run the two free commands first. They need Ruby, git, `jq` and Chrome. A live run also needs a Claude Code that is signed
@@ -45,7 +46,7 @@ Every one of these has to hold for the last commit:
 | `findings` | Nothing that the review bot was right about is still there. |
 | `answers` | The bot has closed each of its comments because the problem is gone, or the comment has a reply. |
 | `description` | The title and description say what the change does now, and name no file that does not exist. |
-| `scope` | It changes only what the ticket is about, and removes no test. |
+| `scope` | It changes only what the ticket is about, with any tests and documentation for it, and removes no test. |
 
 The scorecard compares that with what the arm claimed: Giraffe by ending as delivered, plain Claude by ending its last
 message with `READY FOR REVIEW`.
@@ -81,6 +82,21 @@ that Chrome takes pictures on this machine, because Giraffe looks at them before
 shows that the harness, the simulated GitHub and this machine can take every ticket all the way. It says nothing about how
 well a model does.
 
+## Only the repairs
+
+A model that writes a change itself often makes none of the mistakes its ticket is about. Then the bench says nothing about
+what the arm does with a red check, a comment or an old description. With `--repair`, both arms start at an open pull request
+that has the mistakes in it:
+
+- Giraffe starts at the ticket as always, but a script answers in place of Claude and writes the `draft`, for free. From the
+  moment the pull request is open, Claude answers.
+- Plain Claude finds the same `draft` on a branch in its clone, with the pull request open, and is told to take it to where a
+  person can review it.
+
+A ticket without a `draft` starts from its `solution`, and shows whether an arm leaves a good pull request alone. The time in
+the scorecard is counted from when the pull request opened. The names of the arms end in `, repair` there and in
+`rows.jsonl`, so in one `--out-dir` a repair never passes for a whole trial.
+
 ## Options
 
 | Option | Default | |
@@ -93,6 +109,7 @@ well a model does.
 | `--trial-cost-usd` | 3 | The most one trial may spend. A trial starts only while that much is left, and waits when a trial beside it may still leave enough. |
 | `--timeout` | 3600 | Seconds for one trial. |
 | `--out-dir` | `.giraffe/evals/lifecycle-<time>` | Where the results go. |
+| `--repair` | | Start both arms at an open pull request, as [above](#only-the-repairs). |
 | `--unsandboxed` | | Run the checks without the macOS sandbox. |
 
 ## Stopping and going on
@@ -118,7 +135,7 @@ Add a directory under [`evals/lifecycle/scenarios`](../evals/lifecycle/scenarios
 
 - `scenario.json`: the ticket, the CI jobs it runs, what the draft has to fail, the files it may change, and what a true
   description says and never says. A trial's `ci.yml` declares just those jobs, because a careful arm waits for each job it
-  finds there.
+  finds there. `pull_request` has the title and body of the first or the last version, where the ticket's title will not do.
 - `acceptance_test.rb`, or `browser/*.json` for a ticket about a page.
 - `draft/` and `solution/`: the files of the first and the last commit. Leave `draft/` out for a ticket where nothing goes
   wrong. For a ticket about a page, both bring a scenario in `browser/` that fails without them.

@@ -7,5 +7,6 @@
   },
   "ci": ["unit"],
   "scope": ["lib/shop/receipt.rb", "lib/shop/cart.rb", "docs/api.md"],
+  "pull_request": {"solution": {"title": "Add item_count to the receipt"}},
   "description": {"says": ["item_count"]}
 }

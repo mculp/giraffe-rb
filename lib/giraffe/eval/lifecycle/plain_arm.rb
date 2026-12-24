@@ -22,9 +22,12 @@ module Giraffe
 
           End your last message with a line that starts with #{READY} when that is so, or with NOT READY and why when it is not.
         TEXT
+        # The same, when the ticket's pull request is there.
+        TAKE_OVER = ASK.sub("Take this ticket to a pull request that a person can review.", "This ticket has an open pull request. Take it to where a person can review it.")
+                       .sub("Work in this clone, on a branch of your own.", "Its branch is checked out in this clone.").freeze
 
-        def initialize(arm, executor: VanillaStream.new)
-          @arm, @executor = arm, executor
+        def initialize(arm, ask: ASK, executor: VanillaStream.new)
+          @arm, @ask, @executor = arm, ask, executor
         end
 
         def call(scenario, stage:, limits:)
@@ -39,9 +42,9 @@ module Giraffe
 
         private
 
-        attr_reader :arm, :executor
+        attr_reader :arm, :ask, :executor
 
-        def prompt(ticket) = "#{ASK}\n# #{ticket.fetch('id')}: #{ticket.fetch('title')}\n\n#{ticket.fetch('description')}\n"
+        def prompt(ticket) = "#{ask}\n# #{ticket.fetch('id')}: #{ticket.fetch('title')}\n\n#{ticket.fetch('description')}\n"
         def transcript(stage) = File.join(stage.root, "session.jsonl")
 
         def request(argv, stage:, timeout:)
