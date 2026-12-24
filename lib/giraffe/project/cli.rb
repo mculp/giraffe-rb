@@ -51,8 +51,7 @@ module Giraffe
       end
 
       def load_config
-        path = options[:config]
-        config = Config.load(path.nil? ? Config.discover : path)
+        config = Config.load(options.fetch(:config) { Config.discover })
         config.pinned(Workflows::Library.new(config).resolve(options[:workflow]))
       end
 

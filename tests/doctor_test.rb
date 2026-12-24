@@ -83,7 +83,7 @@ class DoctorCliAndControlTest < Minitest::Test
   end
 
   def test_cli_doctor_without_config_warns_instead_of_crashing
-    out, _err, _status = run_cli("doctor", "--json")
+    out, _err, _status = Open3.capture3(RbConfig.ruby, BIN, "doctor", "--json", chdir: tmp)
     parsed = JSON.parse(out)
     assert_equal "warn", check(parsed, id: "config")["status"]
   end

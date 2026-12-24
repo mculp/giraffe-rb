@@ -41,6 +41,19 @@ class ConfigYamlTest < Minitest::Test
     assert_nil Giraffe::Config.discover(child_repo)
   end
 
+  def test_discover_ignores_configs_outside_a_checkout
+    write_yaml(File.join(dotdir, "config.yml"), body: base_yaml)
+    assert_nil Giraffe::Config.discover(root)
+    seed_discoverable_repo
+    assert_nil Giraffe::Config.discover(File.join(root, "missing"))
+  end
+
+  def test_discover_refuses_a_config_another_user_owns
+    seed_discoverable_repo
+    error = assert_raises(Giraffe::Error) { Giraffe::Config::Discovery.find(root, owner: Process.euid + 1) }
+    assert_match(/another user owns; pass --config/, error.message)
+  end
+
   private
 
   attr_reader :root, :dotdir

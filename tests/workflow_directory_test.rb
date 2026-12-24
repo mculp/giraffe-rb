@@ -5,9 +5,13 @@ require "fileutils"
 require "json"
 require "open3"
 require "rbconfig"
+require "securerandom"
+require "stringio"
 require "tmpdir"
 require "yaml"
+require_relative "../lib/giraffe/cli_run_target"
 require_relative "../lib/giraffe/config"
+require_relative "../lib/giraffe/control"
 require_relative "../lib/giraffe/doctor"
 require_relative "../lib/giraffe/workflows/library"
 
@@ -72,6 +76,22 @@ class WorkflowDirectoryTest < Minitest::Test
     assert_precedence_and_choices(Giraffe::Config.load(config_path))
   end
 
+  def test_repo_workflows_win_when_a_base_layer_shares_the_repo_directory
+    write_workflow(pack_wf("hotfix.yml"), data: {"name" => "Pack Hotfix", "finish" => "VERIFY"})
+    write_workflow(repo_wf("hotfix.yml"), data: {"name" => "Repo Hotfix", "finish" => "VERIFY"})
+    File.write(File.join(repo, ".giraffe", "base.yml"), YAML.dump("model" => "haiku"))
+    File.write(config_path, YAML.dump("extends" => ["./base.yml", pack]))
+    assert_equal "Repo Hotfix", load_library.resolve("hotfix")["name"]
+  end
+
+  def test_file_backed_workflows_inherit_inline_research_unless_the_pack_names_an_investigate_model
+    write_workflow(pack_wf("quick.yml"), data: {"name" => "Quick", "finish" => "VERIFY"})
+    assert_equal [Giraffe::Workflows::InlineResearch::SKIP], load_library.resolve("quick")["skips"]
+    pack_config = File.join(pack, "config.yml")
+    File.write(pack_config, YAML.dump(YAML.safe_load_file(pack_config).merge("models" => {"investigate" => "haiku"})))
+    refute load_library.resolve("quick").key?("skips")
+  end
+
   def test_file_backed_workflows_are_read_only_and_update_revision
     wf_file = write_workflow(repo_wf("quick.yml"), data: {"name" => "Quick", "finish" => "VERIFY"})
     lib, rev1 = load_library, load_library.index["revision"]
@@ -86,6 +106,18 @@ class WorkflowDirectoryTest < Minitest::Test
     FileUtils.rm(reserved)
     File.write(repo_wf("broken.yml"), "name: [unterminated\n")
     assert_match(/Invalid workflow YAML/, assert_raises(Giraffe::Workflows::Invalid) { load_library.index }.message)
+  end
+
+  def test_rejects_oversized_and_non_utf8_workflow_files
+    File.write(repo_wf("big.json"), " " * 65_537)
+    assert_match(/exceeds 64 KB/, assert_raises(Giraffe::Workflows::Invalid) { load_library.index }.message)
+    File.binwrite(repo_wf("big.json"), "{\"name\": \"\xFF\"}".b)
+    assert_match(/not valid UTF-8/, assert_raises(Giraffe::Workflows::Invalid) { load_library.index }.message)
+  end
+
+  def test_rejects_two_files_with_one_id_in_a_directory
+    %w[big.json big.yml].each { |name| write_workflow(repo_wf(name), data: {"name" => "Big", "finish" => "VERIFY"}) }
+    assert_match(/Duplicate workflow ID/, assert_raises(Giraffe::Workflows::Invalid) { load_library.index }.message)
   end
 
   def test_rejects_symlinked_workflow_files_and_directories
@@ -104,12 +136,20 @@ class WorkflowDirectoryTest < Minitest::Test
     assert_equal ["fail", true], [wf_check["status"], wf_check["detail"].include?("stopping point")]
   end
 
+  def test_doctor_validates_workflows_when_no_check_command_is_declared_or_detected
+    pack_config = File.join(pack, "config.yml")
+    File.write(pack_config, YAML.dump(YAML.safe_load_file(pack_config).except("checks", "spec_command")))
+    FileUtils.rm_rf(File.join(repo, "bin"))
+    write_workflow(repo_wf("good.yml"), data: {"name" => "Good", "finish" => "VERIFY"})
+    assert_equal "All 1 workflow file(s) are valid", doctor_workflow_check["summary"]
+  end
+
   def test_cli_start_dry_run_with_workflow_without_config_flag
     write_workflow(repo_wf("plan-only.yml"), data: {"name" => "Plan Only", "finish" => "PLAN"})
-    ticket = File.join(tmp, "ticket.json").tap { |p| File.write(p, JSON.generate("id" => "AIE-2316", "title" => "Thin", "description" => "Test")) }
+    ticket = File.join(tmp, "ticket.json").tap { |p| File.write(p, JSON.generate("id" => "APP-42", "title" => "Thin", "description" => "Test")) }
     out, err, status = Open3.capture3(RbConfig.ruby, BIN, "start", "--dry-run", "--workflow", "plan-only", "--ticket-file", ticket, chdir: repo)
     assert status.success?, "expected dry run to succeed, stderr: #{err}"
-    assert_equal ["dry_run", "AIE-2316", "PLAN"], JSON.parse(out).values_at("status", "ticket", "steps").then { |s, t, steps| [s, t, steps.last] }
+    assert_equal ["dry_run", "APP-42", "PLAN"], JSON.parse(out).values_at("status", "ticket", "steps").then { |s, t, steps| [s, t, steps.last] }
   end
 
   private
@@ -130,4 +170,30 @@ class WorkflowDirectoryTest < Minitest::Test
   def doctor_workflow_check
     Giraffe::Doctor.new(config_path: config_path, cwd: repo, host_os: "darwin24").call["checks"].find { |row| row["id"] == "workflows" }
   end
+end
+
+class WorkflowDirectoryControlTest < Minitest::Test
+  include WorkflowDirectoryFixtures
+
+  def test_control_discovers_configuration_from_the_working_directory_or_dir
+    write_workflow(repo_wf("quick.yml"), data: {"name" => "Quick", "finish" => "VERIFY"})
+    assert_equal [true, true], [{cwd: repo}, {cwd: tmp, dir: repo}].map { |place| workflow_ids(**place).include?("quick") }
+    assert_equal "configuration", assert_raises(Giraffe::Control::Refusal) { workflow_ids(cwd: tmp) }.message
+  end
+
+  def test_init_still_needs_a_directory_when_a_configuration_is_discoverable
+    assert_equal "invalid", assert_raises(Giraffe::Control::Refusal) { control({"action" => "init_preview"}, cwd: repo) }.message
+  end
+
+  def test_run_id_resolves_through_the_discovered_configuration
+    error = assert_raises(Giraffe::Error) { Giraffe::CliRunTarget.load(SecureRandom.uuid, cwd: repo) }
+    refute_match(/--config is required/, error.message)
+    missing = assert_raises(Giraffe::Error) { Giraffe::CliRunTarget.load(SecureRandom.uuid, cwd: tmp) }
+    assert_match(/--config is required/, missing.message)
+  end
+
+  private
+
+  def control(request, **place) = Giraffe::Control.read(nil, input: StringIO.new(JSON.generate(request)), **place)
+  def workflow_ids(**place) = control({"action" => "workflows"}, **place)["entries"].map { |entry| entry["template"]["id"] }
 end

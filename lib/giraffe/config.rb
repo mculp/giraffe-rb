@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require "json"
-require "yaml"
 require_relative "backends"
 require_relative "branch_name"
+require_relative "config/discovery"
 require_relative "config/extends_loader"
+require_relative "config/file_parser"
 require_relative "config/profile_loader"
 require_relative "config/repo_defaults"
 require_relative "config/repo_location"
@@ -14,7 +14,6 @@ require_relative "workflows/library"
 
 module Giraffe
   class Config
-    CONFIG_CANDIDATES = %w[.giraffe/config.yml .giraffe/config.yaml .giraffe/config.json giraffe.json config/orca.json].freeze
     DEFAULTS = {
       "store" => "local", "branch_prefix" => "giraffe/", "backend" => Backends::DEFAULT, "base" => "origin/main", "pr_base" => "main", "pr_draft" => true, "spec_command" => [], "checks" => [], "lint" => [], "build_commands" => [], "setup_commands" => [], "worktree_hydrate" => "auto", "check_env" => {}, "screen_checks" => [], "screen_check_paths" => [], "ignored_checks" => [], "check_timeout" => 600,
       "sandbox_checks" => true, "runner" => "claude", "claude_bin" => "claude", "model" => "sonnet", "models" => {},
@@ -29,56 +28,23 @@ module Giraffe
     }.freeze
     attr_reader :data, :workflow_dirs
 
-    def self.discover(start_dir = Dir.pwd)
-      dir = File.expand_path(start_dir)
-      dir = File.dirname(dir) until (found = candidate_in(dir)) || stop_discovery?(dir)
-      found
-    end
-
-    def self.candidate_in(dir) = CONFIG_CANDIDATES.map { |rel| File.join(dir, rel) }.find { |path| File.file?(path) }
-    def self.stop_discovery?(dir) = File.exist?(File.join(dir, ".git")) || dir == File.dirname(dir)
+    def self.discover(start_dir = Dir.pwd) = Discovery.find(start_dir)
+    def self.parse(path) = FileParser.parse(path)
 
     def self.load(path, overrides: {})
       return build({}, root: Dir.pwd, overrides: overrides) unless path
       loaded = ExtendsLoader.load(path)
-      build(loaded.data, root: loaded.root, overrides: overrides, workflow_dirs: loaded.workflow_dirs)
+      build(loaded.data, root: loaded.root, overrides: overrides).with_workflow_dirs(loaded.workflow_dirs)
     end
 
-    def self.build(raw, root:, overrides:, workflow_dirs: [])
+    def self.build(raw, root:, overrides:)
       merged = raw.merge(overrides)
-      new(DEFAULTS.merge(RepoDefaults.apply(merged, root: root)), relative_to: root, omitted: %w[checks spec_command] - merged.keys, workflow_dirs: workflow_dirs)
+      new(DEFAULTS.merge(RepoDefaults.apply(merged, root: root)), relative_to: root, omitted: %w[checks spec_command] - merged.keys)
     end
+    private_class_method :build
 
-    def self.parse(path)
-      text = File.read(path, encoding: Encoding::UTF_8)
-      return parse_yaml(text) if path.end_with?(".yml", ".yaml")
-      parse_json(text)
-    end
-
-    def self.parse_json(text)
-      parsed = JSON.parse(text)
-      raise Error, "invalid configuration JSON: top-level object required" unless parsed.is_a?(Hash)
-      parsed
-    rescue JSON::ParserError => e
-      raise Error, "invalid configuration JSON: #{e.message}"
-    end
-
-    def self.parse_yaml(text)
-      parsed = YAML.safe_load(text, aliases: false) || {}
-      raise Error, "invalid configuration YAML: top-level mapping required" unless parsed.is_a?(Hash)
-      stringify_keys(parsed)
-    rescue Psych::Exception => e
-      raise Error, "invalid configuration YAML: #{e.message}"
-    end
-
-    def self.stringify_keys(value)
-      return value.transform_keys(&:to_s).transform_values { |item| stringify_keys(item) } if value.is_a?(Hash)
-      value.is_a?(Array) ? value.map { |item| stringify_keys(item) } : value
-    end
-    private_class_method :candidate_in, :stop_discovery?, :parse_json, :parse_yaml, :stringify_keys
-
-    def initialize(data, relative_to: Dir.pwd, resolved: false, omitted: [], workflow_dirs: [])
-      @data, @resolved, @workflow_dirs = data.dup, resolved, Array(workflow_dirs).freeze
+    def initialize(data, relative_to: Dir.pwd, resolved: false, omitted: [])
+      @data, @resolved, @workflow_dirs = data.dup, resolved, [].freeze
       resolve_paths!(relative_to) unless resolved
       Validator.validate!(data: @data, resolved: resolved, omitted: omitted)
       @data["branch_prefix"] = BranchName.normalize_prefix(@data["branch_prefix"])
@@ -91,8 +57,15 @@ module Giraffe
       return self if data.key?("workflow_snapshot")
       plan ||= Workflows::Library.new(self).resolve
       # The editor's "preview" describes a draft; it is never part of what a run pins.
-      self.class.new(data.merge("workflow_snapshot" => plan.except("preview")), resolved: true, workflow_dirs: workflow_dirs)
+      self.class.new(data.merge("workflow_snapshot" => plan.except("preview")), resolved: true).with_workflow_dirs(workflow_dirs)
     end
+
+    # Directories of file-backed workflows, ordered so that later ones override earlier ones.
+    def with_workflow_dirs(dirs) = dup.tap { |copy| copy.workflow_dirs = dirs.dup.freeze }
+
+    protected
+
+    attr_writer :workflow_dirs
 
     private
 

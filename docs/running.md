@@ -71,6 +71,43 @@ only for Temper and `database` only for SQLite; a key the chosen backend does no
 other `backend` is refused. The `sqlite3` gem is loaded only when SQLite is chosen; without it the run
 stops with a message naming `gem install sqlite3`.
 
+### Finding the configuration
+
+Without `--config`, `start`, `project_start`, `control`, `doctor` and commands given a run ID look in the current
+directory, then in each parent up to the root of the Git checkout. The first of `.giraffe/config.yml`,
+`.giraffe/config.yaml`, `.giraffe/config.json`, `giraffe.json` and `config/orca.json` wins. Nothing outside a
+checkout is used, and a file another user owns is refused. `control --dir DIR` starts looking in `DIR`.
+`runs` does not look: without `--config` or `--runs-dir` it lists `.giraffe/runs` in the current directory.
+
+### Sharing configuration with `extends`
+
+A configuration can build on others, given as one entry or a list:
+
+```yaml
+extends:
+  - ../shared/giraffe          # a directory holding config.yml, config.yaml, config.json or giraffe.json
+  - your-org/giraffe-pack@v1   # an installed pack
+checks:
+  - ["bin/test"]
+```
+
+An entry is a file, a directory, or `OWNER/REPO@REF`. Packs are read from the directories in `GIRAFFE_PACK_PATH`,
+or from `~/.cache/giraffe/packs`, as `OWNER/REPO/REF` or `OWNER/REPO@REF`; Giraffe never downloads one. A pack can
+name commands and tools to run, so extend only packs you trust.
+
+Entries apply in order, and the configuration itself applies last:
+
+- `instructions`, `ignored_checks`, `shell_writes`, `shell_domains`, `screen_check_paths`, `workflow_models` and each
+  role in `skills` accumulate.
+- `models`, `check_env`, `workflow_checks` and `workflow_tools` merge by key.
+- Any other key replaces the inherited value.
+
+A pack's `instructions` and `skills` paths resolve inside that pack, even when the file is missing. A `workflow_tools`
+argument is resolved the same way only when it names a file the pack contains. The sandbox
+hides the home directory from a tool that declares `network: true`, so keep a pack with such a tool outside it and
+point `GIRAFFE_PACK_PATH` there. `repo`, `runs_dir` and other paths
+resolve against the configuration being loaded. Cycles, unknown keys and chains deeper than 8 are refused.
+
 ### Choosing local or Temper storage
 
 `giraffe.json` is the only place storage is chosen; Orca reads and displays it but does not edit it.

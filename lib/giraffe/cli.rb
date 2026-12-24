@@ -77,16 +77,11 @@ module Giraffe
     end
 
     def start
-      config = Config.load(start_config_path, overrides: options[:dry_run] ? {"dry_run" => true} : {})
+      config = Config.load(options.fetch(:config) { Config.discover }, overrides: options[:dry_run] ? {"dry_run" => true} : {})
       config = config.pinned(Workflows::Library.new(config).resolve(options[:workflow]))
       ticket = Tickets.load(identifier: args.shift, file: options[:ticket_file])
       return controller.start(config, ticket: ticket) unless config["dry_run"]
       config.data.slice("repo", "base", "checks", "screen_checks").merge("status" => "dry_run", "ticket" => ticket["id"], "steps" => config["workflow_snapshot"]["steps"])
-    end
-
-    def start_config_path
-      path = options[:config]
-      path.nil? ? Config.discover : path
     end
 
     def existing

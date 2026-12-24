@@ -16,7 +16,7 @@ module Giraffe
         files = Workflows::DirectoryLoader.load(config.workflow_dirs)
         Workflows::Library.new(config).index
         Check.pass("workflows", summary: files.empty? ? "No file-backed workflows configured" : "All #{files.size} workflow file(s) are valid")
-      rescue Error, Workflows::Invalid => error
+      rescue Error, SystemCallError => error
         Check.fail("workflows", summary: "Workflow validation failed", detail: error.message, fix: "Fix invalid workflow files in workflows/")
       end
 

@@ -82,6 +82,19 @@ class ConfigExtendsMergeTest < Minitest::Test
     assert_missing_profile({"skills" => {"build" => ["skills/absent.md"]}}, path: "skills/absent.md")
   end
 
+  def test_pack_tool_keeps_its_role_and_never_reaches_outside_the_pack
+    File.write(File.join(tmp, "outside.rb"), "puts 1\n")
+    pack = create_pack("base_pack", config: base_pack_config.merge("workflow_tools" => {"Pick" => tool_def(["ruby", "../outside.rb"]).merge("role" => "selector")}))
+    tool = Giraffe::Config.load(write_repo_config({"extends" => pack}))["workflow_tools"]["Pick"]
+    assert_equal ["selector", ["ruby", "../outside.rb"]], tool.values_at("role", "argv")
+  end
+
+  def test_repo_identity_and_commands_come_from_the_child_repository_and_pack
+    pack = create_pack("base_pack", config: base_pack_config.except("github_repo"))
+    config = Giraffe::Config.load(write_repo_config({"extends" => pack}))
+    assert_equal [repo, File.join(repo, ".giraffe", "runs"), [["bin/pack-test"]]], config.data.values_at("repo", "runs_dir", "checks")
+  end
+
   def test_multi_level_and_array_extends_apply_base_to_leaf_order
     left, right = build_diamond_layers
     cfg = write_repo_config({"extends" => [left, right], "ignored_checks" => %w[l1 c1]})
@@ -135,7 +148,7 @@ class ConfigExtendsResolutionTest < Minitest::Test
   include ConfigExtendsFixtures
 
   def test_pack_ref_resolves_via_env_and_errors_when_missing
-    dir_style, at_style = create_pack("packs/wrapbook/demo/v1", config: base_pack_config), create_pack("packs/wrapbook/alt@v2", config: base_pack_config.merge("model" => "opus"))
+    dir_style, at_style = create_pack("packs/example/demo/v1", config: base_pack_config), create_pack("packs/example/alt@v2", config: base_pack_config.merge("model" => "opus"))
     with_pack_path(File.join(tmp, "packs")) { assert_pack_refs(dir_style: dir_style, at_style: at_style) }
   end
 
@@ -158,11 +171,11 @@ class ConfigExtendsResolutionTest < Minitest::Test
   private
 
   def assert_pack_refs(dir_style:, at_style:)
-    cfg_dir = Giraffe::Config.load(write_repo_config({"extends" => "wrapbook/demo@v1"}))
-    cfg_at = Giraffe::Config.load(write_repo_config({"extends" => "wrapbook/alt@v2"}, name: "alt.yml"))
+    cfg_dir = Giraffe::Config.load(write_repo_config({"extends" => "example/demo@v1"}))
+    cfg_at = Giraffe::Config.load(write_repo_config({"extends" => "example/alt@v2"}, name: "alt.yml"))
     assert_equal [[File.join(dir_style, "docs", "pack.md")], "opus", [File.join(at_style, "docs", "pack.md")]], [cfg_dir["instructions"], cfg_at["model"], cfg_at["instructions"]]
-    error = assert_raises(Giraffe::Error) { Giraffe::Config.load(write_repo_config({"extends" => "wrapbook/missing@v9"}, name: "missing.yml")) }
-    assert_includes error.message, File.join(tmp, "packs", "wrapbook", "missing", "v9")
+    error = assert_raises(Giraffe::Error) { Giraffe::Config.load(write_repo_config({"extends" => "example/missing@v9"}, name: "missing.yml")) }
+    assert_includes error.message, File.join(tmp, "packs", "example", "missing", "v9")
   end
 
   def build_chain(count)

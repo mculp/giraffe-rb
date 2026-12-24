@@ -298,6 +298,19 @@ people, or automatically match a Linear project. Choose the template for the
 issue or set a personal default in **New run**. The CLI uses the repository
 root unless passed `--workflow ID`.
 
+Workflows can also be files. Put `*.yml`, `*.yaml` or `*.json` templates in a `workflows/` directory beside the
+configuration, such as `.giraffe/workflows/`, or beside a pack it [extends](running.md#sharing-configuration-with-extends).
+`id` defaults to the file name, `scope` to `repository` and `parent` to `default`, so a file can be as short as:
+
+```yaml
+name: Plan only
+finish: PLAN
+```
+
+A repository file replaces a pack file with the same ID, and either replaces a saved template. File-backed workflows
+are read-only in the panel; duplicate one to edit it. Symlinks, YAML aliases, files over 64 KB, built-in IDs and two
+files with one ID in a directory are refused. `giraffe doctor` checks them.
+
 Changes stay in the editor until **Save workflow**. Undo and redo operate on
 the draft. A successful save increments its version and revalidates descendants.
 Concurrent edits return a conflict. Reload and keep the draft as a copy to
@@ -312,8 +325,8 @@ its command disables those controls. An existing run keeps its pinned copy.
 ## Registered tool nodes
 
 A tool node runs a repository's own tool and hands its named outputs to later
-nodes. Registration happens only in the repository's trusted configuration,
-under `workflow_tools`, and is scoped to that repository. A panel, a personal
+nodes. Registration happens only in the repository's trusted configuration
+or a pack it extends, under `workflow_tools`, and is scoped to that repository. A panel, a personal
 template or a model cannot register a tool. They can only add a node that names
 an already registered label and fill that tool's declared inputs. A node can
 never carry a command, shell text, environment or working directory, and a

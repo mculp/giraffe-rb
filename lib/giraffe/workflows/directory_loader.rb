@@ -2,8 +2,8 @@
 
 require "json"
 require "yaml"
+require_relative "../config/file_parser"
 require_relative "compiler"
-require_relative "contract"
 
 module Giraffe
   module Workflows
@@ -11,7 +11,7 @@ module Giraffe
     class DirectoryLoader
       MAX_BYTES = 65_536
       EXTENSIONS = %w[.yml .yaml .json].freeze
-      RESERVED_IDS = (Contract::RESERVED + [Compiler::DRAFT_PRESET] + Contract::PROJECT_PRESETS.keys).freeze
+      RESERVED_IDS = ["default", *Compiler::BUILTINS].freeze
 
       def self.load(dirs) = new(dirs).load
 
@@ -60,9 +60,9 @@ module Giraffe
       end
 
       def read_bounded(path)
-        raise Invalid, "Workflow file exceeds 64 KB: #{path}" if File.size(path) > MAX_BYTES
-        text = File.read(path, encoding: Encoding::UTF_8)
+        text = File.open(path, "rb") { |file| file.read(MAX_BYTES + 1) }.to_s.force_encoding(Encoding::UTF_8)
         raise Invalid, "Workflow file exceeds 64 KB: #{path}" if text.bytesize > MAX_BYTES
+        raise Invalid, "Workflow file is not valid UTF-8: #{path}" unless text.valid_encoding?
         text
       end
 
@@ -74,7 +74,7 @@ module Giraffe
       def parse_yaml(text, path:)
         parsed = YAML.safe_load(text, aliases: false)
         raise Invalid, "Invalid workflow YAML in #{path}: top-level mapping required." unless parsed.is_a?(Hash)
-        stringify_keys(parsed)
+        Config::FileParser.stringify_keys(parsed)
       rescue Psych::Exception => error
         raise Invalid, "Invalid workflow YAML in #{path}: #{error.message}"
       end
@@ -85,11 +85,6 @@ module Giraffe
         parsed
       rescue JSON::ParserError => error
         raise Invalid, "Invalid workflow JSON in #{path}: #{error.message}"
-      end
-
-      def stringify_keys(value)
-        return value.transform_keys(&:to_s).transform_values { |item| stringify_keys(item) } if value.is_a?(Hash)
-        value.is_a?(Array) ? value.map { |item| stringify_keys(item) } : value
       end
 
       def normalize(raw, path:)
