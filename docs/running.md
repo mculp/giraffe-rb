@@ -7,7 +7,7 @@ invalidation, and red edges. Model calls cannot select transitions, execute proj
 or publish.
 
 The default workflow continues automatically on the same graph after opening the draft.
-It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP, DESC-SYNC and DONE, and returns
+It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP (with the plan's browser scenarios), DESC-SYNC and DONE, and returns
 `delivered` only when DONE completes. Each step is shown as running, pending, out of scope or skipped
 (with a reason). Results are bound to the PR head; red CI returns to BUILD; reruns and replays
 cannot repeat a deployment, reply or PR edit. PR-RISK, cloud launching, programs, and knowledge

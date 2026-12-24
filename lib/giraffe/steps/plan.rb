@@ -2,6 +2,7 @@
 
 require_relative "../requirements"
 require_relative "../workflows/adopt_pr"
+require_relative "../workflows/conditions"
 require_relative "../workflows/step_tools"
 
 module Giraffe
@@ -22,9 +23,11 @@ module Giraffe
       def inputs
         base = {"triage" => context.artifact("triage_brief"), "investigation" => optional_artifact("investigation_report"),
                 "reproduction" => optional_artifact("repro_report"), "screen_checks" => context.run.config["screen_checks"].to_a,
-                "diff" => Workflows::AdoptPr.diff(context)}.compact
+                "diff" => Workflows::AdoptPr.diff(context), "review_app" => (true if review_app?)}.compact
         base.merge(custom_inputs)
       end
+
+      def review_app? = Workflows::Conditions.new(run: context.run, services: context.services).review_app_planned?
 
       def optional_artifact(family)
         context.artifact(family)
@@ -60,6 +63,13 @@ module Giraffe
       def complete!(output)
         missing = %w[implementation_plan test_plan].reject { |key| output[key] }
         raise PrGraph::InvalidContent, "The plan is incomplete: missing #{missing.join(', ')}." unless missing.empty?
+        require_scenarios!(output)
+      end
+
+      # A review app nobody told what to look at proves only that the candidate deploys.
+      def require_scenarios!(output)
+        return unless output["ui"] && review_app? && Array(output.dig("test_plan", "scenarios")).empty?
+        raise PrGraph::InvalidContent, "The plan is incomplete: it changes what people see and this repository has a review app, so test_plan needs at least one browser scenario."
       end
 
       def unmet!(error)

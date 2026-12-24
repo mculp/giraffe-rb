@@ -8,7 +8,8 @@ module Giraffe
   module Steps
     # Puts the candidate on a review app, for a ticket that changes what people see. A seed script, if the repository
     # names one, runs only after a person has approved its exact bytes, shown with their SHA-256. The candidate is
-    # deployed and seeded once, however often this step is run.
+    # deployed and seeded once, however often this step is run. The browser scenarios PLAN wrote then run on it, and
+    # every one must report a result.
     class ReviewApp < PostPublication
       private
 
@@ -64,33 +65,28 @@ module Giraffe
       end
 
       def review_deployment(deployment, seed:)
-        scenarios = scenarios_from(deployment)
-        reason = failure_reason(deployment, scenarios: scenarios)
-        seeded = seed_app(seed, deployment: deployment) if seed && !reason
-        review_result(deployment, scenarios: scenarios, seed: seeded, reason: reason)
+        report = DeploymentReport.new(deployment)
+        return review_result(report, seed: nil) if report.failure_reason
+        review_usable(report, seed: seed)
       end
 
-      def review_result(deployment, scenarios:, seed:, reason:)
-        common_fields(reason ? "failed" : "passed").merge("deployment" => deployment, "seed_manifest" => seed, "scenarios" => scenarios, "reason" => reason)
+      # The planned scenarios run after the seed, because they may need the records it makes.
+      def review_usable(report, seed:)
+        seeded = seed_app(seed, deployment: report.deployment) if seed
+        review_result(report.with(planned_results(report.deployment)), seed: seeded)
       end
 
-      def scenarios_from(deployment)
-        scenarios = deployment.fetch("scenarios", [])
-        valid = scenarios.is_a?(Array) && scenarios.all? { |row| row.is_a?(Hash) && row["name"].is_a?(String) && %w[passed failed].include?(row["status"]) }
-        raise Error, "review app scenarios require a name and a passed or failed status" unless valid
-        scenarios
+      def review_result(report, seed:)
+        reason = report.failure_reason
+        common_fields(reason ? "failed" : "passed").merge("deployment" => report.deployment, "seed_manifest" => seed, "scenarios" => report.scenarios, "reason" => reason)
       end
 
-      def failure_reason(deployment, scenarios:)
-        return deployment_failure(deployment) if deployment["status"] == "failed"
-        failed = scenarios.select { |row| row["status"] == "failed" }
-        return if failed.empty?
-        failed.map { |row| [row["name"], row["reason"]].compact.join(": ") }.join("; ")
-      end
-
-      def deployment_failure(deployment)
-        reason = deployment["reason"]
-        reason || "deployment reported failure"
+      # The plan's own scenarios, run once for each candidate and set of scenarios. A plan without any runs none.
+      def planned_results(deployment)
+        planned = PlannedScenarios.from(context)
+        return [] if planned.empty?
+        key = effect_key("scenarios", candidate, planned.sha256)
+        once(key, intent: {"effect" => "scenarios"}) { planned.run(deployment, candidate: candidate, pr_number: pr_number, key: key) }
       end
 
       def deploy
@@ -136,3 +132,6 @@ module Giraffe
     end
   end
 end
+
+require_relative "review_app/deployment_report"
+require_relative "review_app/planned_scenarios"

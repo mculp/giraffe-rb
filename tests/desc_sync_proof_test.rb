@@ -76,6 +76,11 @@ class DescSyncProofTest < Minitest::Test
     refute_includes proof.text, "validation passed"
   end
 
+  def test_a_passed_scenario_proves_the_clause_the_plan_wrote_it_for
+    assert_includes planned_proof("passed").text, "demo Pays by card (passed)"
+    assert_includes planned_proof("failed").missing, "c1"
+  end
+
   def test_evidence_for_another_head_is_stale
     proof = section({"verification" => verification(OLD), "validation" => validation(OLD)})
     assert_equal %w[c1 c2 c3], proof.missing
@@ -83,6 +88,12 @@ class DescSyncProofTest < Minitest::Test
   end
 
   private
+
+  def planned_proof(status)
+    scenario = {"id" => "B1", "name" => "Pays by card", "outcome_ids" => ["c1"], "status" => status}
+    review = {"candidate_sha" => HEAD, "scenarios" => [scenario]}
+    section(browser_artifacts.merge("browser_review" => review), sources: ["browser_review"])
+  end
 
   def browser_artifacts
     browser = {"candidate_sha" => HEAD, "scenarios" => [{"name" => "checkout", "status" => "passed"}]}

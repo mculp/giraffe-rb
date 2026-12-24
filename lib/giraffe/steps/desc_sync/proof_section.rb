@@ -67,7 +67,7 @@ module Giraffe
           return {"clause_id" => id, "criterion" => "", "proof" => [], "waived" => ruling["question_id"]} if ruling&.dig("verdict") == "waived"
 
           refs = ruling_refs(ruling)
-          {"clause_id" => id, "criterion" => ruling&.dig("criterion").to_s, "proof" => refs ? proof_for(refs) : []}
+          {"clause_id" => id, "criterion" => ruling&.dig("criterion").to_s, "proof" => refs ? proof_for(refs, clause_id: id) : []}
         end
 
         def ruling_refs(ruling)
@@ -75,8 +75,8 @@ module Giraffe
         end
 
         # Includes passing validations only when the clause also has matching screenshot or demo proof.
-        def proof_for(refs)
-          found = screenshots(refs) + demos(refs)
+        def proof_for(refs, clause_id:)
+          found = screenshots(refs) + demos(refs, clause_id: clause_id)
           found.any? ? found + validations : found
         end
 
@@ -86,9 +86,10 @@ module Giraffe
             .map { |shot| "screenshot #{shot['name']} (sha256 #{shot['sha256'].to_s[0, 12]}, #{shot['bytes']} bytes)" }
         end
 
-        def demos(refs)
+        # A demo proves a clause the audit cited it for, or one the plan wrote it to show.
+        def demos(refs, clause_id:)
           return [] unless sources.include?("browser_review")
-          Array(evidence.current("browser_review")&.dig("scenarios")).select { |scenario| refs.include?(scenario["name"]) && scenario["status"] == "passed" }
+          Array(evidence.current("browser_review")&.dig("scenarios")).select { |scenario| scenario["status"] == "passed" && (refs.include?(scenario["name"]) || Array(scenario["outcome_ids"]).include?(clause_id)) }
             .map { |scenario| "demo #{scenario['name']} (passed)" }
         end
 

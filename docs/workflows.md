@@ -144,6 +144,24 @@ A nonzero deployment exit or a failed scenario returns to Build. If
 and SHA-256 before deploying or seeding that candidate. Deployment and seeding
 run with the same environment allowlist as repository checks, plus their
 Giraffe deployment variables.
+
+When the repository has a review app and the ticket changes what people see, Plan
+must write one to eight browser scenarios into its test plan. After the deployment
+and any seed, Review App runs the same command once more with
+`GIRAFFE_ACTION=scenarios`:
+
+| Variable | Value |
+| --- | --- |
+| `GIRAFFE_SCENARIOS` | A JSON array of scenarios, each with `id`, `name`, `outcome_ids`, `steps` and `expected` |
+| `GIRAFFE_DEPLOYMENT` | The JSON object the deployment printed |
+
+The command prints `{"scenarios": [{"id": "B1", "status": "passed"}]}`, with a
+`reason` for each `failed` one. A failed scenario returns to Build. If a planned
+scenario has no result, or the command exits nonzero or prints something else, the
+run stops for a person, because changing the code would not fix it. A passed
+scenario counts as proof for its `outcome_ids` when Description Sync attaches proof.
+Plans saved before scenarios existed run none.
+
 Giraffe saves its intent before a deployment (or seed) and its result after, so
 a process that dies in between runs the command again with the same key. The
 command must answer a key it has seen with the deployment it already made

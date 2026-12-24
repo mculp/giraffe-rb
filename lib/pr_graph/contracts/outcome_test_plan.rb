@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "outcome_scenarios"
+
 module PrGraph
   module Contracts
     class OutcomeTestPlan
@@ -10,7 +12,7 @@ module PrGraph
       end
 
       def projection(plan, clause_ids:)
-        checks.exact_fields!(plan, fields: ["coverage"], label: "test plan")
+        validate_shape!(plan, clause_ids: clause_ids)
         coverage = checks.populated_array!(plan["coverage"], label: "test plan coverage")
         coverage.each_with_index { |item, index| validate_coverage!(item, label: "coverage item #{index + 1}", clause_ids: clause_ids) }
         validate_clause_set!(coverage.map { |item| item.fetch("outcome_id") }, clause_ids: clause_ids)
@@ -20,6 +22,15 @@ module PrGraph
       private
 
       attr_reader :rules, :language, :checks
+
+      # Scenarios are optional, so a plan saved before they existed is still valid.
+      def validate_shape!(plan, clause_ids:)
+        planned = plan.is_a?(Hash) && plan.key?("scenarios")
+        checks.exact_fields!(plan, fields: planned ? %w[coverage scenarios] : %w[coverage], label: "test plan")
+        build_scenarios.validate!(plan["scenarios"], clause_ids: clause_ids) if planned
+      end
+
+      def build_scenarios = OutcomeScenarios.new(rules, language: language, checks: checks)
 
       def validate_clause_set!(seen, clause_ids:)
         duplicates = checks.duplicates(seen)

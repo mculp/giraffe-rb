@@ -288,6 +288,10 @@ module HarnessDoubles
     end
 
     def seed_review_app(**) = raise("no seed script is configured")
+
+    def run_scenarios(scenarios:, **)
+      {"scenarios" => scenarios.map { |scenario| {"id" => scenario.fetch("id"), "status" => "passed"} }}
+    end
   end
 
   class Crash < Exception; end
