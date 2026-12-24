@@ -85,9 +85,9 @@ class InitOrcaRunsDirTest < Minitest::Test
 
   def test_orca_plugin_custom_output_computes_relative_sibling_path_and_passes_doctor
     repo = plugin_repo("sample-plugin", executable: true)
-    result = Giraffe::Init.new(dir: repo, output: "custom.yml", env: {"PATH" => ENV.fetch("PATH")}).write
+    result = Giraffe::Init.new(dir: repo, output: "custom.yml", env: {"PATH" => "#{stub_bins('claude', 'gh')}:#{ENV.fetch('PATH')}"}).write
     assert_equal "../.giraffe-runs/sample-plugin", result.dig("detected", "suggested_runs_dir")
-    assert result.dig("doctor", "ok")
+    assert result.dig("doctor", "ok"), result.dig("doctor", "checks").inspect
     assert_equal File.join(tmp, ".giraffe-runs", "sample-plugin"), Giraffe::Config.load(result["config_path"]).data["runs_dir"]
   end
 
