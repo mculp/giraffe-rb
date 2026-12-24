@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "time"
+require_relative "giraffe_arm"
 
 module Giraffe
   module Eval
@@ -18,7 +19,8 @@ module Giraffe
         def call(scenario, stage:, limits:)
           opener.open(scenario, stage: stage)
           report = arm.call(scenario, stage: stage, limits: limits)
-          report.merge(time(stage.state.read.dig("pull", "created_at")))
+          opened = stage.state.read.dig("pull", "created_at")
+          report.merge(opened ? {"minutes" => since(opened)} : unopened(report))
         end
 
         def evidence(stage) = arm.evidence(stage)
@@ -28,7 +30,10 @@ module Giraffe
         attr_reader :arm, :opener
 
         # The clock starts when the pull request is open, for both arms.
-        def time(opened) = opened ? {"minutes" => ((Time.now - Time.iso8601(opened)) / 60).round(2)} : {}
+        def since(opened) = ((Time.now - Time.iso8601(opened)) / 60).round(2)
+
+        # There was nothing to repair.
+        def unopened(report) = {"status" => GiraffeArm::NOT_STARTED, "error" => ["the first version was not published", *report["error"]].join(": ")}
       end
     end
   end

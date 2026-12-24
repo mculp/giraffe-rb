@@ -7,13 +7,12 @@ require_relative "../lib/giraffe/eval/lifecycle/bench"
 class LifecycleTakeOverTest < Minitest::Test
   include LifecyclePlay
 
-  # The scripted model gets the pull request there for free. What comes after is what the bench pays to see.
-  def test_giraffe_gets_the_machines_own_claude_once_its_pull_request_is_open
-    before, after = with_claude("echo own") do
-      repair { [Understudy, FirstVersion].map { |opener| opener.open(scenario, stage: stage).then { triage } } }.first
+  # The script answers for free, so it may only get the first version published. The plan that the run is held to is Claude's.
+  def test_giraffe_gets_the_first_version_from_a_script_and_the_rest_from_claude
+    answers = with_claude("echo own; cat") do
+      repair { [Understudy, FirstVersion].map { |opener| opener.open(scenario, stage: stage).then { [answerer("plan"), answerer("review")] } } }.first
     end
-    assert_match(/outcome_register/, before)
-    assert_equal "own\n", after
+    assert_equal [%w[own script], %w[own own]], answers
   end
 
   # This Claude changes nothing, so the grade is that of the first version.
@@ -33,9 +32,11 @@ class LifecycleTakeOverTest < Minitest::Test
     [result, problems]
   end
 
-  def triage
-    prompt = "#{File.read(File.join(StandIn::PROMPTS, 'triage.md'))}\n#{JSON.generate('inputs' => {})}"
-    Giraffe::Command.new.run!([File.join(stage.bin, "claude"), "-p"], cwd: stage.repo, input: prompt)
+  # Who answers one of Giraffe's prompts now. Claude has to get all of it.
+  def answerer(role)
+    prompt = "#{File.read(File.join(StandIn::PROMPTS, "#{role}.md"))}\n#{JSON.generate('inputs' => {})}"
+    answer = Giraffe::Command.new.run!([File.join(stage.bin, "claude"), "-p"], cwd: stage.repo, input: prompt)
+    answer == "own\n#{prompt}" ? "own" : JSON.parse(answer).then { "script" }
   end
 
   # Everything that the session read and printed.

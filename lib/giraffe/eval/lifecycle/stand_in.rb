@@ -15,16 +15,20 @@ module Giraffe
         PROMPTS = File.expand_path("../../../../prompts", __dir__)
         REST = "constraint:rest"
 
-        # +memory+ is a file that counts how often BUILD was asked.
-        def initialize(scenario, state:, memory:)
-          @scenario, @state, @memory = scenario, state, memory
+        # Which of Giraffe's steps a prompt is for.
+        def self.role(prompt)
+          Dir[File.join(PROMPTS, "*.md")].find { |path| prompt.start_with?(File.read(path, encoding: Encoding::UTF_8)) }.to_s.then { |path| File.basename(path, ".md") }
+        end
+
+        def initialize(scenario, state:)
+          @scenario, @state = scenario, state
         end
 
         def call(argv, input: $stdin, out: $stdout)
           return out.puts("2.1.312 (Claude Code)") if argv.include?("--version")
           @prompt = input.read
           out.puts JSON.generate("type" => "result", "subtype" => "success", "is_error" => false, "num_turns" => 1, "total_cost_usd" => 0.0,
-                                 "structured_output" => {"output" => {"questions" => []}.merge(public_send(role))})
+                                 "structured_output" => {"output" => {"questions" => []}.merge(public_send(self.class.role(prompt)))})
         end
 
         def triage
@@ -41,17 +45,17 @@ module Giraffe
           {"ui" => scenario.ui?, "implementation_plan" => {"steps" => [step]}, "test_plan" => {"coverage" => coverage, "scenarios" => browser_plan}.compact}
         end
 
-        # The first version, then the right one for as long as something is still wrong.
         def build
-          File.write(memory, "x", mode: "a")
           FileUtils.cp_r("#{version}/.", Dir.pwd)
           {"summary" => ticket.fetch("title")}
         end
 
         def review = {"summary" => "Nothing to change.", "findings" => []}
 
+        # Of the clauses that it is given, which can be Claude's.
         def audit
-          rows = clauses.map { |id| {"clause_id" => id, "verdict" => "met", "evidence" => [{"ref" => reference, "note" => "The repository's tests pass."}]} }
+          ids = inputs.fetch("triage_brief").fetch("outcome_register").values_at("positive_postconditions", "negative_face").flatten.map { |clause| clause.fetch("id") }
+          rows = ids.map { |id| {"clause_id" => id, "verdict" => "met", "evidence" => [{"ref" => reference, "note" => "The repository's tests pass."}]} }
           screens = inputs.fetch("screenshots").map { |shot| {"name" => shot.fetch("name"), "verdict" => "fits", "note" => "Nothing is cut off."} }
           {"clauses" => rows, "missed" => [], "screens" => screens}
         end
@@ -68,13 +72,13 @@ module Giraffe
 
         private
 
-        attr_reader :scenario, :state, :memory, :prompt
+        attr_reader :scenario, :state, :prompt
 
-        def role = Dir[File.join(PROMPTS, "*.md")].find { |path| prompt.start_with?(File.read(path, encoding: Encoding::UTF_8)) }.then { |path| File.basename(path, ".md") }
         def inputs = JSON.parse(prompt.lines.last).fetch("inputs")
         def ticket = scenario.ticket
         def headline(thread) = thread.dig("comments", 0, "body").lines.first.strip
-        def version = File.size?(memory).to_i < 2 ? scenario.steps.first : scenario.steps.last
+        # The first version until the pull request is open, and then the right one for as long as something is still wrong.
+        def version = state.read["pull"] ? scenario.steps.last : scenario.steps.first
         def clauses = [*criteria.keys, REST]
 
         # A clause may not say how something is done, as many criteria do, so it only names its criterion.

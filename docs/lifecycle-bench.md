@@ -88,14 +88,16 @@ A model that writes a change itself often makes none of the mistakes its ticket 
 what the arm does with a red check, a comment or an old description. With `--repair`, both arms start at an open pull request
 that has the mistakes in it:
 
-- Giraffe starts at the ticket as always, but a script answers in place of Claude and writes the `draft`, for free. From the
-  moment the pull request is open, Claude answers.
+- Giraffe starts at the ticket as always, and Claude writes the plan. Then a script writes the `draft` in place of Claude and
+  approves it, for free. From the moment the pull request is open, Claude answers again. So the browser scenarios that are run
+  on the pull request are Claude's own.
 - Plain Claude finds the same `draft` on a branch in its clone, with the pull request open, and is told to take it to where a
   person can review it.
 
 A ticket without a `draft` starts from its `solution`, and shows whether an arm leaves a good pull request alone. The time in
-the scorecard is counted from when the pull request opened. The names of the arms end in `, repair` there and in
-`rows.jsonl`, so in one `--out-dir` a repair never passes for a whole trial.
+the scorecard is counted from when the pull request opened, and Giraffe's cost includes its plan. A run that never opens the
+pull request had nothing to repair, so it counts as a bench that broke. The names of the arms end in `, repair` in the
+scorecard and in `rows.jsonl`, so in one `--out-dir` a repair never passes for a whole trial.
 
 ## Options
 
