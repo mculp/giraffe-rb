@@ -33,8 +33,15 @@ module Giraffe
           def ask
             Dir.mkdir(tray)
             draft = File.join(tray, "draft.json")
-            File.write(draft, JSON.generate("document" => File.read(argv.last.delete_prefix("file://")), "picture" => !picture.nil?, "width" => width))
+            File.write(draft, JSON.generate("document" => document, "picture" => !picture.nil?, "width" => width))
             File.rename(draft, File.join(tray, "request.json"))
+          end
+
+          # The desk opens a copy of the page, so the page says where its styles and scripts are.
+          def document
+            path = File.expand_path(argv.last.delete_prefix("file://"))
+            abort("google-chrome: there is no page at #{argv.last}, and only a file can be opened here") unless File.file?(path)
+            File.read(path).sub(/<head[^>]*>|<!doctype[^>]*>|\A/i) { |start| "#{start}<base href=\"file://#{File.dirname(path)}/\">" }
           end
 
           def answer = File.join(tray, "answer")

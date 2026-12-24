@@ -196,8 +196,9 @@ class LifecycleChromeDeskTest < Minitest::Test
     def picture(_document, path:, width:) = path.end_with?(".png") && width.positive? && File.binwrite(path, "PNG #{width}")
   end
 
+  # With where it came from, or the copy that Chrome opens would find no styles and no scripts.
   def test_a_page_comes_back_as_text
-    open_page { |root| assert_equal "<html>hello</html>", ask(root) }
+    open_page { |root| assert_equal "<html><base href=\"file://#{root}/\">hello</html>", ask(root) }
   end
 
   def test_a_picture_lands_where_it_was_asked_for
