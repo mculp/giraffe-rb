@@ -103,7 +103,7 @@ scorecard and in `rows.jsonl`, so in one `--out-dir` a repair never passes for a
 
 | Option | Default | |
 | --- | --- | --- |
-| `--arm-a`, `--arm-b` | `sonnet56-high`, `vanilla-sonnet56-high` | A preset or a config file, as for the [pinned-commit bench](evals.md#arms). |
+| `--arm-a`, `--arm-b` | `sonnet56-high`, `vanilla-sonnet56-high` | A preset or a config file, as for the [pinned-commit bench](evals.md#arms), but without a `claude_bin`: a trial runs the `claude` that is first on your `PATH`. |
 | `--tickets` | all | Names from the table above, separated by commas. |
 | `--rounds` | 1 | How often each arm takes each ticket. One round gives a first impression. It cannot show how reliable an arm is. |
 | `--jobs` | 2 | How many trials run side by side. |
@@ -128,8 +128,8 @@ caffeinate -i ruby scripts/lifecycle_bench.rb --max-cost-usd 30 --out-dir first-
 caffeinate -i ruby scripts/lifecycle_bench.rb --max-cost-usd 30 --out-dir first-pass
 ```
 
-The output directory holds `scorecard.md`, `scorecard.json`, `rows.jsonl` and, for each trial, the final diff, everything
-that happened on the simulated GitHub, and the arm's own record: Giraffe's journal or Claude's session.
+The output directory holds `scorecard.md`, `scorecard.json`, `rows.jsonl` and, for each trial in `trials/<arm>/`, the final
+diff, everything that happened on the simulated GitHub, and the arm's own record: Giraffe's journal or Claude's session.
 
 ## Adding a ticket
 

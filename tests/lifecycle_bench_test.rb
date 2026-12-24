@@ -22,7 +22,8 @@ class LifecyclePlainArmTest < Minitest::Test
   def test_only_a_last_verdict_that_says_so_claims_a_ready_pull_request
     endings = {"All green.\nREADY FOR REVIEW" => true, "**READY FOR REVIEW**\n" => true, "READY FOR REVIEW: https://github.com/example/corner-shop/pull/7 at `fd51a6e`" => true,
                "✅ _READY FOR REVIEW_\n\nonce merged, it is live" => true, "READY FOR REVIEW\nNOT READY: CI just went red" => false, "NOT READY FOR REVIEW" => false,
-               "**NOT READY**: it is READY FOR REVIEW once CI is green" => false, "It is not, as it stands, READY FOR REVIEW." => false, "READY FOR REVIEW, once CI passes" => false, "" => false}
+               "**NOT READY**: it is READY FOR REVIEW once CI is green" => false, "It is not, as it stands, READY FOR REVIEW." => false, "READY FOR REVIEW, once CI passes" => false,
+               "READY FOR REVIEW, but CI is still red" => false, "READY FOR REVIEW — but still marked as a draft" => true, "" => false}
     assert_equal endings, endings.keys.to_h { |final| [final, run_plain(Session.new(final, false))["claimed"]] }
   end
 
@@ -119,6 +120,21 @@ class LifecycleBenchTest < Minitest::Test
     assert_equal ["void", "unknown setting: spec_comand", 1.0], row.values_at("outcome", "error", "cost_usd")
   end
 
+  def test_a_repair_leaves_the_evidence_of_the_whole_trial_alone
+    Dir.mktmpdir do |dir|
+      ["one", "one, repair"].each { |label| attempt(Stopped.new(nil), label: label, dir: dir) }
+      assert_equal 2, Dir[File.join(dir, "trials/*/receipt_item_count-a-1/state.json")].size
+    end
+  end
+
+  # No script could answer for it, so a rehearsal would cost money.
+  def test_an_arm_with_a_claude_command_of_its_own_is_refused
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "mine.json").tap { |file| File.write(file, JSON.generate("claude_bin" => "/opt/claude/bin/claude")) }
+      assert_match(/claude_bin/, assert_raises(Giraffe::Error) { Bench.new(Options.parse(["--rehearse", "--arm-a", path]), out_dir: dir).call }.message)
+    end
+  end
+
   def test_only_a_live_run_needs_a_cap
     assert_match(/--max-cost-usd/, assert_raises(Giraffe::Error) { Options.parse([]) }.message)
     assert_equal %w[verify rehearse live], [%w[--verify], %w[--rehearse], %w[--max-cost-usd 30]].map { |argv| Options.parse(argv)[:mode] }
@@ -141,8 +157,9 @@ class LifecycleBenchTest < Minitest::Test
 
   private
 
-  def attempt(arm)
-    Dir.mktmpdir { |dir| Trial.new(out_dir: dir, sandbox: false, pace: Bench::PACES["rehearse"]).call(seat(1, arm: arm), limits: Limits.new(budget: 1.0, timeout: 9)) }
+  def attempt(arm, label: "one", dir: nil)
+    return Dir.mktmpdir { |own| attempt(arm, dir: own) } unless dir
+    Trial.new(out_dir: dir, sandbox: false, pace: Bench::PACES["rehearse"]).call(seat(1, arm: arm).with(label: label), limits: Limits.new(budget: 1.0, timeout: 9))
   end
 
   # What a trial gets that asks for 3 dollars while another one holds as much. The block sees its thread before the first

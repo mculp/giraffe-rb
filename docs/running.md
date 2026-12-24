@@ -324,7 +324,9 @@ pausing at the limit; resuming a run paused there allows one additional reviewed
 fix batch carrying the failed verification, not a replay of the plan. If that batch changes nothing, the run asks a person instead of paying to repeat the same red, and the answer reaches the next audit, so what anything the harness cannot run printed on that candidate can count as evidence. VERIFY runs checks and [screen checks](#screen-checks) again, refuses any
 candidate/worktree mutation, and audits acceptance criteria without giving the auditor the plan.
 Unmet or unverifiable criteria cannot publish. What a ticket asks of the pull request's own title or description is not
-held against a candidate, since PUBLISH writes both afterwards. Changed specs require mutations of existing production
+held against a candidate, since PUBLISH writes both afterwards. The audit notes what they have to show. Whoever writes them,
+in PUBLISH or in a later DESC-SYNC, has to quote the passage that shows it, and a text without that passage is refused.
+Changed specs require mutations of existing production
 source or view files, never data or config files such as YAML, or extensionless files outside tracked bin/ or exe/ executables; the harness runs each spec unmutated and then mutated in disposable candidate worktrees and
 records the command result in the verification artifact. A spec that fails unmutated sends VERIFY red.
 

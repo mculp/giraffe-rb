@@ -2,6 +2,7 @@
 
 require "digest"
 require_relative "errors"
+require_relative "requested_text"
 require_relative "workflows/skipped_inputs"
 
 module Giraffe
@@ -16,7 +17,8 @@ module Giraffe
     # extra: is what only this call has to tell the model.
     def self.generate(context, diff:, proof: nil, extra: {})
       inputs = summary_inputs(context, diff: diff).merge(extra)
-      context.ask("pr_body", inputs: inputs) { |output| [output, wrap([output.fetch("body").strip, proof].compact.join("\n\n"))] }
+      requested = RequestedText.new(inputs["verification"])
+      context.ask("pr_body", inputs: inputs.merge(requested.inputs)) { |output| [requested.check!(output), wrap([output.fetch("body").strip, proof].compact.join("\n\n"))] }
     end
 
     def self.summary_inputs(context, diff:)

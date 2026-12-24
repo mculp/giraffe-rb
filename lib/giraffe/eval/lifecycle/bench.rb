@@ -64,10 +64,16 @@ module Giraffe
           end
         end
 
-        def build(arm) = arm.vanilla? ? plain(arm) : giraffe(arm)
+        # A trial puts its own claude command first on the PATH. A script answers there, and it shows an arm's shell the trial's
+        # gh, so an arm cannot go around it.
+        def build(arm)
+          default = arm.overrides.fetch("runner", "claude") == "claude" && !arm.overrides.key?("claude_bin")
+          raise Error, "#{arm.name} has to run the claude command that is first on the PATH, without a runner or claude_bin of its own" unless default
+          arm.vanilla? ? plain(arm) : giraffe(arm)
+        end
 
         def plain(arm)
-          raise Error, "#{arm.name} cannot be rehearsed or is not Claude" if rehearsing? || arm.overrides["runner"] != "claude"
+          raise Error, "#{arm.name} cannot be rehearsed" if rehearsing?
           options[:repair] ? Repair.new(PlainArm.new(arm, ask: PlainArm::TAKE_OVER), opener: FirstVersion) : PlainArm.new(arm)
         end
 

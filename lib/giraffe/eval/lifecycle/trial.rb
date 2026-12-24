@@ -59,7 +59,7 @@ module Giraffe
 
         # What the row was made from: the pull request, its diff and the arm's own record.
         def keep(seat, stage:, head:)
-          target = File.join(out_dir, "trials", seat.name)
+          target = File.join(out_dir, seat.folder)
           FileUtils.mkdir_p(target)
           File.write(File.join(target, "change.patch"), Gh::Origin.new(stage.origin).diff(stage.base, head: head)) if head
           FileUtils.cp([File.join(stage.github, "state.json"), *seat.arm.evidence(stage)], target)
