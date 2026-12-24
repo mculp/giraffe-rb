@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "minitest/mock"
 require "tmpdir"
 require_relative "../lib/giraffe"
 require_relative "../lib/giraffe/steps/desc_sync"
@@ -61,6 +62,19 @@ class DescSyncTitleTest < Minitest::Test
     assert_equal "Export: cap the number of rows", description.title
   end
 
+  # It is theirs, although the model would have chosen the same one.
+  def test_a_person_keeps_a_title_that_the_model_proposes_too
+    description.title = "Add --max-rows to the export"
+    ["Add --max-rows to the export", "Add --rows to the export"].each { |title| sync(title) }
+    assert_equal "Add --max-rows to the export", description.title
+  end
+
+  def test_a_title_from_an_edit_that_was_interrupted_is_not_taken_for_a_persons
+    assert_raises(Interrupt) { interrupted { sync("Add --max-rows to the export") } }
+    ["Add --max-rows to the export", "Add --rows to the export"].each { |title| sync(title) }
+    assert_equal "Add --rows to the export", description.title
+  end
+
   def test_the_next_title_replaces_the_one_this_run_wrote_last
     ["Add --max-rows to the export", "Add --rows to the export"].each { |title| sync(title) }
     assert_equal ["Add --rows to the export", "Add --max-rows to the export"], [description.title, context.inputs["current_title"]]
@@ -74,6 +88,12 @@ class DescSyncTitleTest < Minitest::Test
   private
 
   attr_reader :directory, :description, :context, :effects
+
+  # GitHub makes the edit, and the run ends before it can record that.
+  def interrupted(&)
+    edit = description.method(:edit)
+    description.stub(:edit, ->(**changes) { edit.call(**changes) && raise(Interrupt) }, &)
+  end
 
   # Each title goes with a diff of its own, as a later commit would bring.
   def sync(title, diff: title)

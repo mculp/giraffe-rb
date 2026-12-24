@@ -22,7 +22,10 @@ module Giraffe
 
       private
 
-      DraftEdit = Data.define(:diff, :diff_sha256, :key, :file, :title)
+      # +title+ is the last one this run gave the pull request, and +begun+ one from an edit that was interrupted.
+      DraftEdit = Data.define(:diff, :diff_sha256, :key, :file, :title, :begun) do
+        def ours?(live) = [title, begun].compact.any? { |own| own.strip == live.strip }
+      end
       private_constant :DraftEdit
 
       attr_reader :proof
@@ -82,8 +85,8 @@ module Giraffe
       def draft_edit
         diff = context.git.diff(worktree, base: context.base_sha)
         sha = Digest::SHA256.hexdigest(diff)
-        file = File.join(context.run.directory, "pr-body-#{candidate}-#{sha}.md")
-        DraftEdit.new(diff: diff, diff_sha256: sha, key: effect_key("description", candidate, sha), file: file, title: baseline&.dig("title"))
+        file, key = File.join(context.run.directory, "pr-body-#{candidate}-#{sha}.md"), effect_key("description", candidate, sha)
+        DraftEdit.new(diff: diff, diff_sha256: sha, key: key, file: file, title: baseline&.dig("title"), begun: context.effect(key)&.dig("title"))
       end
 
       # What this run last wrote to this pull request.
@@ -108,16 +111,14 @@ module Giraffe
 
       def proof_candidate = attach_proof? ? {"candidate_sha" => candidate} : {}
 
+      # A title that this run did not give it is a person's. It stays, and is not recorded as this run's own.
       def send_edit(draft, fields:)
         live = context.github.description.read(repo: repo, pr_number: pr_number, candidate_sha: candidate)
-        changes = {title: next_title(live, draft: draft, title: fields["title"]), body: PullRequestSummary.replace(live.body, summary: File.read(draft.file))}
-        changes = changes.reject { |part, text| live.public_send(part) == text }
+        title = fields["title"] if draft.ours?(live.title)
+        changes = {title: title || live.title, body: PullRequestSummary.replace(live.body, summary: File.read(draft.file))}.reject { |part, text| live.public_send(part) == text }
         update(**changes) unless changes.empty?
-        fields.merge("edited" => changes.any?)
+        fields.merge("edited" => changes.any?, "title" => title || draft.title)
       end
-
-      # A title that is no longer the one this run gave it is a person's, and stays.
-      def next_title(live, draft:, title:) = live.title.strip == draft.title.to_s.strip ? title : live.title
 
       def update(title: nil, body: nil)
         file = File.join(context.run.directory, "pr-body-edit.md")
