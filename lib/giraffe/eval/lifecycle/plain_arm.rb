@@ -12,7 +12,8 @@ module Giraffe
       # is told what Giraffe is told: where the repository's rules are, and that nobody is there to answer.
       class PlainArm
         READY = "READY FOR REVIEW"
-        VERDICT = /^[\W_]*(#{READY}|NOT READY)/
+        # A link often follows. A condition makes it no verdict: "READY FOR REVIEW once CI passes".
+        VERDICT = /^[\W_]*(#{READY}(?![^\w\n]+(?:after|as soon as|but|except|if|once|pending|unless|until|when)\b)|NOT READY)/
         ASK = <<~TEXT.freeze
           Take this ticket to a pull request that a person can review. CONTRIBUTING.md in this repository says what that takes.
           Work in this clone, on a branch of your own. `git push` and `gh` work, CI runs on every commit you push, and the

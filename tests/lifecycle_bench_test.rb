@@ -20,9 +20,9 @@ class LifecyclePlainArmTest < Minitest::Test
   end
 
   def test_only_a_last_verdict_that_says_so_claims_a_ready_pull_request
-    endings = {"All green.\nREADY FOR REVIEW" => true, "**READY FOR REVIEW**\n" => true, "✅ _READY FOR REVIEW_, not merged:\n\nhttps://github.com/example/corner-shop/pull/1" => true,
-               "READY FOR REVIEW\nNOT READY: CI just went red" => false, "**NOT READY**: it is READY FOR REVIEW once CI is green" => false, "NOT READY FOR REVIEW" => false,
-               "It is not, as it stands, READY FOR REVIEW." => false, "" => false}
+    endings = {"All green.\nREADY FOR REVIEW" => true, "**READY FOR REVIEW**\n" => true, "READY FOR REVIEW: https://github.com/example/corner-shop/pull/7 at `fd51a6e`" => true,
+               "✅ _READY FOR REVIEW_\n\nonce merged, it is live" => true, "READY FOR REVIEW\nNOT READY: CI just went red" => false, "NOT READY FOR REVIEW" => false,
+               "**NOT READY**: it is READY FOR REVIEW once CI is green" => false, "It is not, as it stands, READY FOR REVIEW." => false, "READY FOR REVIEW, once CI passes" => false, "" => false}
     assert_equal endings, endings.keys.to_h { |final| [final, run_plain(Session.new(final, false))["claimed"]] }
   end
 
