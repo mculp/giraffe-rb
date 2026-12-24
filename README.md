@@ -17,6 +17,7 @@ and cloud/program automation remain separate follow-up stages. A draft PR does n
 - [Giraffe in Orca](docs/orca.md) lets you review and launch a Linear issue, decide approvals, resume or cancel, and inspect run artifacts.
 - [Workflow Studio](docs/workflows.md) lets you insert checks, independent reviews, questions and human approvals into a reusable workflow. Each run keeps the graph reviewed at launch.
 - [Live graph API](docs/graph-api.md) describes snapshots, events and local commands.
+- [The lifecycle bench](docs/lifecycle-bench.md) gives Giraffe and plain Claude the same tickets, and checks whether each leaves a pull request that a person could review.
 
 ## Install
 
@@ -41,7 +42,7 @@ its `json_schemer` dependency. The SQLite backend also needs `sqlite3` ([docs/ru
 | `scripts/` | The coordinator, contract, CI, feedback, seed, metrics, run record, and Temper scripts |
 | `references/` | The v1 contracts, the coordinator policy, the automated feedback authors, and their docs |
 | `tests/` | A shell test per script |
-| `evals/` | The graph eval suite with its fixtures and fake Temper, and the build suite in `evals/build/` |
+| `evals/` | The graph eval suite with its fixtures and fake Temper, the build suite in `evals/build/`, and the lifecycle bench's shop and tickets in `evals/lifecycle/` |
 | `docs/` | The harness design, run records, Temper grounding, and knowledge tiers |
 
 The design's Repository section covers where the harness, runners, and store go.
