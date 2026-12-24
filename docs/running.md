@@ -10,9 +10,9 @@ The default workflow continues automatically on the same graph after opening the
 It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP (with the plan's browser scenarios), DESC-SYNC and DONE, and returns
 `delivered` only when DONE completes. Each step is shown as running, pending, out of scope or skipped
 (with a reason). Results are bound to the PR head; red CI returns to BUILD; reruns and replays
-cannot repeat a deployment, reply or PR edit. The PR-RISK assessment (`lib/giraffe/pr_risk.rb`) is written but
-no workflow runs it yet. Cloud launching, programs, and knowledge
-writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
+cannot repeat a deployment, reply or PR edit. The PR-RISK assessment (`lib/giraffe/pr_risk.rb`) and
+[implementation notes](#implementation-notes) are written but no workflow runs them yet. Cloud launching,
+programs, and the other knowledge writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
 Choose an earlier [workflow ending](workflows.md) for `draft_pr`, `verified` or `planned`.
 Linear integration reads tickets; posting plans or changing ticket state is not implemented yet.
 A workflow can [turn on INVESTIGATE](workflows.md#research-before-the-plan), which reads the supplied
@@ -272,6 +272,24 @@ from the git root or from the configured package. Without `screen_check_paths`, 
 when every changed file is a Ruby test, Markdown under `docs/`, or Ruby under `lib/` whose path does not name a view, as
 `lib/panel/` or `lib/report_view.rb` does. Any other file asks it. Pictures stay on the execution host: only their digests
 reach Temper or a restored run.
+
+## Implementation notes
+
+`context_writer` in `giraffe.json` names the store that keeps one note for each pull request: what the change
+does, the decisions behind it and what it left out. No workflow writes the notes yet.
+
+```json
+{"context_writer": {"type": "temper", "context": "+my-team/knowledge"}}
+```
+
+| Type | Settings | Behavior |
+| --- | --- | --- |
+| `temper` | `context`: a Temper context ref | Creates a `research` resource, or updates the one it already wrote for that pull request. Uses the `temper` login of the person running Giraffe. |
+| `command` | `argv`: an argument array | Runs the command in the worktree with the note on stdin as JSON (`key`, `title`, `body`, `metadata`). It must print a JSON object with a `ref`, and must update what it wrote before for the same `key`. It gets the same environment as repository checks. |
+
+Naming a context here is the approval to write to it. The human gate for a project's own decisions and requirements
+([temper-grounding.md](temper-grounding.md)) is separate and unchanged. Text that matches a secret pattern is redacted
+before a note is sent.
 
 ## Commands
 
