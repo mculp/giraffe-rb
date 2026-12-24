@@ -1,4 +1,4 @@
-import { copy, declared, duplicate, entry, isBuiltin, kinds, layout, locate, prerequisiteChanges, prune, saveSample, scopes, stages, tidy, uuid, writable } from './studio-model.mjs'
+import { copy, declared, duplicate, entry, isBuiltin, kinds, plainKinds, layout, locate, prerequisiteChanges, prune, saveSample, scopes, stages, tidy, uuid, writable } from './studio-model.mjs'
 import { drawStudio, wire } from './studio-view.mjs'
 import { annotate, optionsFrom, reuseFrom, settingsFrom, toolFrom } from './studio-fields.mjs'
 
@@ -259,7 +259,7 @@ export class Studio {
     const node = { id: 'w-' + uuid(), kind, name: label, before, after: [] }
     if (kind === 'check') node.check = this.library.catalog.checks[0]
     else if (kind === 'tool') Object.assign(node, { tool: this.library.catalog.tools[0].label, inputs: {}, name: this.library.catalog.tools[0].label })
-    else node.prompt = prompt
+    else if (prompt) node.prompt = prompt
     this.selected = null
     this.locked = false
     this.editing = node
@@ -315,6 +315,7 @@ export class Studio {
         .filter(source => this.plan.nodes.some(n => n.id === source && n.before === base.before))
       return { ...base, after: [...new Set([...base.after, ...linked])], ...tool }
     }
+    if (plainKinds.includes(kind)) return base
     return kind === 'check' ? { ...base, check: data.get('check') } : { ...base, ...optionsFrom(data) }
   }
 
@@ -337,7 +338,7 @@ export class Studio {
     }
     if (this.locked) return
     const node = this.readNode(data)
-    if (!node.name || (!node.prompt && !['check', 'tool'].includes(node.kind))) return this.errorMessage('Enter a node name and instructions.')
+    if (!node.name || (!node.prompt && !['check', 'tool', ...plainKinds].includes(node.kind))) return this.errorMessage('Enter a node name and instructions.')
     if (!this.selected) next.nodes.push(node)
     else next.nodes = next.nodes.map(n => n.id === node.id ? node : n)
     this.change(next, node.id)

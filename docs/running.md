@@ -10,8 +10,8 @@ The default workflow continues automatically on the same graph after opening the
 It runs CI-WATCH, BOT-FEEDBACK, VALIDATE, REVIEW-APP (with the plan's browser scenarios), DESC-SYNC and DONE, and returns
 `delivered` only when DONE completes. Each step is shown as running, pending, out of scope or skipped
 (with a reason). Results are bound to the PR head; red CI returns to BUILD; reruns and replays
-cannot repeat a deployment, reply or PR edit. The PR-RISK assessment (`lib/giraffe/pr_risk.rb`) and
-[implementation notes](#implementation-notes) are written but no workflow runs them yet. A Linear project runs
+cannot repeat a deployment, reply or PR edit. A workflow can add a
+[risk assessment and implementation notes](workflows.md) before DONE; the default workflow has neither yet. A Linear project runs
 with `project_start` and [`project_run`](workflows.md#project-and-milestone-runs). Cloud launching and the other
 knowledge writes remain follow-up work. SELF-REVIEW stays retired; review happens inside BUILD.
 Choose an earlier [workflow ending](workflows.md) for `draft_pr`, `verified` or `planned`.
@@ -277,7 +277,11 @@ reach Temper or a restored run.
 ## Implementation notes
 
 `context_writer` in `giraffe.json` names the store that keeps one note for each pull request: what the change
-does, the decisions behind it and what it left out. No workflow writes the notes yet.
+does, the decisions behind it and what it left out. Add an Implementation Notes node before Done to have a run write it:
+
+```json
+{"id": "w-notes", "kind": "notes", "name": "Implementation notes", "before": "DONE", "after": []}
+```
 
 ```json
 {"context_writer": {"type": "temper", "context": "+my-team/knowledge"}}

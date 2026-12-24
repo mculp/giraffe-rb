@@ -34,7 +34,7 @@ class ContextNoteTest < Minitest::Test
     def worktree = Dir.tmpdir
     def base_sha = "base"
 
-    def ask(role, inputs:)
+    def ask(role, inputs:, **)
       asked << [role, *inputs.keys]
       yield output
     end

@@ -196,6 +196,8 @@ gate still leaves Build waiting for new evidence.
 | Independent review | Before Verify or Publish | Performs a read-only review of the candidate. Blocking findings pause the run. The inspector shows the count and up to three matching files from the diff. Review prose stays private. |
 | Registered tool | Before Verify or Publish | Runs a tool registered in the repository's trusted configuration. The panel chooses the label and fills declared inputs only. See [Registered tool nodes](#registered-tool-nodes). |
 | Custom step | Before any included stage except Triage and Investigate | Runs a read-only model step with your instructions and records its summary. |
+| Risk assessment (`risk`) | Before Done | Posts one comment and one `pr-risk:` label that tell the reviewer how risky the pull request is and where to look first. Both are replaced when the diff changes. Advice only: a failure is a warning. |
+| Implementation notes (`notes`) | Before Done | Writes what the change does and the decisions behind it to the store named by [`context_writer`](running.md#implementation-notes), which must be set. A failure is a warning. |
 
 Use **Wait for** to connect added nodes at the same insertion point. Nodes
 without a connection share the core step's prerequisites. Every branch must

@@ -19,6 +19,9 @@ module Giraffe
       record.merge("candidate_sha" => candidate)
     end
 
+    REFUSED = "Assess the pull request from what you were given; leave questions empty."
+    private_constant :REFUSED
+
     private
 
     def assessed(diff, diff_sha256:)
@@ -28,7 +31,7 @@ module Giraffe
 
     def ask(diff)
       verification = Workflows::SkippedInputs.artifact(context, family: "verification", stage: "VERIFY")
-      context.ask("risk", inputs: {"diff" => diff, "verification" => verification}.compact) { |output| output }
+      context.ask("risk", inputs: {"diff" => diff, "verification" => verification}.compact, refuse_questions: REFUSED) { |output| output }
     end
 
     # Keyed by the candidate as well as the diff, so that a diff the run comes back to replaces the note again.

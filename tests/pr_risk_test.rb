@@ -33,7 +33,7 @@ class PrRiskTest < Minitest::Test
     def worktree = "/tmp"
     def base_sha = "base"
 
-    def ask(role, inputs:)
+    def ask(role, inputs:, **)
       asked << [role, inputs.keys]
       yield output
     end
