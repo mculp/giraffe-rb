@@ -175,8 +175,12 @@ class ProjectDriverUnlockAndLimitsTest < Minitest::Test
     node = iss1.workflow["nodes"].find { |n| n["id"] == "w-approve-publish" }
     subject = Giraffe::Workflows::Progress.new(state: iss1.state, graph: iss1.coordinator.recorded_view(verify_blobs: false).fetch("state")).subject(node)
     iss1.update(status: "waiting_for_answers", questions: [{"id" => "workflow-w-approve-publish", "kind" => "approval", "role" => "Approve", "text" => "Approve?", "node_id" => "w-approve-publish"}],
-                runtime: {"workflow_progress" => {"w-approve-publish" => {"subject" => subject, "approval_id" => "workflow-w-approve-publish", "status" => "waiting_for_answers", "attempt_id" => "att-1", "iteration" => 1}}})
+                runtime: {"workflow_progress" => {"w-approve-publish" => {"subject" => subject, "approval_id" => "workflow-w-approve-publish", "status" => "waiting_for_answers", "attempt_id" => open_approval_attempt(iss1), "iteration" => 1}}})
     Giraffe::Workflows::Approval.new(iss1, id: "workflow-w-approve-publish", actor: "tester").accept!
+  end
+
+  def open_approval_attempt(iss1)
+    SecureRandom.uuid.tap { |id| iss1.coordinator.open_added_node("w-approve-publish", attempt_id: id) }
   end
 
   def assert_cancelled_project_refusals(project)

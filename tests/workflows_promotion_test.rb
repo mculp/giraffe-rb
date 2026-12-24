@@ -49,7 +49,7 @@ class WorkflowsPromotionChainTest < Minitest::Test
   end
 
   def assert_subject_anchored(rows)
-    graph, node = {"artifacts" => [], "attempts" => {}, "edges" => []}, {"id" => "w-x", "before" => "BUILD"}
+    graph, node = {"artifacts" => [], "attempts" => {}, "edges" => []}, {"id" => "w-x", "kind" => "question", "before" => "BUILD"}
     before = Giraffe::Workflows::Progress.new(state: {"config" => rows[0]["config"]}, graph: graph).subject(node)
     after = Giraffe::Workflows::Progress.new(state: {"config" => rows[1]["config"]}, graph: graph).subject(node)
     assert_equal before, after
