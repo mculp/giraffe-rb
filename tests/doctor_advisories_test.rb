@@ -31,6 +31,13 @@ class DoctorRunsDirAdvisoryTest < Minitest::Test
     assert_empty advisories({"runs_dir" => "../../.giraffe-runs/repo"})
   end
 
+  def test_runs_dir_inside_a_nested_plugin_warns
+    plugin = File.join(repo, "plugins", "demo").tap { |dir| FileUtils.mkdir_p(dir) }
+    File.write(File.join(plugin, "orca-plugin.json"), "{}")
+    assert_equal ["orca_runs_dir"], ids(advisories({"runs_dir" => "../plugins/demo/.runs"}))
+    assert_empty advisories({"runs_dir" => "../.giraffe/runs"})
+  end
+
   def test_in_tree_runs_dir_without_plugin_manifest_is_clean
     assert_empty advisories({"runs_dir" => "../.giraffe/runs"})
   end
@@ -45,6 +52,16 @@ class DoctorSandboxCommandAdvisoryTest < Minitest::Test
     BLOCKED.each do |argv|
       assert_equal ["sandbox_commands"], ids(advisories({"checks" => [argv]}, env: env_with(argv))), argv.inspect
     end
+  end
+
+  def test_shell_arguments_after_the_script_do_not_hide_it
+    argv = ["sh", "-c", "npx playwright test", "label"]
+    assert_equal ["sandbox_commands"], ids(advisories({"checks" => [argv]}, env: env_with(argv)))
+  end
+
+  def test_quoted_operators_do_not_start_a_new_command
+    argv = ["bash", "-c", "echo 'left | playwright test | right'"]
+    assert_empty advisories({"checks" => [argv]}, env: env_with(argv))
   end
 
   def test_unsandboxed_listing_or_sandbox_off_is_clean

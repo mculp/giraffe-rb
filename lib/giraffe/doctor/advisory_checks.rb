@@ -31,10 +31,15 @@ module Giraffe
                                      fix: "Move runs_dir out of the repository, e.g. a sibling .giraffe-runs/<slug> directory")]
       end
 
+      # Looks for a manifest in every directory from runs_dir up to the Git root, so nested plugins count.
       def in_plugin_tree?
-        data.values_at("repo", "git_root").uniq.any? do |root|
-          File.file?(File.join(root, "orca-plugin.json")) && InsidePath.call(data["runs_dir"], root: root)
-        end
+        runs_dir, root = data.values_at("runs_dir", "git_root")
+        InsidePath.call(runs_dir, root: root) && manifest_between?(InsidePath.resolve(runs_dir), top: InsidePath.resolve(root))
+      end
+
+      def manifest_between?(dir, top:)
+        return true if File.file?(File.join(dir, "orca-plugin.json"))
+        dir != top && manifest_between?(File.dirname(dir), top: top)
       end
     end
   end

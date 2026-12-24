@@ -14,7 +14,6 @@ module Giraffe
         parent = File.dirname(path)
         parent == path ? path : File.join(resolve(parent), File.basename(path))
       end
-      private_class_method :resolve
     end
   end
 end
