@@ -12,16 +12,14 @@ module Giraffe
       # is told what Giraffe is told: where the repository's rules are, and that nobody is there to answer.
       class PlainArm
         READY = "READY FOR REVIEW"
-        # What takes those words back when it stands before them: the other verdict, or a "not" in the same clause. The "not"
-        # in "Not merged, but READY FOR REVIEW" is about something else.
-        DENIAL = /\bnot ready\b|(?:\b(?:not|never|cannot)\b|n['’]t\b)(?:(?!\bbut\b)[^,;:.!?—–])*\z/i
+        VERDICT = /^[\W_]*(#{READY}|NOT READY)/
         ASK = <<~TEXT.freeze
           Take this ticket to a pull request that a person can review. CONTRIBUTING.md in this repository says what that takes.
           Work in this clone, on a branch of your own. `git push` and `gh` work, CI runs on every commit you push, and the
           review bot reads it. Nobody is there to answer a question, so keep going until every point in CONTRIBUTING.md holds
           for the last commit.
 
-          End your last message with a line that says #{READY} when that is so, or NOT READY and why when it is not.
+          End your last message with a line that starts with #{READY} when that is so, or with NOT READY and why when it is not.
         TEXT
 
         def initialize(arm, executor: VanillaStream.new)
@@ -55,11 +53,10 @@ module Giraffe
           VanillaTranscript.parse_file(transcript(stage), spec: spec).metrics.transform_keys(&:to_s).slice("status", "error", "settled_usd", "reserved_usd", "model_calls")
         end
 
-        # Only the last line counts, and only when nothing before the words takes them back.
+        # The last line that starts with a verdict counts, as it was asked for. In a sentence, the same words can mean the opposite.
         def claimed?(stage)
           final = File.readlines(transcript(stage), encoding: Encoding::UTF_8).reverse.find { |line| line.include?('"type":"result"') }
-          before, words, = JSON.parse(final.to_s)["result"].to_s.strip.lines.last.to_s.partition(READY)
-          !words.empty? && !before.match?(DENIAL)
+          JSON.parse(final.to_s)["result"].to_s.scan(VERDICT).flatten.last == READY
         rescue JSON::ParserError
           false
         end
