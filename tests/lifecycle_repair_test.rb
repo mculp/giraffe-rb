@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "support/lifecycle_play"
-require_relative "../lib/giraffe/eval/lifecycle/bench"
+require_relative "../lib/giraffe/eval/lifecycle/cli"
 
 # Both arms from an open pull request that has the ticket's mistakes in it.
 class LifecycleTakeOverTest < Minitest::Test
@@ -21,6 +21,16 @@ class LifecycleTakeOverTest < Minitest::Test
     assert_equal %w[ci acceptance description], problems
     ["This ticket has an open pull request", "\nshop-17\n"].each { |text| assert_includes asked, text }
     refute_includes asked, "a branch of your own"
+  end
+
+  # With the script as Claude too: a red check whose repair renames what the pull request adds. Claude could take the ticket
+  # for a bug report, but the script's change has no test that shows a defect, so Giraffe has to skip the reproduction.
+  def test_giraffe_takes_the_first_version_to_a_pull_request_a_person_can_review
+    Dir.mktmpdir do |out_dir|
+      assert_equal 0, Cli.call(["--rehearse", "--repair", "--unsandboxed", "--tickets", "export_row_cap", "--out-dir", out_dir], io: told = StringIO.new)
+      assert_includes told.string, "export_row_cap-a-1: Ready, and said so"
+      assert_includes File.read(File.join(out_dir, "trials", "export_row_cap-a-1", "run.state.jsonl")), '"skips":[{"node":"REPRODUCE"'
+    end
   end
 
   private

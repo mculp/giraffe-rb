@@ -62,6 +62,12 @@ class EvalBenchArmTest < Minitest::Test
     arm = Giraffe::Eval::Arm.resolve(arm_file("publisher", overrides: {"workflow" => {"finish" => "DONE"}}))
     assert_equal "VERIFY", arm.settings(places).dig("workflow", "finish")
   end
+
+  def test_a_trial_that_skips_a_step_keeps_the_arms_own_skips
+    own, both, trials = %w[DESC-SYNC REPRODUCE REPRODUCE].zip(%w[arm arm trial]).map { |node, reason| {"node" => node, "reason" => reason} }
+    arm = Giraffe::Eval::Arm.new(name: "x", overrides: {"workflow" => {"skips" => [own, both]}})
+    assert_equal [own, both], arm.settings(places.merge("workflow" => {"skips" => [trials]})).dig("workflow", "skips")
+  end
 end
 
 class EvalBenchGitTest < Minitest::Test

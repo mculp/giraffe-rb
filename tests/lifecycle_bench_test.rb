@@ -147,12 +147,12 @@ class LifecycleBenchTest < Minitest::Test
     assert_includes text, "- `restocking_fee`, two: the unit check fails"
   end
 
-  # The whole of it, with a scripted model: a red check that renames what the pull request adds, and a wrong comment.
+  # The whole of it, with a scripted model and a wrong comment. The repair of a red check is in lifecycle_repair_test.rb.
   def test_giraffe_takes_a_ticket_from_nothing_to_a_pull_request_a_person_can_review
     Dir.mktmpdir do |out_dir|
       status = nil
-      told, = capture_io { status = Cli.call(["--rehearse", "--unsandboxed", "--tickets", "export_row_cap,restocking_fee", "--out-dir", out_dir], io: $stdout) }
-      assert_equal [0, 2], [status, summary(out_dir)["ready"]], told
+      told, = capture_io { status = Cli.call(["--rehearse", "--unsandboxed", "--tickets", "restocking_fee", "--out-dir", out_dir], io: $stdout) }
+      assert_equal [0, 1], [status, summary(out_dir)["ready"]], told
     end
   end
 

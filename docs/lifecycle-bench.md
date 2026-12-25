@@ -90,9 +90,13 @@ that has the mistakes in it:
 
 - Giraffe starts at the ticket as always, and Claude writes the plan. Then a script writes the `draft` in place of Claude and
   approves it, for free. From the moment the pull request is open, Claude answers again. So the browser scenarios that are run
-  on the pull request are Claude's own.
+  on the pull request are Claude's own. REPRODUCE is skipped: when Claude takes a ticket for a bug report, the change owes a
+  test that fails without it, and the script's change has none.
 - Plain Claude finds the same `draft` on a branch in its clone, with the pull request open, and is told to take it to where a
   person can review it.
+
+Run `--rehearse --repair` once on a machine before you pay for repairs there. The script then answers for Claude in Giraffe's
+trials from start to end, so it shows for free that the handing over works.
 
 A ticket without a `draft` starts from its `solution`, and shows whether an arm leaves a good pull request alone. The time in
 the scorecard is counted from when the pull request opened, and Giraffe's cost includes its plan. A run that never opens the

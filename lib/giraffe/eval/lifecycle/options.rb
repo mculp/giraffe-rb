@@ -52,8 +52,8 @@ module Giraffe
           raise Error, "unexpected argument(s): #{rest.join(' ')}" if rest.any?
           numbers = options.values_at(:rounds, :jobs, :max_cost_usd, :trial_cost_usd, :timeout).compact
           raise Error, "every number must be above 0" unless numbers.all?(&:positive?)
-          return check_live! if options[:mode] == "live"
-          raise Error, "--repair needs a live run. A rehearsal makes the mistakes itself" if options[:repair]
+          check_live! if options[:mode] == "live"
+          raise Error, "--verify runs no arm, so --repair does nothing there" if options[:mode] == "verify" && options[:repair]
         end
 
         def check_live!
