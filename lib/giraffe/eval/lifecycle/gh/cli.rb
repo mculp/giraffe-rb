@@ -80,6 +80,7 @@ module Giraffe
           def about(argv)
             return Output.lines("gh version 2.83.1 (2026-10-14)") if [%w[--version], %w[version]].include?(argv)
             return Output.lines("github.com", "  Logged in to github.com account #{AUTHOR['login']}") if argv.first(2) == %w[auth status]
+            return Output.lines(*("[]" if argv.include?("--json"))) if argv.first(2) == %w[issue list]
             raise Unsupported, argv.first(2).join(" ")
           end
         end

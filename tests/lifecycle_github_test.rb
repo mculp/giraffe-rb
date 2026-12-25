@@ -31,6 +31,10 @@ class LifecycleGithubTest < Minitest::Test
     end
   end
 
+  def test_a_repository_without_issues_has_none_to_list
+    play("receipt_item_count") { assert_equal ["", "[]"], [asked("issue list"), asked("issue list --json number,title")] }
+  end
+
   private
 
   def asked(line) = gh(*line.split).strip
