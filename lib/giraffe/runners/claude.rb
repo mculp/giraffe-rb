@@ -15,6 +15,10 @@ module Giraffe
       MIN_VERSION = Gem::Version.new("2.1.312")
       # Where the answer comes back: ClaudeArgv sends the schema one level down under this name.
       ENVELOPE = ClaudeArgv::ENVELOPE
+      # On a subscription, Claude Code keeps a -p run's prompt cache for an hour, and writing to it costs 2 times the input
+      # price instead of 1.25. A call's turns follow each other within minutes and no later call continues it, so five
+      # minutes are enough.
+      CALL_ENV = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1", "CLAUDE_CODE_PROMPT_CACHE_TTL" => "5m"}.freeze
       # The sandbox cannot keep a command from the keychain, where a system git configuration's credential helper finds
       # a GitHub login. So git is given no credential helper, and never prompts for one.
       NO_GIT_CREDENTIALS = {"GIT_TERMINAL_PROMPT" => "0", "GIT_CONFIG_COUNT" => "1", "GIT_CONFIG_KEY_0" => "credential.helper", "GIT_CONFIG_VALUE_0" => ""}.freeze
@@ -70,7 +74,7 @@ module Giraffe
       # Only model authentication is inherited. A call that may run commands has them run with that authentication
       # scrubbed, so project code never holds it, and gets safe toolchain/proxy variables; its subagents run on the profile's model.
       def environment(profile, cwd:)
-        env = ENV.slice(*inherited(profile), "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN").merge("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1")
+        env = ENV.slice(*inherited(profile), "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN").merge(CALL_ENV)
         apply_shell_env!(env, profile: profile, cwd: cwd) if profile.shell?
         env["CLAUDE_CODE_SUBAGENT_MODEL"] = profile.subagents if profile.subagents?
         env

@@ -243,6 +243,10 @@ version older than 2.1.312, where probe 1 passed. Each call runs with:
 - `--json-schema`, which rejects output that fails the schema. A call that never returns
   structured output, or hits `--max-turns` first, still exits 0 with `subtype: success`, so the
   harness fails any call whose result has no `structured_output`.
+- `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`. On a subscription, Claude Code keeps a `-p` run's prompt cache for
+  an hour, and writing to it costs 2 times the input price instead of 1.25. A call's turns follow each
+  other within minutes, and no later call continues it. Only after a command that takes longer does the
+  next turn write the cache again.
 - stdin closed, so the CLI does not wait on it.
 
 The `cursor` runner reads `CURSOR_API_KEY` from Cursor team secrets, never from the repo.
