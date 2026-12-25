@@ -33,7 +33,21 @@ class LifecycleTakeOverTest < Minitest::Test
     end
   end
 
+  # The workflow is compiled too, and that refuses a skip of a step that is not there or has one.
+  def test_a_repair_keeps_what_the_arms_own_workflow_leaves_out
+    same, other = %w[REPRODUCE DESC-SYNC].map { |node| {"node" => node, "reason" => "Not in this arm."} }
+    arms = [{}, {"removed" => ["REPRODUCE"]}, {"skips" => [same]}, {"skips" => [other]}]
+    assert_equal [[Understudy::SKIP], [], [same], [other, Understudy::SKIP]], arms.map { |own| skips(own) }
+  end
+
   private
+
+  def skips(own)
+    trial = GiraffeSettings::CHECKS.merge("repo" => Dir.pwd, "store" => "local", "workflow" => Understudy.workflow(own))
+    arm = Giraffe::Eval::Arm.new(name: "mine", overrides: {"workflow" => own})
+    arm.validate!(trial)
+    arm.settings(trial).dig("workflow", "skips").to_a
+  end
 
   # What the block returned, and what is wrong with the pull request that it left.
   def repair

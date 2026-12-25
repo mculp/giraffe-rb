@@ -35,7 +35,8 @@ module Giraffe
       # unless the trial has a pull request of its own to finish, so no trial publishes by accident.
       def settings(trial)
         return overrides.merge(trial) if vanilla?
-        overrides.merge(trial).merge("workflow" => workflow(trial.fetch("workflow", {})))
+        workflow = overrides.fetch("workflow", {}).merge("finish" => "VERIFY").merge(trial.fetch("workflow", {}))
+        overrides.merge(trial).merge("workflow" => workflow)
       end
 
       # Raises for a config, workflow, runner or model name that a live trial would refuse.
@@ -47,15 +48,6 @@ module Giraffe
       end
 
       private
-
-      # A trial can skip steps too. The arm's own skips stay, and a step that the arm removed is not there to skip.
-      def workflow(trial)
-        own = overrides.fetch("workflow", {})
-        settled = own["removed"].to_a + own["skips"].to_a.map { |skip| skip["node"] }
-        skips = own["skips"].to_a + trial["skips"].to_a.reject { |skip| settled.include?(skip["node"]) }
-        merged = own.merge("finish" => "VERIFY").merge(trial, "skips" => skips)
-        skips.empty? ? merged.except("skips") : merged
-      end
 
       def validate_vanilla!(trial, enforce_budget: false)
         merged = settings(trial)

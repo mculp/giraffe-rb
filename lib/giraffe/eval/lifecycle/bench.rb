@@ -24,8 +24,6 @@ module Giraffe
         PACES = {"live" => Forge::LIVE, "rehearse" => Forge::Pace.new(ci: 0, review: 0)}.freeze
         WAITS = {"live" => {}, "rehearse" => {"poll_seconds" => 1, "bot_review_timeout" => 40}}.freeze
         UNSANDBOXED = {"sandbox_checks" => false, "build_sandbox" => "off"}.freeze
-        # Claude can take a ticket for a bug report. Then the change owes a test that fails without it, and a script's has none.
-        SCRIPTED = {"workflow" => {"finish" => "DONE", "skips" => [{"node" => "REPRODUCE", "reason" => "A script writes the first version of the change."}]}}.freeze
 
         def initialize(options, out_dir:, io: $stdout)
           @options, @out_dir, @io = options, out_dir, io
@@ -80,7 +78,9 @@ module Giraffe
         end
 
         def giraffe(arm)
-          giraffe = GiraffeArm.new(arm, extra: WAITS.fetch(options[:mode]).merge(options[:sandbox] ? {} : UNSANDBOXED, options[:repair] ? SCRIPTED : {}))
+          extra = WAITS.fetch(options[:mode]).merge(options[:sandbox] ? {} : UNSANDBOXED)
+          extra = extra.merge("workflow" => Understudy.workflow(arm.overrides.fetch("workflow", {}))) if options[:repair]
+          giraffe = GiraffeArm.new(arm, extra: extra)
           giraffe = Repair.new(giraffe, opener: Understudy) if options[:repair]
           rehearsing? ? Rehearsal.new(giraffe) : giraffe
         end

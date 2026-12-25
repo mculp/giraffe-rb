@@ -8,6 +8,15 @@ module Giraffe
     module Lifecycle
       # Puts the scripted model where Giraffe looks for the trial's claude command.
       class Understudy
+        SKIP = {"node" => "REPRODUCE", "reason" => "A script writes the first version of the change."}.freeze
+
+        # The workflow of an arm that gets its first version from the script. Claude can take a ticket for a bug report, and
+        # then the change owes a test that fails without it. The script's has none, so nothing is reproduced.
+        def self.workflow(own)
+          left_out = own.values_at("removed", "skips").flatten.compact.map { |entry| entry.is_a?(Hash) ? entry["node"] : entry }
+          {"finish" => "DONE"}.merge(left_out.include?(SKIP["node"]) ? {} : {"skips" => [*own["skips"], SKIP]})
+        end
+
         # Only for what gets the first version of the change published.
         def self.open(scenario, stage:)
           own = File.join(stage.tools, "claude")
