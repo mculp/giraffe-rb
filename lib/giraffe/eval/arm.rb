@@ -48,9 +48,13 @@ module Giraffe
 
       private
 
-      # A trial can skip steps too, and the arm's own skips stay.
+      # A trial can skip steps too. The arm's own skips stay, and a step that the arm removed is not there to skip.
       def workflow(trial)
-        overrides.fetch("workflow", {}).merge("finish" => "VERIFY").merge(trial) { |key, own, set| key == "skips" ? (own + set).uniq { |skip| skip["node"] } : set }
+        own = overrides.fetch("workflow", {})
+        settled = own["removed"].to_a + own["skips"].to_a.map { |skip| skip["node"] }
+        skips = own["skips"].to_a + trial["skips"].to_a.reject { |skip| settled.include?(skip["node"]) }
+        merged = own.merge("finish" => "VERIFY").merge(trial, "skips" => skips)
+        skips.empty? ? merged.except("skips") : merged
       end
 
       def validate_vanilla!(trial, enforce_budget: false)

@@ -63,10 +63,16 @@ class EvalBenchArmTest < Minitest::Test
     assert_equal "VERIFY", arm.settings(places).dig("workflow", "finish")
   end
 
-  def test_a_trial_that_skips_a_step_keeps_the_arms_own_skips
-    own, both, trials = %w[DESC-SYNC REPRODUCE REPRODUCE].zip(%w[arm arm trial]).map { |node, reason| {"node" => node, "reason" => reason} }
-    arm = Giraffe::Eval::Arm.new(name: "x", overrides: {"workflow" => {"skips" => [own, both]}})
-    assert_equal [own, both], arm.settings(places.merge("workflow" => {"skips" => [trials]})).dig("workflow", "skips")
+  def test_a_trials_skip_fits_an_arm_that_has_its_own_or_lacks_the_step
+    trials, same, other = [%w[REPRODUCE trial], %w[REPRODUCE arm], %w[INVESTIGATE arm]].map { |node, reason| {"node" => node, "reason" => reason} }
+    arms = [{}, {"removed" => ["REPRODUCE"]}, {"skips" => [same]}, {"skips" => [other]}]
+    assert_equal [[trials], [], [same], [other, trials]], arms.map { |workflow| skips(workflow, trial: places.merge("workflow" => {"skips" => [trials]})) }
+  end
+
+  private def skips(workflow, trial:)
+    arm = Giraffe::Eval::Arm.new(name: "x", overrides: {"workflow" => workflow})
+    arm.validate!(trial)
+    arm.settings(trial).dig("workflow", "skips").to_a
   end
 end
 
