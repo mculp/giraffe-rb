@@ -49,19 +49,28 @@ module Giraffe
       end
 
       def publish_description
-        draft = write_description(git.diff(worktree, base: context.base_sha))
+        draft = earlier_draft || write_description(git.diff(worktree, base: context.base_sha))
         manifest = open_draft(draft)
         seed_description(manifest, draft: draft)
         manifest
       end
 
+      # A push to a pull request that is already open leaves its title and body to DESC-SYNC, so it needs no new ones. If a
+      # person closed that one, the next opens with the same text, and DESC-SYNC finds that the diff has changed since.
+      def earlier_draft
+        written = context.runtime.fetch("description_baselines", {}).values.last
+        return unless written && File.file?(body_file) && Digest::SHA256.file(body_file).hexdigest == written["body_sha256"]
+        Draft.new(title: written["title"], file: body_file, diff_sha256: written["diff_sha256"])
+      end
+
       # The model writes the pull request's title and body, and GitHub is handed the body as a file.
       def write_description(diff)
         written, summary = PullRequestSummary.generate(context, diff: diff)
-        file = File.join(context.run.directory, "pr-body.md")
-        File.write(file, summary, mode: "w", perm: 0o600)
-        Draft.new(title: written.fetch("title"), file: file, diff_sha256: Digest::SHA256.hexdigest(diff))
+        File.write(body_file, summary, mode: "w", perm: 0o600)
+        Draft.new(title: written.fetch("title"), file: body_file, diff_sha256: Digest::SHA256.hexdigest(diff))
       end
+
+      def body_file = File.join(context.run.directory, "pr-body.md")
 
       def seed_description(manifest, draft:)
         id = manifest.dig("pull_request", "id")

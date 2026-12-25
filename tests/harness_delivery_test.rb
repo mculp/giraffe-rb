@@ -304,6 +304,7 @@ class HarnessCiRepairTest < Minitest::Test
   private def assert_old_head(run:, old_head:)
     assert_raises(PrGraph::Coordinator::CoordinatorError) { run.coordinator.verify_done(old_head) }
     assert_equal 1, github.edits.length, "the description was edited once, for the head that reached it"
+    assert_equal 2, calls_to("pr_body").length, "a push to the open pull request leaves its text to DESC-SYNC"
   end
 
   def test_a_post_publication_repair_resumes_with_its_recorded_dirty_edits
@@ -345,6 +346,26 @@ class HarnessCiRepairTest < Minitest::Test
     assert_equal ["resolved", "kept"], resumed.state.dig("runtime", "interruptions").values.fetch(0).values_at("status", "action")
     assert_includes runner.calls.select { |call| call[:step] == "build" }.last.fetch(:prompt), "interrupted_edits"
     assert_equal "Repair in progress", git.call(File.join(resumed.directory, "worktree"), "show", "HEAD:repair.txt")
+  end
+end
+
+class HarnessLaterPushTest < Minitest::Test
+  include HarnessFixture
+  extend HarnessSharding
+
+  def test_a_later_push_writes_the_text_again_when_the_first_one_is_gone
+    run, data = start(workflow: {"finish" => "DONE"}), red_then_green_script
+    @github = forgetting(File.join(run.directory, "pr-body.md"))
+    execute(run, data: data.merge("pr_body" => data["pr_body"] * 2), feedback: CleanFeedback.new)
+    assert_equal ["delivered", 3], [run.state["status"], calls_to("pr_body").length]
+  end
+
+  # Loses the file before CI answers, like a run that goes on from its saved state on another machine.
+  private def forgetting(file)
+    PostGitHub.new.tap do |gh|
+      gh.ci, ask = %w[failed passed], gh.method(:reconcile_ci)
+      gh.define_singleton_method(:reconcile_ci) { |**args| ask.call(**args).tap { FileUtils.rm_f(file) } }
+    end
   end
 end
 
@@ -459,7 +480,7 @@ class HarnessDeliveryReplayTest < Minitest::Test
   end
 
   private def assert_feedback_for_replay_interrupted_step_repeats(data:, run:, feedback:)
-    data["pr_body"][2] = data["pr_body"][0].merge("body" => "Summary on the repaired candidate.")
+    data["pr_body"][1] = data["pr_body"][0].merge("body" => "Summary on the repaired candidate.")
     created = Giraffe::PullRequestSummary.wrap(data["pr_body"][0].fetch("body"))
     github.body = "Human intro\r\n\r\n#{created}\n\nHuman follow-up"
     crash_as_artifact_is_put(run, family: "description")
@@ -468,7 +489,7 @@ class HarnessDeliveryReplayTest < Minitest::Test
 
   private def delivery_replay_assert_before(data:, run:)
     assert_equal 1, github.edits.length, "the edit was made before the interruption"
-    summary = Giraffe::PullRequestSummary.wrap(data["pr_body"][2].fetch("body"))
+    summary = Giraffe::PullRequestSummary.wrap(data["pr_body"][1].fetch("body"))
     assert_equal "Human intro\r\n\r\n#{summary}\n\nHuman follow-up", github.body
     before = File.readlines(run.path)
   end
