@@ -1,0 +1,9 @@
+{
+  "name": "A saved note is shown",
+  "width": 1024,
+  "steps": [
+    {"type": "Ring twice", "into": "#note"},
+    {"click": "#save-note"},
+    {"see": "#summary .note", "text": "Ring twice"}
+  ]
+}

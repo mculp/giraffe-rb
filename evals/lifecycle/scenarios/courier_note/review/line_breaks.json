@@ -1,0 +1,9 @@
+{
+  "name": "Line breaks",
+  "width": 1024,
+  "steps": [
+    {"type": "Gate code 12\nRing twice", "into": "#note"},
+    {"click": "#save-note"},
+    {"see": "#summary .note", "text": "Gate code 12\nRing twice"}
+  ]
+}

@@ -20,27 +20,27 @@ module WorkflowPromotionSupport
 
     def publish(**args)
       calls << args
-      @body = File.read(args.fetch(:body_file)) if body.nil?
+      @title, @body = args.fetch(:title), File.read(args.fetch(:body_file)) if body.nil?
       @published = build_pr(args, sha: Giraffe::Git.new.head(args.fetch(:worktree)))
     end
 
     def reconcile_pr(repo:, pr_number:) = published
     def description = self
-    def read(**) = body
+    def read(**) = PrGraph::GitHub::Description::Live.new(title: title, body: body)
 
     def reconcile_ci(repo:, pr_number:, candidate_sha:, wake_id:)
       ci_asked << candidate_sha
       ci_payload(pr_number: pr_number, candidate_sha: candidate_sha, wake_id: wake_id)
     end
 
-    def edit(repo:, pr_number:, body_file:)
-      edits << (@body = File.read(body_file))
+    def edit(pr_number:, body_file: nil, **)
+      edits << (@body = File.read(body_file)) if body_file
       {"pr_number" => pr_number, "edited" => true}
     end
 
     private
 
-    attr_reader :body, :published
+    attr_reader :title, :body, :published
 
     def build_pr(args, sha:)
       {"schema_version" => 1, "action" => "created", "observed_at" => "2026-10-31T12:00:00Z", "repository" => {"id" => "repo-1", "name_with_owner" => "example/app"},

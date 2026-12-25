@@ -1,0 +1,8 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../browser/runner"
+
+# Runs the browser scenarios and exits 1 when one fails. See browser/README.md.
+#   browser-check [--json] [--shots DIRECTORY] [SCENARIO.json ...]
+exit Browser::Cli.call(ARGV)

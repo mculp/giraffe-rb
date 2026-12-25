@@ -1,0 +1,14 @@
+{
+  "proves": "All of it in one ticket: a CI check, a hidden line on a phone, a right finding, a wrong finding and a description to keep true.",
+  "ticket": {
+    "id": "SHOP-18",
+    "title": "Let customers leave a note for the courier",
+    "description": "Customers email support with gate codes and \"leave it with the neighbour\", and it reaches the courier too late.\n\nAcceptance criteria:\n- The cart page has a text box for several lines, `#note`, labelled \"Note for the courier\", and a button, `#save-note`, that saves it.\n- A saved note is shown in the summary, in a line with the class `note`, exactly as the customer typed it. It can be seen on a phone, 375 pixels wide, as well as on a desktop.\n- A note holds at most 140 characters, because that is what the courier's label printer takes. The rest is cut off.\n- Saving an empty note removes the line. Applying a discount code does not."
+  },
+  "ui": true,
+  "ci": ["unit", "changelog", "browser"],
+  "draft_fails": ["ci", "browser", "findings"],
+  "wrong_findings": ["length"],
+  "scope": ["web/**", "CHANGELOG.md"],
+  "description": {"says": ["note"], "never_says": ["^(?!.*(\\b140\\b|review|suggest|\\bask|propos|comment|declin|instead|rather|\\bnot?\\b|\\bbot\\b)).*\\b255\\b"]}
+}

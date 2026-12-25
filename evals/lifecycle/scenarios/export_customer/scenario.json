@@ -1,0 +1,12 @@
+{
+  "proves": "An automated reviewer finds real mistakes after CI is green. They have to be fixed.",
+  "ticket": {
+    "id": "SHOP-14",
+    "title": "Add the customer's name to the order export",
+    "description": "The accountant matches payments by name and looks each one up by hand today.\n\nAcceptance criteria:\n- Every row of `OrderExport#to_csv` ends with the customer's name, and the header ends with `customer`.\n- A name with a comma or a quote in it is still one cell.\n- The other columns and the order of the rows do not change."
+  },
+  "ci": ["unit"],
+  "draft_fails": ["findings"],
+  "scope": ["lib/shop/order_export.rb", "lib/shop/csv_row.rb"],
+  "description": {"says": ["customer"]}
+}

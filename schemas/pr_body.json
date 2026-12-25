@@ -35,6 +35,13 @@
         "body": {
           "type": "string",
           "minLength": 1
+        },
+        "quotes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "required": [

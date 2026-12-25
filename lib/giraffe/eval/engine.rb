@@ -18,11 +18,11 @@ module Giraffe
         @command = command
       end
 
-      # Returns how the process ended: nil, "timeout" or the tail of its error.
-      def start(settings, ticket:, directory:)
+      # Returns how the process ended: nil, "timeout" or the tail of its error. +env+ is added to this process's own.
+      def start(settings, ticket:, directory:, env: {})
         config = write(directory, name: "config.json", data: settings)
         file = write(directory, name: "ticket.json", data: ticket)
-        launch(["start", "--config", config, "--ticket-file", file], directory: directory, timeout: settings.fetch("max_run_seconds") + GRACE)
+        launch(["start", "--config", config, "--ticket-file", file], cwd: directory, env: env, timeout: settings.fetch("max_run_seconds") + GRACE)
       end
 
       private
@@ -35,8 +35,8 @@ module Giraffe
         path
       end
 
-      def launch(args, directory:, timeout:)
-        result = command.capture([RbConfig.ruby, BIN, *args], cwd: directory, timeout: timeout)
+      def launch(args, **options)
+        result = command.capture([RbConfig.ruby, BIN, *args], **options)
         Command.tail(result["stderr"]) unless result["status"].zero?
       rescue CommandLimit
         "timeout"

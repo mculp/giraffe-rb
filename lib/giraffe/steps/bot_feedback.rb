@@ -6,7 +6,8 @@ require_relative "build/bot_repairs"
 
 module Giraffe
   module Steps
-    # Reconciles automated PR feedback and routes open findings back to Build. A verified fix earns one reply.
+    # Reconciles automated PR feedback and routes open findings back to Build. Each finding that is settled, by a fix or
+    # by a reason not to make one, is answered once.
     class BotFeedback < PostPublication
       def initialize(sleeper: Kernel.method(:sleep))
         @sleeper = sleeper
@@ -24,7 +25,7 @@ module Giraffe
       def perform
         saved = context.attempted_artifact("bot_feedback")
         manifest = saved || record(settle(context.wake_id("bot")))
-        reply_to_fixed(manifest)
+        answer(Answers.new(manifest, candidate: candidate))
         conclude(manifest)
       end
 
@@ -69,19 +70,25 @@ module Giraffe
         Judgment.new(context, manifest: manifest, previous: previous)
       end
 
-      # One reply to each finding for each commit that fixed it, however often the step is run or the bot edits its comment.
-      def reply_to_fixed(manifest)
-        fixed = manifest["ledger"].select { |entry| entry["decision"] == "fixed" && entry["candidate_sha"] == candidate }
-        fixed.each do |entry|
-          item = manifest["feedback"].find { |row| row["feedback_id"] == entry["feedback_id"] && row["revision"] == entry["revision"] }
-          reply(item) if item && item.dig("author", "classification") == "automated" && item["remote_state"] == "active"
+      # One answer to each finding for each commit that fixed it, and one to each that was declined, however often the
+      # step is run or the bot edits its comment.
+      def answer(answers)
+        answers.all.each do |row|
+          reply(row)
+          resolve(row) if answers.resolves?(row)
         end
       end
 
-      def reply(item)
-        key = effect_key("reply", item["feedback_id"], candidate)
-        once(key, intent: {"effect" => "reply", "feedback_id" => item["feedback_id"], "revision" => item["revision"]}) do
-          context.feedback.reply_to_feedback(repo: repo, pr_number: pr_number, item: item, body: "Addressed in #{candidate}.", idempotency_key: key)
+      def reply(row)
+        key = effect_key(*row.identity)
+        once(key, intent: {"effect" => row.kind}.merge(row.feedback)) do
+          context.feedback.reply_to_feedback(repo: repo, pr_number: pr_number, item: row.item, body: row.text, idempotency_key: key)
+        end
+      end
+
+      def resolve(row)
+        once(effect_key("resolve", *row.identity.drop(1)), intent: {"effect" => "resolve"}.merge(row.feedback)) do
+          context.feedback.resolve_thread(repo: repo, pr_number: pr_number, item: row.item)
         end
       end
 
@@ -120,6 +127,7 @@ end
 
 require_relative "bot_feedback/finding_text"
 require_relative "bot_feedback/review_threads"
+require_relative "bot_feedback/answers"
 require_relative "bot_feedback/precedents"
 require_relative "bot_feedback/repair_handoff"
 require_relative "bot_feedback/judgment"

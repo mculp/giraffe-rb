@@ -11,6 +11,9 @@ module Giraffe
 
         def location(item) = threads[item["thread_id"]]&.slice("path", "line")
 
+        # Whether this is the comment that a thread is about, and not a reply in it.
+        def opens?(item) = !item["thread_id"].nil? && threads.dig(item["thread_id"], "comment_ids", 0) == item["remote_id"]
+
         private
 
         attr_reader :threads

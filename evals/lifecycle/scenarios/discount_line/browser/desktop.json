@@ -1,0 +1,15 @@
+{
+  "name": "Desktop: a code shows what it took off",
+  "width": 1024,
+  "steps": [
+    {"no": "#summary .discount"},
+    {"type": "WELCOME10", "into": "#code"},
+    {"click": "#apply"},
+    {"see": "#summary .discount", "text": "WELCOME10"},
+    {"see": "#summary .discount", "text": "-$3.00"},
+    {"see": "#summary .total", "text": "$27.00"},
+    {"type": "NOPE", "into": "#code"},
+    {"click": "#apply"},
+    {"no": "#summary .discount"}
+  ]
+}

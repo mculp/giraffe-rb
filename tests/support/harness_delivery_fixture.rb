@@ -16,8 +16,7 @@ module HarnessDeliveryFixture
 
   private def read_fixed
     data = script
-    data["pr_body"] = data["pr_body"] * 3
-    data["pr_body"][2] = data["pr_body"][0].merge("body" => "Updated summary for the repaired candidate.")
+    data["pr_body"] << data["pr_body"][0].merge("body" => "Updated summary for the repaired candidate.")
     fixed = data["build"][0]["writes"].fetch("app.rb")
     [data, fixed]
   end

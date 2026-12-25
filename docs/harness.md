@@ -121,12 +121,12 @@ plugin can make it run a step it skipped.
 | PLAN | Posts the plan to the Linear ticket; a failed post leaves it in the run record and the DONE report | The test plan and the grounded plan, with the surveyed `ui` and the outcome clauses (outcome, plan) |
 | BUILD | Runs autocorrecting lint and the specs, commits, and finishes only with `build_manifest` and `self_review` for HEAD | A fresh writer call per batch (build); review and simplify (review); judging their findings (judgment) |
 | VERIFY | Runs specs and lint, the screen checks with their screenshots kept, the regression spec on base and on the fix, and the mutation audit | The acceptance audit against the ticket, without the plan, with a look at every screenshot, and the spec audit (audit); judging their findings (judgment) |
-| PUBLISH | Pushes, opens the draft PR, adds the Review Bot label when the repo has one, and adds `review-app` when PLAN surveyed `ui=yes` | Writes the PR body to the repo's template, or to Description and Notes sections when it has none (pr_body) |
+| PUBLISH | Pushes, opens the draft PR, adds the Review Bot label when the repo has one, and adds `review-app` when PLAN surveyed `ui=yes` | Writes the PR title and body when it opens the PR, to the repo's template, or to Description and Notes sections when it has none (pr_body). A later push leaves them to DESC-SYNC |
 | PR-RISK | After PUBLISH, and again after a push that changed the diff: posts the risk comment and sets the one `pr-risk:<level>` label | Runs `/pr-risk` read-only on the draft PR and returns the level, verdict, sub-scores, and Verify first (risk); DONE's report carries Verify first |
 | CI-WATCH | `pr_ci.rb` waits on CI and reconciles | Digests a red build (ci_digest) |
-| BOT-FEEDBACK | `github_feedback.rb` collects threads and resolves fixed bot threads | Judges bot findings and human review comments (judgment) |
+| BOT-FEEDBACK | `github_feedback.rb` collects threads, answers each settled bot finding once, and resolves the threads it fixed | Judges bot findings and human review comments (judgment) |
 | VALIDATE | Runs the proof command TRIAGE or PLAN named and records a `scoring` outcome; skipped when none was named | Nothing |
-| DESC-SYNC | Edits the PR body after a push that changed the diff | Rewrites the affected sections (pr_body) |
+| DESC-SYNC | Edits the PR title and body after a push that changed the diff; leaves a title that a person changed | Rewrites the affected sections, and the title when it is no longer true (pr_body) |
 | REVIEW-APP | Deploys, and runs the seed script once after a person approves its exact bytes | Prepares the seed, and runs one browser scenario per call with a verdict (seed, scenario) |
 | DONE | Checks every gate, validates the outcome coverage and passes it to `finish`, and writes the DONE report | Gives every outcome clause a terminal status from the test plan, the audits, and PLAN's gaps (outcome_coverage), drafts the Temper candidates (temper_candidates), and proposes the knowledge to save (knowledge) |
 
@@ -179,6 +179,8 @@ audits, and BOT-FEEDBACK. It is not a node.
 
 - The call returns accept or decline, with a reason, for each finding (judgment). Accepted findings
   go to BUILD as one fix batch through the red edges.
+- A declined bot finding gets its reason as a reply. Its thread stays open, so that the person who
+  reviews the pull request can judge the reason.
 - A human review comment is accepted unless it is wrong, already handled, or a nitpick. A declined
   one carries a short draft reply, which the DONE report lists for the user to post. The harness has
   no code that replies to a person.
@@ -241,6 +243,10 @@ version older than 2.1.312, where probe 1 passed. Each call runs with:
 - `--json-schema`, which rejects output that fails the schema. A call that never returns
   structured output, or hits `--max-turns` first, still exits 0 with `subtype: success`, so the
   harness fails any call whose result has no `structured_output`.
+- `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`. On a subscription, Claude Code keeps a `-p` run's prompt cache for
+  an hour, and writing to it costs 2 times the input price instead of 1.25. A call's turns follow each
+  other within minutes, and no later call continues it. Only after a command that takes longer does the
+  next turn write the cache again.
 - stdin closed, so the CLI does not wait on it.
 
 The `cursor` runner reads `CURSOR_API_KEY` from Cursor team secrets, never from the repo.

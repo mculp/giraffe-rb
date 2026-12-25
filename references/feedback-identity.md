@@ -34,8 +34,7 @@ act as a `Bot`, so a human cannot land in this class. `automated-feedback-author
 the automation that posts as a `User` account, as an exact allowlist over stable ID, login, and
 actor type; all three fields must match. Any other `User` is recorded as human and is
 automatically ignored by this gate. Missing, organization, or other identity is unknown and leaves
-the gate blocked. The adapter is read-only: it never replies to or resolves
-human content.
+the gate blocked. The adapter never replies to or resolves human content.
 
 The processing ledger is keyed by feedback ID and revision. It retains prior revisions while the
 current item points to its immediately preceding revision. Unchanged revisions reuse their original
@@ -53,8 +52,13 @@ surface is settled or terminal.
 
 A bot often moves only the commit and lines of the source links in its old comment when it reviews a new
 head. The BOT-FEEDBACK step gives such a revision the decision and fix commit of the revision it replaced,
-without asking a model. Only an open `finding` is judged again, once there is a newer candidate. A fixed
-finding gets one reply for each commit that fixed it, whatever its revision.
+without asking a model. Only an open `finding` is judged again, once there is a newer candidate.
+
+The step answers each settled finding once. A fixed finding gets a reply for each commit that fixed it,
+whatever its revision, and its thread is then resolved unless a person has written in it. Giraffe replies from
+its user's account, so the `giraffe-reply` marker is what tells its replies from that person's own. A declined
+finding gets one reply with the reason, and its thread stays open. DONE accepts an open thread only when its
+finding is declined, so a `not_actionable` finding that opens a thread is recorded as `declined`.
 
 While it waits for `bot_reviewers`, the step counts a review only when its commit is the candidate. An
 item that names no commit counts when it is newer than the publication. BUILD receives each open finding

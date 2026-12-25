@@ -2,6 +2,7 @@
 
 require "digest"
 require_relative "errors"
+require_relative "requested_text"
 require_relative "workflows/skipped_inputs"
 
 module Giraffe
@@ -13,15 +14,16 @@ module Giraffe
     HEAD_SHA = /\bhead `(?<sha>[0-9a-f]{7,40})`/i
 
     # proof: is an optional, already generated evidence section appended to the written summary inside the markers.
-    def self.generate(context, diff:, proof: nil, tool_outputs: nil)
-      inputs = summary_inputs(context, diff: diff, tool_outputs: tool_outputs)
-      context.ask("pr_body", inputs: inputs) { |output| [output, wrap([output.fetch("body").strip, proof].compact.join("\n\n"))] }
+    # extra: is what only this call has to tell the model.
+    def self.generate(context, diff:, proof: nil, extra: {})
+      inputs = summary_inputs(context, diff: diff).merge(extra)
+      requested = RequestedText.new(inputs["verification"])
+      context.ask("pr_body", inputs: inputs.merge(requested.inputs)) { |output| [requested.check!(output), wrap([output.fetch("body").strip, proof].compact.join("\n\n"))] }
     end
 
-    def self.summary_inputs(context, diff:, tool_outputs:)
+    def self.summary_inputs(context, diff:)
       verification = Workflows::SkippedInputs.artifact(context, family: "verification", stage: "VERIFY")
-      inputs = {"diff" => diff}.merge(verification ? {"verification" => verification} : {}).merge("ui_proof_pending" => context.runtime["ui"])
-      tool_outputs && !tool_outputs.empty? ? inputs.merge("tool_outputs" => tool_outputs) : inputs
+      {"diff" => diff}.merge(verification ? {"verification" => verification} : {}).merge("ui_proof_pending" => context.runtime["ui"])
     end
 
     def self.wrap(text)

@@ -139,13 +139,14 @@ class ClaudeTaskSettingsTest < Minitest::Test
     with_env(PARENT_ENV) { call(success) }
     inherited = {"PATH" => "/usr/bin", "HOME" => "/home/giraffe", "TMPDIR" => "/tmp/giraffe", "LANG" => "en_US.UTF-8", "LC_ALL" => "en_US.UTF-8",
                  "USER" => "giraffe", "ANTHROPIC_API_KEY" => "model-key", "CLAUDE_CODE_OAUTH_TOKEN" => "model-token",
-                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1"}
+                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1", "CLAUDE_CODE_PROMPT_CACHE_TTL" => "5m"}
     assert_equal({cwd: Dir.pwd, env: inherited, clean_env: true, input: "private prompt", timeout: 60}, command.requests.last.last)
   end
 
   def test_what_the_parent_does_not_have_is_not_invented
     with_env("PATH" => "/usr/bin") { call(success) }
-    assert_equal({"PATH" => "/usr/bin", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1"}, command.requests.last.last[:env])
+    assert_equal({"PATH" => "/usr/bin", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" => "1", "CLAUDE_CODE_PROMPT_CACHE_TTL" => "5m"},
+                 command.requests.last.last[:env])
   end
 end
 

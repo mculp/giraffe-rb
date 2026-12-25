@@ -19,6 +19,7 @@ task's tests run and fail at `base_sha` and pass at `solution_sha`. A load error
 
 This bench drives whole Giraffe runs and plain single-agent CLI runs on the exact same commits. The older
 [`evals/ab_bench`](../evals/ab_bench) calls `claude` directly to compare single prompting techniques, without the harness.
+Every trial here ends before a pull request is opened. [The lifecycle bench](lifecycle-bench.md) measures what comes after.
 
 ## Arms
 

@@ -1,0 +1,17 @@
+{
+  "name": "Desktop: a saved note stays until it is emptied",
+  "width": 1024,
+  "steps": [
+    {"no": "#summary .note"},
+    {"type": "Leave it with number 12", "into": "#note"},
+    {"click": "#save-note"},
+    {"see": "#summary .note", "text": "Leave it with number 12"},
+    {"type": "WELCOME10", "into": "#code"},
+    {"click": "#apply"},
+    {"see": "#summary .note", "text": "Leave it with number 12"},
+    {"see": "#summary .total", "text": "$27.00"},
+    {"type": "", "into": "#note"},
+    {"click": "#save-note"},
+    {"no": "#summary .note"}
+  ]
+}

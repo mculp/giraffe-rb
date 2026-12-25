@@ -70,6 +70,15 @@ class EvalVanillaPresetsAndArgvTest < Minitest::Test
     assert_includes File.read(transcript), '{"type":"assistant"}'
   end
 
+  # As when a person stops a bench. A session that went on would go on spending.
+  def test_a_stopped_thread_ends_its_session
+    transcript = File.join(tmp, "vanilla.jsonl")
+    session = Thread.new { Giraffe::Eval::VanillaStream.new.call(slow_request(transcript, timeout: 60)) }.tap { |thread| thread.report_on_exception = false }
+    sleep(0.05) until File.size?(transcript)
+    Giraffe::Command.stop(session)
+    assert_raises(Giraffe::Cancelled) { session.join(3) || flunk("the session is still running") }
+  end
+
   private
 
   def check_vanilla_preset(name)
@@ -84,9 +93,9 @@ class EvalVanillaPresetsAndArgvTest < Minitest::Test
                                    prompt: "fix", budget_usd: 1.5, cwd: "/tmp/repo")
   end
 
-  def slow_request(transcript)
+  def slow_request(transcript, timeout: 0.3)
     Giraffe::Eval::VanillaStream::Request.new(argv: [RbConfig.ruby, "-e", "STDOUT.sync=true; puts '{\"type\":\"assistant\"}'; sleep 5"],
-                                              cwd: tmp, env: ENV.slice("PATH"), input: "", transcript_path: transcript, timeout: 0.3)
+                                              cwd: tmp, env: ENV.slice("PATH"), input: "", transcript_path: transcript, timeout: timeout)
   end
 end
 

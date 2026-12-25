@@ -31,10 +31,11 @@ module Giraffe
         self
       end
 
-      # The trial's config. Every Giraffe arm stops after VERIFY, whatever its workflow says, so no trial publishes.
+      # The trial's config. Every Giraffe arm stops where the trial says, whatever its workflow says. That is after VERIFY
+      # unless the trial has a pull request of its own to finish, so no trial publishes by accident.
       def settings(trial)
         return overrides.merge(trial) if vanilla?
-        workflow = overrides.fetch("workflow", {}).merge("finish" => "VERIFY")
+        workflow = overrides.fetch("workflow", {}).merge("finish" => "VERIFY").merge(trial.fetch("workflow", {}))
         overrides.merge(trial).merge("workflow" => workflow)
       end
 

@@ -156,6 +156,18 @@ class BotFeedbackThreadFilterTest < Minitest::Test
     assert_equal "findings", settle("finding", "not_actionable", "finding")["overall"]
   end
 
+  def test_a_dismissed_thread_is_declined_so_that_its_reason_is_given_there
+    github.add_thread("T1", body: RED)
+    result = settle("not_actionable")
+    assert_equal ["clean", ["declined", nil], "judged"], [*verdict(result), current(result, id: "T1-1")["reason"]]
+  end
+
+  def test_a_dismissed_reply_or_review_needs_no_answer
+    github.say(github.add_thread("T1", body: RED), body: "Thanks for looking.")
+    github.add_review("Reviewed 3 files.")
+    assert_equal %w[declined not_actionable not_actionable], decisions(settle("not_actionable", "declined", "not_actionable")).sort
+  end
+
   def test_a_manifest_without_threads_is_still_judged
     github.add_review("🟡 Handle nil")
     bare = observe.except("threads")
@@ -242,4 +254,29 @@ class BotFeedbackRepairHandoffTest < Minitest::Test
     text = Giraffe::Steps::BotFeedback::FindingText
     assert_equal %w[bug bug advisory advisory unspecified unspecified], ["🔴 a", "🟥 a", "🟡 a", "🟨 a", "Uses 🔴 for errors", nil].map { |body| text.severity(body) }
   end
+end
+
+class BotFeedbackResolveThreadTest < Minitest::Test
+  include BotFeedbackObservations
+
+  def test_a_thread_is_resolved_on_github
+    thread = github.add_thread("T1", body: RED)
+    assert_equal [true, true], [resolve(observe["feedback"].first)["resolved"], thread.resolved]
+  end
+
+  def test_what_a_person_wrote_is_never_resolved
+    github.say(github.add_thread("T1", body: RED), body: "Please keep this open.", user: ReviewThreadTransport::HUMAN)
+    error = assert_raises(PrGraph::GitHubFeedback::AdapterError) { resolve(observe["feedback"].last) }
+    assert_match(/only to automated feedback/, error.message)
+  end
+
+  def test_an_unconfirmed_answer_from_github_is_an_error
+    item = observe.then { github.add_thread("T1", body: RED) && observe["feedback"].first }
+    github.define_singleton_method(:resolve) { |_id| {"data" => {"resolveReviewThread" => nil}} }
+    assert_raises(PrGraph::GitHubFeedback::AdapterError) { resolve(item) }
+  end
+
+  private
+
+  def resolve(item) = adapter.resolve_thread(repo: "acme/app", pr_number: 12, item: item)
 end

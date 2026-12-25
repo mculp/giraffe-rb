@@ -135,6 +135,7 @@ launch_order=()
 is_heavy_suite() {
   case "$1" in
     "bash tests/harness_test.sh"|\
+    "ruby tests/lifecycle_bench_test.rb"|\
     "ruby tests/workflows_live_gate_test.rb"|\
     "ruby tests/workflows_repair_loop_test.rb"|\
     "python3 evals/grade_test.py"|\
